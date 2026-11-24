@@ -32,6 +32,11 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   cannot map is written as a string, with a `UserWarning` naming the model,
   field and type when a string field rejects some of its values
   (`string_accepts_every_value`).
+- `scoreable_number.py` — the validator that keeps a non-numeric string in a
+  numeric field of a schema- or config-built class, so `"N/A"` is scored rather
+  than rejected, and the serializer that dumps it as a string.
+  `FieldInfo.annotation` stays `float` or `int`; the serializer sits in
+  `FieldInfo.metadata`.
 - `optional_annotation.py` — the single source for destructuring a type
   annotation: union arms in every spelling (`Optional[T]`, `Union[T, None]`,
   `T | None`) and `Annotated` unwrapping. Ask through it rather than rebuilding
