@@ -95,14 +95,18 @@ AnswerError: field 'queue': probabilities sum to 0.900000, not 1
 
 It also raises for an unknown option key, a probability outside 0 to 1, an unknown Score level, and the same answer given twice (`"0"` and `"low"`). Servers round each probability, so a sum off 1 by at most `max(0.01, 0.0005 × options)` is renormalised; a sum within 1e-9 of 1 is used as given.
 
-One malformed answer raises for the whole document by default. To keep the document's other answers, set `on_invalid="missing"` on the field (`Choice(..., on_invalid="missing")`), or on every field with `model_from_questions(questions, on_invalid="missing")`. The malformed answer then scores as no answer, and `coverage` counts it as `rejected`, apart from answers that never came back.
+One malformed answer raises for the whole document by default. To keep the document's other answers, set `on_invalid="missing"` on the field (`Choice(..., on_invalid="missing")`), or on every field with `model_from_questions(questions, on_invalid="missing")`. The malformed answer then scores as no answer, and `coverage` counts it as `rejected`, apart from answers that never came back. A rejected answer moves every metric exactly as a missing one does, and the bulk evaluator warns when a field has any, since a high share usually means the converter that builds the answers is broken. The HTML report shows the count beside coverage. Treat `on_invalid="missing"` as a safety net for the odd bad answer, not as a way to accept answers a converter cannot build.
 
-An answer must give a probability for every option. A converter that reads only the top few options of another model, such as a top-k log-prob readout, has to give the rest of the probability mass to the omitted options itself, since only it knows how that mass is spread. One way is to split the remainder evenly:
+An answer must give a probability for every option. Read every option at the source, for example by restricting generation to the option tokens (vLLM's `allowed_token_ids` with processed log-probs) or by scoring each option, which gives an exact distribution with nothing to fill. A top-k log-prob readout of the whole vocabulary leaves out options, and its leftover mass is mostly tokens that are not options, so splitting it evenly over the omitted options makes answers underconfident. If a fill is unavoidable, give each omitted option a small floor and renormalise, and keep in mind that the floor changes NLL and Brier:
 
 ```python
-rest = [o for o in options if o not in top_k]
-probabilities = {**top_k, **{o: (1 - sum(top_k.values())) / len(rest) for o in rest}}
+floor = 1e-6
+raw = {o: top_k.get(o, floor) for o in options}
+total = sum(raw.values())
+probabilities = {o: p / total for o, p in raw.items()}
 ```
+
+Leaving the omitted options out and relying on `on_invalid="missing"` instead would reject almost every top-k answer, since some small option always falls below the cut.
 
 ## Unasked vs missing
 

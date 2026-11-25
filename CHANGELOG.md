@@ -26,8 +26,8 @@ Each release links to full notes on the
   `confidence_intervals()` bootstraps the rates by document. Decision fields
   work in nested models and lists of models, must be `Optional`, and export
   to JSON Schema as `x-aws-stickler-decision`. `on_invalid="missing"` on a
-  field scores a malformed answer as no answer, counted as `rejected`,
-  instead of raising for the whole document. A decision field whose gold is
+  field scores a malformed answer as no answer, counted as `rejected` and
+  warned about, instead of raising for the whole document. A decision field whose gold is
   `None` was not asked: it is left out of every decision metric, the
   confusion matrix, `field_comparisons`, `field_scores` and the weight of
   `overall_score`. Models without decision fields score and save as before

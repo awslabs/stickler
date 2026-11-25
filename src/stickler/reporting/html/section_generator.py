@@ -258,7 +258,8 @@ class SectionGenerator:
             rejected = _finite(cov.get("rejected")) or 0
             coverage = _fmt(cov.get("ratio"))
             if ok is not None and missing is not None:
-                coverage += f" ({int(ok)} of {int(ok + missing + rejected)})"
+                coverage += f" ({int(ok)} of {int(ok + missing + rejected)}"
+                coverage += f", {int(rejected)} rejected)" if rejected else ")"
             aurc = (curves.get(name) or {}).get("aurc")
             out += (
                 "<tr>"

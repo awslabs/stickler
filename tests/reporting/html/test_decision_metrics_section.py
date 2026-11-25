@@ -162,6 +162,21 @@ class TestPresence:
         assert "1 of 4 answers missing" in page
         assert "(QWK)" in page and "(F1)" in page
 
+    def test_coverage_cell_shows_rejected_answers(self, tmp_path):
+        class Lenient(StructuredModel):
+            queue: Optional[str] = Choice(criteria={"billing": None, "sales": None}, on_invalid="missing")
+
+        bad = {"type": "choice", "probabilities": {"billing": 1.7, "sales": 0.0}}
+        good = {"type": "choice", "probabilities": {"billing": 0.8, "sales": 0.2}}
+        ev = BulkStructuredModelEvaluator(target_schema=Lenient)
+        for i, answer in enumerate([good, good, bad]):
+            ev.update(Lenient(queue="billing"), Lenient.from_json({"queue": answer}), doc_id=f"d{i}")
+        with pytest.warns(UserWarning, match="could not be scored"):
+            res = ev.compute()
+        page, _ = _page(tmp_path, res)
+        row = page.split('id="decision-metrics-table"', 1)[1].split("<td>queue</td>", 1)[1].split("</tr>", 1)[0]
+        assert "<td>0.667 (2 of 3, 1 rejected)</td>" in row
+
     def test_section_is_absent_without_decision_metrics(self, tmp_path):
         page, result = _page(tmp_path, _plain_result())
 

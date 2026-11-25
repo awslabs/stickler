@@ -267,6 +267,15 @@ class DecisionAccumulator(PostComparisonAccumulator):
                     UserWarning,
                     stacklevel=_SMALL_SAMPLE_STACKLEVEL,
                 )
+            if a.n_rejected:
+                warnings.warn(
+                    f"Decision field {path!r}: {a.n_rejected} of {a.n_total} answers "
+                    f"({a.n_rejected / a.n_total:.0%}) could not be scored and count as missing "
+                    "(on_invalid='missing'). A high share usually means the converter that "
+                    "builds the answers is broken; coverage['rejected'] has the count.",
+                    UserWarning,
+                    stacklevel=_SMALL_SAMPLE_STACKLEVEL,
+                )
             spec = self.specs[path]
             fields[path] = {
                 "kind": spec.kind,

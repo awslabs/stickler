@@ -420,6 +420,61 @@ def test_rejected_answers_are_counted_apart_from_missing():
     assert rows[0]["accepted"] == 1  # a rejected answer is never accepted
 
 
+def test_rejected_answers_warn_with_their_share():
+    ev = BulkStructuredModelEvaluator(target_schema=Lenient)
+    ev.update(Lenient(queue="billing", urgent=True), Lenient.from_json({"queue": BAD_CHOICE, "urgent": GOOD_NOUL}), doc_id="a")
+    ev.update(Lenient(queue="tech", urgent=True), Lenient.from_json({"queue": "tech", "urgent": GOOD_NOUL}), doc_id="b")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        ev.compute()
+    rejected = [w for w in caught if "could not be scored" in str(w.message)]
+    assert len(rejected) == 1
+    assert "'queue': 2 of 2 answers (100%)" in str(rejected[0].message)
+    assert rejected[0].filename == __file__  # points at the caller, not at stickler
+
+
+def test_rejected_answers_match_missing_answers_in_every_metric():
+    """A rejected answer moves every metric as a missing one does; only coverage tells them apart."""
+    import random
+
+    rng = random.Random(7)
+    docs = []
+    for _ in range(60):
+        w = [rng.random() for _ in range(2)]
+        pred = {"queue": {"type": "choice", "probabilities": {"billing": w[0] / sum(w), "tech": w[1] / sum(w)}},
+                "urgent": {"type": "noul", "noul": rng.random()}}
+        docs.append((rng.choice(["billing", "tech"]), rng.random() < 0.5, pred, rng.random() < 0.2))
+
+    def run(rejected):
+        ev = BulkStructuredModelEvaluator(target_schema=Lenient)
+        for i, (queue, urgent, pred, bad) in enumerate(docs):
+            p = dict(pred)
+            if bad:
+                if rejected:
+                    p["queue"] = BAD_CHOICE
+                else:
+                    del p["queue"]
+            ev.update(Lenient(queue=queue, urgent=urgent), Lenient.from_json(p), doc_id=f"d{i}")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = ev.compute()
+        return res, accept_or_escalate(res, taus=[0.0, 0.5, 0.8])
+
+    def drop_split(o):
+        if isinstance(o, dict):
+            return {k: drop_split(v) for k, v in o.items() if k not in ("missing", "rejected", "records")}
+        if isinstance(o, list):
+            return [drop_split(v) for v in o]
+        return o
+
+    (rr, ar), (rm, am) = run(True), run(False)
+    cov_r = rr.decision_metrics["fields"]["queue"]["correctness"]["coverage"]
+    cov_m = rm.decision_metrics["fields"]["queue"]["correctness"]["coverage"]
+    assert cov_r["rejected"] == cov_m["missing"] > 0 and cov_r["missing"] == cov_m["rejected"] == 0
+    assert json.dumps(drop_split(rr.decision_metrics), sort_keys=True) == json.dumps(drop_split(rm.decision_metrics), sort_keys=True)
+    assert json.dumps(drop_split(ar.fields), sort_keys=True) == json.dumps(drop_split(am.fields), sort_keys=True)
+
+
 def test_model_from_questions_applies_on_invalid_to_every_field():
     M = model_from_questions(
         {"q": {"type": "noul", "instructions": "?"}, "r": {"type": "choice", "criteria": ["a", "b"]}},
