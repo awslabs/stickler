@@ -329,7 +329,19 @@ class JsonSchemaFieldConverter:
 
         Returns:
             JSON Schema property dict with x-aws-stickler-* extensions
+
+        Raises:
+            ValueError: if ``field_type`` is a union with a model arm, a
+                StructuredModel inside a nested list, or a StructuredModel,
+                which is exported through its own ``to_json_schema()``.
         """
+        from .structured_model import StructuredModel
+
+        # A union with a model arm, or a model inside a nested list, has no type
+        # in either export (#349). Checked on the annotation as passed, so the
+        # message names the same type field_to_stickler_config() names.
+        StructuredModel._refuse_unexportable_shape(field_type, "field_to_property()")
+
         # Unwrap Optional[T] in case the caller passes the wrapped type so the
         # nullability still survives the round-trip as the ["X", "null"] idiom.
         # Every spelling, including `X | None`.
@@ -341,20 +353,12 @@ class JsonSchemaFieldConverter:
         # A StructuredModel must never reach the scalar fallback below.
         # `PYTHON_TYPE_TO_JSON_TYPE.get(..., "string")` would silently discard
         # its schema, emitting one that rebuilds into a structurally different
-        # model. Raise rather than produce a wrong schema quietly. A union with
-        # a model arm, or a model inside a nested list, is written as 1.0.0
-        # wrote it, as "string", with a warning; 1.1.0 raises.
+        # model. Raise rather than produce a wrong schema quietly.
         #
         # Deliberately scoped to models, not to every dict miss: Decimal, UUID
         # and enums still export as "string", with the warning below when a
         # string field rejects some of their values.
-        from .structured_model import StructuredModel
-
-        written_as_legacy = StructuredModel._warn_legacy_export(
-            field_type, "field_to_property()"
-        )
-        if not written_as_legacy:
-            StructuredModel._refuse_scalar_export(field_type)
+        StructuredModel._refuse_scalar_export(field_type)
 
         # A mapping exports as an object, not the "string" fallback below: as
         # "string" it re-imported as `Optional[str]` and could not hold one.
@@ -372,7 +376,7 @@ class JsonSchemaFieldConverter:
             json_type = PYTHON_TYPE_TO_JSON_TYPE[field_type]
         else:
             json_type = "string"
-            if not written_as_legacy and not string_accepts_every_value(field_type):
+            if not string_accepts_every_value(field_type):
                 warn_unmapped_export(field_type, where, '"string"')
         property_schema = {"type": [json_type, "null"] if is_nullable else json_type}
         if is_mapping:
@@ -426,17 +430,21 @@ class JsonSchemaFieldConverter:
 
         Returns:
             Stickler field config dict with type, comparator, threshold, etc.
+
+        Raises:
+            ValueError: if ``field_type`` is a union with a model arm, a
+                StructuredModel inside a nested list, or a StructuredModel,
+                which is exported through its own ``to_stickler_config()``.
         """
         # As in field_to_property(): a model cannot be written as a scalar, a
-        # union with a model arm is written as "str" with a warning until
-        # 1.1.0, and a plain BaseModel is written as `dict`.
+        # union with a model arm or a model in a nested list is refused, and a
+        # plain BaseModel is written as `dict`.
         from .structured_model import StructuredModel
 
-        written_as_legacy = StructuredModel._warn_legacy_export(
+        StructuredModel._refuse_unexportable_shape(
             field_type, "field_to_stickler_config()"
         )
-        if not written_as_legacy:
-            StructuredModel._refuse_scalar_export(field_type)
+        StructuredModel._refuse_scalar_export(field_type)
         # A mapping fell back to "str" here, so it rebuilt as a string field
         # that could hold no mapping, including the `{}` its factory exports.
         # A tuple did too, so the rebuilt field rejected the tuple (#636).
@@ -452,11 +460,7 @@ class JsonSchemaFieldConverter:
             stickler_type = PYTHON_TYPE_TO_STICKLER_TYPE[field_type]
         else:
             stickler_type = "str"
-            if (
-                where is not None
-                and not written_as_legacy
-                and not string_accepts_every_value(field_type)
-            ):
+            if where is not None and not string_accepts_every_value(field_type):
                 warn_unmapped_export(field_type, where, '"str"')
         field_config = {"type": stickler_type}
 
