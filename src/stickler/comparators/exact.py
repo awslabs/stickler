@@ -142,6 +142,8 @@ def _normalize_member(value: Any, fold: bool) -> tuple:
     """
     if isinstance(value, abc_Set):
         return (frozenset, frozenset(_normalize_member(item, fold) for item in value))
+    if isinstance(value, tuple):
+        return (type(value), tuple(_normalize_member(item, fold) for item in value))
     if fold and isinstance(value, str):
         return (str, value.casefold())
     return (type(value), value)

@@ -260,3 +260,8 @@ class TestExactComparatorSets:
         )
         # Case-sensitive, the same inner difference stays a difference.
         assert self.comparator.compare({frozenset({"A"})}, {frozenset({"a"})}) == 0.0
+
+    def test_case_folding_preserves_tuple_structure_in_sets(self):
+        assert self.case_insensitive.compare({("ABC",)}, {("abc",)}) == 1.0
+        assert self.comparator.compare({("ABC",)}, {("abc",)}) == 0.0
+        assert self.case_insensitive.compare({("A", "B")}, {("b", "a")}) == 0.0
