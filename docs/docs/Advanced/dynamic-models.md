@@ -480,8 +480,11 @@ declared type cannot support reports `type`, because the type default is what
 shipped -- `row['why']` records the refusal. These are the same values
 `stickler.evaluate()` reports, so the two paths read alike.
 
-A model built with `from_json_schema()` and no inference flag infers nothing, so
-`explain()` reports every field as `explicit`, including fields left at the type default.
+`explicit` is not always a field you configured. A model built with `from_json_schema()`
+and no inference flag infers nothing, so `explain()` reports every field as `explicit`,
+including fields left at the type default. A model from `from_pydantic()`, or a
+hand-written `StructuredModel` class, does the same: its fields report `explicit` even
+where Stickler picked the comparator from the type or the name.
 
 `row['why']` gives the full reasoning:
 
