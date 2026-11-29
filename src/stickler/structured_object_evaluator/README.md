@@ -422,7 +422,7 @@ its own configured comparator.
 
 **Example**:
 ```python
-# ❌ Not supported - will raise an error
+# ⚠️ Warns once and scores 0.0 -- not a meaningful comparison
 attributes: Dict[str, Any] = ComparableField(
     comparator=LevenshteinComparator(),
     threshold=0.7
@@ -436,5 +436,3 @@ class CustomerAttributes(StructuredModel):
 class Customer(StructuredModel):
     attributes: CustomerAttributes = ComparableField(...)
 ```
-
-This limitation ensures reliable, predictable comparison results.
