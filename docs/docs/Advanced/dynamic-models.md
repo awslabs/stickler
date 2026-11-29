@@ -480,6 +480,9 @@ declared type cannot support reports `type`, because the type default is what
 shipped -- `row['why']` records the refusal. These are the same values
 `stickler.evaluate()` reports, so the two paths read alike.
 
+A model built with `from_json_schema()` and no inference flag infers nothing, so
+`explain()` reports every field as `explicit`, including fields left at the type default.
+
 `row['why']` gives the full reasoning:
 
 ```python
@@ -504,7 +507,8 @@ Both the comparator and the threshold, matching `stickler.evaluate()`:
 | `total: float` | NumericComparator @ 0.5 | NumericComparator @ 0.95 |
 | `paid: bool` | ExactComparator @ 0.5 | ExactComparator @ 1.0 |
 | `issued` (`format: date`) | DateComparator @ 1.0 | DateComparator @ 0.95 |
-| `vendor: str` | LevenshteinComparator @ 0.5 | LevenshteinComparator @ 0.85 |
+| `vendor: str` | LevenshteinComparator @ 0.5 | LevenshteinComparator @ 0.85 (from the name `vendor`) |
+| `color: str` (no name rule matches) | LevenshteinComparator @ 0.5 | LevenshteinComparator @ 0.7 |
 | `amounts: List[float]` | NumericComparator @ 0.5 | NumericComparator @ 0.95 |
 | `meta: dict` | ExactComparator @ 1.0 | ANLSStarComparator @ the model's `match_threshold` |
 
