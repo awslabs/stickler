@@ -64,9 +64,8 @@ class StructuredListComparator:
         gt_list = NullHelper.present(gt_list)
         pred_list = NullHelper.present(pred_list)
 
-        # PHASE 3 FIX: Use correct threshold source for Hungarian matching decisions
-        # Should use the list element model's match_threshold, not the parent field's threshold
-        # Read from the element class, not from a leading None (#322).
+        # Use the list element model's match_threshold, not the parent field's
+        # threshold; read from the element class, not from a leading None (#322).
         element = NullHelper.first_present(gt_list, pred_list)
         if element is not None and hasattr(element.__class__, "match_threshold"):
             match_threshold = element.__class__.match_threshold
@@ -76,7 +75,7 @@ class StructuredListComparator:
                 self.parent_model.__class__, "match_threshold", 0.7
             )
 
-        # Removed duplicate handling of the empty lists, already done in the field comparison dispatcher
+        # Empty-list handling lives in the field comparison dispatcher, not here.
 
         # Calculate object-level metrics using extracted method
         (
@@ -220,7 +219,7 @@ class StructuredListComparator:
         from .comparison_engine import ComparisonEngine
         from .structured_model import StructuredModel
 
-        # Updated code to not use helper that was calling Hungarian match again, and instead use already generated matched pairs
+        # Reuse the already-matched pairs instead of re-running Hungarian matching.
         threshold_corrected_pairs = []
         for pair_index, (gt_idx, pred_idx, raw_score) in enumerate(matched_pairs):
             if gt_idx < len(gt_list) and pred_idx < len(pred_list):
@@ -271,9 +270,9 @@ class StructuredListComparator:
     ) -> Dict[str, Dict[str, Any]]:
         """Calculate field-level details for nested structure with threshold-gated recursion.
 
-        PHASE 3 FIX: Implements proper threshold-gated recursion as documented.
-        Only generates nested field metrics for object pairs with similarity >= match_threshold.
-        Poor matches and unmatched items are treated as atomic units without field-level analysis.
+        Only generates nested field metrics for object pairs with similarity >=
+        match_threshold. Poor matches and unmatched items are treated as atomic
+        units without field-level analysis.
 
         Args:
             list_field_name: Name of the parent list field
@@ -293,7 +292,6 @@ class StructuredListComparator:
         if isinstance(first_model, StructuredModel):
             model_class = first_model.__class__
 
-            # PHASE 3 FIX: Only process pairs that meet the match_threshold
             # Filter to good matches only - poor matches get no recursive analysis
             good_matched_pairs = [
                 (gt_idx, pred_idx, similarity)
@@ -468,9 +466,9 @@ class StructuredListComparator:
         reader: Optional[type] = None,
         may_fall_back: bool = False,
     ) -> Dict[str, Any]:
-        """Handle hierarchical List[StructuredModel] fields with TRUE recursive aggregation.
+        """Handle hierarchical List[StructuredModel] fields via recursive aggregation.
 
-        CRITICAL FIX: Now uses proper recursion to handle arbitrary nesting depth.
+        Recurses to handle arbitrary nesting depth.
 
         Args:
             reader, may_fall_back: As for :meth:`_dispatch_pairs`.

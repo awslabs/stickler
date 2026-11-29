@@ -31,63 +31,17 @@ class _ClassGatedComparator(BaseComparator):
     """Applies the object-pair gate to a list element, else delegates.
 
     List elements reach a comparator through the Hungarian cost matrix, which
-    sees values and knows nothing about the field. Wrapping the comparator is
-    what makes a list element obey the same rules as the singular form: both
-    then read the same configured comparator, with the same gate in front of it.
-    Without this, `Single(pet=Cat('rex'))` against `Dog('rev')` scored 0.0 while
-    `Listed(pets=[Cat('rex')])` against `[Dog('rex')]` scored 1.0 -- the parity
-    #319 exists to establish, broken in the opposite direction. See #321 for
-    whether a refused element should pair at all.
+    sees values, not the field, so without this wrapper a list element skips
+    the gate that a singular field value goes through (#319). Installed when
+    at least one element of EITHER list is a plain model; `_judges` below
+    decides which PAIRS it then applies to (a pair with a plain model on at
+    least one side, #327's cross-class rule otherwise left alone, see #321).
 
-    The gate itself is `ConfigurationHelper.can_compare_object_pair`, the same
-    call `ComparisonDispatcher` CASE 4/CASE 5 and both `compare_field_raw`
-    readers make, so an element and a singular value are judged by one rule.
-
-    Installed when at least one element of EITHER list is a plain model, so the
-    ordinary primitive-list path keeps its cost-matrix hot loop unwrapped. The
-    LIST is what qualifies for wrapping; which PAIRS are then judged is
-    `_judges`, and it is a pair with a plain model on at least one side. A pair
-    with a plain model on neither -- dict against dict, `StructuredModel` against
-    `StructuredModel` -- is delegated untouched.
-
-    That narrowing is the whole correctness of this wrapper, and it was wrong in
-    both directions before. Judging every pair because the list qualified made an
-    element's verdict depend on what ELSE the list happened to hold:
-
-        f: Optional[List[Any]]                          dev    list-wide gate
-        [{'a':1},{'b':2},{'c':3}]                       1.0    1.0
-        [{'a':1},{'b':2},{'c':3}, Plain('p')]           1.0    0.0   <- fd on all four
-        [NoteSM]      vs [Note2SM]                      1.0    1.0
-        [Plain, NoteSM] vs [Plain, Note2SM]             1.0    0.0
-          same, with a comparator declared on `f`       1.0    0.5
-
-    The dict row zeroed three elements that score 1.0 on their own, in the same
-    list, on `dev`, and here the moment the plain model is removed -- and it drew
-    a "holds a mapping" warning on a field whose annotation says nothing about
-    mappings. The two `[Plain, NoteSM]` rows are worse than wrong-looking: both
-    enforce the cross-class rule that #327 is explicitly holding open (the bare
-    row's 0.0 is fd=2, the refused `Plain` pair plus `NoteSM`/`Note2SM`; with
-    `[Plain, NoteSM]` on both sides it scores 0.5), so a user got the #327 answer
-    or the documented one according to whether an unrelated plain model shared
-    the list. Both rules now apply to exactly the population the wrapper was
-    installed for. The declared row now scores 1.0; the bare row scores 0.5,
-    because the bare annotation still refuses the `Plain` pair on its own
-    (`[Plain]` vs `[Plain]` scores 0.0), not because of the cross-class rule.
-
-    A dict element does not reach the gate -- neither because
-    `_holds_a_plain_model` does not look for one, which was the old and only
-    conditionally true reason, nor by accident: `_is_plain_model` is asked of both
-    sides here.
-
-    WARNING TIMING. The matcher asks this comparator for every cell of the cost
-    matrix and keeps one per row, so warning from inside `_compare` announced an
-    outcome that never happened -- an identical `[Plain('aaa'), Note('bbb')]` pair
-    scored 1.0 with `tp=2` and still warned that a `Plain` had been compared
-    against a `Note`, from the cross cell the matcher discarded. Worse, `warn_once`
-    spends one message per field for the life of the process, so that probe cell
-    silenced the genuine wrong-class prediction later in the same corpus. Probing
-    is therefore silent, and `warn_for_selected` replays the gate on the pairs the
-    matcher actually chose.
+    Warnings are replayed against the matcher's chosen pairs rather than raised from
+    inside `_compare`: the matcher probes every cell of the cost matrix, including pairs
+    it never selects, and `warn_once` only fires once per field for the process's life
+    so warning from a probe-and-discarded cell could silence the real warning for a pair
+    the matcher actually picks.
     """
 
     def __init__(self, inner: BaseComparator, model_cls=None, field_name: str = ""):
@@ -454,13 +408,13 @@ class ComparisonHelper:
             isinstance(item, StructuredModel) for item in gt_list[:1] + pred_list[:1]
         ):
             # For StructuredModel lists, we need to use individual comparison scoring for consistency
-            # Use HungarianHelper to get optimal pairings - OPTIMIZED: Single call gets all info
+            # Use HungarianHelper to get optimal pairings: a single call returns matched pairs and scores
             hungarian_info = hungarian_helper.get_complete_matching_info(
                 gt_list, pred_list
             )
             matched_pairs = hungarian_info["matched_pairs"]
 
-            # CRITICAL FIX: Replace raw scores with threshold-applied scores from individual comparison
+            # Replace raw scores with threshold-applied scores from individual comparison
             # This ensures consistency between individual and list comparison results
             threshold_corrected_pairs = []
             for gt_idx, pred_idx, raw_score in matched_pairs:
@@ -487,7 +441,7 @@ class ComparisonHelper:
             )
         else:
             # Use the provided comparator for other types
-            # CRITICAL FIX: Use match_threshold=0.0 to capture ALL matches, not just those above threshold
+            # Use match_threshold=0.0 to capture ALL matches, not just those above threshold
             # This allows us to keep track of partial matches for scoring.
             #
             # `0.0` is a capture-all sentinel: only `matched_pairs` is read
@@ -586,7 +540,7 @@ class ComparisonHelper:
         # Total false positives include both false discoveries and false alarms
         fp = fd + fa
 
-        # CRITICAL FIX: Use threshold-applied scores for consistency with individual comparison
+        # Use threshold-applied scores for consistency with individual comparison
         # This ensures list comparison matches the same scoring logic as individual comparison
         if not matched_pairs:
             # Two empty lists agree perfectly: there is nothing to find and

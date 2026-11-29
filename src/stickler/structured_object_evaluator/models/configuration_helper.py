@@ -726,13 +726,14 @@ class ConfigurationHelper:
         """
         field_info = cls.model_fields[field_name]
 
-        # NEW HYBRID APPROACH: Try function attribute access first (fixes custom comparators)
+        # The comparator instance lives as an attribute on the json_schema_extra
+        # function (set by ComparableField), not on FieldInfo, which cannot hold it.
         if hasattr(field_info, "json_schema_extra") and callable(
             field_info.json_schema_extra
         ):
             json_func = field_info.json_schema_extra
             if hasattr(json_func, "_comparator_instance"):
-                # Direct instance storage on function - this is the new, reliable approach
+                # Read the comparator instance directly off the function.
                 comparator = getattr(json_func, "_comparator_instance")
                 threshold = getattr(
                     json_func, "_threshold", _LEGACY_DEFAULT_THRESHOLD

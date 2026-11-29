@@ -182,7 +182,7 @@ class ComparisonEngine:
                 total_score += threshold_applied_score * weight
                 total_weight += weight
 
-        # CRITICAL FIX: Handle hallucinated fields (extra fields) as False Alarms
+        # Handle hallucinated fields (extra fields) as False Alarms
         extra_fields_fa = self._count_extra_fields_as_false_alarms(other)
         result["overall"]["fa"] += extra_fields_fa
         result["overall"]["fp"] += extra_fields_fa
@@ -332,12 +332,10 @@ class ComparisonEngine:
 
             from .confidence import ConfidenceCalculator
 
-            # Auto-enable field_comparisons when the caller asked for
-            # confidence. Previously forgetting document_field_comparisons=True
-            # raised `ValueError: No field comparisons found` from deep inside
-            # the calculator. The calculator is a lower-level API and still
-            # raises, but at the compare_with level we know the user wants
-            # confidence and can wire the data through themselves.
+            # add_confidence_metrics implies field_comparisons: compute it here if the
+            # caller didn't already request it via document_field_comparisons. The
+            # lower-level ConfidenceCalculator still raises ValueError on its own if
+            # field_comparisons is missing; that guard is deliberate, not duplicated here. 
             if "field_comparisons" not in result:
                 field_comparisons = (
                     self.field_comparison_collector.collect_field_comparisons(
