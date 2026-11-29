@@ -265,3 +265,21 @@ class TestExactComparatorSets:
         assert self.case_insensitive.compare({("ABC",)}, {("abc",)}) == 1.0
         assert self.comparator.compare({("ABC",)}, {("abc",)}) == 0.0
         assert self.case_insensitive.compare({("A", "B")}, {("b", "a")}) == 0.0
+
+    def test_two_nan_members_compare_equal_as_two_nan_values_do(self):
+        # compare() reads a float NaN as absent, and two absent values score 1.0.
+        # A set member must not change that: NaN != NaN under ==, so before the
+        # marker every NaN was distinct and {nan} against {nan} scored 0.0.
+        nan = float("nan")
+        assert self.comparator.compare(nan, float("nan")) == 1.0
+        assert self.comparator.compare({nan}, {float("nan")}) == 1.0
+        assert self.comparator.compare({("a", nan)}, {("a", float("nan"))}) == 1.0
+
+    def test_a_nan_member_is_still_not_a_number(self):
+        nan = float("nan")
+        assert self.comparator.compare({nan}, {1.0}) == 0.0
+        assert self.comparator.compare({nan, 1.0}, {1.0}) == 0.0
+
+    def test_a_none_member_is_not_the_nan_marker(self):
+        assert self.comparator.compare({None}, {float("nan")}) == 0.0
+        assert self.comparator.compare({None}, {None}) == 1.0
