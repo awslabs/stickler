@@ -53,6 +53,13 @@ from .threshold_rule import (
     threshold_error,
 )
 
+
+def _is_decision_field_info(field_info: Any) -> bool:
+    """Whether a FieldInfo is a Choice, Score or Noul decision field."""
+    extra = getattr(field_info, "json_schema_extra", None)
+    return getattr(extra, "_decision_spec", None) is not None
+
+
 # Name of the internal field every StructuredModel carries to hold unmatched
 # input keys. It is not part of a model's data contract and must not appear in
 # an exported JSON Schema.
@@ -774,6 +781,25 @@ class StructuredModel(BaseModel):
         super().__pydantic_init_subclass__(**kwargs)
         cls._check_field_thresholds()
         cls._install_object_grade_comparators()
+        cls._require_optional_decision_fields()
+
+    @classmethod
+    def _require_optional_decision_fields(cls) -> None:
+        """Reject a Choice, Score or Noul field that cannot hold None.
+
+        None means the question was not asked (gold) or not answered
+        (prediction), so a non-Optional decision field fails on real data.
+        """
+        for name, info in cls.model_fields.items():
+            if not _is_decision_field_info(info):
+                continue
+            annotation = unwrap_annotated(info.annotation)
+            if type(None) not in getattr(annotation, "__args__", ()) and annotation is not Any:
+                raise TypeError(
+                    f"Decision field {cls.__name__}.{name} must be Optional "
+                    f"(e.g. Optional[str]): None means the question was not "
+                    f"asked or not answered."
+                )
 
     def __init_subclass__(cls, **kwargs):
         """Validate field configurations when a StructuredModel subclass is defined."""
@@ -1245,9 +1271,15 @@ class StructuredModel(BaseModel):
             process_rich_values = True
 
         if process_rich_values:
+            # A System One answer on a decision field becomes a rich value: the
+            # predicted answer plus its probability. The answer object itself
+            # stays in __stickler_raw_json__ for the decision metrics.
+            from stickler.decisions.normalize import answers_to_rich_values
+
+            rich_data = answers_to_rich_values(cls, json_data)
             # Only process rich values on the top-level call
             processed_data, confidences, extras = RichValueHelper.process_rich_values(
-                json_data
+                rich_data
             )
             instance = ConfigurationHelper.from_json(cls, processed_data)
             if confidences:
@@ -1881,6 +1913,13 @@ class StructuredModel(BaseModel):
                     if is_absent(self_value) and is_absent(other_value):
                         continue
 
+                # A decision question with no gold answer was not asked, so it
+                # carries no weight even if the other side answered it.
+                if self_value is None and _is_decision_field_info(
+                    self.__class__.model_fields[field_name]
+                ):
+                    continue
+
                 # Get field configuration
                 info = self.__class__._get_comparison_info(field_name)
                 # Use weight from ComparableField object
@@ -2155,6 +2194,8 @@ class StructuredModel(BaseModel):
             PYTHON_TYPE_TO_JSON_TYPE,
             JsonSchemaFieldConverter,
             add_exportable_default,
+            string_accepts_every_value,
+            warn_unmapped_export,
         )
 
         # schema/field_path unused for export operations - only needed for import
@@ -2296,13 +2337,30 @@ class StructuredModel(BaseModel):
                         ConfigurationHelper.is_plain_model_annotation(element_type)
                     ):
                         property_schema["items"] = cls._json_type_schema(args[0])
+                    # The same rule as a scalar field (#636): string items
+                    # that reject some element values warn.
+                    elif (
+                        json_element_type == "string"
+                        and element_type is not str
+                        and not string_accepts_every_value(element_type)
+                    ):
+                        warn_unmapped_export(
+                            element_type,
+                            f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                            "string items",
+                            effect="which re-import as strings and reject "
+                            "elements the original accepts",
+                        )
             else:
                 # Primitive type - use converter for consistent formatting.
                 # field_type is already unwrapped above, so pass whether the
                 # original annotation was Optional so nullability round-trips.
                 _, field_is_nullable = cls._unwrap_optional(field_info.annotation)
                 property_schema = converter.field_to_property(
-                    field_type, field_info, is_nullable=field_is_nullable
+                    field_type,
+                    field_info,
+                    is_nullable=field_is_nullable,
+                    where=f"to_json_schema() field '{cls.__name__}.{field_name}'",
                 )
 
             schema["properties"][field_name] = property_schema
@@ -2652,7 +2710,9 @@ class StructuredModel(BaseModel):
         from .json_schema_field_converter import (
             JsonSchemaFieldConverter,
             add_exportable_default,
+            warn_unmapped_export,
         )
+        from .type_resolver import resolve_type_string
 
         # schema/field_path unused for export operations - only needed for import
         converter = JsonSchemaFieldConverter(schema={}, field_path="")
@@ -2771,7 +2831,7 @@ class StructuredModel(BaseModel):
                     # sees only the element.
                     cls._refuse_scalar_export(field_type)
                     field_config = converter.field_to_stickler_config(
-                        element_type, field_info
+                        element_type, field_info, where=None
                     )
                     if ConfigurationHelper.is_mapping_annotation(element_type):
                         # Every mapping element is written `Dict`, the spelling
@@ -2821,10 +2881,25 @@ class StructuredModel(BaseModel):
                             )
                         )
                         field_config["type"] = f"List[{element_name}]"
+                    # An element written by its class name, such as
+                    # `List[Decimal]`, is a type model_from_json() cannot read
+                    # (#636).
+                    try:
+                        resolve_type_string(field_config["type"])
+                    except ValueError:
+                        warn_unmapped_export(
+                            element_type,
+                            f"to_stickler_config() field "
+                            f"'{cls.__name__}.{field_name}'",
+                            f'"{field_config["type"]}"',
+                            effect="which model_from_json() cannot read",
+                        )
             else:
                 # Primitive type - use converter for consistent formatting
                 field_config = converter.field_to_stickler_config(
-                    field_type, field_info
+                    field_type,
+                    field_info,
+                    where=f"to_stickler_config() field '{cls.__name__}.{field_name}'",
                 )
 
             config["fields"][field_name] = field_config
