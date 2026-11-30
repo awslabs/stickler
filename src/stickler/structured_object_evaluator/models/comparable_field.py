@@ -160,9 +160,10 @@ def ComparableField(
         required_match: Whether a score below this field's resolved threshold
                   vetoes the pair when the owning object is matched inside a
                   list of objects (default: False). A vetoed pair is excluded
-                  before the assignment, so its two objects are left
-                  unmatched, one false negative and one false alarm. A
-                  field that is null on one side fails, null on both passes.
+                  before the assignment. An object left with no allowed
+                  partner is a false negative or a false alarm, never a false
+                  discovery. A field that is null on one side fails, null on
+                  both passes.
                   Only primitive fields may be required.
         alias: Pydantic field alias for serialization (default: None)
         description: Field description for documentation (default: None)

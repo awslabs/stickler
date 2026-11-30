@@ -44,8 +44,9 @@ The threshold splits matched pairs into TP and FD; it does not un-match them.
 A pair the algorithm assigned is a match, so **similarity magnitude never
 changes the classification** -- a pair at similarity `0.0` is still an assigned
 pair and is therefore FD, not FN + FA. Only items with no partner at all
-become FN or FA. An excluded pair is never assigned, so its two items each
-have no partner: one FN and one FA, never an FD. This holds identically for a one-item list and a hundred-item
+become FN or FA. An excluded pair is never assigned, so an item left with no
+allowed partner is an FN or an FA, never an FD. Both items of an excluded pair
+can still be paired with someone else. This holds identically for a one-item list and a hundred-item
 one; see `tests/common/algorithms/test_hungarian_path_parity.py`.
 
 `HungarianMatcher.calculate_metrics` returns these same four counts if you call

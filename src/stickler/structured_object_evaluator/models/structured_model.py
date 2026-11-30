@@ -692,8 +692,7 @@ class StructuredModel(BaseModel):
         """Whether a required field of either object is not matched by the other.
 
         ``self`` is the ground truth. Both classes' required fields are read, so
-        swapping ground truth and prediction gives the same answer when their
-        classes differ. Every field is scored ground truth first, as the field
+        the same fields are checked whichever class is ground truth. Every field is scored ground truth first, as the field
         itself is scored, because a comparator such as
         ``NumericComparator(relative_tolerance=...)`` is not symmetric.
         """
