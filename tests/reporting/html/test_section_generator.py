@@ -250,6 +250,68 @@ class TestSectionGenerator:
         
         mock_extract_non_matches.assert_called_once_with(self.mock_results)
     
+    @staticmethod
+    def _value_cells(result):
+        """The Ground Truth and Prediction cells of each non-matches row."""
+        body = result.split('<tbody>', 1)[1].split('</tbody>', 1)[0]
+        rows = []
+        for row in body.split('<tr>')[1:]:
+            cells = [cell.split('</td>', 1)[0] for cell in row.split('<td>')[1:]]
+            rows.append((cells[3], cells[4]))
+        return rows
+
+    @patch('stickler.reporting.html.utils.data_extractors.DataExtractor.extract_non_matches')
+    def test_generate_non_matches_missing_and_non_finite_values_are_empty(
+        self, mock_extract_non_matches
+    ):
+        """None, NaN, infinity and a missing key render as empty cells, as in
+        the per-document view (#578)."""
+        mock_extract_non_matches.return_value = [
+            {'doc_id': 'd1', 'field_path': 'a', 'non_match_type': 'FN',
+             'ground_truth_value': 'x', 'prediction_value': None},
+            {'doc_id': 'd2', 'field_path': 'b', 'non_match_type': 'FD',
+             'ground_truth_value': float('nan'), 'prediction_value': float('inf')},
+            {'doc_id': 'd3', 'field_path': 'c', 'non_match_type': 'FA',
+             'ground_truth_value': np.float64('-inf'), 'prediction_value': 2.5},
+            {'doc_id': 'd4', 'field_path': 'd', 'non_match_type': 'FN'},
+        ]
+
+        result = self.section_generator.generate_non_matches(ReportConfig())
+
+        assert self._value_cells(result) == [
+            ('x', ''),
+            ('', ''),
+            ('', '2.5'),
+            ('', ''),
+        ]
+        assert 'None' not in result
+        assert 'nan' not in result
+        assert 'inf' not in result
+
+    @patch('stickler.reporting.html.utils.data_extractors.DataExtractor.extract_non_matches')
+    def test_generate_non_matches_keeps_falsy_values_and_truncation(
+        self, mock_extract_non_matches
+    ):
+        """Only missing and non-finite values are blanked: 0, False and an
+        empty string keep their text, and long values are still cut at 100
+        characters before escaping."""
+        mock_extract_non_matches.return_value = [
+            {'doc_id': 'd1', 'field_path': 'a', 'non_match_type': 'FD',
+             'ground_truth_value': 0, 'prediction_value': False},
+            {'doc_id': 'd2', 'field_path': 'b', 'non_match_type': 'FD',
+             'ground_truth_value': 0.0, 'prediction_value': ''},
+            {'doc_id': 'd3', 'field_path': 'c', 'non_match_type': 'FD',
+             'ground_truth_value': 'a' * 150, 'prediction_value': '<' * 150},
+        ]
+
+        result = self.section_generator.generate_non_matches(ReportConfig())
+
+        assert self._value_cells(result) == [
+            ('0', 'False'),
+            ('0.0', ''),
+            ('a' * 100, '&lt;' * 100),
+        ]
+
     @patch('stickler.reporting.html.utils.data_extractors.DataExtractor.extract_non_matches')
     def test_generate_non_matches_no_data(self, mock_extract_non_matches):
         """Records were collected and there were none: that is a success."""
