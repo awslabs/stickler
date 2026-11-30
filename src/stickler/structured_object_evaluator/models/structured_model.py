@@ -717,7 +717,7 @@ class StructuredModel(BaseModel):
             cls._collect_required_match_fields()
         return rebuilt
 
-    def fails_required_match(self, other: Any) -> bool:
+    def _fails_required_match(self, other: Any) -> bool:
         """Whether a required field of either object is not matched by the other.
 
         ``self`` is the ground truth. Both classes' required fields are read, so
