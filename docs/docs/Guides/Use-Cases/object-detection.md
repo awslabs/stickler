@@ -122,7 +122,7 @@ aggregate {'tp': 4, 'fd': 0, 'fn': 0, 'fa': 0}
 
 ## 2D boxes
 
-For camera boxes, score the box with `BBoxIoUComparator`. Its score is the intersection over union (IoU). Give the box as a tuple of corners, `(x1, y1, x2, y2)`. A `List` field is paired element by element and does not reach the comparator. Convert `(x, y, width, height)` boxes, as COCO and YOLO store them, to corners first: read as corners they give a wrong IoU and no error.
+For camera boxes, score the box with `BBoxIoUComparator`. Its score is the intersection over union (IoU). Give the box as a tuple of corners, `(x1, y1, x2, y2)`. A flat `List[float]` box is also scored whole, while a `List[List[float]]` field is paired box by box ([list contract](../../Advanced/classification-logic.md#list-contract)). Convert `(x, y, width, height)` boxes, as COCO and YOLO store them, to corners first: read as corners they give a wrong IoU and no error.
 
 ```python
 from typing import Tuple
