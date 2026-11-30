@@ -25,7 +25,6 @@ values (#636).
 """
 
 import enum
-import inspect
 import json
 import warnings
 from decimal import Decimal
