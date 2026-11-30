@@ -175,9 +175,12 @@ if FUZZY_AVAILABLE:
             # Test token set (common tokens matter)
             assert token_set.compare("python is great and fast", "python is fast") > 0.8
 
-        @pytest.mark.parametrize("method", ["token_sort", "weighted_ratio", ""])
+        @pytest.mark.parametrize(
+            "method",
+            ["token_sort", "weighted_ratio", "", ["ratio"], {"method": "ratio"}],
+        )
         def test_unknown_method_raises(self, method):
-            """An unknown method is rejected instead of falling back to ratio."""
+            """Reject unknown names and non-string method values with ValueError."""
             with pytest.raises(ValueError, match="Unknown fuzzy method"):
                 FuzzyComparator(method=method)
 
@@ -195,7 +198,6 @@ if FUZZY_AVAILABLE:
 
             # Test token methods with binary comparison
             token_set = FuzzyComparator(method="token_set_ratio", threshold=0.7)
-            assert (
-                token_set.binary_compare("python is great and fast", "python is fast")
-                == (1, 0)
-            )
+            assert token_set.binary_compare(
+                "python is great and fast", "python is fast"
+            ) == (1, 0)

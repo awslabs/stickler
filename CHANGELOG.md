@@ -154,9 +154,9 @@ Each release links to full notes on the
   importer already refused the same misplacement
   ([#607](https://github.com/awslabs/stickler/issues/607)).
 
-- `FuzzyComparator` raises `ValueError` for an unknown `method` instead of
-  silently using `ratio`. A misspelled name such as `"token_sort"`, in Python or
-  in a config, must be changed to one of `ratio`, `partial_ratio`,
+- `FuzzyComparator` raises `ValueError` for an unknown or non-string `method`.
+  Unknown strings previously fell back to `ratio`. Python and config values
+  must use one of `ratio`, `partial_ratio`,
   `token_sort_ratio` or `token_set_ratio`.
 
 ### Removed

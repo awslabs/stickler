@@ -71,7 +71,7 @@ class FuzzyComparator(BaseComparator):
             "token_sort_ratio": fuzz.token_sort_ratio,
             "token_set_ratio": fuzz.token_set_ratio,
         }
-        if method not in fuzzy_funcs:
+        if not isinstance(method, str) or method not in fuzzy_funcs:
             raise ValueError(
                 f"Unknown fuzzy method {method!r}. "
                 f"Expected one of: {', '.join(fuzzy_funcs)}"
