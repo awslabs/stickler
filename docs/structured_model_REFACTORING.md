@@ -44,7 +44,7 @@ StructuredModel
 ├── Thin delegating shims for legacy private methods
 └── Delegation to specialized components
 
-Specialized Components (selected — ~38 modules total in models/):
+Specialized Components (selected: ~38 modules total in models/):
 ├── Dynamic-model creation
 │   ├── ModelFactory                  - create_model_from_json / create_model_from_fields
 │   ├── JsonSchemaFieldConverter      - JSON Schema → field definitions
@@ -174,7 +174,6 @@ Three wrappers that nothing called were removed in [#390](https://github.com/aws
 - `model_from_json(config)` - Create a dynamic subclass from Stickler config (delegates to `ModelFactory`)
 - `from_json_schema(schema)` - Create a dynamic subclass from a JSON Schema document with `x-aws-stickler-*` extensions
 - `to_json_schema()` / `to_stickler_config()` - Round-trip exporters back to either format
-
 
 ### 2. ModelFactory and JSON-Schema path
 
