@@ -688,6 +688,35 @@ class StructuredModel(BaseModel):
                     f"List[{annotation.__name__}]."
                 )
 
+    @classmethod
+    def model_rebuild(
+        cls,
+        *,
+        force: bool = False,
+        raise_errors: bool = True,
+        _parent_namespace_depth: int = 2,
+        _types_namespace: Any = None,
+    ) -> Optional[bool]:
+        """Rebuild the model, then check its required fields again.
+
+        A nested class defined further down (``pos: "Pos"``, or any annotation
+        under ``from __future__ import annotations``) is still a string when the
+        class is defined, so the nested refusal can only see it here. pydantic
+        also calls this on first instantiation. The depth gains one frame so
+        pydantic still reads names from the caller, not from this override.
+        """
+        rebuilt = super().model_rebuild(
+            force=force,
+            raise_errors=raise_errors,
+            _parent_namespace_depth=(
+                _parent_namespace_depth + 1 if _parent_namespace_depth > 0 else 0
+            ),
+            _types_namespace=_types_namespace,
+        )
+        if rebuilt:
+            cls._collect_required_match_fields()
+        return rebuilt
+
     def fails_required_match(self, other: Any) -> bool:
         """Whether a required field of either object is not matched by the other.
 

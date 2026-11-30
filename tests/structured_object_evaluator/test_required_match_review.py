@@ -237,6 +237,27 @@ def test_an_optional_nested_model_with_a_required_field_is_refused():
             position: Optional[Position] = ComparableField()
 
 
+def test_a_nested_model_defined_further_down_is_refused_on_first_use():
+    class Holder(StructuredModel):
+        position: "LaterPosition" = ComparableField()
+
+    class LaterPosition(StructuredModel):
+        x: float = exact(required_match=True)
+
+    with pytest.raises(ValueError, match="nested LaterPosition"):
+        Holder(position=LaterPosition(x=1.0))
+
+
+def test_model_rebuild_still_resolves_names_local_to_its_caller():
+    class Holder(StructuredModel):
+        position: "LaterPosition" = ComparableField()
+
+    class LaterPosition(StructuredModel):
+        x: float = ComparableField()
+
+    assert Holder.model_rebuild() is True
+
+
 def test_a_list_of_models_with_a_required_field_is_allowed():
     class Holder(StructuredModel):
         positions: List[Position] = ComparableField()
