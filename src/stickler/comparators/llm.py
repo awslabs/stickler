@@ -28,6 +28,8 @@ import html
 import warnings
 from typing import TYPE_CHECKING, Any, Dict, Optional, Union
 
+from pydantic import BaseModel, Field
+
 from stickler.comparators.base import BaseComparator
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -60,6 +62,12 @@ _VERDICT_WRAPPERS = "\"'`*_“”‘’"
 _VERDICT_TRAILING_PUNCTUATION = ".,;:!?"
 #: Longest reply shown in the unparseable-verdict warning.
 _REPLY_PREVIEW_CHARS = 80
+
+
+class _LLMVerdict(BaseModel):
+    """The structured verdict the model is asked for (#584)."""
+
+    match: bool = Field(description="True if the two values are equivalent.")
 
 
 def _parse_verdict(response: str) -> Optional[bool]:
@@ -216,18 +224,35 @@ class LLMComparator(BaseComparator):
         return template
 
     def _invoke_agent(self, prompt: str) -> str:
-        """Invoke the LLM agent with a formatted prompt.
+        """Ask the LLM for a verdict on a formatted prompt.
+
+        Asks for a structured verdict (``_LLMVerdict``) first and returns it as
+        ``"true"`` or ``"false"``, so a chatty reply cannot be misread. If the
+        structured call fails for any reason but missing credentials (for
+        example, a model without tool use), asks again for plain text, which
+        the caller reads strictly (#506).
 
         Args:
             prompt: The formatted prompt string to send to the LLM.
 
         Returns:
-            str: The text response from the LLM.
+            str: ``"true"`` or ``"false"`` from a structured verdict, otherwise
+                the model's text reply.
 
         Raises:
-            Exception: If the agent call fails or response format is unexpected.
+            NoCredentialsError: If AWS credentials are not found.
+            Exception: If the plain-text call fails or its reply has no text.
         """
-        result = self.agent(prompt)
+        try:
+            result = self.agent(prompt, structured_output_model=_LLMVerdict)
+        except NoCredentialsError:
+            raise
+        except Exception:
+            result = self.agent(prompt)
+        else:
+            verdict = getattr(result, "structured_output", None)
+            if isinstance(verdict, _LLMVerdict):
+                return "true" if verdict.match else "false"
         return result.message["content"][0]["text"]
 
     def _compare(self, value1: Any, value2: Any) -> float:
@@ -314,7 +339,9 @@ class LLMComparator(BaseComparator):
         Returns:
             Dict[str, Any]: Dictionary containing comparison details:
                 - 'prompt' (str): The formatted prompt sent to the LLM
-                - 'llm_response' (str): Raw response from the LLM
+                - 'llm_response' (str): The verdict as ``'true'`` or
+                  ``'false'``, or the raw text reply when structured output
+                  was unavailable
                 - 'model_id' (Union[Model, str]): The model used (string ID or Model instance)
                 - 'comparison_result' (float): Final similarity score (0.0 or 1.0)
 
