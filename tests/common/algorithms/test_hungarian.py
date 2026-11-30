@@ -4,6 +4,9 @@ This module tests the functionality of the Hungarian algorithm implementation
 to ensure it works correctly and maintains compatibility with existing code.
 """
 
+import signal
+from typing import List
+
 import pytest
 
 from stickler.algorithms import HungarianMatcher
@@ -191,3 +194,117 @@ class TestHungarianMatcher:
         assert metrics["tp"] == 3
         assert metrics["fp"] == 0
         assert metrics["fn"] == 0
+
+
+# ── A non-finite score must reach the solver as an error, never as a hang (#684) ──
+# munkres does not terminate on an inf or nan cost, so a comparator that breaks
+# the 0.0..1.0 contract used to leave compare_with() running forever. The guard
+# is checked before the solve, so the tests run under an alarm: a regression
+# shows up as a TimeoutError, not as a suite that never finishes.
+
+NON_FINITE = {
+    "inf": float("inf"),
+    "nan": float("nan"),
+    "-inf": float("-inf"),
+}
+
+
+def _timeout_handler(signum, frame):
+    raise TimeoutError(
+        "match() did not return: the solver was handed a non-finite cost"
+    )
+
+
+def _with_timeout(seconds):
+    def decorator(func):
+        def wrapper(*args, **kwargs):
+            old = signal.signal(signal.SIGALRM, _timeout_handler)
+            signal.alarm(seconds)
+            try:
+                return func(*args, **kwargs)
+            finally:
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, old)
+
+        return wrapper
+
+    return decorator
+
+
+class NonFiniteComparator:
+    """A comparator that breaks the 0.0..1.0 contract, as the one in #684 does."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def compare(self, a, b):
+        return self.value if a != b else 1.0
+
+
+class TestNonFiniteScoreNeverReachesTheSolver:
+    """#684: reject a non-finite score before Munkres sees it."""
+
+    @pytest.mark.parametrize("name", sorted(NON_FINITE))
+    def test_each_non_finite_value_raises_instead_of_hanging(self, name):
+        @_with_timeout(5)
+        def run():
+            matcher = HungarianMatcher(comparator=NonFiniteComparator(NON_FINITE[name]))
+            with pytest.raises(ValueError) as excinfo:
+                matcher.match(["a", "b"], ["b", "c"])
+            return excinfo.value
+
+        error = run()
+        # The message names the comparator and the offending value, so the
+        # user knows which class to fix without reading a traceback.
+        assert "NonFiniteComparator" in str(error)
+        assert name in str(error)
+
+    @pytest.mark.parametrize("name", sorted(NON_FINITE))
+    def test_calculate_metrics_path_is_guarded_too(self, name):
+        @_with_timeout(5)
+        def run():
+            matcher = HungarianMatcher(comparator=NonFiniteComparator(NON_FINITE[name]))
+            with pytest.raises(ValueError, match="NonFiniteComparator"):
+                matcher.calculate_metrics(["a", "b"], ["b", "c"])
+
+        run()
+
+    def test_the_issue_repro_raises_promptly_through_compare_with(self):
+        @_with_timeout(5)
+        def run():
+            from stickler import ComparableField, StructuredModel
+            from stickler.comparators.base import BaseComparator
+
+            class Weird(BaseComparator):
+                def _compare(self, a, b):
+                    return NON_FINITE["inf"] if a != b else 1.0
+
+            class Item(StructuredModel):
+                name: str = ComparableField(
+                    comparator=Weird(), threshold=0.5, clip_under_threshold=False
+                )
+
+            class Doc(StructuredModel):
+                items: List[Item] = ComparableField()
+
+            with pytest.raises(ValueError) as excinfo:
+                Doc(items=[Item(name="a"), Item(name="b")]).compare_with(
+                    Doc(items=[Item(name="b"), Item(name="c")])
+                )
+            return excinfo.value
+
+        # The matcher holds the object-level comparator, so that is the one it
+        # can name. The non-finite value came from ``Weird`` on the ``name``
+        # field, two layers down, and the message says where to look.
+        error = run()
+        assert "StructuredModelComparator" in str(error)
+        assert "field comparator on the model" in str(error)
+
+    def test_a_finite_score_outside_the_range_is_not_this_guards_business(self):
+        # 1.5 and -0.25 are contract violations too, but they are finite and
+        # the solver terminates on them. This guard exists for the hang (#684),
+        # so it must not start rejecting scores it was never asked about.
+        matcher = HungarianMatcher(comparator=NonFiniteComparator(-0.25))
+        indices, matrix = matcher.match(["a", "b"], ["b", "c"])
+        assert len(indices) == 2
+        assert matrix.shape == (2, 2)

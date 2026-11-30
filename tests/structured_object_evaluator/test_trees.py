@@ -1,5 +1,7 @@
 """Tests for the tree-based structured object evaluation."""
 
+import signal
+
 import pytest
 
 from stickler.comparators.levenshtein import LevenshteinComparator
@@ -154,6 +156,57 @@ class TestANLSNone:
         non_empty_string = ANLSLeaf("hello", comparator=LevenshteinComparator())
         nls_list, closest_gt, key_scores = none.nls_list(non_empty_string, (), [])
         assert nls_list == [0.0]
+
+
+class TestANLSListRejectsANonFiniteScore:
+    """#684: the ANLS* solver must not be handed an inf or nan cost.
+
+    ``ANLSList`` runs Munkres itself, separately from ``HungarianMatcher`` (see
+    the ``algorithms`` README), so it needs its own guard before the solve.
+    """
+
+    @pytest.mark.parametrize("value", [float("inf"), float("nan"), float("-inf")])
+    def test_a_non_finite_leaf_score_raises_instead_of_hanging(self, value):
+        class NonFiniteNode:
+            """A tree node whose NLS is the contract-breaking score."""
+
+            obj = None
+            _comparator = LevenshteinComparator()
+
+            def __init__(self, score):
+                self.score = score
+
+            def pairwise_len(self, other):
+                return 1
+
+            def nls_list(self, pred, key_hierarchy, key_scores):
+                return [self.score], self, key_scores
+
+        def on_alarm(signum, frame):
+            raise TimeoutError(
+                "_hungarian did not return: solver got a non-finite cost"
+            )
+
+        gt = ANLSList([1], is_gt=True, comparator=LevenshteinComparator())
+        pred = ANLSList([2], is_gt=False, comparator=LevenshteinComparator())
+        gt.tree = [NonFiniteNode(value)]
+        pred.tree = [NonFiniteNode(value)]
+
+        old = signal.signal(signal.SIGALRM, on_alarm)
+        signal.alarm(5)
+        try:
+            with pytest.raises(ValueError, match="non-finite score"):
+                gt._hungarian(pred, (), [{}])
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old)
+
+    def test_a_finite_score_still_reaches_the_solver(self):
+        # The guard is for the hang only; ordinary scores solve as before.
+        gt = ANLSList(["a", "b"], is_gt=True, comparator=LevenshteinComparator())
+        pred = ANLSList(["b", "a"], is_gt=False, comparator=LevenshteinComparator())
+        _, _, indexes, _ = gt._hungarian(pred, (), [{}])
+        assert len(indexes) == 2
 
 
 class TestANLSDict:

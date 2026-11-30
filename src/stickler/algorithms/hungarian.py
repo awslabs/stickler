@@ -12,6 +12,7 @@ import numpy as np
 from munkres import Munkres, make_cost_matrix
 
 from stickler.comparators.base import BaseComparator
+from stickler.comparators.structured import StructuredModelComparator
 from stickler.utils.canonical import canonicalize_json
 
 # Memory threshold for warning in MB
@@ -223,6 +224,27 @@ class HungarianMatcher:
             for i, item1 in enumerate(list1):
                 for j, item2 in enumerate(list2):
                     similarity_matrix[i, j] = self._score(item1, item2)
+
+            # Munkres does not terminate on an inf or nan cost, so a comparator
+            # that breaks the 0.0..1.0 contract hangs here for good (#684).
+            # Reject it before the solve; a finite score outside the range is
+            # not this check's business, since the solver terminates on it.
+            if not np.isfinite(similarity_matrix).all():
+                comparator = getattr(
+                    self.comparator, "__name__", type(self.comparator).__name__
+                )
+                i, j = np.argwhere(~np.isfinite(similarity_matrix))[0]
+                raise ValueError(
+                    f"{comparator} returned a non-finite score "
+                    f"({similarity_matrix[i, j]}) for items {i} and {j}. A comparator's "
+                    "score must be a finite number between 0.0 and 1.0."
+                    + (
+                        " The score comes from a field comparator on the model, "
+                        "not from StructuredModelComparator itself."
+                        if isinstance(self.comparator, StructuredModelComparator)
+                        else ""
+                    )
+                )
 
             # Check matrix size
             matrix_size = len(list1) * len(list2)
