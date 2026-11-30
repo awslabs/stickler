@@ -21,6 +21,9 @@ Options 1 and 4 are independent paths that infer differently, not two steps of o
 !!! tip "Evaluating confidence scores?"
     If your model produces confidence scores alongside predictions, see the [Confidence Evaluation](confidence-evaluation.md) guide for AUROC, Brier Score, ECE, and Error Capture at Review Budget metrics.
 
+!!! tip "Evaluating a decision model?"
+    If your model answers Choice, Score or Noul questions with probabilities (Strands Decider, OpenJev, Jev), see the [Evaluating Decision Models](decision-models.md) guide.
+
 !!! tip "Evaluating bounding boxes?"
     If your model returns bounding boxes (via the `_bbox` rich-value key), see the [Bounding Box mAP Metrics](../../Advanced/bbox-map-metrics.md) page for COCO-style mean Average Precision over a configurable IoU-threshold range.
 
@@ -379,7 +382,7 @@ Key differences from the default output:
 - A list field nests that `overall` beside per-item `items` (filled for a list of models). Which shape a field gets follows the ground-truth value: a list field whose ground truth is `None` comes back flat, with converted metrics.
 - Any other field's metrics are a conversion of its score, not counts: a score of at least 0.5 reads precision equal to the score and recall `1.0`, a lower one `0.0` for both. `customer_name` scores `0.0`, so reads `0.0`; a true positive at `0.94` would read precision `0.94`.
 - `confusion_matrix` is `{}` unless `include_confusion_matrix=True`.
-- `non_matches` holds the records only with `document_non_matches=True`. Without it, it is `[]`, as in 1.0.0, because no records were collected, not because none were found, and a `DeprecationWarning` says so once per process. The printers and the HTML report cannot tell the two apart for evaluator-format output and print "No non-matches found" until 1.1.0, which omits the key, as the default output does.
+- `non_matches` is present only with `document_non_matches=True`, as in the default output. Read it with `result.get("non_matches")`: a missing key means the records were not collected, and `[]` means none were found.
 
 This format is what `BulkStructuredModelEvaluator` expects when aggregating results across many documents.
 
