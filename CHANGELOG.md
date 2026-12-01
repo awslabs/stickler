@@ -64,9 +64,10 @@ Each release links to full notes on the
   `"PointDistanceComparator"` in a Stickler config or
   `x-aws-stickler-comparator`, with `max_distance` in the comparator config.
   Annotate a single point field as a `Tuple`: a `List[float]` point field
-  always scores 0.0. A `Tuple` field exports as a string type, so a single
-  point field does not round-trip through `to_json_schema()` or
-  `to_stickler_config()`; a list of points does.
+  always scores 0.0. A `Tuple` point field round-trips through
+  `to_stickler_config()` but not `to_json_schema()`, which writes a `Tuple`
+  as a string type ([#636](https://github.com/awslabs/stickler/issues/636));
+  a `List[List[float]]` list of points round-trips through both.
 - `model_from_json()` reads a variable-length tuple, `"Tuple[int, ...]"`; a
   config that uses `...` cannot be read by earlier versions.
 - `ComparableField(required_match=True)` makes a primitive field a veto when
