@@ -15,7 +15,6 @@ See https://github.com/awslabs/stickler/issues/450
 """
 
 import json
-import sys
 from typing import Optional
 
 import pytest
@@ -29,11 +28,7 @@ from stickler.reporting.html.utils.data_extractors import DataExtractor
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
 )
-
-_JSON_DEEP_NESTING = pytest.mark.skipif(
-    sys.version_info < (3, 12),
-    reason="json's C encoder and decoder hit the recursion limit on 5000-deep input before 3.12",
-)
+from tests.common.json_deep_nesting import json_deep_nesting_skip
 
 NAN, INF = float("nan"), float("inf")
 
@@ -129,7 +124,7 @@ def test_overflowing_float_literals_render_as_null(tmp_path):
     ]
 
 
-@_JSON_DEEP_NESTING
+@json_deep_nesting_skip
 def test_deep_nesting_with_one_nan_reads_and_embeds(tmp_path):
     """Read and embed are both C json, so neither is bound by the recursion limit."""
     depth = 5000
