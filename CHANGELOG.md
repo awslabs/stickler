@@ -69,6 +69,21 @@ Each release links to full notes on the
   `to_stickler_config()`; a list of points does.
 - `model_from_json()` reads a variable-length tuple, `"Tuple[int, ...]"`; a
   config that uses `...` cannot be read by earlier versions.
+- `ComparableField(required_match=True)` makes a primitive field a veto when
+  objects are paired in a list: a pair whose required field is not at or above
+  its threshold is excluded before the assignment, which keeps as many allowed
+  pairs as it can. An object left with no allowed partner counts as a false
+  negative or a false alarm, never a false discovery. Off by default; scores
+  and counts do not change unless a field sets it. Only `str`, `int`, `float`
+  and `bool` fields may be required, and a class may not hold a single nested
+  model that has required fields (`ValueError` when the class is defined, or on
+  first use for a nested class defined further down). When the two objects have
+  different classes, a field required by either one vetoes the pair. The
+  unmatched objects follow the `aggregate` rule for any FN or FA item: left out
+  when a sibling was accepted, in the list's own counts when none was.
+  `HungarianMatcher` takes a new `is_pair_excluded` keyword for this. Python
+  only: `to_json_schema()` and `to_stickler_config()` do not write it, and
+  `model_from_json()` and `from_json_schema()` do not read it.
 
 ### Changed
 
