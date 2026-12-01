@@ -235,6 +235,41 @@ def test_score_level_named_after_another_number_is_rejected():
     Score(["0", "1", "2"])  # each name is its own position: fine
 
 
+# A probability key is a level name, so two levels of one name make it ambiguous. Score
+# refuses that when the question is defined, as Choice refuses duplicate options.
+
+
+def test_score_with_a_repeated_level_name_is_rejected_when_defined():
+    with pytest.raises(ValueError, match="Score level names must be unique"):
+        Score(["low", "low", "high"])
+    with pytest.raises(
+        ValueError,
+        match=r"Score level names must be unique, got \['low', 'low', 'high'\]",
+    ):
+        spec_from_question("score", ["low", "low", "high"])
+
+
+def test_score_level_names_reach_the_check_through_dict_levels():
+    """A level given as a dict is named by its ``name``; two such of one name are refused."""
+    with pytest.raises(ValueError, match="Score level names must be unique"):
+        Score([{"name": "low", "points": 0}, {"label": "low", "points": 1}, "high"])
+
+
+def test_score_levels_without_a_name_never_clash():
+    """A level with no name is named by its position, which is unique by construction."""
+    spec = spec_from_question("score", [0, 1, 2])
+    assert spec.labels == ("0", "1", "2")
+    Score([None, None, None])
+
+
+def test_choice_options_must_be_unique_is_still_enforced():
+    """The check Score is brought in line with."""
+    with pytest.raises(
+        ValueError, match=r"Choice options must be unique, got \['a', 'a', 'b'\]"
+    ):
+        spec_from_question("choice", ["a", "a", "b"])
+
+
 @pytest.mark.parametrize("key", ["²", "٢"])
 def test_non_ascii_digit_keys_are_not_level_numbers(key):
     spec = spec_from_question("score", ["low", "mid", "high"])
