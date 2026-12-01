@@ -128,19 +128,19 @@ See [Bulk Evaluation: Map/Reduce](bulk-evaluation.md#mapreduce-single-doc-compar
 
 ## Silencing the legacy AUROC deprecation warning
 
-The legacy single-document `auroc_confidence_metric` result key emits a `DeprecationWarning` to point callers at the structured `confidence_metrics["overall"]["auroc"]["value"]` shape. If you've already migrated and want to silence the warning until it's removed, target it by module:
+`compare_with(add_confidence_metrics=True)` also writes a legacy `auroc_confidence_metric` key and warns once per process. Read `confidence_metrics["overall"]["auroc"]["value"]` instead, and silence the warning by its message:
 
 ```python
 import warnings
 
 warnings.filterwarnings(
     "ignore",
+    message="The 'auroc_confidence_metric' result key is deprecated",
     category=DeprecationWarning,
-    module="stickler.structured_object_evaluator.models.comparison_engine",
 )
 ```
 
-This is scoped to the comparison engine, so unrelated `DeprecationWarning`s from other libraries (or other parts of stickler) still surface.
+The filter matches the message rather than the module: the warning is raised once per process and attributed to your calling code, so a `module=` filter never matches it. Matching the message leaves unrelated `DeprecationWarning`s from other libraries (or other parts of stickler) untouched.
 
 ## Further Reading
 
