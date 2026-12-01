@@ -275,7 +275,7 @@ Each release links to full notes on the
   of the credit and `[(1, 2), (3, 4)]` against `[(2, 1), (3, 4)]` scored `0.83`.
   The inferred comparator for a list of tuples is now `ExactComparator`, so that
   pair scores `0.0` and the list `0.5`. A comparator named with `comparator=`
-  is never replaced. A tuple field on its own is unchanged
+  is never replaced
   ([#659](https://github.com/awslabs/stickler/issues/659)). `to_stickler_config()`
   and `to_json_schema()` name `ExactComparator` for such a list, so a model
   re-imported from that export scores the pair the same way.
@@ -365,6 +365,20 @@ Each release links to full notes on the
   is now a fractional expected count (a float) instead of an integer that
   varied between runs
   ([#601](https://github.com/awslabs/stickler/issues/601)).
+
+- **A `Tuple`, `Set` or `FrozenSet` field with no comparator named is compared
+  exactly.** It scored `0.0` against an identical value in `compare_with()`,
+  while `compare()` scored edit distance over the repr, so an identical
+  `List[StructuredModel]` with a tuple sub-field scored `0.5`. The inferred
+  comparator is now `ExactComparator`, for the field, a `NamedTuple` or
+  `AbstractSet` one too, and for a list of them, as for a list of tuples
+  ([#659](https://github.com/awslabs/stickler/issues/659)): `1.0` for equal
+  values, `0.0` otherwise. Empty values are values: `()` against `()` is a true
+  positive, against `None` a false negative. `to_stickler_config()` and
+  `to_json_schema()` name `ExactComparator`. A comparator named with
+  `comparator=` is never replaced; declare one, such as
+  `PointDistanceComparator`, for partial credit
+  ([#391](https://github.com/awslabs/stickler/issues/391)).
 
 ### Performance
 

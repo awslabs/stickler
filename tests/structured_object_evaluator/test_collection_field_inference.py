@@ -1,0 +1,297 @@
+"""A tuple or set field with no comparator named is scored as one value (#391).
+
+The inferred comparator was ``LevenshteinComparator``. ``compare_with()`` then
+classified two identical tuples or sets as a false discovery and scored 0.0,
+while ``compare()`` scored edit distance over the two reprs, which for a set
+follows PYTHONHASHSEED:
+
+    t: Tuple[int, int], s: Set[str], identical  ->  compare_with 0.0, compare 1.0
+
+The inferred comparator is now ``ExactComparator``, for the field and for a list
+of them: 1.0 when the two values are equal, 0.0 otherwise. It is installed at
+class-definition time, like the list of tuples in #659, so the export names it.
+A comparator named with ``comparator=`` is never replaced.
+"""
+
+import os
+import subprocess
+import sys
+from typing import (
+    AbstractSet,
+    Annotated,
+    FrozenSet,
+    List,
+    NamedTuple,
+    Optional,
+    Set,
+    Tuple,
+)
+
+import pytest
+
+from stickler import (
+    ComparableField,
+    ExactComparator,
+    LevenshteinComparator,
+    PointDistanceComparator,
+    StructuredModel,
+)
+
+
+class Coord(NamedTuple):
+    x: float
+    y: float
+
+
+def _holder(annotation, field=None):
+    attrs = {"__annotations__": {"f": annotation}}
+    if field is not None:
+        attrs["f"] = field
+    return type("Holder", (StructuredModel,), attrs)
+
+
+def _readers(model, gt, pred):
+    """The field score from ``compare_with()``, its class, and ``compare()``'s."""
+    result = model(f=gt).compare_with(model(f=pred), include_confusion_matrix=True)
+    counts = result["confusion_matrix"]["fields"]["f"]["overall"]
+    label = [k for k in ("tp", "fd", "fa", "fn", "tn") if counts[k]]
+    raw = model(f=gt).compare_field_raw("f", pred)
+    return result["field_scores"]["f"], label, raw
+
+
+class TestTheIssueReproduction:
+    def test_identical_tuple_and_set_fields_score_one_in_both_readers(self):
+        class Model(StructuredModel):
+            t: Tuple[int, int] = ComparableField()
+            s: Set[str] = ComparableField()
+
+        gt = Model(t=(1, 2), s={"a", "b"})
+        pred = Model(t=(1, 2), s={"b", "a"})
+        assert gt.compare_with(pred)["field_scores"] == {"t": 1.0, "s": 1.0}
+        assert gt.compare(pred) == 1.0
+
+
+class TestTheInferredComparatorIsExact:
+    @pytest.mark.parametrize(
+        "annotation",
+        [
+            Tuple[int, int],
+            tuple,
+            Tuple[int, ...],
+            Optional[Tuple[int, int]],
+            Annotated[Tuple[int, int], "a point"],
+            Set[str],
+            set,
+            FrozenSet[str],
+            Optional[Set[str]],
+            List[Set[str]],
+            List[FrozenSet[str]],
+            Coord,
+            AbstractSet[str],
+        ],
+    )
+    def test_with_comparable_field(self, annotation):
+        info = _holder(annotation, ComparableField())._get_comparison_info("f")
+        assert type(info.comparator) is ExactComparator
+        assert info.comparator_explicit is True
+
+    @pytest.mark.parametrize(
+        "annotation", [Tuple[int, int], Set[str], List[Tuple[int, int]]]
+    )
+    def test_with_a_bare_annotation(self, annotation):
+        info = _holder(annotation)._get_comparison_info("f")
+        assert type(info.comparator) is ExactComparator
+        assert info.comparator_explicit is True
+
+
+class TestEachPairIsOneValue:
+    @pytest.mark.parametrize(
+        "annotation, gt, pred, score, label",
+        [
+            (Tuple[int, int], (1, 2), (1, 2), 1.0, ["tp"]),
+            (Tuple[int, int], (1, 2), (1, 3), 0.0, ["fd"]),
+            (Tuple[int, int], (1, 2), (2, 1), 0.0, ["fd"]),
+            (Set[str], {"a", "b"}, {"b", "a"}, 1.0, ["tp"]),
+            (Set[str], {"a", "b"}, {"a", "c"}, 0.0, ["fd"]),
+            (Set[str], {"a", "b"}, {"a"}, 0.0, ["fd"]),
+            (FrozenSet[str], frozenset({"a"}), {"a"}, 1.0, ["tp"]),
+            (Optional[Tuple[int, ...]], (), (), 1.0, ["tp"]),
+            (Optional[Set[str]], set(), set(), 1.0, ["tp"]),
+            (Optional[Tuple[int, ...]], (), None, 0.0, ["fn"]),
+            (Optional[Tuple[int, ...]], None, (), 0.0, ["fa"]),
+            (Optional[Set[str]], set(), None, 0.0, ["fn"]),
+            (Coord, Coord(1.0, 2.0), Coord(1.0, 2.0), 1.0, ["tp"]),
+            (Coord, Coord(1.0, 2.0), Coord(2.0, 1.0), 0.0, ["fd"]),
+            (AbstractSet[str], {"a", "b"}, {"b", "a"}, 1.0, ["tp"]),
+            # A typed field converts its members first.
+            (Tuple[float, float], (1, 2), (1.0, 2.0), 1.0, ["tp"]),
+            # An untyped one keeps them, so `1` and `1.0` differ.
+            (tuple, (1,), (1.0,), 0.0, ["fd"]),
+            (Tuple[float, ...], (float("nan"),), (float("nan"),), 1.0, ["tp"]),
+        ],
+    )
+    def test_compare_with_and_compare_agree(self, annotation, gt, pred, score, label):
+        model = _holder(annotation, ComparableField())
+        field_score, field_label, raw = _readers(model, gt, pred)
+        assert (field_score, field_label) == (score, label)
+        if gt is not None and pred is not None:
+            assert raw == score
+
+
+def test_a_forward_reference_resolved_later_is_inferred_too():
+    # The annotation is a string at class definition, so the install path
+    # cannot see the tuple or set; the read-time copy of it decides instead.
+    class Model(StructuredModel):
+        t: "Tuple[int, Later]" = ComparableField()
+        s: "Set[Later]" = ComparableField()
+
+    Later = int  # noqa: F841, read by model_rebuild() from this frame
+    Model.model_rebuild()
+    for name in ("t", "s"):
+        info = Model._get_comparison_info(name)
+        assert type(info.comparator) is ExactComparator
+        assert info.comparator_explicit is True
+    gt = Model(t=(1, 2), s={1, 2})
+    pred = Model(t=(1, 2), s={2, 1})
+    assert gt.compare_with(pred)["field_scores"] == {"t": 1.0, "s": 1.0}
+    assert gt.compare(pred) == 1.0
+
+
+class TestEveryPathGivesOneVerdict:
+    """A tuple field, a tuple in a list and ``comparator: auto`` agree."""
+
+    TUPLE_PAIRS = [((1, 2), (1, 2)), ((1, 2), (2, 1)), ((), ()), ((1,), (1.0,))]
+    SET_PAIRS = [({"a", "b"}, {"b", "a"}), ({1}, {1.0}), ({1}, {True}), (set(), set())]
+
+    def _paths(self, element, auto_type):
+        field = _holder(element, ComparableField(threshold=0.5))
+        listed = _holder(List[element], ComparableField(threshold=0.5))
+        auto = StructuredModel.model_from_json(
+            {
+                "model_name": "Cfg",
+                "fields": {"f": {"type": auto_type, "comparator": "auto"}},
+            }
+        )
+        return field, listed, auto
+
+    def _verdicts(self, element, auto_type, gt, pred):
+        field, listed, auto = self._paths(element, auto_type)
+
+        def score(model, a, b):
+            return model(f=a).compare_with(model(f=b))["field_scores"]["f"]
+
+        return {
+            "field": score(field, gt, pred),
+            "list": score(listed, [gt], [pred]),
+            "auto": score(auto, gt, pred),
+            "exact": ExactComparator().compare(gt, pred),
+        }
+
+    @pytest.mark.parametrize("gt, pred", TUPLE_PAIRS)
+    def test_tuples(self, gt, pred):
+        verdicts = self._verdicts(tuple, "tuple", gt, pred)
+        assert len(set(verdicts.values())) == 1, verdicts
+
+    @pytest.mark.parametrize("gt, pred", SET_PAIRS)
+    def test_sets(self, gt, pred):
+        verdicts = self._verdicts(set, "set", gt, pred)
+        assert len(set(verdicts.values())) == 1, verdicts
+
+
+@pytest.mark.parametrize("seed", ["0", "1", "2", "3", "5", "42"])
+def test_the_verdict_does_not_depend_on_the_hash_seed(seed):
+    # A subprocess, because the hash seed is fixed when Python starts.
+    code = """
+from typing import Set
+from stickler import ComparableField, StructuredModel
+
+class Model(StructuredModel):
+    s: Set[str] = ComparableField()
+
+items = [f"item{i}" for i in range(12)]
+gt, pred = Model(s=set(items)), Model(s=set(reversed(items)))
+print(gt.compare_with(pred)["field_scores"]["s"], gt.compare(pred))
+"""
+    env = {**os.environ, "PYTHONHASHSEED": seed}
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["1.0", "1.0"]
+
+
+class TestATupleInsideAListedModel:
+    """An identical ``List[StructuredModel]`` with a tuple sub-field scored 0.5."""
+
+    class Point(StructuredModel):
+        name: str = ComparableField()
+        loc: Tuple[float, float] = ComparableField()
+
+    class Doc(StructuredModel):
+        pts: List["TestATupleInsideAListedModel.Point"] = ComparableField()
+
+    def _doc(self, *locs):
+        return self.Doc(
+            pts=[self.Point(name=f"p{i}", loc=loc) for i, loc in enumerate(locs)]
+        )
+
+    def test_identical_lists_score_one(self):
+        gt = self._doc((40.7128, -74.006), (51.5, -0.12))
+        pred = self._doc((40.7128, -74.006), (51.5, -0.12))
+        assert gt.compare_with(pred)["overall_score"] == 1.0
+        assert gt.compare(pred) == 1.0
+
+    def test_one_flipped_longitude_costs_that_item(self):
+        gt = self._doc((40.7128, -74.006), (51.5, -0.12))
+        pred = self._doc((40.7128, 74.006), (51.5, -0.12))
+        result = gt.compare_with(pred, include_confusion_matrix=True)
+        counts = result["confusion_matrix"]["fields"]["pts"]["overall"]
+        assert (counts["tp"], counts["fd"]) == (1, 1)
+        assert result["overall_score"] == pytest.approx(0.75)
+        assert gt.compare(pred) == pytest.approx(0.75)
+
+
+class TestADeclaredComparatorIsKept:
+    def test_levenshtein_still_scores_the_repr(self):
+        model = _holder(
+            Tuple[int, int], ComparableField(comparator=LevenshteinComparator())
+        )
+        info = model._get_comparison_info("f")
+        assert type(info.comparator) is LevenshteinComparator
+        assert info.comparator_explicit is True
+        field_score, _, raw = _readers(model, (1, 2), (2, 1))
+        assert field_score == raw == pytest.approx(0.6667, abs=1e-4)
+
+    def test_point_distance_is_kept(self):
+        comparator = PointDistanceComparator(max_distance=1.0)
+        model = _holder(Tuple[float, float], ComparableField(comparator=comparator))
+        assert model._get_comparison_info("f").comparator is comparator
+        field_score, _, raw = _readers(model, (0.0, 0.0), (0.0, 0.5))
+        assert field_score == raw == comparator.compare((0.0, 0.0), (0.0, 0.5))
+
+
+class TestTheExportNamesTheComparatorThatScores:
+    def _model(self):
+        class Model(StructuredModel):
+            t: Tuple[int, int] = ComparableField(threshold=0.5)
+
+        return Model
+
+    def test_to_stickler_config_names_exact(self):
+        config = self._model().to_stickler_config()
+        assert config["fields"]["t"]["comparator"] == "ExactComparator"
+
+    def test_the_json_schema_names_exact(self):
+        schema = self._model().to_json_schema()
+        prop = schema["properties"]["t"]
+        assert prop["x-aws-stickler-comparator"] == "ExactComparator"
+
+    def test_a_re_imported_model_scores_as_the_original(self):
+        model = self._model()
+        reimported = StructuredModel.model_from_json(model.to_stickler_config())
+        for gt, pred in (((1, 2), (1, 2)), ((1, 2), (2, 1)), ((1, 2), (1, 3))):
+            scores = [
+                m(t=gt).compare_with(m(t=pred))["field_scores"]["t"]
+                for m in (model, reimported)
+            ]
+            assert scores[0] == scores[1], (gt, pred)
