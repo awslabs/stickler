@@ -155,8 +155,8 @@ class StructuredListComparator:
         matched_pairs = hungarian_info["matched_pairs"]
 
         # Count OBJECTS, not individual fields
-        tp_objects = 0  # Objects with similarity >= match_threshold
-        fd_objects = 0  # Objects with similarity < match_threshold
+        tp_objects = 0  # Objects whose similarity meets match_threshold
+        fd_objects = 0  # Objects whose similarity does not meet it
         verdicts = [
             ThresholdHelper.is_above_threshold(score, match_threshold)
             for _, _, score in matched_pairs
@@ -272,7 +272,8 @@ class StructuredListComparator:
         """Calculate field-level details for nested structure with threshold-gated recursion.
 
         PHASE 3 FIX: Implements proper threshold-gated recursion as documented.
-        Only generates nested field metrics for object pairs with similarity >= match_threshold.
+        Only generates nested field metrics for object pairs whose similarity meets
+        match_threshold (``ThresholdHelper.is_above_threshold``).
         Poor matches and unmatched items are treated as atomic units without field-level analysis.
 
         Args:

@@ -2,6 +2,7 @@
 
 import contextlib
 import contextvars
+import math
 from typing import Any, Iterator, Optional
 
 from stickler.utils.deprecation import warn_once
@@ -201,6 +202,32 @@ class ThresholdHelper:
             True if score is below threshold (considering floating point precision)
         """
         return score < threshold and abs(score - threshold) >= 1e-10
+
+    @staticmethod
+    def match_reason(is_match: bool, score: float, threshold: float) -> str:
+        """Explain a threshold verdict for a ``field_comparisons`` row.
+
+        Every row with the same verdict gets the same reason, whether it is a
+        top-level field, a nested-model field or a list item. A score that
+        meets the threshold only through the ``is_above_threshold`` allowance
+        is shown with ``repr``, so the gap stays visible: ``0.7 + 0.1`` reads
+        ``0.7999999999999999``, not ``0.8``.
+
+        Args:
+            is_match: The verdict from ``is_above_threshold``
+            score: The similarity score the verdict was made on
+            threshold: The threshold the score was tested against
+
+        Returns:
+            Reason string
+        """
+        if is_match:
+            if score < threshold:
+                return f"within threshold tolerance ({float(score)!r} vs {threshold})"
+            if math.isclose(score, 1.0):
+                return "exact match"
+            return f"above threshold ({score:.3f} >= {threshold})"
+        return f"below threshold ({score:.3f} < {threshold})"
 
     @staticmethod
     def classify_match(score: float, threshold: float) -> str:

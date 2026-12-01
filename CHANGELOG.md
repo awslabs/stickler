@@ -379,6 +379,12 @@ Each release links to full notes on the
   is now a fractional expected count (a float) instead of an integer that
   varied between runs
   ([#601](https://github.com/awslabs/stickler/issues/601)).
+- A `field_comparisons` row that meets its threshold only through the `1e-10`
+  allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
+  top-level or nested-model field too, where it read `above threshold`, and the
+  score is shown in full (`0.7999999999999999`, not `0.8`). Every row with the
+  same verdict gets its reason from `ThresholdHelper.match_reason`
+  ([#462](https://github.com/awslabs/stickler/issues/462)).
 
 ### Performance
 
