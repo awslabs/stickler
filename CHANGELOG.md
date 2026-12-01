@@ -239,6 +239,22 @@ Each release links to full notes on the
   to exact string equality. Add scipy yourself if you import it directly
   ([#605](https://github.com/awslabs/stickler/issues/605)).
 
+- **`to_json_schema()` and `to_stickler_config()` raise `ValueError` for a
+  union with a model arm or a model in a nested list, which 1.0.x only warned
+  about.** This is a breaking change: 1.0.x exported both typed as a string
+  with a `UserWarning`, and the re-imported model could not load or score the
+  field as the original did. It covers a field such as `Union[Card, Bank]` or
+  `Union[Plain, str]`, the same union as a list element, such as
+  `List[Union[Card, Bank]]`, and a `StructuredModel` inside a nested list, such
+  as `List[List[Card]]`. The error names the model and the field. That
+  includes the `Union[Card, Bank]` that `from_json_schema()` builds from a
+  multi-arm `anyOf`. Declare a union as a single model type, wrap the inner
+  list in its own `StructuredModel` (a list of rows, each holding a list of
+  models), or leave the field out of the exported model.
+  `JsonSchemaFieldConverter.field_to_property()` and
+  `field_to_stickler_config()` raise for the same types
+  ([#349](https://github.com/awslabs/stickler/issues/349)).
+
 - **`from_json_schema()` raises `ValueError` for the model keys that 1.0.2
   only warned about.** This is a breaking change: a schema that loaded on
   1.0.x with that warning now raises. `x-aws-stickler-model-name`,
@@ -394,6 +410,15 @@ Each release links to full notes on the
   is now a fractional expected count (a float) instead of an integer that
   varied between runs
   ([#601](https://github.com/awslabs/stickler/issues/601)).
+- `LLMComparator.get_comparison_details` now calls the model once and scores
+  the reply it returns as `llm_response`. It called the model a second time
+  for `comparison_result`, so the score could come from a different reply
+  than the one shown, and each call cost two Bedrock requests. When either
+  value is `None` or NaN it no longer calls the model: `comparison_result`
+  follows the `None` policy as before, and `prompt` and `llm_response` are
+  `None`. The warning for a reply that is neither `true` nor `false` now
+  points at the caller of `get_comparison_details`
+  ([#589](https://github.com/awslabs/stickler/issues/589)).
 
 ### Performance
 
@@ -403,6 +428,10 @@ Each release links to full notes on the
 
 ### Documentation
 
+- The bounding box mAP page says boxes have no page: the same coordinates on
+  another page score IoU `1.0`, and `_page` is ignored. For a multi-page
+  document, compare each page as its own document
+  ([#339](https://github.com/awslabs/stickler/issues/339)).
 - The comparator guide has a Language Support section
   ([#592](https://github.com/awslabs/stickler/issues/592)). It gives the score
   each text comparator returns for Arabic spelling variants, diacritics,
@@ -815,9 +844,14 @@ Each release links to full notes on the
   ([#454](https://github.com/awslabs/stickler/issues/454))
 - **The HTML report's Executive Summary now colours its metric cards and shows
   the right document count.** A guard on a method that does not exist kept every
-  card blue regardless of `color_thresholds`, and the Documents card ignored a
-  results dict's `document_count` key and could render `None`. The count is
-  now read in one place, `DataExtractor.get_document_count`
+  float score blue regardless of `color_thresholds`. An integer score such as
+  `1` showed uncoloured, and now shows as `1.000` in a threshold colour. The
+  Documents card ignored a results dict's `document_count` key and could render
+  `None`. The count is now read in one place,
+  `DataExtractor.get_document_count`. The bulk title and
+  `ReportResult.metadata["document_count"]` now show `1` instead of `None` for a
+  `ProcessEvaluation` without a count, and the metadata reports a results dict's
+  own `document_count` instead of `1`
   ([#467](https://github.com/awslabs/stickler/issues/467))
 
 - **The HTML report is fast to write again with `individual_results_jsonl_path`.**
