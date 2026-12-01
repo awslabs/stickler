@@ -223,13 +223,16 @@ Each release links to full notes on the
   install without scipy now gets real semantic scores instead of falling back
   to exact string equality. Add scipy yourself if you import it directly
   ([#605](https://github.com/awslabs/stickler/issues/605)).
-- `to_json_schema()` and `to_stickler_config()` raise `ValueError` for a field
-  that is a union with a model arm, such as `Union[Card, Bank]` or
-  `Union[Plain, str]`, or a `StructuredModel` inside a nested list, such as
-  `List[List[Card]]`, naming the model and the field. This is a breaking
-  change: 1.0.x exported both typed as a string with a `UserWarning`, and the
-  re-imported model could not load or score the field as the original did.
-  That includes the `Union[Card, Bank]` that `from_json_schema()` builds from a
+
+- **`to_json_schema()` and `to_stickler_config()` raise `ValueError` for a
+  union with a model arm or a model in a nested list, which 1.0.x only warned
+  about.** This is a breaking change: 1.0.x exported both typed as a string
+  with a `UserWarning`, and the re-imported model could not load or score the
+  field as the original did. It covers a field such as `Union[Card, Bank]` or
+  `Union[Plain, str]`, the same union as a list element, such as
+  `List[Union[Card, Bank]]`, and a `StructuredModel` inside a nested list, such
+  as `List[List[Card]]`. The error names the model and the field. That
+  includes the `Union[Card, Bank]` that `from_json_schema()` builds from a
   multi-arm `anyOf`. Declare a union as a single model type, wrap the inner
   list in its own `StructuredModel` (a list of rows, each holding a list of
   models), or leave the field out of the exported model.

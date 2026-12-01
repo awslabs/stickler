@@ -20,10 +20,13 @@ its comparison settings, but its own field types are not exported, so the re-imp
 not coerce values. A list of lists exports as nested arrays; `to_stickler_config()` writes it as
 `List[List]`, without the inner element type. A plain model inside a nested list comes back as a
 `dict`, which can score slightly differently there. `to_stickler_config()` has no type for a union
-with a model arm (`Union[Card, Bank]`, `Union[Plain, str]`) or for a `StructuredModel` inside a
-nested list (`List[List[Card]]`), so both methods raise `ValueError` for them, naming the model and
-the field. Declare a union as a single model type, wrap the inner list in its own `StructuredModel`
-(a list of rows, each holding a list of models), or leave the field out of the exported model.
+with a model arm (`Union[Card, Bank]`, `Union[Plain, str]`), including as a list element
+(`List[Union[Card, Bank]]`), or for a `StructuredModel` inside a nested list (`List[List[Card]]`),
+so both methods raise `ValueError` for them, naming the model and the field. That includes the union
+`from_json_schema()` builds from a multi-arm `anyOf` of objects, so a model imported from such a
+schema raises when it is exported again. Declare a union as a single model type, wrap the inner list
+in its own `StructuredModel` (a list of rows, each holding a list of models), or leave the field out
+of the exported model.
 
 A `Dict` field exports as `{"type": "object"}`, with `additionalProperties` for a primitive value
 type, and as `"Dict[str, int]"` in a Stickler config (`"dict"` when a key or value type has no config
@@ -270,8 +273,8 @@ inside `Annotated` (`List[Annotated[Optional[Dict], ...]]`) loses its `null`; wr
 A mapping field that is not in a list still exports as a string. A list whose element is a union
 of built-in scalars, such as `List[Union[int, str]]`, including an `Optional` element, round-trips
 through `to_stickler_config()`. `to_json_schema()` still exports its items as `string`, so that
-re-import rejects non-string elements. A list whose element is any other union, such as
-`List[Union[Dict, str]]`, exports `string` items from `to_json_schema()` and `List[Union]` from
+re-import rejects non-string elements. A list whose element is any other union without a model
+arm, such as `List[Union[Dict, str]]`, exports `string` items from `to_json_schema()` and `List[Union]` from
 `to_stickler_config()`, which `model_from_json()` rejects. The config format cannot carry a
 `union_mode` set on the element, so `List[Annotated[Union[int, str], Field(union_mode=...)]]`
 rebuilds with Pydantic's default smart mode.

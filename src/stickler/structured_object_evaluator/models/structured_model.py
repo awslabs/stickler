@@ -2218,8 +2218,9 @@ class StructuredModel(BaseModel):
 
         Raises:
             ValueError: For a field that is a union with a model arm, or a
-                StructuredModel inside a nested list, which neither export
-                has a type for. The message names the model and the field.
+                StructuredModel inside a nested list, which
+                to_stickler_config() has no type for, so both exports refuse
+                it. The message names the model and the field.
 
         Example:
             >>> class Product(StructuredModel):
@@ -2367,7 +2368,7 @@ class StructuredModel(BaseModel):
                     # The element type above is "string" for a list of lists or
                     # of plain models, which re-imported as List[str] and
                     # rejected the original data (#349). Write the structure
-                    # instead, after refusing what neither export can write.
+                    # instead, after refusing what both exports refuse.
                     cls._refuse_scalar_export(field_type)
                     if get_origin(element_type) is list or (
                         ConfigurationHelper.is_plain_model_annotation(element_type)
@@ -2562,9 +2563,8 @@ class StructuredModel(BaseModel):
         }[shape]
         raise ValueError(
             f"{where} cannot export {field_type!r}: to_stickler_config() has no "
-            f"type for {what}, so neither export can write it as a field that "
-            f"re-imports and scores as the original does. {fix}, or leave it "
-            f"out of the exported model."
+            f"type for {what}, and to_json_schema() refuses it too so both "
+            f"exports agree. {fix}, or leave it out of the exported model."
         )
 
     @staticmethod
@@ -2603,8 +2603,8 @@ class StructuredModel(BaseModel):
     ) -> Optional[str]:
         """Name a union of built-in scalars for the existing config resolver.
 
-        Keep unsupported unions on their legacy export path rather than
-        silently replacing an unrepresentable arm with a string. `nullable`
+        Leave other unions to the generic fallback rather than silently
+        replacing an unrepresentable arm with a string. `nullable`
         carries an `Optional` the caller already stripped, such as the outer
         one in `Optional[Annotated[Union[int, str], ...]]`.
         """
@@ -2635,8 +2635,9 @@ class StructuredModel(BaseModel):
 
         Raises:
             ValueError: For a field that is a union with a model arm, or a
-                StructuredModel inside a nested list, which neither export
-                has a type for. The message names the model and the field.
+                StructuredModel inside a nested list, which
+                to_stickler_config() has no type for, so both exports refuse
+                it. The message names the model and the field.
 
         Example:
             >>> class Product(StructuredModel):
