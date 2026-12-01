@@ -32,11 +32,14 @@ name). Through JSON Schema it re-imports as `dict`, so the value type is not enf
 produces (`[]`, `{}`, a set as a list) and re-imports as that default. Any other factory, or one on
 a field exported as a scalar such as `Set[str]`, exports no default and re-imports as `None`.
 
-A `Tuple` of `str`, `int`, `float`, `bool` or `Any` exports to a Stickler config as its typing
-string (`"Tuple[float, float, float, float]"`) and re-imports as that tuple. Any other tuple,
-including `Tuple[int, ...]`, is written as `tuple`: it re-imports as a tuple without the length
-and element checks. The default of a tuple field becomes a list in JSON and re-imports as a
-tuple; a tuple inside a list default, as in `List[Tuple[int, int]]`, stays a list.
+A `Tuple` of `str`, `int`, `float`, `bool`, `Any` or such tuples exports to a Stickler config as
+its typing string (`"Tuple[float, float, float, float]"`, `"Tuple[int, ...]"`,
+`"Tuple[Tuple[float, float], Tuple[float, float]]"`), as does a list of one
+(`"List[Tuple[float, float, float, float]]"`), and re-imports as that type. Any other tuple, such
+as `Tuple[Optional[int], int]`, is written as `tuple`: it re-imports as a tuple without the length
+and element checks. `model_from_json()` reads `...` only as the second of two `Tuple` arguments.
+The default of a tuple field becomes a list in JSON and re-imports as a tuple, nested tuples
+included; a tuple inside a list default, as in `List[Tuple[int, int]]`, stays a list.
 `to_json_schema()` has no tuple type and writes it as `"string"`.
 
 A field type an exporter does not map is written as a string (`"string"`, `"str"`, or `string`
@@ -46,7 +49,12 @@ the re-imported string field rejects some of the original's values: `Decimal`, `
 and `Union[int, str]` (a number is rejected), an enum with a non-string value such as an `IntEnum`
 (the raw `1` is rejected), and a list of any of these in `to_json_schema()`. An enum whose values
 are all strings, and a `Literal` of strings or of such members, are accepted by a string field and
-do not warn. A `NewType` or `type` alias is judged as the type it names.
+do not warn. A `NewType` or `type` alias is judged as the type it names, and a union by its arms:
+it warns when any arm other than `None` would. Such a union can still score differently after the
+round trip: the rebuilt `str` field stores a member as its string value, the original keeps the
+member, and `ExactComparator` compares `str()` of each, which is `"A.X"` for a member. On
+`Union[A, B]` of two string enums, `A.X` against `B.X` of the same value scores `0.0` on the
+original and `1.0` rebuilt.
 `to_stickler_config()` writes a list element by its type name, so it warns when
 `model_from_json()` cannot read that name, as for `List[Decimal]`, `List[Literal["a"]]` or
 `List[Union]` ([#636](https://github.com/awslabs/stickler/issues/636)).

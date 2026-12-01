@@ -4,6 +4,7 @@ This module provides the StructuredModel class for defining structured data mode
 with comparison configuration and evaluation capabilities.
 """
 
+import collections.abc
 from typing import (
     Annotated,
     Any,
@@ -20,18 +21,20 @@ from typing import (
     get_origin,
 )
 
+import typing_extensions
 from pydantic import BaseModel, BeforeValidator, Field
 from pydantic.json_schema import GenerateJsonSchema
 
 from stickler.comparators.anls import ANLSStarComparator
 from stickler.comparators.base import BaseComparator
+from stickler.comparators.exact import ExactComparator
 from stickler.utils.canonical import jsonable_mapping
 from stickler.utils.deprecation import warn_once
 
 from .comparable_field import ComparableField, _named_comparator_threshold
 from .comparison_helper import ComparisonHelper, _maybe_absent
 from .configuration_helper import ConfigurationHelper
-from .evaluator_format_helper import EvaluatorFormatHelper, in_list_item_metrics
+from .evaluator_format_helper import EvaluatorFormatHelper
 from .metrics_helper import MetricsHelper
 from .null_helper import NullHelper
 from .optional_annotation import union_args, unwrap_annotated, unwrap_optional
@@ -51,6 +54,13 @@ from .threshold_rule import (
     stacklevel_outside,
     threshold_error,
 )
+
+
+def _is_decision_field_info(field_info: Any) -> bool:
+    """Whether a FieldInfo is a Choice, Score or Noul decision field."""
+    extra = getattr(field_info, "json_schema_extra", None)
+    return getattr(extra, "_decision_spec", None) is not None
+
 
 # Name of the internal field every StructuredModel carries to hold unmatched
 # input keys. It is not part of a model's data contract and must not appear in
@@ -190,7 +200,7 @@ def _annotation_is_list(annotation: Any) -> bool:
     non-list records no TN when both sides are empty, so it silently drops
     classification evidence rather than failing loudly.
 
-    Three traps make that easy to get wrong, and all three are handled here:
+    Four traps make that easy to get wrong, and all four are handled here:
 
     - ``get_origin`` returns ``list`` only for a *parameterized* spelling, so
       bare ``list`` needs an identity test alongside it. Without one, ``list``
@@ -208,6 +218,9 @@ def _annotation_is_list(annotation: Any) -> bool:
       ``Field(description=...)`` produces, and what ``Annotated[List[str], ...]
       | None`` normalises to -- read as non-list. Arms are unwrapped through
       :func:`optional_annotation.unwrap_annotated` before being tested.
+    - ``Sequence[float]`` reports ``collections.abc.Sequence`` as its origin,
+      so it read as non-list and ``None`` against ``[]`` was an FA, while the
+      same box under ``List[float]`` was a TN.
 
     Union members are recursed with the same rules rather than a bare ``is
     list``, so a bare and a parameterized member inside one union answer alike.
@@ -227,6 +240,18 @@ def _annotation_is_list(annotation: Any) -> bool:
         return True
 
     if get_origin(annotation) is list:
+        return True
+
+    # `Sequence[float]` holds the lists `List[float]` holds, so it takes the
+    # same list null rule. Bare `Sequence` and `Sequence[Any]` also admit a
+    # string, so they are left out, as `Any` is. On Python 3.10
+    # `typing_extensions.Any` is a distinct object, so both spellings are tested.
+    sequence_args = get_args(annotation)
+    if (
+        get_origin(annotation) is collections.abc.Sequence
+        and sequence_args
+        and sequence_args[0] not in (Any, typing_extensions.Any)
+    ):
         return True
 
     # Any union arm being a list is enough, in every spelling. `union_args`
@@ -630,6 +655,10 @@ class StructuredModel(BaseModel):
         mapping, a plain pydantic ``BaseModel``, and a list of either. See
         ``ConfigurationHelper.is_object_grade_annotation``.
 
+        A fifth annotation is substituted here with a different comparator: a
+        list of tuples, which gets ``ExactComparator`` (#659). See the comment
+        at the branch below for why it is not object-grade.
+
         ``ComparableField`` resolves its comparator default before the field's
         annotation exists, so it cannot know a field is one of those and installs
         the type-blind ``LevenshteinComparator``, which REJECTS mappings and,
@@ -684,7 +713,23 @@ class StructuredModel(BaseModel):
             # comparator at definition time changes what `to_json_schema()` exports
             # for that shape -- which is exactly the reader alignment this branch is
             # for. All four object-grade shapes now take the one path.
-            if not ConfigurationHelper.is_object_grade_annotation(field_info):
+            #
+            # A list of tuples takes the same path with a different comparator
+            # (#659). It is deliberately NOT object-grade: ANLS* reads a tuple as
+            # one of several allowed answers, so `(1, 2)` against `(2, 1)` scored
+            # 1.0. It fell to the type-blind LevenshteinComparator, which scores
+            # each element by the edit distance between two reprs and gave the
+            # swapped pair 0.67. A tuple is one positional value, so it is scored
+            # whole. Substituting HERE, not at read time, is what makes the export
+            # name it and the round trip keep it: the first version of this fix
+            # swapped in `get_comparison_info` alone, and a re-imported model
+            # installed Levenshtein explicitly and scored 0.8333 as before.
+            object_grade = ConfigurationHelper.is_object_grade_annotation(field_info)
+            if object_grade:
+                comparator = ANLSStarComparator()
+            elif ConfigurationHelper._is_list_of_tuples(field_info):
+                comparator = ExactComparator()
+            else:
                 continue
 
             field_default = field_info
@@ -701,13 +746,31 @@ class StructuredModel(BaseModel):
             # clipping on and zeroed exactly the partial credit ANLS* produces.
             # An object is a container: a partly-correct one keeps its score,
             # the same policy nested objects and lists use.
-            clip = ConfigurationHelper.object_grade_clip(extra)
+            #
+            # Only for the object-grade shapes. A list of tuples is not one of
+            # them, and its clip default stays what every other list has: on
+            # `dev`, `List[int]`, `List[str]` and `List[List[int]]` all clip, and
+            # only the four object-grade shapes do not. This change swaps the
+            # comparator of `List[Tuple[...]]` and nothing else about the field.
+            clip = (
+                ConfigurationHelper.object_grade_clip(extra)
+                if object_grade
+                else getattr(extra, "_clip_under_threshold", True)
+            )
 
             if getattr(extra, "_comparator_explicit", True):
-                # Only the clip default is ours to set. Written here rather than
-                # below because the substitution sets it too, and doing both
-                # replaced `json_schema_extra` twice with the same answer.
-                if clip != getattr(extra, "_clip_under_threshold", True):
+                # Only the clip default is ours to set, and only on an
+                # object-grade field. Written here rather than below because the
+                # substitution sets it too, and doing both replaced
+                # `json_schema_extra` twice with the same answer.
+                #
+                # For a list of tuples the comparator is the caller's alone: that
+                # annotation is not object-grade, so the clip default that goes
+                # with object-grade is not applied to it, and an explicit
+                # `LevenshteinComparator()` on it is left exactly as written.
+                if object_grade and clip != getattr(
+                    extra, "_clip_under_threshold", True
+                ):
                     _amend_clip_default(field_default, extra, clip)
                 continue
 
@@ -722,7 +785,6 @@ class StructuredModel(BaseModel):
             #
             # left M1.v -- a plain string field -- scored by ANLS* with clipping
             # off, order-dependently on which class was defined first.
-            comparator = ANLSStarComparator()
             metadata = getattr(extra, "_comparison_metadata", None)
             new_metadata = dict(metadata) if isinstance(metadata, dict) else None
 
@@ -773,6 +835,25 @@ class StructuredModel(BaseModel):
         super().__pydantic_init_subclass__(**kwargs)
         cls._check_field_thresholds()
         cls._install_object_grade_comparators()
+        cls._require_optional_decision_fields()
+
+    @classmethod
+    def _require_optional_decision_fields(cls) -> None:
+        """Reject a Choice, Score or Noul field that cannot hold None.
+
+        None means the question was not asked (gold) or not answered
+        (prediction), so a non-Optional decision field fails on real data.
+        """
+        for name, info in cls.model_fields.items():
+            if not _is_decision_field_info(info):
+                continue
+            annotation = unwrap_annotated(info.annotation)
+            if type(None) not in getattr(annotation, "__args__", ()) and annotation is not Any:
+                raise TypeError(
+                    f"Decision field {cls.__name__}.{name} must be Optional "
+                    f"(e.g. Optional[str]): None means the question was not "
+                    f"asked or not answered."
+                )
 
     def __init_subclass__(cls, **kwargs):
         """Validate field configurations when a StructuredModel subclass is defined."""
@@ -1244,9 +1325,15 @@ class StructuredModel(BaseModel):
             process_rich_values = True
 
         if process_rich_values:
+            # A System One answer on a decision field becomes a rich value: the
+            # predicted answer plus its probability. The answer object itself
+            # stays in __stickler_raw_json__ for the decision metrics.
+            from stickler.decisions.normalize import answers_to_rich_values
+
+            rich_data = answers_to_rich_values(cls, json_data)
             # Only process rich values on the top-level call
             processed_data, confidences, extras = RichValueHelper.process_rich_values(
-                json_data
+                rich_data
             )
             instance = ConfigurationHelper.from_json(cls, processed_data)
             if confidences:
@@ -1880,6 +1967,13 @@ class StructuredModel(BaseModel):
                     if is_absent(self_value) and is_absent(other_value):
                         continue
 
+                # A decision question with no gold answer was not asked, so it
+                # carries no weight even if the other side answered it.
+                if self_value is None and _is_decision_field_info(
+                    self.__class__.model_fields[field_name]
+                ):
+                    continue
+
                 # Get field configuration
                 info = self.__class__._get_comparison_info(field_name)
                 # Use weight from ComparableField object
@@ -1949,10 +2043,8 @@ class StructuredModel(BaseModel):
                 https://awslabs.github.io/stickler/Advanced/aggregate-metrics/
             document_non_matches: Whether to document non-matches for analysis
             evaluator_format: Whether to format results for the evaluator.
-                Without ``document_non_matches=True`` its ``non_matches`` is
-                ``[]`` because no records were collected, not because none were
-                found, and a ``DeprecationWarning`` is emitted once per
-                process: from 1.1.0 the key is omitted in that case.
+                Its ``non_matches`` key is present only with
+                ``document_non_matches=True``, as in the default output.
             recall_with_fd: If True, include FD in recall denominator (TP/(TP+FN+FD))
                             If False, use traditional recall (TP/(TP+FN))
             add_derived_metrics: Whether to add derived metrics to confusion matrix
@@ -1982,24 +2074,6 @@ class StructuredModel(BaseModel):
             - confidence_metrics: (optional) Confidence calibration metrics if requested
         """
         from .comparison_engine import ComparisonEngine
-
-        if (
-            evaluator_format
-            and not document_non_matches
-            and not in_list_item_metrics.get()
-        ):
-            # Once per process, like the other result-key deprecations: a bulk
-            # loop makes this call per document and the advice does not change.
-            warn_once(
-                "evaluator-format-uncollected-non-matches",
-                "",
-                "compare_with(evaluator_format=True) without "
-                "document_non_matches=True returns 'non_matches' as []: the "
-                "records were not collected, so it does not mean every field "
-                "matched. Pass document_non_matches=True to collect them. From "
-                "1.1.0 the 'non_matches' key is omitted unless "
-                "document_non_matches=True.",
-            )
 
         engine = ComparisonEngine(self)
         return engine.compare_with(
@@ -2720,6 +2794,15 @@ class StructuredModel(BaseModel):
                         if "comparator_config" not in extensions:
                             field_config.pop("comparator_config", None)
                         field_config.update(extensions)
+                    elif ConfigurationHelper.is_tuple_annotation(element_type):
+                        # Named as the singular field is, so the rebuilt list
+                        # keeps the element's length and types.
+                        tuple_type = field_config["type"]
+                        field_config["type"] = (
+                            f"List[Optional[{tuple_type}]]"
+                            if element_is_nullable
+                            else f"List[{tuple_type}]"
+                        )
                     elif union_type := cls._scalar_union_config_type(
                         element_type, nullable=element_is_nullable
                     ):

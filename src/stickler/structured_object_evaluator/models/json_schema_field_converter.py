@@ -22,7 +22,13 @@ from typing import (
 from pydantic.fields import FieldInfo, PydanticUndefined
 
 from .configuration_helper import ConfigurationHelper
-from .optional_annotation import is_optional_union, unwrap_annotated, unwrap_optional
+from .optional_annotation import (
+    is_optional_union,
+    is_union,
+    union_args,
+    unwrap_annotated,
+    unwrap_optional,
+)
 from .threshold_rule import stacklevel_outside
 
 # Bidirectional type mappings for export
@@ -175,29 +181,45 @@ def _stickler_mapping_type(annotation: Any) -> str:
     be handed by name (a model, a nested container) falls back to ``dict``,
     which keeps the field a mapping and drops only the per-value check.
     """
-    names = [
-        "Any" if arg is Any else PYTHON_TYPE_TO_STICKLER_TYPE.get(arg)
-        for arg in get_args(annotation)
-    ]
+    names = [_stickler_scalar_name(arg) for arg in get_args(annotation)]
     if len(names) == 2 and all(names):
         return f"Dict[{names[0]}, {names[1]}]"
     return "dict"
 
 
-def _stickler_tuple_type(annotation: Any) -> str:
-    """``Tuple[float, int]`` for a tuple of named primitives, else ``tuple``.
+def _stickler_scalar_name(annotation: Any) -> Optional[str]:
+    """The config name of a primitive or ``Any``, else None."""
+    return "Any" if annotation is Any else PYTHON_TYPE_TO_STICKLER_TYPE.get(annotation)
 
-    ``model_from_json`` resolves both spellings. It has none for ``...`` or for
-    an element it cannot be handed by name, so those fall back to ``tuple``,
-    which keeps the field a tuple and drops the length and element checks.
+
+def _stickler_tuple_name(annotation: Any) -> Optional[str]:
+    """The config name of a tuple whose every leaf has one, else None.
+
+    ``Tuple[float, float]``, ``Tuple[int, ...]`` and nested tuples such as
+    ``Tuple[Tuple[float, float], Tuple[float, float]]``. A bare ``tuple`` or
+    an element with no name (``Optional[int]``, a model) gives None.
     """
-    names = [
-        "Any" if arg is Any else PYTHON_TYPE_TO_STICKLER_TYPE.get(arg)
-        for arg in get_args(annotation)
-    ]
-    if names and all(names):
-        return f"Tuple[{', '.join(names)}]"
-    return "tuple"
+    args = get_args(annotation)
+    if not ConfigurationHelper.is_tuple_annotation(annotation):
+        return None
+    if len(args) == 2 and args[1] is Ellipsis:
+        args = args[:1]
+        suffix = ", ..."
+    else:
+        suffix = ""
+    names = [_stickler_scalar_name(arg) or _stickler_tuple_name(arg) for arg in args]
+    if not names or not all(names):
+        return None
+    return f"Tuple[{', '.join(names)}{suffix}]"
+
+
+def _stickler_tuple_type(annotation: Any) -> str:
+    """The config type of a tuple: its name, or ``tuple`` when it has none.
+
+    ``model_from_json`` resolves both. ``tuple`` keeps the field a tuple and
+    drops the length and element checks.
+    """
+    return _stickler_tuple_name(annotation) or "tuple"
 
 
 def string_accepts_every_value(annotation: Any) -> bool:
@@ -209,7 +231,10 @@ def string_accepts_every_value(annotation: Any) -> bool:
     those. It rejects a number, so ``Any``, ``Union[int, str]`` and an enum
     with an int value warn: the original takes ``1`` for ``Level.LOW``, the
     rebuilt field does not. It rejects bytes that are not UTF-8, so ``bytes``
-    warns. A ``NewType`` or ``type`` alias is read as the type it names.
+    warns. A ``NewType`` or ``type`` alias is read as the type it names, and
+    a union by its arms: it accepts every value only when each arm does. A
+    ``None`` arm is skipped, as it is for ``Optional[T]``: the rule judges the
+    type, not nullability.
     """
     while True:
         if isinstance(annotation, NewType):
@@ -218,6 +243,8 @@ def string_accepts_every_value(annotation: Any) -> bool:
             annotation = annotation.__value__
         else:
             break
+    if is_union(annotation):
+        return all(string_accepts_every_value(arm) for arm in union_args(annotation))
     if isinstance(annotation, type) and issubclass(annotation, str):
         return True
     if isinstance(annotation, type) and issubclass(annotation, Enum):
@@ -357,6 +384,14 @@ class JsonSchemaFieldConverter:
         )
         property_schema.update(extensions)
 
+        # A Choice, Score or Noul field records its question, so the import
+        # rebuilds a decision field rather than a plain exact-match one.
+        from stickler.decisions.primitives import SCHEMA_KEY, field_decision_spec
+
+        spec = field_decision_spec(field_info)
+        if spec is not None:
+            property_schema[SCHEMA_KEY] = spec.to_schema()
+
         # Add Pydantic field params
         if field_info.description:
             property_schema["description"] = field_info.description
@@ -402,7 +437,7 @@ class JsonSchemaFieldConverter:
             stickler_type = _stickler_mapping_type(field_type)
         elif ConfigurationHelper.is_plain_model_annotation(field_type):
             stickler_type = "dict"
-        elif field_type is tuple or get_origin(field_type) is tuple:
+        elif ConfigurationHelper.is_tuple_annotation(field_type):
             # Every tuple gets a type model_from_json() reads back, so none
             # reaches the warning below.
             stickler_type = _stickler_tuple_type(field_type)
