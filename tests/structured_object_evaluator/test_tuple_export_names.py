@@ -187,3 +187,49 @@ def test_a_nested_tuple_default_reimports_as_tuples(annotation, default):
     )
     score = Rebuilt().compare_with(Rebuilt(value=default))["overall_score"]
     assert score == 1.0
+
+
+@pytest.mark.parametrize(
+    "annotation, default",
+    [
+        (List[Tuple[int, int]], [(1, 2), (3, 4)]),
+        (List[Tuple[int, ...]], [(1, 2, 3)]),
+        (List[Optional[Tuple[int, int]]], [(1, 2), None]),
+        (Optional[List[Tuple[int, int]]], [(1, 2), (3, 4)]),
+    ],
+)
+def test_a_list_of_tuples_default_reimports_as_tuples(annotation, default):
+    # The list field infers ExactComparator, so inner lists scored 0.0 (#695).
+    class Holder(StructuredModel):
+        value: annotation = ComparableField(default=default)
+
+    _, Rebuilt = _export_and_rebuild(Holder)
+    assert Rebuilt().value == default
+    assert all(isinstance(item, tuple) for item in Rebuilt().value if item)
+    original = Holder().compare_with(Holder(value=default))["overall_score"]
+    rebuilt = Rebuilt().compare_with(Rebuilt(value=default))["overall_score"]
+    assert rebuilt == original == 1.0
+
+
+@pytest.mark.parametrize(
+    "type_string",
+    ["Union[List[int], Tuple[int, int]]", "List[Union[List[int], Tuple[int, int]]]"],
+)
+def test_a_list_default_under_a_multi_arm_union_stays_a_list(type_string):
+    # Picking the first arm that converts turned a List[int] default into a tuple.
+    default = [1, 2] if type_string.startswith("Union") else [[1, 2]]
+    Rebuilt = StructuredModel.model_from_json(
+        {
+            "model_name": "Holder",
+            "fields": {
+                "value": {
+                    "type": type_string,
+                    "default": default,
+                    "comparator": "ExactComparator",
+                }
+            },
+        }
+    )
+    assert Rebuilt().value == default
+    score = Rebuilt().compare_with(Rebuilt(value=default))["overall_score"]
+    assert score == 1.0

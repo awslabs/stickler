@@ -292,7 +292,10 @@ Each release links to full notes on the
   is now written by name, and an optional list element keeps its `Optional`
   (`List[Optional[Tuple[float, float]]]`); a tuple with an element that has
   no config name, such as `Optional[float]`, is still `tuple`. A nested tuple
-  default re-imports as tuples at every level, not as inner lists.
+  default re-imports as tuples at every level, not as inner lists, and so do
+  the tuples in a list default (`List[Tuple[int, int]]`,
+  `Optional[List[...]]`), which scored `0.0` against the equal tuples
+  ([#695](https://github.com/awslabs/stickler/issues/695)).
   `model_from_json()` raises `ValueError` for `...` anywhere but the second of
   two `Tuple` arguments.
 - **An exported field type that re-imports as a string field now warns.**
