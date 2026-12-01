@@ -18,7 +18,7 @@ import jinja2
 import pytest
 
 from stickler.comparators import BaseComparator
-from stickler.comparators.llm import LLMComparator
+from stickler.comparators.llm import LLMComparator, _LLMVerdict
 
 
 # Mock AWS exception classes to avoid botocore dependency in tests
@@ -79,6 +79,15 @@ class TestLLMComparator:
         """Helper to mock Agent response."""
         mock_result = MagicMock()
         mock_result.message = {"content": [{"text": content_text}]}
+        # No structured verdict, so compare() reads the text strictly (#506).
+        mock_result.structured_output = None
+        self.mock_agent.return_value = mock_result
+
+    def _mock_structured_verdict(self, match, text="ignored"):
+        """Helper to mock an Agent response that carries a structured verdict."""
+        mock_result = MagicMock()
+        mock_result.message = {"content": [{"text": text}]}
+        mock_result.structured_output = _LLMVerdict(match=match)
         self.mock_agent.return_value = mock_result
 
     def test_init(self):
@@ -535,3 +544,54 @@ class TestLLMComparator:
 
         with pytest.raises(Exception):
             self.comparator.compare("value1", "value2")
+
+    # Structured verdict (#584)
+
+    @pytest.mark.parametrize("match, expected", [(True, 1.0), (False, 0.0)])
+    def test_structured_verdict_scores_match(self, match, expected, recwarn):
+        self._mock_structured_verdict(match)
+        assert self.comparator.compare("a", "b") == expected
+        assert not recwarn.list
+        assert self.mock_agent.call_args.kwargs == {
+            "structured_output_model": _LLMVerdict
+        }
+
+    def test_structured_verdict_ignores_chatty_text(self, recwarn):
+        # The reply #506 scores 0.0 as text is read from the verdict instead.
+        self._mock_structured_verdict(True, text="True, they are equivalent.")
+        assert self.comparator.compare("a", "b") == 1.0
+        assert not recwarn.list
+        self.mock_agent.assert_called_once()
+
+    def test_structured_call_failure_falls_back_to_strict_text(self):
+        text_result = MagicMock()
+        text_result.message = {"content": [{"text": "true"}]}
+        self.mock_agent.side_effect = [
+            Exception("This model doesn't support tool use"),
+            text_result,
+        ]
+        assert self.comparator.compare("a", "b") == 1.0
+        assert self.mock_agent.call_count == 2
+        # The fallback asks for plain text.
+        assert self.mock_agent.call_args.kwargs == {}
+
+    def test_fallback_text_is_read_strictly(self):
+        text_result = MagicMock()
+        text_result.message = {"content": [{"text": "untrue"}]}
+        self.mock_agent.side_effect = [Exception("no structured output"), text_result]
+        with pytest.warns(UserWarning, match="LLMComparator"):
+            assert self.comparator.compare("a", "b") == 0.0
+
+    def test_missing_credentials_skip_the_fallback(self):
+        from stickler.comparators.llm import NoCredentialsError as LLMNoCredentialsError
+
+        self.mock_agent.side_effect = LLMNoCredentialsError()
+        with pytest.raises(LLMNoCredentialsError):
+            self.comparator.compare("a", "b")
+        self.mock_agent.assert_called_once()
+
+    def test_get_comparison_details_shows_structured_verdict(self):
+        self._mock_structured_verdict(False, text="False, they differ.")
+        details = self.comparator.get_comparison_details("a", "b")
+        assert details["llm_response"] == "false"
+        assert details["comparison_result"] == 0.0
