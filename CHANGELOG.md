@@ -377,7 +377,14 @@ Each release links to full notes on the
   positive, against `None` a false negative. `to_stickler_config()` and
   `to_json_schema()` name `ExactComparator`. A comparator named with
   `comparator=` is never replaced; declare one, such as
-  `PointDistanceComparator`, for partial credit
+  `PointDistanceComparator`, for partial credit. A field typed `Any` or
+  `Sequence[int]` with no comparator named compares two tuples, or two sets, the
+  same way, at the top level, on a nested model and in a list-of-models item:
+  two identical tuples there scored `0.0` in `compare_with()` and `1.0` in
+  `compare()`. A tuple or set inside a `List[Any]` still uses the list's
+  comparator. With an inferred comparator, `compare()` now scores a tuple
+  against a list or a set as `0.0`, as `compare_with()` does. A declared
+  comparator gives the same scores as before in both readers
   ([#391](https://github.com/awslabs/stickler/issues/391)).
 
 ### Performance

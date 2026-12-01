@@ -13,16 +13,19 @@ class-definition time, like the list of tuples in #659, so the export names it.
 A comparator named with ``comparator=`` is never replaced.
 """
 
+import datetime
 import os
 import subprocess
 import sys
 from typing import (
     AbstractSet,
     Annotated,
+    Any,
     FrozenSet,
     List,
     NamedTuple,
     Optional,
+    Sequence,
     Set,
     Tuple,
 )
@@ -30,6 +33,8 @@ from typing import (
 import pytest
 
 from stickler import (
+    BaseComparator,
+    BBoxIoUComparator,
     ComparableField,
     ExactComparator,
     LevenshteinComparator,
@@ -251,6 +256,116 @@ class TestATupleInsideAListedModel:
         assert gt.compare(pred) == pytest.approx(0.75)
 
 
+class TestATupleOrSetValueIsOneValueInAnyField:
+    """With an inferred comparator, the value decides, not only the annotation.
+
+    An ``Any`` or ``Sequence[int]`` field holding two identical tuples scored
+    0.0 in ``compare_with()``, and 1.0 in ``compare()`` through the inferred
+    Levenshtein. Two tuples, or two sets, now go to ``ExactComparator`` in both.
+    """
+
+    @pytest.mark.parametrize(
+        "annotation", [Any, Optional[Any], Optional[Sequence[int]]]
+    )
+    @pytest.mark.parametrize(
+        "gt, pred, score, label",
+        [
+            ((1, 2), (1, 2), 1.0, ["tp"]),
+            ((1, 2), (2, 1), 0.0, ["fd"]),
+            ((1, 2), [1, 2], 0.0, ["fd"]),
+            ((), (), 1.0, ["tp"]),
+            ((), None, 0.0, ["fn"]),
+        ],
+    )
+    def test_a_tuple(self, annotation, gt, pred, score, label):
+        model = _holder(annotation, ComparableField())
+        field_score, field_label, raw = _readers(model, gt, pred)
+        assert (field_score, field_label) == (score, label)
+        assert raw == score
+
+    @pytest.mark.parametrize(
+        "gt, pred, score, label",
+        [
+            ({"a", "b"}, {"b", "a"}, 1.0, ["tp"]),
+            ({"a"}, frozenset({"a"}), 1.0, ["tp"]),
+            ({"a", "b"}, {"a"}, 0.0, ["fd"]),
+            (set(), set(), 1.0, ["tp"]),
+            ((1, 2), {1, 2}, 0.0, ["fd"]),
+        ],
+    )
+    def test_a_set(self, gt, pred, score, label):
+        model = _holder(Any, ComparableField())
+        assert _readers(model, gt, pred) == (score, label, score)
+
+    @pytest.mark.parametrize(
+        "gt, pred, score, label",
+        [
+            ((1, 2), "(1, 2)", 0.0, ["fd"]),
+            ({"a"}, "{'a'}", 0.0, ["fd"]),
+            (frozenset({"a"}), "frozenset({'a'})", 0.0, ["fd"]),
+            (("A",), ("a",), 0.0, ["fd"]),
+            (datetime.date(2020, 1, 2), datetime.date(2020, 1, 2), 1.0, ["tp"]),
+            (datetime.timedelta(3), datetime.timedelta(3), 1.0, ["tp"]),
+        ],
+    )
+    def test_any_other_pair_keeps_its_rule(self, gt, pred, score, label):
+        # A tuple or set against its own repr is still a mismatch, the
+        # comparator is case sensitive, and scalars still reach the inferred one.
+        model = _holder(Any, ComparableField())
+        assert _readers(model, gt, pred) == (score, label, score)
+
+    def test_a_dict_view_keeps_its_rule(self):
+        # A dict view is an abstract set whose members need not be hashable.
+        items = {"a": bytearray(b"x")}.items()
+        model = _holder(Any, ComparableField())
+        assert _readers(model, items, items) == (0.0, ["fd"], 0.0)
+
+    def test_a_declared_comparator_is_kept(self):
+        model = _holder(Any, ComparableField(comparator=LevenshteinComparator()))
+        field_score, label, raw = _readers(model, (1, 2), (2, 1))
+        assert label == ["tp"]
+        assert field_score == raw == pytest.approx(0.6667, abs=1e-4)
+
+    def test_a_nested_model_and_a_list_item_agree(self):
+        inner = _holder(Any, ComparableField())
+
+        class Outer(StructuredModel):
+            one: inner = ComparableField()
+            many: List[inner] = ComparableField()
+
+        gt = Outer(one=inner(f=(1, 2)), many=[inner(f=(1, 2)), inner(f=(5, 6))])
+        same = Outer(one=inner(f=(1, 2)), many=[inner(f=(5, 6)), inner(f=(1, 2))])
+        assert gt.compare_with(same)["field_scores"] == {"one": 1.0, "many": 1.0}
+        assert gt.compare(same) == 1.0
+
+        flipped = Outer(one=inner(f=(2, 1)), many=[inner(f=(5, 6)), inner(f=(2, 1))])
+        result = gt.compare_with(flipped, include_confusion_matrix=True)
+        counts = result["confusion_matrix"]["fields"]["many"]["overall"]
+        assert (counts["tp"], counts["fd"]) == (1, 1)
+        assert result["field_scores"] == {"one": 0.0, "many": 0.5}
+        assert gt.compare(flipped) == result["overall_score"] == 0.25
+
+    @pytest.mark.parametrize("seed", ["0", "1", "2", "3", "5", "42"])
+    def test_a_set_does_not_depend_on_the_hash_seed(self, seed):
+        code = """
+from typing import Any
+from stickler import ComparableField, StructuredModel
+
+class Model(StructuredModel):
+    s: Any = ComparableField()
+
+items = [f"item{i}" for i in range(12)]
+gt, pred = Model(s=set(items)), Model(s=set(reversed(items)))
+print(gt.compare_with(pred)["field_scores"]["s"], gt.compare(pred))
+"""
+        env = {**os.environ, "PYTHONHASHSEED": seed}
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, env=env
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.split() == ["1.0", "1.0"]
+
+
 class TestADeclaredComparatorIsKept:
     def test_levenshtein_still_scores_the_repr(self):
         model = _holder(
@@ -268,6 +383,146 @@ class TestADeclaredComparatorIsKept:
         assert model._get_comparison_info("f").comparator is comparator
         field_score, _, raw = _readers(model, (0.0, 0.0), (0.0, 0.5))
         assert field_score == raw == comparator.compare((0.0, 0.0), (0.0, 0.5))
+
+
+class _FixedScore(BaseComparator):
+    def _compare(self, a, b):
+        return 0.42
+
+
+class TestADeclaredComparatorKeepsItsReachInCompare:
+    """compare() calls a declared comparator on a pair holding a tuple or set,
+    even against a list or a set, as before #391; an inferred one does not."""
+
+    @pytest.mark.parametrize(
+        "annotation, comparator, gt, pred, score",
+        [
+            (
+                Sequence[float],
+                PointDistanceComparator(max_distance=1.0),
+                (1.0, 2.0),
+                [1.0, 2.0],
+                1.0,
+            ),
+            (Any, _FixedScore(), (1.0, 2.0), [1.0, 2.0], 0.42),
+            (Any, _FixedScore(), [1.0, 2.0], (1.0, 2.0), 0.42),
+            (Any, _FixedScore(), {1, 2}, (1, 2), 0.42),
+            (
+                Sequence[float],
+                BBoxIoUComparator(),
+                (0, 0, 10, 10),
+                [0, 0, 10, 10],
+                1.0,
+            ),
+            (Any, LevenshteinComparator(), (1, 2), {1, 2}, 0.6667),
+        ],
+    )
+    def test_compare_calls_it(self, annotation, comparator, gt, pred, score):
+        model = _holder(annotation, ComparableField(comparator=comparator))
+        assert model(f=gt).compare_field_raw("f", pred) == pytest.approx(
+            score, abs=1e-4
+        )
+        assert model(f=gt).compare(model(f=pred)) == pytest.approx(score, abs=1e-4)
+
+    @pytest.mark.parametrize("gt, pred", [((1.0, 2.0), [1.0, 2.0]), ((1, 2), {1, 2})])
+    def test_an_inferred_one_is_not_called(self, gt, pred):
+        model = _holder(Any, ComparableField())
+        assert _readers(model, gt, pred) == (0.0, ["fd"], 0.0)
+
+
+class _TypeAware(BaseComparator):
+    def _compare(self, a, b):
+        return 0.3 if type(a) is type(b) else 0.7
+
+
+_DECLARED_PAIRS = [
+    ((1.0, 2.0), [1.0, 2.0]),
+    ([1.0, 2.0], (1.0, 2.0)),
+    ((1.0, 2.0), (1.0, 2.0)),
+    ((1.0, 2.0), (2.0, 1.0)),
+    ((1, 2), {1, 2}),
+    ({1, 2}, (1, 2)),
+    ({"a"}, {"a", "b"}),
+    ((0, 0, 10, 10), [0, 0, 10, 10]),
+    ((), []),
+]
+
+
+class TestADeclaredComparatorScoresAsBefore:
+    """A declared comparator on an ``Any`` field, measured before #391.
+
+    Each row is ``(compare(), compare_with())`` for the pairs above, in order.
+    A tuple against a list still scores in ``compare()`` and 0.0 in
+    ``compare_with()``, as it did.
+    """
+
+    @pytest.mark.parametrize(
+        "comparator, expected",
+        [
+            pytest.param(
+                PointDistanceComparator(max_distance=1.0),
+                [
+                    (1.0, 0.0),
+                    (1.0, 0.0),
+                    (1.0, 1.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
+                ],
+                id="point-distance",
+            ),
+            pytest.param(
+                _TypeAware(),
+                [
+                    (0.7, 0.0),
+                    (0.7, 0.0),
+                    (0.3, 0.0),
+                    (0.3, 0.0),
+                    (0.7, 0.7),
+                    (0.7, 0.7),
+                    (0.3, 0.0),
+                    (0.7, 0.0),
+                    (0.7, 0.0),
+                ],
+                id="custom",
+            ),
+            pytest.param(
+                LevenshteinComparator(),
+                [
+                    (0.8, 0.0),
+                    (0.8, 0.0),
+                    (1.0, 1.0),
+                    (0.8, 0.8),
+                    (0.6667, 0.6667),
+                    (0.6667, 0.6667),
+                    (0.5, 0.5),
+                    (0.8571, 0.0),
+                    (0.0, 0.0),
+                ],
+                id="levenshtein",
+            ),
+            pytest.param(
+                BBoxIoUComparator(),
+                [(0.0, 0.0)] * 7 + [(1.0, 0.0), (0.0, 0.0)],
+                id="bbox-iou",
+            ),
+        ],
+    )
+    def test_both_readers(self, comparator, expected):
+        model = _holder(Any, ComparableField(comparator=comparator))
+        measured = []
+        for gt, pred in _DECLARED_PAIRS:
+            left, right = model(f=gt), model(f=pred)
+            measured.append(
+                (
+                    round(left.compare(right), 4),
+                    round(left.compare_with(right)["field_scores"]["f"], 4),
+                )
+            )
+        assert measured == expected
 
 
 class TestTheExportNamesTheComparatorThatScores:

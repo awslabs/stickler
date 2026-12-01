@@ -183,7 +183,7 @@ def test_an_empty_list_in_an_open_sub_field_is_null(
         pytest.param(b"", "", _expect(fn=1), id="empty-bytes-vs-empty-str"),
         pytest.param(set(), {}, _expect(fn=1), id="empty-set-vs-empty-dict"),
         pytest.param("  ", "  ", _expect(tp=1), id="whitespace-vs-itself"),
-        pytest.param((), (), _expect(fd=1), id="empty-tuple-vs-itself"),
+        pytest.param((), (), _expect(tp=1), id="empty-tuple-vs-itself"),
     ],
 )
 @pytest.mark.parametrize(
@@ -1740,7 +1740,7 @@ def test_a_fixed_score_element_sub_field_warns_as_without_it(
 @pytest.mark.parametrize(
     "gt, pred, expected",
     [
-        pytest.param(("a", "b"), ("a", "b"), NonMatchType.FALSE_DISCOVERY, id="tuple"),
+        pytest.param(("a", "b"), ("a", "c"), NonMatchType.FALSE_DISCOVERY, id="tuple"),
         pytest.param("  ", "x", NonMatchType.FALSE_DISCOVERY, id="whitespace"),
         pytest.param("  ", None, NonMatchType.FALSE_NEGATIVE, id="whitespace-vs-none"),
     ],
