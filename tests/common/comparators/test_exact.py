@@ -1,5 +1,10 @@
 """Tests for ExactComparator."""
 
+from decimal import Decimal
+
+import numpy as np
+import pytest
+
 from stickler.comparators import ExactComparator
 
 
@@ -283,3 +288,43 @@ class TestExactComparatorSets:
     def test_a_none_member_is_not_the_nan_marker(self):
         assert self.comparator.compare({None}, {float("nan")}) == 0.0
         assert self.comparator.compare({None}, {None}) == 1.0
+
+    # A NaN of any real-number type gets the marker, not only a Python float. The
+    # scalar path scores two NaNs of one type 1.0 and two of different types 0.0,
+    # and a member is scored the same way.
+
+    @pytest.mark.parametrize(
+        "nan_of",
+        [
+            pytest.param(float, id="float"),
+            pytest.param(lambda: np.float32("nan"), id="np.float32"),
+            pytest.param(lambda: np.float64("nan"), id="np.float64"),
+            pytest.param(lambda: Decimal("NaN"), id="Decimal"),
+        ],
+    )
+    def test_two_nan_members_of_one_type_compare_equal(self, nan_of):
+        nan = nan_of()
+        assert self.comparator.compare(nan, nan_of()) == 1.0
+        assert self.comparator.compare({nan}, {nan_of()}) == 1.0
+        assert self.comparator.compare({("a", nan)}, {("a", nan_of())}) == 1.0
+
+    def test_a_numpy_or_decimal_nan_member_is_still_not_a_number(self):
+        nan = np.float32("nan")
+        assert self.comparator.compare({nan}, {1.0}) == 0.0
+        assert self.comparator.compare({nan, 1.0}, {1.0}) == 0.0
+        assert self.comparator.compare({Decimal("NaN")}, {1.0}) == 0.0
+
+    @pytest.mark.parametrize(
+        "left, right",
+        [
+            pytest.param(lambda: np.float32("nan"), lambda: float("nan"), id="np32-float"),
+            pytest.param(lambda: np.float32("nan"), lambda: np.float64("nan"), id="np32-np64"),
+            pytest.param(lambda: float("nan"), lambda: Decimal("NaN"), id="float-Decimal"),
+            pytest.param(lambda: np.float32("nan"), lambda: Decimal("NaN"), id="np32-Decimal"),
+        ],
+    )
+    def test_nan_members_of_different_types_stay_apart(self, left, right):
+        """As the scalar path keeps them apart, which reads them by their type."""
+        a, b = left(), right()
+        assert self.comparator.compare(a, b) == 0.0
+        assert self.comparator.compare({a}, {b}) == 0.0
