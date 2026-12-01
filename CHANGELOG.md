@@ -47,8 +47,10 @@ Each release links to full notes on the
 - `AngleComparator`, which compares angles such as heading or yaw by their
   shortest difference around the circle, so `359` and `1` are 2 degrees apart.
   It scores 1.0 within `max_angular_difference` and 0.0 beyond it, in
-  `angle_unit` `"degrees"` (default) or `"radians"`. Invalid configuration
-  raises `ValueError`; a non-numeric or infinite angle scores 0.0.
+  `angle_unit` `"degrees"` (default) or `"radians"`. Invalid configuration,
+  including a non-string `angle_unit`, raises `ValueError`
+  ([#663](https://github.com/awslabs/stickler/issues/663)); a non-numeric or
+  infinite angle scores 0.0.
 - `PointDistanceComparator` scores two 2D or 3D points by Euclidean distance,
   `max(0.0, 1.0 - distance / max_distance)`. Positions scored as separate `x`,
   `y` and `z` fields under `NumericComparator(absolute_tolerance=...)` gate on
@@ -314,8 +316,10 @@ Each release links to full notes on the
   the type when the rebuilt string field rejects some of its values: `Decimal`,
   `UUID`, dates, sets, `bytes`, `Any`, `Union[int, str]`, an `IntEnum`, a tuple
   in `to_json_schema()`, and a list of these in `to_json_schema()`. An enum with
-  only string values, a `Literal` of strings, and a `NewType` or `type` alias of
-  `str` do not warn. `to_stickler_config()` also warns for a list element type
+  only string values, a `Literal` of strings, a `NewType` or `type` alias of
+  `str`, and a union whose arms other than `None` are all `str` or one of these
+  do not warn ([#662](https://github.com/awslabs/stickler/issues/662)).
+  `to_stickler_config()` also warns for a list element type
   `model_from_json()` cannot read, such as `List[Decimal]`. `model_from_json()`
   turns a list default on a tuple field back into a tuple
   ([#636](https://github.com/awslabs/stickler/issues/636)).
@@ -336,6 +340,16 @@ Each release links to full notes on the
   `BBoxIoUComparator` change score. A custom comparator opts in by overriding
   `scores_as_one_value()`
   ([#635](https://github.com/awslabs/stickler/issues/635)).
+- **A `Sequence[X]` field holding a list follows the list null rule, as `List[X]` does.**
+  `None` against `[]` or a list of only NaN was an FA scoring `0.0` (the
+  reverse an FN), and `[]` against `[]` recorded no count at all, where
+  `List[X]` records a TN scoring `1.0`.
+  Under `BBoxIoUComparator`, `Optional[Sequence[float]]` now gives a TN for two
+  null lists, as `Optional[List[float]]` does. In a `List[StructuredModel]`
+  element, a `Sequence[str]` sub-field now goes to the dispatcher directly,
+  and `None` against `[]` there scores `1.0`, not `0.0`.
+  Bare `Sequence` and `Sequence[Any]` are unchanged, since they also hold a
+  string ([#661](https://github.com/awslabs/stickler/issues/661)).
 
 - **A comparator key on a nested model now warns instead of being dropped in
   silence or refused.** A nested model is scored field by field, so its
