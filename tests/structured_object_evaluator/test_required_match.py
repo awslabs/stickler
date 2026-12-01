@@ -4,9 +4,9 @@ Without the option, one wrong field still lets an object match: with four
 fields and one wrong, the object scores 0.75, above the default
 ``match_threshold`` of 0.7, so it counts as a true positive. A field marked
 ``required_match=True`` fails when its score is not at or above its threshold,
-and the pair is then excluded from the candidates before the assignment. The
-two objects it would have joined are left unmatched, one false negative and one
-false positive, and the pair is never a false discovery.
+and the pair is then excluded from the candidates before the assignment. An
+object left with no allowed partner is a false negative or a false positive,
+and a vetoed pair is never a false discovery.
 """
 
 from typing import Annotated, Dict, List, Optional

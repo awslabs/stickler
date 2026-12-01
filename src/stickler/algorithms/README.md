@@ -46,7 +46,8 @@ items into two groups. It never puts a pair back into the unpaired counts. With
 
 The four leaf counts cover `m + n - k` items once each, so nothing is counted
 twice and nothing is dropped. Without exclusions `k` is `min(m, n)` and only one
-of `fn` and `fa` can be non zero; one vetoed pair leaves `fn` 1 and `fa` 1.
+of `fn` and `fa` can be non zero. With exclusions both can be: a 1 x 1 input
+whose pair is vetoed gives `fn` 1 and `fa` 1.
 `tp + fp == n` and `tp + fn + fd == m`, which is why `precision` and `recall`
 have a denominator in closed form and the method needs no special case per
 input shape.

@@ -48,7 +48,7 @@ def defer_pair_warnings() -> Iterator[None]:
 
 def _fails_required_match(gt_item: Any, pred_item: Any) -> bool:
     """Whether a required field vetoes this pair; False for a non-model item."""
-    fails = getattr(gt_item, "fails_required_match", None)
+    fails = getattr(gt_item, "_fails_required_match", None)
     return fails is not None and fails(pred_item)
 
 

@@ -363,9 +363,9 @@ class HungarianMatcher:
             ]
 
         # match() assigns exactly min(m, n) pairs unless pairs are excluded. The
-        # four counts below cover m + n - k items, so a vetoed pair leaves one
-        # item in fn and one in fa. The threshold splits the pairs into tp and
-        # fd. It does not un-match them, which is why a paired item never
+        # four counts below cover m + n - k items, so an item left without an
+        # allowed partner lands in fn or fa. The threshold splits the pairs into
+        # tp and fd. It does not un-match them, which is why a paired item never
         # reaches fn or fa.
         tp = sum(
             1
