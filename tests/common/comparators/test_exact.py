@@ -1,6 +1,7 @@
 """Tests for ExactComparator."""
 
 from decimal import Decimal
+from enum import Enum
 
 import numpy as np
 import pytest
@@ -247,6 +248,36 @@ class TestExactComparatorSets:
         assert self.comparator.compare({1}, {True}) == 0.0
         assert self.comparator.compare({1}, {1}) == 1.0
         assert self.comparator.compare({1.0}, {1.0}) == 1.0
+
+    # The same rule, for the pairs `==` merges and the scalar path still keeps
+    # apart, because it compares their text.
+
+    @pytest.mark.parametrize(
+        "left, right",
+        [
+            pytest.param(0.0, -0.0, id="0.0--0.0"),
+            pytest.param(Decimal("1"), Decimal("1.0"), id="Decimal-1-1.0"),
+        ],
+    )
+    def test_members_that_compare_equal_but_are_written_differently_stay_apart(
+        self, left, right
+    ):
+        assert left == right  # the set's `==` would merge them
+        assert self.comparator.compare(left, right) == 0.0
+        assert self.comparator.compare({left}, {right}) == 0.0
+        assert self.comparator.compare({left}, {left}) == 1.0
+
+    def test_a_str_enum_member_is_not_its_plain_string(self):
+        """A str-mixin enum member is a str, so `==` and the fold both merge it with
+        its plain value. The scalar path reads it by its type, and so does a member."""
+
+        class SE(str, Enum):
+            A = "A"
+
+        for comparator in (self.comparator, self.case_insensitive):
+            assert comparator.compare(SE.A, "A") == 0.0
+            assert comparator.compare({SE.A}, {"A"}) == 0.0
+            assert comparator.compare({SE.A}, {SE.A}) == 1.0
 
     def test_case_insensitive_folds_nested_sets(self):
         """Case folding reaches a set inside the set, whatever the inner order."""

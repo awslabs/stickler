@@ -139,8 +139,11 @@ class ExactComparator(BaseComparator):
 def _normalize_member(value: Any, fold: bool) -> tuple:
     """Make one set member comparable without depending on iteration order.
 
-    Returns ``(type, value)`` so that members Python treats as equal but that
-    are written differently, such as ``1``, ``1.0`` and ``True``, stay distinct.
+    A member is told apart exactly as it is when compared as a scalar
+    (``ExactComparator._compare``), which reads a value by its type and its
+    text. So the key is ``(type, str(value))``: members Python treats as equal
+    but that are written differently, such as ``1``, ``1.0`` and ``True``, or
+    ``0.0`` and ``-0.0``, stay distinct, where the ``==`` of a set merges them.
     A string is case-folded when ``fold`` is set. A nested set becomes a
     frozenset of normalised members, so it is both order-independent and folded.
     A NaN becomes one marker for its type, so two NaN members of one type compare
@@ -150,8 +153,10 @@ def _normalize_member(value: Any, fold: bool) -> tuple:
         return (frozenset, frozenset(_normalize_member(item, fold) for item in value))
     if isinstance(value, tuple):
         return (type(value), tuple(_normalize_member(item, fold) for item in value))
-    if fold and isinstance(value, str):
-        return (str, value.casefold())
+    if type(value) is str:
+        # Only a plain str is folded. A str subclass, such as a str-mixin enum
+        # member, is its own type as a scalar, so it keeps its type and text.
+        return (str, value.casefold()) if fold else (str, value)
     if _is_nan(value):
         # A float NaN is absent under the shared policy (BaseComparator.compare),
         # and two absent values score 1.0. A set tests membership with ==, and
@@ -159,7 +164,7 @@ def _normalize_member(value: Any, fold: bool) -> tuple:
         # The marker keeps the type: the scalar path scores a NaN against a NaN of
         # another type 0.0, and a member is scored the same way.
         return (type(value), "nan")
-    return (type(value), value)
+    return (type(value), str(value))
 
 
 def _is_nan(value: Any) -> bool:
