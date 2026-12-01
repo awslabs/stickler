@@ -123,6 +123,7 @@ This directory contains comprehensive examples demonstrating the core functional
   - Also a near-vehicle safety slice, a rare-class collapse, `non_matches` on a scene map, a nuScenes-style greedy cross-check and a pass/fail CI gate
   - CPU only, about 5 min plus the download, about 2.2 GB peak memory
   - Needs `required_match`, new in 1.1.0; until it ships: `pip install "git+https://github.com/awslabs/stickler@dev" "huggingface_hub>=0.25" "matplotlib>=3.8"`
+  - The four charts are also saved in `examples/notebooks/img/warehouse_*.png` so they show without running it; re-export them when the results hash changes
 
 ## 🎯 What Each Example Demonstrates
 
