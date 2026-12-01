@@ -274,6 +274,9 @@ class ComparisonDispatcher:
         """One false discovery, scoring 0.0: the pair cannot be compared.
 
         Object-pair refusals and mismatched types share this result shape.
+        ``not_comparable`` marks it, so a reader of the field result does not
+        take the 0.0 for a score that was compared and fell below a threshold
+        of 0.0 (#509).
         """
         return {
             "overall": {"tp": 0, "fa": 0, "fd": 1, "fp": 1, "tn": 0, "fn": 0},
@@ -282,6 +285,7 @@ class ComparisonDispatcher:
             "similarity_score": 0.0,
             "threshold_applied_score": 0.0,
             "weight": weight,
+            "not_comparable": True,
         }
 
     def handle_list_field_dispatch(
