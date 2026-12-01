@@ -655,6 +655,31 @@ def test_a_list_element_warns_by_the_same_rule(
 
 
 @pytest.mark.parametrize(
+    "element",
+    [
+        Optional[str],
+        Union[str, Literal["b"], None],
+        Union[Letter, str, None],
+        Annotated[Union[str, Literal["b"], None], "m"],
+    ],
+)
+def test_a_list_element_with_a_none_arm_keeps_its_none_items(element):
+    # The warning rule skips a None arm, so the items must carry null. A union
+    # of several arms plus None wrote string items without it, and the rebuilt
+    # model rejected the None items the original accepts.
+    class Holder(StructuredModel):
+        items: List[element] = ComparableField()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        schema = Holder.to_json_schema()
+    assert not [w for w in caught if "has no export type" in str(w.message)]
+    assert schema["properties"]["items"]["items"] == {"type": ["string", "null"]}
+    rebuilt = StructuredModel.from_json_schema(json.loads(json.dumps(schema)))
+    assert rebuilt(items=["a", None]).items == ["a", None]
+
+
+@pytest.mark.parametrize(
     "annotation, comparator, default",
     [
         (Tuple[int, int], ExactComparator(), (1, 2)),

@@ -38,7 +38,12 @@ from .configuration_helper import ConfigurationHelper
 from .evaluator_format_helper import EvaluatorFormatHelper
 from .metrics_helper import MetricsHelper
 from .null_helper import NullHelper
-from .optional_annotation import union_args, unwrap_annotated, unwrap_optional
+from .optional_annotation import (
+    is_union,
+    union_args,
+    unwrap_annotated,
+    unwrap_optional,
+)
 from .rich_value_helper import RichValueHelper
 from .threshold_helper import model_identity as _model_identity
 from .threshold_helper import warn_if_threshold_is_zero as _warn_if_threshold_is_zero
@@ -2305,6 +2310,15 @@ class StructuredModel(BaseModel):
                 # Annotated is stripped for the same reason, so
                 # `List[Annotated[Card, "m"]]` reaches the recursive branch.
                 _, element_is_nullable = cls._unwrap_optional(unwrap_annotated(args[0]))
+                # A union of several arms plus None is nullable too.
+                # `_unwrap_optional` reads only `Optional[T]`, so
+                # `List[Union[str, Literal["b"], None]]` wrote string items
+                # without null, and the rebuilt model rejected its None items.
+                element_annotation = unwrap_annotated(args[0])
+                if is_union(element_annotation) and type(None) in get_args(
+                    element_annotation
+                ):
+                    element_is_nullable = True
                 element_type = ConfigurationHelper.strip_annotation_wrappers(args[0])
 
                 if cls._is_structured_model_type(element_type):
