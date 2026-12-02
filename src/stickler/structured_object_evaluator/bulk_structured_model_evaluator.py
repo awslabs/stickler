@@ -402,7 +402,7 @@ class BulkStructuredModelEvaluator:
     def _accumulate_result(
         self, comparison_result: Dict[str, Any], doc_id: Optional[str]
     ) -> bool:
-        """``update_from_comparison_result``; False if an accumulator rejected the document."""
+        """Accumulate one result; return False if an accumulator rejected it."""
         given_doc_id = doc_id
         if doc_id is None:
             doc_id = f"doc_{self._processed_count}"

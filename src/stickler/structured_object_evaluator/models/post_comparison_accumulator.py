@@ -43,8 +43,9 @@ class PostComparisonAccumulator(ABC):
         A no-op by default. Override it when the metrics depend on which
         document a result came from, for example to resample by document.
         An exception here rejects the document: it is recorded as this
-        accumulator's error and counted nowhere, by no accumulator and not in
-        the confusion matrix or ``document_count``.
+        accumulator's error and counted nowhere else. A document can also be
+        dropped after this call (another hook raised, or counting failed), so
+        record the document in ``accumulate``, not here.
         """
 
     @abstractmethod

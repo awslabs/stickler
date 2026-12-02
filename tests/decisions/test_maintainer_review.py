@@ -172,6 +172,42 @@ def test_merged_shards_with_a_rejected_repeat_agree():
     assert res.accumulator_errors == {"decision_metrics": 2}
 
 
+def test_document_that_fails_to_count_does_not_use_up_its_doc_id():
+    gold, pred = YesNo(q=True), YesNo.from_json({"q": noul(0.9)})
+    good = gold.compare_with(pred, include_confusion_matrix=True, document_field_comparisons=True)
+    ev = BulkStructuredModelEvaluator(target_schema=YesNo)
+    ev.update_from_comparison_result({**good, "confusion_matrix": {"overall": None}}, doc_id="d")
+    ev.update_from_comparison_result(good, doc_id="d")
+    res = ev.compute()
+    assert res.decision_metrics["document_count"] == res.document_count == 1
+    assert len(res.errors) == 1 and res.accumulator_errors is None
+
+
+def test_document_another_accumulator_rejects_counts_nowhere():
+    class RejectsBad:  # duck-typed, as the evaluator allows
+        name = "rejects_bad"
+
+        def reset(self):
+            pass
+
+        def start_document(self, doc_id):
+            if doc_id == "bad":
+                raise ValueError("bad document")
+
+        def accumulate(self, comparison_result, prediction_raw):
+            pass
+
+        def compute(self):
+            return None
+
+    ev = BulkStructuredModelEvaluator(target_schema=YesNo, accumulators=[DecisionAccumulator(YesNo), RejectsBad()])
+    for doc_id in ("a", "bad"):
+        ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id=doc_id)
+    res = ev.compute()
+    assert res.decision_metrics["document_count"] == res.document_count == 1
+    assert res.accumulator_errors == {"rejects_bad": 1}
+
+
 def test_grouped_repeat_counts_everywhere():
     ev = BulkStructuredModelEvaluator(
         target_schema=YesNo, accumulators=[DecisionAccumulator(YesNo, repeated_doc_ids="group")]
