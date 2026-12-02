@@ -6,7 +6,7 @@ from .threshold_helper import ThresholdHelper
 
 
 class MetricsHelper:
-    """Helper class for calculating and aggregating confusion matrix metrics."""
+    """Helper class for derived metrics and score-to-binary conversion."""
 
     def calculate_derived_metrics(
         self, metrics: Dict[str, int], recall_with_fd: bool = False
