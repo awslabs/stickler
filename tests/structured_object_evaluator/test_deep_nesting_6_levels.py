@@ -530,8 +530,8 @@ class TestDeepNesting6Levels:
         for i in range(10):  # Create 10 companies for stress testing
             companies.append(self.create_test_company("base"))
 
-        # Bound the work for each fixture with reporting enabled. Accept fewer
-        # calls so comparison optimizations can still pass.
+        # Use the recorded comparison counts with reporting enabled as upper
+        # bounds so comparison optimizations can still pass.
         comparison_budgets = (("level6_diff", 13_920), ("level3_diff", 15_665))
         original_compare = BaseComparator.compare
         comparison_calls = 0
