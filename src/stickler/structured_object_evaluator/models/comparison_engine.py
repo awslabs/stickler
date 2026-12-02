@@ -5,6 +5,7 @@ comparison process for StructuredModel instances, coordinating between the
 dispatcher, collectors, and calculators.
 """
 
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Union
 
 from stickler.structured_object_evaluator.models.bbox import MAPCalculator
@@ -29,6 +30,23 @@ _COMPARE_WITH_WARN_STACKLEVEL = 3
 #: ComparisonEngine.compare_with (2), StructuredModel.compare_with (3),
 #: caller (4).
 _COMPARE_WITH_WARN_ONCE_STACKLEVEL = 4
+
+_ACTIVE_LIST_MATCHES: ContextVar[
+    Optional[Dict[tuple[int, int], tuple[list, list, list[tuple[Any, Any]]]]]
+] = ContextVar("stickler_active_list_matches", default=None)
+
+
+def _record_active_list_matches(
+    gt_list: list, pred_list: list, matched_items: list[tuple[Any, Any]]
+) -> None:
+    """Record accepted list pairings for the active comparison traversal."""
+    active_matches = _ACTIVE_LIST_MATCHES.get()
+    if active_matches is not None:
+        active_matches[(id(gt_list), id(pred_list))] = (
+            gt_list,
+            pred_list,
+            matched_items,
+        )
 
 
 class ComparisonEngine:
@@ -161,45 +179,49 @@ class ComparisonEngine:
         total_score = 0.0
         total_weight = 0.0
 
-        for field_name in self.model.__class__.model_fields:
-            if field_name == "extra_fields":
-                continue
-
-            gt_val = getattr(self.model, field_name)
-            pred_val = getattr(other, field_name, None)
-
-            # Enhanced dispatch returns both metrics AND scores
-            field_result = dispatcher.dispatch_field_comparison(field_name, gt_val, pred_val)
-
-            result["fields"][field_name] = field_result
-
-            # Simple aggregation to overall metrics
-            self._aggregate_to_overall(field_result, result["overall"])
-
-            # Score percolation - aggregate scores upward
-            if "similarity_score" in field_result and "weight" in field_result:
-                weight = field_result["weight"]
-                threshold_applied_score = field_result["threshold_applied_score"]
-                total_score += threshold_applied_score * weight
-                total_weight += weight
-
-        # CRITICAL FIX: Handle hallucinated fields (extra fields) as False Alarms
-        extra_fields_fa = self._count_extra_fields_as_false_alarms(
-            other, field_results=result["fields"]
+        token = (
+            _ACTIVE_LIST_MATCHES.set({})
+            if _ACTIVE_LIST_MATCHES.get() is None
+            else None
         )
-        result["overall"]["fa"] += extra_fields_fa
-        result["overall"]["fp"] += extra_fields_fa
+        try:
+            for field_name in self.model.__class__.model_fields:
+                if field_name == "extra_fields":
+                    continue
 
-        # Clean up internal _matched_items from field results
-        for field_res in result["fields"].values():
-            if isinstance(field_res, dict):
-                field_res.pop("_matched_items", None)
+                gt_val = getattr(self.model, field_name)
+                pred_val = getattr(other, field_name, None)
 
-        # Calculate overall similarity score from percolated scores
-        if total_weight > 0:
-            result["overall"]["similarity_score"] = total_score / total_weight
+                # Enhanced dispatch returns both metrics AND scores
+                field_result = dispatcher.dispatch_field_comparison(
+                    field_name, gt_val, pred_val
+                )
 
-        return result
+                result["fields"][field_name] = field_result
+
+                # Simple aggregation to overall metrics
+                self._aggregate_to_overall(field_result, result["overall"])
+
+                # Score percolation - aggregate scores upward
+                if "similarity_score" in field_result and "weight" in field_result:
+                    weight = field_result["weight"]
+                    threshold_applied_score = field_result["threshold_applied_score"]
+                    total_score += threshold_applied_score * weight
+                    total_weight += weight
+
+            # CRITICAL FIX: Handle hallucinated fields (extra fields) as False Alarms
+            extra_fields_fa = self._count_extra_fields_as_false_alarms(other)
+            result["overall"]["fa"] += extra_fields_fa
+            result["overall"]["fp"] += extra_fields_fa
+
+            # Calculate overall similarity score from percolated scores
+            if total_weight > 0:
+                result["overall"]["similarity_score"] = total_score / total_weight
+
+            return result
+        finally:
+            if token is not None:
+                _ACTIVE_LIST_MATCHES.reset(token)
 
     def compare_with(
         self,
@@ -508,14 +530,11 @@ class ComparisonEngine:
                 elif "overall" in field_result and metric in field_result["overall"]:
                     overall[metric] += field_result["overall"][metric]
 
-    def _count_extra_fields_as_false_alarms(
-        self, other: "StructuredModel", field_results: Optional[Dict[str, Any]] = None
-    ) -> int:
+    def _count_extra_fields_as_false_alarms(self, other: "StructuredModel") -> int:
         """Count hallucinated fields (extra fields) in the prediction as False Alarms.
 
         Args:
             other: The predicted StructuredModel instance to check for extra fields
-            field_results: Optional dictionary of already-computed field comparison results
 
         Returns:
             Number of hallucinated fields that should count as False Alarms
@@ -529,7 +548,9 @@ class ComparisonEngine:
 
         # Also recursively check nested StructuredModel objects for extra fields
         from .structured_model import StructuredModel
-        
+
+        active_matches = _ACTIVE_LIST_MATCHES.get()
+
         for field_name in self.model.__class__.model_fields:
             if field_name == "extra_fields":
                 continue
@@ -553,26 +574,21 @@ class ComparisonEngine:
                 # Check if list contains StructuredModel instances
                 representative = NullHelper.first_present(gt_val, pred_val)
                 if isinstance(representative, StructuredModel):
-                    # Reuse matched items from list comparison to avoid re-scoring
-                    field_res = (field_results or {}).get(field_name, {})
-                    matched_items = (
-                        field_res.get("_matched_items")
-                        if isinstance(field_res, dict)
+                    entry = (
+                        active_matches.get((id(gt_val), id(pred_val)))
+                        if active_matches is not None
                         else None
                     )
-                    if matched_items is None:
-                        gt_present = NullHelper.present(gt_val)
-                        pred_present = NullHelper.present(pred_val)
-                        matched_items = list(zip(gt_present, pred_present))
-
-                    # Count extra fields on matched pairs only
-                    for gt_item, pred_item in matched_items:
-                        if isinstance(gt_item, StructuredModel) and isinstance(
-                            pred_item, StructuredModel
-                        ):
-                            nested_engine = ComparisonEngine(gt_item)
-                            fa_count += nested_engine._count_extra_fields_as_false_alarms(
-                                pred_item
-                            )
+                    if entry is not None:
+                        matched_items = entry[2]
+                        # Count extra fields on matched pairs only
+                        for gt_item, pred_item in matched_items:
+                            if isinstance(gt_item, StructuredModel) and isinstance(
+                                pred_item, StructuredModel
+                            ):
+                                nested_engine = ComparisonEngine(gt_item)
+                                fa_count += nested_engine._count_extra_fields_as_false_alarms(
+                                    pred_item
+                                )
 
         return fa_count

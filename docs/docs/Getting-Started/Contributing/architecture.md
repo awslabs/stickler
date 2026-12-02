@@ -100,16 +100,16 @@ Two tracking variables accumulate during traversal:
 After the field loop completes:
 
 ```python
-# See: comparison_engine.py:176-178
+# See: comparison_engine.py:217-219
 overall_score = total_score / total_weight  # Weighted average
 ```
 
 ### Extra Field Handling
 
-After the main loop, `_count_extra_fields_as_false_alarms()` recursively checks the prediction for hallucinated fields (via `__pydantic_extra__`) and adds them as False Alarms. This catches fields the prediction invented that don't exist in the ground truth schema.
+After the main loop, `_count_extra_fields_as_false_alarms()` recursively checks the prediction for hallucinated fields (via `__pydantic_extra__`), reusing the pairs already matched by list comparisons across all nesting levels, and adds them as False Alarms. This catches fields the prediction invented that don't exist in the ground truth schema.
 
 ```python
-# See: comparison_engine.py:175-178
+# See: comparison_engine.py:212-215
 extra_fields_fa = self._count_extra_fields_as_false_alarms(other)
 result["overall"]["fa"] += extra_fields_fa
 result["overall"]["fp"] += extra_fields_fa
