@@ -9,6 +9,83 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Added
+
+- `stickler.decisions` (experimental): evaluation for typed decision models
+  that answer System One questions (Strands Decider, OpenJev, Jev). `Choice`,
+  `Score` and `Noul` fields score the predicted answer, read from the answer's
+  `probabilities` (or `noul`), with confidence taken as the probability of the
+  predicted answer. A schema with decision fields gets
+  `ProcessEvaluation.decision_metrics` from `BulkStructuredModelEvaluator`
+  automatically: per-field correctness (accuracy, balanced accuracy, coverage,
+  per-class precision/recall/F1, macro-F1, confusion matrix; QWK and MAE for
+  Score) and calibration (AUROC, equal-mass ECE, multiclass Brier, NLL; Brier,
+  log loss and label AUROC for Noul; RPS for Score). `accept_or_escalate()`
+  reports coverage and accuracy at confidence thresholds, and AURC with
+  missing answers counted as errors (`aurc`) or left out (`aurc_answered`).
+  `confidence_intervals()` bootstraps the rates by document. Decision fields
+  work in nested models and lists of models, must be `Optional`, and export
+  to JSON Schema as `x-aws-stickler-decision`. `on_invalid="missing"` on a
+  field scores a malformed answer as no answer, counted as `rejected` and
+  warned about, instead of raising for the whole document. A decision field
+  whose gold is `None` was not asked: it is left out of every decision metric,
+  the confusion matrix, `field_comparisons`, `field_scores` and the weight of
+  `overall_score`. Models without decision fields score and save as before
+  ([#469](https://github.com/awslabs/stickler/issues/469))
+- `stickler.integrations.systemone` (experimental): `model_from_questions()`
+  builds the eval model from the questions sent to a System One model, and
+  `from_systemone()` passes a response's answers through. No dependency on
+  `typesafe_sdk` or `strands-decider`. A 100-ticket fixture and a recorder
+  script are in `examples/notebooks/fixtures/systemone/`
+  ([#469](https://github.com/awslabs/stickler/issues/469))
+- New optional attributes for consumers that check key sets:
+  `ProcessEvaluation.decision_metrics` (None without decision fields),
+  `ReportConfig.include_decision_metrics`, and
+  `PostComparisonAccumulator.start_document(doc_id)`, a no-op hook the
+  evaluator calls before `accumulate`
+  ([#469](https://github.com/awslabs/stickler/issues/469))
+- `AngleComparator`, which compares angles such as heading or yaw by their
+  shortest difference around the circle, so `359` and `1` are 2 degrees apart.
+  It scores 1.0 within `max_angular_difference` and 0.0 beyond it, in
+  `angle_unit` `"degrees"` (default) or `"radians"`. Invalid configuration,
+  including a non-string `angle_unit`, raises `ValueError`
+  ([#663](https://github.com/awslabs/stickler/issues/663)); a non-numeric or
+  infinite angle scores 0.0.
+- `PointDistanceComparator` scores two 2D or 3D points by Euclidean distance,
+  `max(0.0, 1.0 - distance / max_distance)`. Positions scored as separate `x`,
+  `y` and `z` fields under `NumericComparator(absolute_tolerance=...)` gate on
+  a box and give no partial credit; this gates on a radius of
+  `max_distance * (1 - threshold)` and scores by distance. `max_distance` is
+  required and must be a finite number greater than 0, or construction raises
+  `ValueError`. Points are lists, tuples or 1D NumPy arrays of
+  `numbers.Real` coordinates. A point of the wrong length, a 2D point against
+  a 3D one, and non-numeric (including `Decimal`) or non-finite coordinates
+  score 0.0. Exported from `stickler` and `stickler.comparators`, and named by
+  `"PointDistanceComparator"` in a Stickler config or
+  `x-aws-stickler-comparator`, with `max_distance` in the comparator config.
+  Annotate a single point field as a `Tuple`: a `List[float]` point field
+  always scores 0.0. A `Tuple` point field round-trips through
+  `to_stickler_config()` but not `to_json_schema()`, which writes a `Tuple`
+  as a string type ([#636](https://github.com/awslabs/stickler/issues/636));
+  a `List[List[float]]` list of points round-trips through both.
+- `model_from_json()` reads a variable-length tuple, `"Tuple[int, ...]"`; a
+  config that uses `...` cannot be read by earlier versions.
+- `ComparableField(required_match=True)` makes a primitive field a veto when
+  objects are paired in a list: a pair whose required field is not at or above
+  its threshold is excluded before the assignment, which keeps as many allowed
+  pairs as it can. An object left with no allowed partner counts as a false
+  negative or a false alarm, never a false discovery. Off by default; scores
+  and counts do not change unless a field sets it. Only `str`, `int`, `float`
+  and `bool` fields may be required, and a class may not hold a single nested
+  model that has required fields (`ValueError` when the class is defined, or on
+  first use for a nested class defined further down). When the two objects have
+  different classes, a field required by either one vetoes the pair. The
+  unmatched objects follow the `aggregate` rule for any FN or FA item: left out
+  when a sibling was accepted, in the list's own counts when none was.
+  `HungarianMatcher` takes a new `is_pair_excluded` keyword for this. Python
+  only: `to_json_schema()` and `to_stickler_config()` do not write it, and
+  `model_from_json()` and `from_json_schema()` do not read it.
+
 ### Changed
 
 - **The Stickler-config and JSON Schema importers now resolve an unstated
@@ -154,7 +231,70 @@ Each release links to full notes on the
   importer already refused the same misplacement
   ([#607](https://github.com/awslabs/stickler/issues/607)).
 
+- **The `semantic` extra no longer installs scipy.** `SemanticComparator`
+  computes its cosine similarity in numpy, a core dependency, so the extra is
+  boto3 alone and drops about 97 MB from container and Lambda images. Scores
+  are unchanged: the numpy code repeats `scipy.spatial.distance.cosine`'s
+  arithmetic, including NaN for a zero vector and clipping to [0, 2]. An
+  install without scipy now gets real semantic scores instead of falling back
+  to exact string equality. Add scipy yourself if you import it directly
+  ([#605](https://github.com/awslabs/stickler/issues/605)).
+
+- **`to_json_schema()` and `to_stickler_config()` raise `ValueError` for a
+  union with a model arm or a model in a nested list, which 1.0.x only warned
+  about.** This is a breaking change: 1.0.x exported both typed as a string
+  with a `UserWarning`, and the re-imported model could not load or score the
+  field as the original did. It covers a field such as `Union[Card, Bank]` or
+  `Union[Plain, str]`, the same union as a list element, such as
+  `List[Union[Card, Bank]]`, and a `StructuredModel` inside a nested list, such
+  as `List[List[Card]]`. The error names the model and the field. That
+  includes the `Union[Card, Bank]` that `from_json_schema()` builds from a
+  multi-arm `anyOf`. Declare a union as a single model type, wrap the inner
+  list in its own `StructuredModel` (a list of rows, each holding a list of
+  models), or leave the field out of the exported model.
+  `JsonSchemaFieldConverter.field_to_property()` and
+  `field_to_stickler_config()` raise for the same types
+  ([#349](https://github.com/awslabs/stickler/issues/349)).
+
+- **`from_json_schema()` raises `ValueError` for the model keys that 1.0.2
+  only warned about.** This is a breaking change: a schema that loaded on
+  1.0.x with that warning now raises. `x-aws-stickler-model-name`,
+  `x-aws-stickler-match-threshold` and `x-aws-stickler-infer-unspecified` are
+  not read at two positions on an object-typed property, and 1.0.x dropped
+  them there:
+  - beside a `$ref` on a property typed `"object"` or a list form that
+    includes it (`["object", "null"]`), such as `{"type": "object", "$ref":
+    "#/$defs/Row", "x-aws-stickler-match-threshold": 0.93}`, which built `Row`
+    at `0.7`. Put the keys on the target;
+  - on a property reached only through the root `$ref` or an `allOf` arm, such
+    as a root `{"$ref": "#/$defs/Wrap/properties/inner"}`, which built
+    `DynamicModel` or `AllOfModel` at `0.7`. Put them on the root, beside its
+    `$ref`, or reference the object without `allOf`.
+
+  The error names the key, its position and where it is read, as at the
+  positions that already raised. It is raised before the import builds, so a
+  schema that also fails for another reason, such as a root `$ref` to a
+  property typed `["object", "null"]`, now gives this error. The nodes that
+  1.0.2 left unchecked, such as a `$ref` target under an `x-*` key, still
+  import with the keys dropped
+  ([#609](https://github.com/awslabs/stickler/issues/609)).
+
 ### Removed
+
+- **`compare_with(evaluator_format=True)` no longer returns a `non_matches`
+  key unless `document_non_matches=True`.** This is a breaking change: code
+  that reads `result["non_matches"]` from evaluator-format output without
+  `document_non_matches=True` now raises `KeyError`. Through 1.0.x the key
+  held `[]`, which meant the records were not collected, not that none were
+  found, and 1.0.1 and 1.0.2 warned about it with a `DeprecationWarning`. The
+  key and that warning are gone, as is the `[]` on each per-item entry under a
+  list field's `items`. Pass `document_non_matches=True` for records, or read
+  `result.get("non_matches")`. With the key absent, `print_non_matches`,
+  `print_evaluation_results` and the HTML report now say the records were not
+  collected instead of `No non-matches found.`, as they already did for the
+  default `compare_with()` dict. Output with `document_non_matches=True` is
+  unchanged, and so are scores and counts
+  ([#608](https://github.com/awslabs/stickler/issues/608)).
 
 - The deprecated `stickler.structured_object_evaluator.models.confusion_matrix_calculator`
   shim that 1.0.2 restored for 1.0.x is gone. Nothing in Stickler used it;
@@ -177,7 +317,46 @@ Each release links to full notes on the
   `x-comparison` now records `comparator_explicit`, so an inferred comparator
   no longer comes back marked as declared
   ([#432](https://github.com/awslabs/stickler/issues/432)).
-
+- **A tuple held in a list is scored as one value, not by its repr.**
+  `List[Tuple[int, int]]` with no comparator named scored each element by the
+  edit distance between `"(1, 2)"` and `"(2, 1)"`, so a swapped pair kept most
+  of the credit and `[(1, 2), (3, 4)]` against `[(2, 1), (3, 4)]` scored `0.83`.
+  The inferred comparator for a list of tuples is now `ExactComparator`, so that
+  pair scores `0.0` and the list `0.5`. A comparator named with `comparator=`
+  is never replaced. A tuple field on its own is unchanged
+  ([#659](https://github.com/awslabs/stickler/issues/659)). `to_stickler_config()`
+  and `to_json_schema()` name `ExactComparator` for such a list, so a model
+  re-imported from that export scores the pair the same way.
+- **`to_stickler_config()` exports a tuple field as a tuple.** It was written
+  as `"str"`, so the model rebuilt by `model_from_json()` rejected the original
+  value. Tuples of primitives keep their element types (`Tuple[float, float]`);
+  others are written as `tuple`. `to_json_schema()` is unchanged.
+- **`to_stickler_config()` names variable-length, listed and nested tuples.**
+  `Tuple[float, ...]` and `Tuple[Tuple[float, float], Tuple[float, float]]`
+  were written as `tuple`, and `List[Tuple[float, float, float, float]]` as
+  `List[Tuple]`, so the rebuilt field accepted a 3-element or string box. Each
+  is now written by name, and an optional list element keeps its `Optional`
+  (`List[Optional[Tuple[float, float]]]`); a tuple with an element that has
+  no config name, such as `Optional[float]`, is still `tuple`. A nested tuple
+  default re-imports as tuples at every level, not as inner lists.
+  `model_from_json()` raises `ValueError` for `...` anywhere but the second of
+  two `Tuple` arguments.
+- **An exported field type that re-imports as a string field now warns.**
+  `to_json_schema()` and `to_stickler_config()` still write a type they do not
+  map as a string, and now emit a `UserWarning` naming the model, the field and
+  the type when the rebuilt string field rejects some of its values: `Decimal`,
+  `UUID`, dates, sets, `bytes`, `Any`, `Union[int, str]`, an `IntEnum`, a tuple
+  in `to_json_schema()`, and a list of these in `to_json_schema()`. An enum with
+  only string values, a `Literal` of strings, a `NewType` or `type` alias of
+  `str`, and a union whose arms other than `None` are all `str` or one of these
+  do not warn ([#662](https://github.com/awslabs/stickler/issues/662)).
+  `to_stickler_config()` also warns for a list element type
+  `model_from_json()` cannot read, such as `List[Decimal]`. `model_from_json()`
+  turns a list default on a tuple field back into a tuple
+  ([#636](https://github.com/awslabs/stickler/issues/636)).
+- `model_from_json()` raises `ValueError` for a bare `Union` or `Optional`, in
+  any position (`"List[Union]"`). Before, the result depended on the Python
+  version; up to 3.13 `list[Union]` accepted any value unvalidated.
 - **`BBoxIoUComparator` on a list field scores the box, not its coordinates.**
   A field holding one box as a list (`List[float]`, `Optional[List[float]]`,
   `Sequence[float]`, bare `list`, or a JSON Schema `array` or config `list`
@@ -192,6 +371,16 @@ Each release links to full notes on the
   `BBoxIoUComparator` change score. A custom comparator opts in by overriding
   `scores_as_one_value()`
   ([#635](https://github.com/awslabs/stickler/issues/635)).
+- **A `Sequence[X]` field holding a list follows the list null rule, as `List[X]` does.**
+  `None` against `[]` or a list of only NaN was an FA scoring `0.0` (the
+  reverse an FN), and `[]` against `[]` recorded no count at all, where
+  `List[X]` records a TN scoring `1.0`.
+  Under `BBoxIoUComparator`, `Optional[Sequence[float]]` now gives a TN for two
+  null lists, as `Optional[List[float]]` does. In a `List[StructuredModel]`
+  element, a `Sequence[str]` sub-field now goes to the dispatcher directly,
+  and `None` against `[]` there scores `1.0`, not `0.0`.
+  Bare `Sequence` and `Sequence[Any]` are unchanged, since they also hold a
+  string ([#661](https://github.com/awslabs/stickler/issues/661)).
 
 - **A comparator key on a nested model now warns instead of being dropped in
   silence or refused.** A nested model is scored field by field, so its
@@ -236,6 +425,15 @@ Each release links to full notes on the
   is now a fractional expected count (a float) instead of an integer that
   varied between runs
   ([#601](https://github.com/awslabs/stickler/issues/601)).
+- `LLMComparator.get_comparison_details` now calls the model once and scores
+  the reply it returns as `llm_response`. It called the model a second time
+  for `comparison_result`, so the score could come from a different reply
+  than the one shown, and each call cost two Bedrock requests. When either
+  value is `None` or NaN it no longer calls the model: `comparison_result`
+  follows the `None` policy as before, and `prompt` and `llm_response` are
+  `None`. The warning for a reply that is neither `true` nor `false` now
+  points at the caller of `get_comparison_details`
+  ([#589](https://github.com/awslabs/stickler/issues/589)).
 
 ### Performance
 
@@ -245,6 +443,10 @@ Each release links to full notes on the
 
 ### Documentation
 
+- The bounding box mAP page says boxes have no page: the same coordinates on
+  another page score IoU `1.0`, and `_page` is ignored. For a multi-page
+  document, compare each page as its own document
+  ([#339](https://github.com/awslabs/stickler/issues/339)).
 - The comparator guide has a Language Support section
   ([#592](https://github.com/awslabs/stickler/issues/592)). It gives the score
   each text comparator returns for Arabic spelling variants, diacritics,
@@ -657,9 +859,14 @@ Each release links to full notes on the
   ([#454](https://github.com/awslabs/stickler/issues/454))
 - **The HTML report's Executive Summary now colours its metric cards and shows
   the right document count.** A guard on a method that does not exist kept every
-  card blue regardless of `color_thresholds`, and the Documents card ignored a
-  results dict's `document_count` key and could render `None`. The count is
-  now read in one place, `DataExtractor.get_document_count`
+  float score blue regardless of `color_thresholds`. An integer score such as
+  `1` showed uncoloured, and now shows as `1.000` in a threshold colour. The
+  Documents card ignored a results dict's `document_count` key and could render
+  `None`. The count is now read in one place,
+  `DataExtractor.get_document_count`. The bulk title and
+  `ReportResult.metadata["document_count"]` now show `1` instead of `None` for a
+  `ProcessEvaluation` without a count, and the metadata reports a results dict's
+  own `document_count` instead of `1`
   ([#467](https://github.com/awslabs/stickler/issues/467))
 
 - **The HTML report is fast to write again with `individual_results_jsonl_path`.**
