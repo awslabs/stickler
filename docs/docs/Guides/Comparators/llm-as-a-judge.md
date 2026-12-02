@@ -151,7 +151,7 @@ The `LLMComparator` sends both values to a Large Language Model and asks it to d
 1. A prompt is constructed with both values and optional evaluation guidelines using a Jinja2 template.
 2. The prompt is sent to an LLM via the `strands-agents` library and AWS Bedrock.
 3. The LLM is asked for a structured verdict: a single boolean `match` field. `true` scores 1.0 and `false` scores 0.0, whatever text the model adds around it.
-4. If that call fails for any reason but missing AWS credentials (for example, the model has no tool use), the prompt is sent again and the LLM is asked to reply with one word, `true` or `false`. The reply is normalized: surrounding whitespace, quotes, backticks and markdown emphasis (`*`, `_`) and any trailing `.` `,` `;` `:` `!` `?` are stripped, and case is ignored. Exactly `true` scores 1.0 and exactly `false` scores 0.0, so `**True**.` and `"false"` are read as verdicts.
+4. If that call fails for any reason but missing AWS credentials or throttling (for example, the model has no tool use), the prompt is sent again with one added line asking for one word, `true` or `false`. The reply is normalized: surrounding whitespace, quotes, backticks and markdown emphasis (`*`, `_`) and any trailing `.` `,` `;` `:` `!` `?` are stripped, and case is ignored. Exactly `true` scores 1.0 and exactly `false` scores 0.0, so `**True**.` and `"false"` are read as verdicts.
 5. Any other text reply, such as `untrue`, `Not true` or `True, they are equivalent.`, scores 0.0 and emits a `UserWarning` showing the start of the reply. It does not raise, so one verbose reply does not stop a bulk run.
 
 ### Setup
@@ -239,14 +239,15 @@ comparator = LLMComparator(
 
 details = comparator.get_comparison_details("St. John's Street", "Saint John's St")
 print(details["prompt"])              # The formatted prompt sent to the LLM
-print(details["llm_response"])        # Raw reply from one LLM call, not normalized
+print(details["llm_response"])        # 'true' or 'false' from a structured verdict;
+                                      # else the raw text reply, not normalized
                                       # (the score below comes from a separate call)
 print(details["comparison_result"])   # Final score (1.0 or 0.0)
 ```
 
 ### Cost and Latency
 
-- **Latency:** Highest of all comparators. Each comparison requires a full LLM inference call (typically 1--5 seconds depending on the model).
+- **Latency:** Highest of all comparators. Each comparison requires a full LLM inference call (typically 1--5 seconds depending on the model), and can take 2 or 3: one more if the model answers in text and `strands-agents` asks again for the structured verdict, and one more for the text fallback.
 - **Cost:** Bedrock LLM charges apply per input and output token. Costs vary significantly by model. See [AWS Bedrock pricing](https://aws.amazon.com/bedrock/pricing/).
 - **Tip:** Use LLMComparator selectively -- only on fields where simpler comparators cannot capture the required logic. Combine with cheaper comparators for other fields.
 

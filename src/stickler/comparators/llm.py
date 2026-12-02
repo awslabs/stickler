@@ -25,6 +25,7 @@ Example:
 """
 
 import html
+import logging
 import warnings
 from typing import TYPE_CHECKING, Any, Dict, Optional, Union
 
@@ -39,6 +40,7 @@ try:
     from botocore.exceptions import NoCredentialsError
     from strands import Agent
     from strands.models import Model
+    from strands.types.exceptions import ModelThrottledException
 
     STRANDS_AVAILABLE = True
 except ImportError:
@@ -54,6 +56,18 @@ except ImportError:
     class NoCredentialsError(Exception):
         pass
 
+    class ModelThrottledException(Exception):
+        pass
+
+
+logger = logging.getLogger(__name__)
+
+#: Appended to the prompt only for the plain-text fallback; the structured call
+#: answers through ``_LLMVerdict`` instead.
+_TEXT_REPLY_INSTRUCTION = (
+    "If the values are equivalent, return 'true'. If not, return 'false'. "
+    "Only return one word: 'true' or 'false'."
+)
 
 #: Quote, backtick and markdown-emphasis characters stripped from both ends of
 #: a reply, along with whitespace, before it is read as a verdict.
@@ -65,7 +79,7 @@ _REPLY_PREVIEW_CHARS = 80
 
 
 class _LLMVerdict(BaseModel):
-    """The structured verdict the model is asked for (#584)."""
+    """Your verdict on whether the two values are equivalent."""
 
     match: bool = Field(description="True if the two values are equivalent.")
 
@@ -181,7 +195,7 @@ class LLMComparator(BaseComparator):
         Returns:
             str: System prompt instructing the LLM to perform binary comparisons.
         """
-        return "You are a helpful assistant that compares two values and determines if they are equivalent. Only return one word: 'true' or 'false'."
+        return "You are a helpful assistant that compares two values and determines if they are equivalent."
 
     def _default_prompt_template(self) -> "Template":
         """Generate the default Jinja2 template for comparison prompts.
@@ -216,8 +230,6 @@ class LLMComparator(BaseComparator):
             {{ eval_guidelines }}
             </guidelines>
             {% endif %}
-
-            If the values are equivalent, return 'true'. If not, return 'false'. Only return one word: 'true' or 'false'.
             """
 
         template = Template(prompt_template)
@@ -228,9 +240,12 @@ class LLMComparator(BaseComparator):
 
         Asks for a structured verdict (``_LLMVerdict``) first and returns it as
         ``"true"`` or ``"false"``, so a chatty reply cannot be misread. If the
-        structured call fails for any reason but missing credentials (for
-        example, a model without tool use), asks again for plain text, which
-        the caller reads strictly (#506).
+        structured call fails for any reason but missing credentials or
+        throttling (for example, a model without tool use), asks again for a
+        one-word text reply, which the caller reads strictly (#506).
+
+        Each attempt starts from an empty agent history, so a request carries
+        only this prompt and never an earlier comparison or failed attempt.
 
         Args:
             prompt: The formatted prompt string to send to the LLM.
@@ -241,14 +256,21 @@ class LLMComparator(BaseComparator):
 
         Raises:
             NoCredentialsError: If AWS credentials are not found.
+            ModelThrottledException: If the model is throttled.
             Exception: If the plain-text call fails or its reply has no text.
         """
+        self.agent.messages.clear()
         try:
             result = self.agent(prompt, structured_output_model=_LLMVerdict)
-        except NoCredentialsError:
+        except (NoCredentialsError, ModelThrottledException):
             raise
-        except Exception:
-            result = self.agent(prompt)
+        except Exception as e:
+            logger.debug(
+                "LLMComparator: structured verdict failed (%s), asking for text",
+                type(e).__name__,
+            )
+            self.agent.messages.clear()
+            result = self.agent(f"{prompt}\n{_TEXT_REPLY_INSTRUCTION}")
         else:
             verdict = getattr(result, "structured_output", None)
             if isinstance(verdict, _LLMVerdict):

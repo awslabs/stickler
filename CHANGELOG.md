@@ -38,9 +38,11 @@ Each release links to full notes on the
 - `LLMComparator` asks the model for a structured verdict (one boolean
   `match` field), so a correct but chatty reply such as
   `True, they are equivalent.` no longer scores 0.0. If the structured call
-  fails for any reason but missing credentials, for example on a model without
-  tool use, it asks again for one word and reads the reply strictly, as
-  before (#584).
+  fails for any reason but missing credentials or throttling, for example on a
+  model without tool use, it asks again for one word and reads the reply
+  strictly, as before. Only that fallback prompt asks for one word. Each
+  comparison now starts from an empty agent history, so earlier comparisons no
+  longer ride along in later prompts (#584).
 - **The Stickler-config and JSON Schema importers now resolve an unstated
   `threshold` and `clip_under_threshold` as the documented Python path
   (`ComparableField`) does.** Both importers filled in their

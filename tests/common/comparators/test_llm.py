@@ -96,10 +96,11 @@ class TestLLMComparator:
         assert comparator.model == "test-model"
         assert comparator.eval_guidelines is None
         assert comparator.threshold == 0.7
-        # Pin the system prompt to its default and to the parsing invariant
-        # downstream ("true"/"false" detection in compare()).
+        # Pin the system prompt to its default. The one-word instruction is
+        # sent only with the text fallback, so the structured call is not told
+        # to answer in text (#584).
         assert comparator.system_prompt == comparator._default_system_prompt()
-        assert "Only return one word" in comparator.system_prompt
+        assert "Only return one word" not in comparator.system_prompt
         assert isinstance(comparator.prompt_template, jinja2.Template)
 
     def test_init_with_model_instance(self):
@@ -581,6 +582,25 @@ class TestLLMComparator:
         self.mock_agent.side_effect = [Exception("no structured output"), text_result]
         with pytest.warns(UserWarning, match="LLMComparator"):
             assert self.comparator.compare("a", "b") == 0.0
+
+    def test_only_the_fallback_asks_for_one_word(self):
+        text_result = MagicMock()
+        text_result.message = {"content": [{"text": "true"}]}
+        self.mock_agent.side_effect = [Exception("no tool use"), text_result]
+        self.comparator.compare("a", "b")
+        structured_prompt = self.mock_agent.call_args_list[0].args[0]
+        text_prompt = self.mock_agent.call_args_list[1].args[0]
+        assert "Only return one word" not in structured_prompt
+        assert text_prompt.startswith(structured_prompt)
+        assert text_prompt.endswith("Only return one word: 'true' or 'false'.")
+
+    def test_throttling_skips_the_fallback(self):
+        from stickler.comparators.llm import ModelThrottledException
+
+        self.mock_agent.side_effect = ModelThrottledException("slow down")
+        with pytest.raises(ModelThrottledException):
+            self.comparator.compare("a", "b")
+        self.mock_agent.assert_called_once()
 
     def test_missing_credentials_skip_the_fallback(self):
         from stickler.comparators.llm import NoCredentialsError as LLMNoCredentialsError
