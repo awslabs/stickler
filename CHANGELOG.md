@@ -303,19 +303,6 @@ Each release links to full notes on the
 
 ### Fixed
 
-- **The 5,000-deep JSON tests skip by capability, not by Python version.**
-  `tests/reporting/html/test_script_embedding_nonfinite.py` and
-  `tests/structured_object_evaluator/test_jsonl_nonfinite.py` guarded their
-  deep-nesting tests with `sys.version_info >= (3, 12)`, on the assumption that
-  3.12's `json` is never bound by the recursion limit. That is a property of the
-  interpreter build, not the version: conda-forge CPython 3.12.2 on macOS arm64
-  uses `json`'s pure-Python scanner and encoder, which raise `RecursionError`
-  at that depth, so both tests failed there while passing on a standalone
-  CPython 3.12 build. A shared marker, `json_deep_nesting_skip` in
-  `tests/common/json_deep_nesting.py`, now probes the encoder and decoder once
-  at import and skips with a reason naming the one that fails, so the tests run
-  wherever the interpreter can handle them
-  ([#675](https://github.com/awslabs/stickler/issues/675)).
 - **A tuple held in a list is scored as one value, not by its repr.**
   `List[Tuple[int, int]]` with no comparator named scored each element by the
   edit distance between `"(1, 2)"` and `"(2, 1)"`, so a swapped pair kept most

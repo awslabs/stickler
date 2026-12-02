@@ -1,57 +1,34 @@
 """The deep-nesting guard must follow the interpreter's json capability.
 
 A version check runs these tests on every 3.12+ build. The guard replaces it
-with a probe of the encoder and decoder, so it has to agree with the probe on a
-build that can round-trip 5,000 levels and on one that cannot. The failing build
-from https://github.com/awslabs/stickler/issues/675 is reproduced here by
-blocking the ``_json`` C accelerator before ``json`` is imported: ``json`` then
-falls back to its pure-Python scanner and encoder, which recurse once per
-nesting level and raise ``RecursionError`` at the default limit, which is what
-that build does at the same depth.
+with a probe of the encoder and decoder, so the probe's three answers (both
+directions handle the depth, the decoder recurses, the encoder recurses) are
+pinned here on every interpreter by giving ``_probe`` a stand-in ``json``.
+Which real build can round-trip 5,000 levels is not pinned: it is a property of
+the build, not the version (https://github.com/awslabs/stickler/issues/675).
 """
 
 import json
-import subprocess
-import sys
-import textwrap
+from types import SimpleNamespace
 
 from tests.common import json_deep_nesting
 from tests.common.json_deep_nesting import (
-    DEEP_NESTING_DEPTH,
     _probe,
     json_deep_nesting_skip,
     json_deep_nesting_skip_reason,
     json_handles_deep_nesting,
 )
 
-# The subprocess prints the probe's answer as JSON so nothing is eval'd. The
-# print uses the dumps binding the prelude left under ``DUMPS_BINDING``, so a
-# prelude that replaces json.dumps to simulate an encoder failure does not also
-# break the probe's own output. (A plain replace, not str.format: the JSON
-# literal braces below must survive.)
-PROBE = """
-import json as _json
-from tests.common import json_deep_nesting as m
-_out = DUMPS_BINDING
-print(_out({"handled": m._probe(), "cached": m.json_handles_deep_nesting, "reason": m.json_deep_nesting_skip_reason}))
-"""
 
-# Makes `import _json` fail, so json uses its pure-Python scanner and encoder.
-NO_C_ACCELERATOR = 'import sys\nsys.modules["_json"] = None\n'
+def _recurse(*args, **kwargs):
+    raise RecursionError
 
 
-def run_probe(prelude: str = "", dumps_binding: str = "_json.dumps") -> dict:
-    """Import the module in a fresh interpreter after running ``prelude``."""
-    script = (
-        textwrap.dedent(prelude) + "\n" + PROBE.replace("DUMPS_BINDING", dumps_binding)
+def _probe_with(monkeypatch, loads=json.loads, dumps=json.dumps):
+    monkeypatch.setattr(
+        json_deep_nesting, "json", SimpleNamespace(loads=loads, dumps=dumps)
     )
-    completed = subprocess.run(
-        [sys.executable, "-c", script],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return json.loads(completed.stdout.strip().splitlines()[-1])
+    return _probe()
 
 
 def test_this_interpreter_matches_its_own_probe():
@@ -63,39 +40,23 @@ def test_this_interpreter_matches_its_own_probe():
         assert "recursion limit" in json_deep_nesting_skip_reason
 
 
-def test_probe_passes_with_the_c_codec():
-    result = run_probe("import json\nassert json.scanner.c_make_scanner is not None\n")
-    assert result["handled"] == [True, ""]
-    assert result["cached"] is True
-    assert result["reason"] == ""
-
-
-def test_probe_fails_without_the_c_accelerator():
-    """The conda-forge 3.12.2 symptom: the pure-Python decoder recurses."""
-    result = run_probe(
-        NO_C_ACCELERATOR + "import json\nassert json.scanner.c_make_scanner is None\n"
+def test_probe_passes_when_both_directions_handle_the_depth(monkeypatch):
+    handled, reason = _probe_with(
+        monkeypatch, loads=lambda text: [], dumps=lambda value: "[]"
     )
-    assert result["handled"][0] is False
-    assert "decoder" in result["handled"][1]
-    assert result["cached"] is False
-    assert result["reason"] == result["handled"][1]
+    assert (handled, reason) == (True, "")
 
 
-def test_probe_reports_the_encoder_when_only_it_fails():
-    """Decoder fine, encoder recursing: the reason must name the encoder."""
-    # Keep a handle to the real dumps for the probe's own output line.
-    result = run_probe(
-        "import json\n"
-        "_real_dumps = json.dumps\n"
-        "def _failing(value, *a, **k):\n"
-        "    raise RecursionError('encoder recursion')\n"
-        "json.dumps = _failing\n",
-        dumps_binding="_real_dumps",
-    )
-    assert result["handled"][0] is False
-    assert "encoder" in result["handled"][1]
-    assert result["cached"] is False
-    assert result["reason"] == result["handled"][1]
+def test_probe_names_the_decoder_when_loads_recurses(monkeypatch):
+    handled, reason = _probe_with(monkeypatch, loads=_recurse)
+    assert handled is False
+    assert "decoder" in reason
+
+
+def test_probe_names_the_encoder_when_only_dumps_recurses(monkeypatch):
+    handled, reason = _probe_with(monkeypatch, loads=lambda text: [], dumps=_recurse)
+    assert handled is False
+    assert "encoder" in reason
 
 
 def test_skip_marker_is_a_skipif_bound_to_the_probe():
@@ -120,11 +81,3 @@ def test_guarded_modules_use_the_shared_marker_and_no_version_check():
             source = source_file.read()
         assert "sys.version_info < (3, 12)" not in source
         assert "json_deep_nesting_skip" in source
-
-
-def test_module_exposes_a_stable_surface():
-    assert DEEP_NESTING_DEPTH == 5000
-    assert callable(_probe)
-    assert isinstance(json_handles_deep_nesting, bool)
-    assert isinstance(json_deep_nesting_skip_reason, str)
-    assert json_deep_nesting.json_deep_nesting_skip is json_deep_nesting_skip

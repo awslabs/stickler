@@ -28,7 +28,7 @@ from stickler.reporting.html.utils.data_extractors import DataExtractor
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
 )
-from tests.common.json_deep_nesting import json_deep_nesting_skip
+from tests.common.json_deep_nesting import DEEP_NESTING_DEPTH, json_deep_nesting_skip
 
 NAN, INF = float("nan"), float("inf")
 
@@ -126,8 +126,8 @@ def test_overflowing_float_literals_render_as_null(tmp_path):
 
 @json_deep_nesting_skip
 def test_deep_nesting_with_one_nan_reads_and_embeds(tmp_path):
-    """Read and embed are both C json, so neither is bound by the recursion limit."""
-    depth = 5000
+    """Read and embed both go through json, so this runs where the probe passes."""
+    depth = DEEP_NESTING_DEPTH
     jsonl = tmp_path / "deep.jsonl"
     jsonl.write_text('{"doc_id": "d", "v": ' + "[" * depth + "NaN" + "]" * depth + "}\n")
 

@@ -26,7 +26,7 @@ from stickler.structured_object_evaluator.bulk_structured_model_evaluator import
     _jsonl_line,
     _replace_non_finite,
 )
-from tests.common.json_deep_nesting import json_deep_nesting_skip
+from tests.common.json_deep_nesting import DEEP_NESTING_DEPTH, json_deep_nesting_skip
 
 NAN, INF = float("nan"), float("inf")
 
@@ -82,7 +82,7 @@ def test_non_finite_numbers_become_null_at_any_depth(value, expected):
 @json_deep_nesting_skip
 def test_deep_nesting_with_one_nan_is_not_limited_by_recursion():
     """The copy walks iteratively, so it reaches as deep as ``json.dumps`` does."""
-    depth = 5000
+    depth = DEEP_NESTING_DEPTH
     value = [NAN]
     for _ in range(depth):
         value = [value]

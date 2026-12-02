@@ -1,15 +1,12 @@
 """A shared guard for tests that nest JSON 5,000 levels deep.
 
 Python's ``json`` module has a C encoder and decoder and a pure-Python fallback.
-The C pair is not bound by the recursion limit, so 5,000-deep input round-trips;
-the pure-Python pair recurses once per level and raises ``RecursionError`` at the
-default limit of 1,000. Which pair a build uses, and how deep the C pair can go,
-is a property of the interpreter build, not of the Python version: the
-standalone CPython 3.12 builds use the C pair and pass, while conda-forge
-CPython 3.12.2 on macOS arm64 raises ``RecursionError`` at the same depth
-(https://github.com/awslabs/stickler/issues/675). A ``sys.version_info`` check
-therefore skips these tests on some 3.12+ builds that can run them and runs them
-on others that cannot.
+The pure-Python pair is bound by the recursion limit, and how deep the C pair
+gets depends on the release: on 3.10 and 3.11 it also counts against the
+recursion limit and stops near 1,000 levels, on 3.12.0 to 3.12.2 it stops near
+1,500 whatever the limit (https://github.com/awslabs/stickler/issues/675 is the
+3.12.2 case), and from 3.12.3 it gets past 5,000. A ``sys.version_info`` check
+therefore runs these tests on some interpreters that cannot handle them.
 
 ``json_handles_deep_nesting`` answers the question the tests actually have: can
 this interpreter's ``json`` encoder and decoder handle a value nested
