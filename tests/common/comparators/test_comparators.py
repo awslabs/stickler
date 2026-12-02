@@ -122,6 +122,13 @@ class TestNumericComparator:
         """A difference exactly at the tolerance is within it (#648)."""
         assert NumericComparator(**kwargs).compare(first, second) == 1.0
 
+    def test_difference_just_past_tolerance_does_not_match(self):
+        """A difference just past the tolerance stays a miss (#648)."""
+        score = NumericComparator(absolute_tolerance=0.3).compare(
+            8.0, "8.3000000000000001"
+        )
+        assert score == 0.0
+
     def test_tolerance(self):
         """Test that tolerance is respected."""
         # Without tolerance
