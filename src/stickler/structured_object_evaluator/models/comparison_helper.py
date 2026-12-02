@@ -34,8 +34,11 @@ class _ClassGatedComparator(BaseComparator):
     sees values, not the field, so without this wrapper a list element skips
     the gate that a singular field value goes through (#319). Installed when
     at least one element of EITHER list is a plain model; `_judges` below
-    decides which PAIRS it then applies to (a pair with a plain model on at
-    least one side, #327's cross-class rule otherwise left alone, see #321).
+    then judges only a pair with a plain model on at least one side. A pair
+    with neither (dict against dict, `StructuredModel` against
+    `StructuredModel`) is delegated untouched, so #327's open cross-class
+    rule is not applied to it. See #321 for whether a refused element should
+    pair at all.
 
     Warnings are replayed against the matcher's chosen pairs rather than raised from
     inside `_compare`: the matcher probes every cell of the cost matrix, including pairs

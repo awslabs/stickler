@@ -652,10 +652,12 @@ class StructuredModel(BaseModel):
         which suppressed the substitution and made the round-tripped model raise
         on a field the original scored fine.
 
-        All four object-grade shapes (a mapping, a plain `BaseModel`, and a
-        list of either) take this one path (#319); none is substituted at
-        read time alone, which would let the exported schema disagree with
-        the engine for that shape.
+        All four object-grade shapes (a mapping, a plain ``BaseModel``, and a
+        list of either) take this one path (#319) when the annotation has
+        resolved by class definition. A field whose annotation resolves only
+        later, such as a forward reference completed by ``model_rebuild()``,
+        misses it and is substituted at read time by
+        ``ConfigurationHelper.get_comparison_info`` instead.
 
         Nothing the caller stated is overridden: an explicit ``comparator`` or an
         explicit ``clip_under_threshold`` is left exactly as written.
@@ -674,7 +676,7 @@ class StructuredModel(BaseModel):
             # built, and caching a False computed from an annotation that has not
             # resolved yet would outlive the annotation becoming readable.
             #
-            # All four object-grade shapes take this one path (#316): installing
+            # All four object-grade shapes take this one path (#319): installing
             # the comparator at definition time, not read time, is what keeps
             # `to_json_schema()` in agreement with the engine for each of them.
             if not ConfigurationHelper.is_object_grade_annotation(field_info):

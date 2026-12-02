@@ -389,10 +389,10 @@ Available comparators:
 
 ## API Reference
 
-See the generated [API reference](https://awslabs.github.io/stickler/API-Reference/api/) for
-`StructuredModel`, `anls_score`, and `compare_json` with their full signatures and options —
-including `compare_with`'s options and `anls_score`'s `threshold` parameter, both missing from
-this section previously.
+See the generated API reference for full signatures and options:
+[Models](https://awslabs.github.io/stickler/API-Reference/models/) for `StructuredModel`
+(including `compare_with`), and [API](https://awslabs.github.io/stickler/API-Reference/api/)
+for `anls_score` and `compare_json`.
 
 ## Performance Optimizations
 
