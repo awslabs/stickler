@@ -70,6 +70,7 @@ ACCEPTED_FIELD_CONFIG_KEYS = frozenset(
         "fields",
         "match_threshold",
         "model_name",
+        "decision",
     }
 )
 
@@ -407,6 +408,68 @@ def _wants_inference(field_config: Dict[str, Any], infer_unspecified: bool) -> b
 class FieldConverter:
     """Converter for JSON field configurations to Pydantic fields."""
 
+    def _convert_decision_field(
+        self, field_config: Dict[str, Any], field_path: str
+    ) -> Tuple[Type, Any]:
+        """Rebuild a Choice, Score or Noul field from its ``decision`` key.
+
+        Mirrors ``JsonSchemaFieldImporter._decision_field``. Its scoring is
+        fixed (exact match at threshold 1.0), so a comparator or threshold that
+        says otherwise is rejected, not dropped, and so is a ``type`` that is
+        not the question's answer type.
+        """
+        from stickler.decisions.primitives import _decision_field, spec_from_question
+        from stickler.utils.optional_annotation import unwrap_optional
+
+        question = field_config["decision"]
+        if not isinstance(question, Mapping) or "type" not in question:
+            raise ValueError(
+                f"'decision' on field '{field_path}' must be an object with a "
+                f"'type' (choice, score or noul), got {question!r}"
+            )
+        comparator = field_config.get("comparator", "ExactComparator")
+        threshold = field_config.get("threshold", 1.0)
+        if comparator != "ExactComparator" or threshold != 1.0:
+            raise ValueError(
+                f"Field '{field_path}' is a {question['type']} decision field, "
+                "which is scored by exact match at threshold 1.0; remove its "
+                "'comparator' and 'threshold'"
+            )
+        try:
+            spec = spec_from_question(question["type"], question.get("criteria"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Invalid 'decision' on field '{field_path}': {exc}"
+            ) from exc
+        python_type = {"choice": str, "score": int, "noul": bool}[spec.kind]
+        type_string = field_config["type"]
+        try:
+            declared, _ = unwrap_optional(resolve_type_string(type_string))
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid type for field '{field_path}': {exc}"
+            ) from exc
+        if declared is not python_type:
+            raise ValueError(
+                f"Field '{field_path}' is a {spec.kind} decision field, so its "
+                f"type is {python_type.__name__!r}, got {type_string!r}"
+            )
+        kwargs: Dict[str, Any] = {"default": None}
+        if field_config.get("description"):
+            kwargs["description"] = field_config["description"]
+        try:
+            field = _decision_field(
+                spec,
+                field_config.get("weight", 1.0),
+                kwargs,
+                question.get("on_invalid", "raise"),
+            )
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid 'decision' on field '{field_path}': {exc}"
+            ) from exc
+        return Optional[python_type], field
+
     def convert_field_config(
         self,
         field_name: str,
@@ -494,6 +557,12 @@ class FieldConverter:
                 f"'structured_model' field to scope that subtree. To infer this "
                 f'one field, set "comparator": "auto" on it.'
             )
+
+        # A Choice, Score or Noul field records its question under `decision`,
+        # as `x-aws-stickler-decision` does in a schema, so it rebuilds as a
+        # decision field rather than a plain exact-match one.
+        if "decision" in field_config:
+            return self._convert_decision_field(field_config, field_path)
 
         # Handle primitive fields (existing logic)
         # Resolve the type
@@ -1178,7 +1247,13 @@ class FieldConverter:
 
             # Primitive fields must have comparators, unless inference was asked
             # for -- at which point omission is the point, not an oversight.
-            if "comparator" not in field_config and not infer_unspecified:
+            # A decision field's comparator is fixed (exact match), so its
+            # `decision` key stands in for one.
+            if (
+                "comparator" not in field_config
+                and "decision" not in field_config
+                and not infer_unspecified
+            ):
                 raise ValueError(
                     f"Field '{field_name}' with primitive type '{field_type}' requires a 'comparator'. "
                     "Primitive fields need comparators to define how they should be compared. "

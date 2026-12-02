@@ -1,0 +1,124 @@
+"""Decision fields survive a ``to_stickler_config()`` / ``model_from_json()`` round trip."""
+
+import json
+import warnings
+from typing import List, Optional
+
+import pytest
+
+from stickler import ComparableField, StructuredModel
+from stickler.decisions import Choice, Noul, Score, decision_fields
+from stickler.decisions.primitives import decision_paths
+from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
+    BulkStructuredModelEvaluator,
+)
+
+pytestmark = pytest.mark.filterwarnings("ignore:Decision field .* answered decisions")
+
+
+class Triage(StructuredModel):
+    queue: Optional[str] = Choice(criteria=["billing", "sales"])
+    urgent: Optional[bool] = Noul(on_invalid="missing")
+    severity: Optional[int] = Score(criteria=["low", "mid", "high"], weight=2.0)
+
+
+class Ticket(StructuredModel):
+    title: str = ComparableField()
+    triage: Optional[Triage] = None
+
+
+class Queue(StructuredModel):
+    tickets: List[Triage]
+
+
+def _rebuild(model):
+    """The model ``model_from_json()`` builds from a JSON-serialised export."""
+    config = json.loads(json.dumps(model.to_stickler_config()))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        return StructuredModel.model_from_json(config)
+
+
+ANSWERS = {
+    "queue": {"type": "choice", "probabilities": {"billing": 0.9, "sales": 0.1}},
+    "urgent": {"type": "noul", "noul": 0.8},
+    "severity": {"type": "score", "probabilities": {"low": 0.1, "mid": 0.7, "high": 0.2}},
+}
+
+
+def test_config_records_each_question():
+    fields = Triage.to_stickler_config()["fields"]
+    assert fields["queue"]["decision"] == {"type": "choice", "criteria": ["billing", "sales"]}
+    assert fields["urgent"]["decision"] == {"type": "noul", "on_invalid": "missing"}
+    assert fields["severity"]["decision"] == {"type": "score", "criteria": ["low", "mid", "high"]}
+
+
+def test_round_trip_keeps_the_decision_specs():
+    rebuilt = _rebuild(Triage)
+    assert decision_fields(rebuilt) == decision_fields(Triage)
+    assert rebuilt.model_fields["severity"].json_schema_extra is not None
+    assert rebuilt._get_comparison_info("severity").weight == 2.0
+
+
+def test_round_trip_leaves_an_unasked_question_out():
+    rebuilt = _rebuild(Triage)
+    expected = Triage(queue="billing").compare_with(Triage(queue="billing", urgent=True))
+    got = rebuilt(queue="billing").compare_with(rebuilt(queue="billing", urgent=True))
+    assert got["field_scores"] == expected["field_scores"] == {"queue": 1.0}
+    assert got["overall_score"] == expected["overall_score"]
+
+
+def test_round_trip_reads_answer_objects():
+    rebuilt = _rebuild(Triage)
+    pred = rebuilt.from_json(ANSWERS)
+    assert (pred.queue, pred.urgent, pred.severity) == ("billing", True, 1)
+    # on_invalid="missing" survives: a malformed answer scores as no answer.
+    bad = dict(ANSWERS, urgent={"type": "noul", "noul": 1.5})
+    assert rebuilt.from_json(bad).urgent is None
+
+
+def test_round_trip_gives_the_same_decision_metrics():
+    def run(model):
+        ev = BulkStructuredModelEvaluator(target_schema=model)
+        for i, gold in enumerate(
+            [dict(queue="billing", urgent=True, severity=1), dict(queue="sales", urgent=False, severity=2)]
+        ):
+            ev.update(model(**gold), model.from_json(ANSWERS), doc_id=f"d{i}")
+        return ev.compute().decision_metrics
+
+    assert json.dumps(run(_rebuild(Triage)), sort_keys=True, default=str) == json.dumps(
+        run(Triage), sort_keys=True, default=str
+    )
+
+
+@pytest.mark.parametrize("model", [Ticket, Queue], ids=["nested", "list"])
+def test_round_trip_keeps_nested_and_list_decision_fields(model):
+    assert {p: s.kind for p, s in decision_paths(_rebuild(model)).items()} == {
+        p: s.kind for p, s in decision_paths(model).items()
+    }
+
+
+def _config(**field):
+    return {"model_name": "M", "fields": {"q": {"type": "bool", "decision": {"type": "noul"}, **field}}}
+
+
+@pytest.mark.parametrize(
+    "field, message",
+    [
+        ({"comparator": "LevenshteinComparator"}, "scored by exact match at threshold 1.0"),
+        ({"threshold": 0.5}, "scored by exact match at threshold 1.0"),
+        ({"decision": "noul"}, "must be an object with a 'type'"),
+        ({"decision": {"type": "vote"}}, "Invalid 'decision' on field 'q'"),
+        ({"decision": {"type": "noul", "on_invalid": "skip"}}, "Invalid 'decision' on field 'q'"),
+        ({"type": "str"}, "so its type is 'bool', got 'str'"),
+    ],
+    ids=["comparator", "threshold", "not-an-object", "unknown-kind", "bad-on-invalid", "wrong-type"],
+)
+def test_a_decision_key_that_cannot_hold_is_refused(field, message):
+    with pytest.raises(ValueError, match=message):
+        StructuredModel.model_from_json(_config(**field))
+
+
+def test_an_optional_type_is_accepted():
+    m = StructuredModel.model_from_json(_config(type="Optional[bool]"))
+    assert decision_fields(m)["q"].kind == "noul"
