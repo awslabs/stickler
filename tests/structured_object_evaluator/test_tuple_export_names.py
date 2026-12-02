@@ -233,3 +233,23 @@ def test_a_list_default_under_a_multi_arm_union_stays_a_list(type_string):
     assert Rebuilt().value == default
     score = Rebuilt().compare_with(Rebuilt(value=default))["overall_score"]
     assert score == 1.0
+
+
+def test_an_optional_tuple_default_in_a_hand_written_config_reimports_as_a_tuple():
+    # Export drops the Optional, so only a hand-written config reaches this path.
+    Rebuilt = StructuredModel.model_from_json(
+        {
+            "model_name": "Holder",
+            "fields": {
+                "value": {
+                    "type": "Optional[Tuple[int, int]]",
+                    "default": [1, 2],
+                    "comparator": "ExactComparator",
+                }
+            },
+        }
+    )
+    assert Rebuilt().value == (1, 2)
+    assert isinstance(Rebuilt().value, tuple)
+    score = Rebuilt().compare_with(Rebuilt(value=(1, 2)))["overall_score"]
+    assert score == 1.0
