@@ -20,11 +20,13 @@ its comparison settings, but its own field types are not exported, so the re-imp
 not coerce values. A list of lists exports as nested arrays; `to_stickler_config()` writes it as
 `List[List]`, without the inner element type. A plain model inside a nested list comes back as a
 `dict`, which can score slightly differently there. `to_stickler_config()` has no type for a union
-with a model arm (`Union[Card, Bank]`, `Union[Plain, str]`) or for a `StructuredModel` inside a
-nested list (`List[List[Card]]`). Both methods still write these as 1.0.0 did, typed as a string,
-which does not re-import as the original field, and emit a `UserWarning` naming the field. From
-1.1.0 both raise `ValueError` for them
-([#349](https://github.com/awslabs/stickler/issues/349)).
+with a model arm (`Union[Card, Bank]`, `Union[Plain, str]`), including as a list element
+(`List[Union[Card, Bank]]`), or for a `StructuredModel` inside a nested list (`List[List[Card]]`),
+so both methods raise `ValueError` for them, naming the model and the field. That includes the union
+`from_json_schema()` builds from a multi-arm `anyOf` of objects, so a model imported from such a
+schema raises when it is exported again. Declare a union as a single model type, wrap the inner list
+in its own `StructuredModel` (a list of rows, each holding a list of models), or leave the field out
+of the exported model.
 
 A `Dict` field exports as `{"type": "object"}`, with `additionalProperties` for a primitive value
 type, and as `"Dict[str, int]"` in a Stickler config (`"dict"` when a key or value type has no config
@@ -50,7 +52,12 @@ the re-imported string field rejects some of the original's values: `Decimal`, `
 and `Union[int, str]` (a number is rejected), an enum with a non-string value such as an `IntEnum`
 (the raw `1` is rejected), and a list of any of these in `to_json_schema()`. An enum whose values
 are all strings, and a `Literal` of strings or of such members, are accepted by a string field and
-do not warn. A `NewType` or `type` alias is judged as the type it names.
+do not warn. A `NewType` or `type` alias is judged as the type it names, and a union by its arms:
+it warns when any arm other than `None` would. Such a union can still score differently after the
+round trip: the rebuilt `str` field stores a member as its string value, the original keeps the
+member, and `ExactComparator` compares `str()` of each, which is `"A.X"` for a member. On
+`Union[A, B]` of two string enums, `A.X` against `B.X` of the same value scores `0.0` on the
+original and `1.0` rebuilt.
 `to_stickler_config()` writes a list element by its type name, so it warns when
 `model_from_json()` cannot read that name, as for `List[Decimal]`, `List[Literal["a"]]` or
 `List[Union]` ([#636](https://github.com/awslabs/stickler/issues/636)).
@@ -266,8 +273,8 @@ inside `Annotated` (`List[Annotated[Optional[Dict], ...]]`) loses its `null`; wr
 A mapping field that is not in a list still exports as a string. A list whose element is a union
 of built-in scalars, such as `List[Union[int, str]]`, including an `Optional` element, round-trips
 through `to_stickler_config()`. `to_json_schema()` still exports its items as `string`, so that
-re-import rejects non-string elements. A list whose element is any other union, such as
-`List[Union[Dict, str]]`, exports `string` items from `to_json_schema()` and `List[Union]` from
+re-import rejects non-string elements. A list whose element is any other union without a model
+arm, such as `List[Union[Dict, str]]`, exports `string` items from `to_json_schema()` and `List[Union]` from
 `to_stickler_config()`, which `model_from_json()` rejects. The config format cannot carry a
 `union_mode` set on the element, so `List[Annotated[Union[int, str], Field(union_mode=...)]]`
 rebuilds with Pydantic's default smart mode.
@@ -294,8 +301,10 @@ assert r1["overall_score"] == r2["overall_score"]
 config = Product.to_stickler_config()
 Reconstructed = StructuredModel.model_from_json(config)
 
-# Comparison behavior is identical
+# Comparison behavior is identical, except for `required_match`
 ```
+
+`required_match` is not exported. `to_json_schema()` and `to_stickler_config()` drop it, and the reconstructed model pairs list objects without the veto, so scores and counts can differ from the original.
 
 ## Saving and Loading
 
