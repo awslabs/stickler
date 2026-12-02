@@ -13,6 +13,7 @@ class-definition time, like the list of tuples in #659, so the export names it.
 A comparator named with ``comparator=`` is never replaced.
 """
 
+import collections.abc as abc
 import datetime
 import os
 import subprocess
@@ -22,6 +23,8 @@ from typing import (
     Annotated,
     Any,
     FrozenSet,
+    ItemsView,
+    KeysView,
     List,
     NamedTuple,
     Optional,
@@ -31,6 +34,7 @@ from typing import (
 )
 
 import pytest
+from pydantic import ConfigDict
 
 from stickler import (
     BaseComparator,
@@ -319,6 +323,41 @@ class TestATupleOrSetValueIsOneValueInAnyField:
         items = {"a": bytearray(b"x")}.items()
         model = _holder(Any, ComparableField())
         assert _readers(model, items, items) == (0.0, ["fd"], 0.0)
+
+    @pytest.mark.parametrize(
+        "annotation, view",
+        [(ItemsView, {"k": [1]}.items()), (KeysView, {"k": [1]}.keys())],
+    )
+    def test_a_dict_view_annotation_keeps_its_rule(self, annotation, view):
+        # An `ItemsView` of unhashable values raised in both readers.
+        model = _holder(annotation, ComparableField())
+        assert _readers(model, view, view) == (0.0, ["fd"], 0.0)
+
+    def test_a_user_abstract_set_annotation_keeps_its_rule(self):
+        # Like a dict view, its members need not be hashable.
+        class Bag(abc.Set):
+            def __init__(self, items):
+                self._items = list(items)
+
+            def __contains__(self, item):
+                return item in self._items
+
+            def __iter__(self):
+                return iter(self._items)
+
+            def __len__(self):
+                return len(self._items)
+
+        model = type(
+            "Holder",
+            (StructuredModel,),
+            {
+                "__annotations__": {"f": Bag},
+                "f": ComparableField(),
+                "model_config": ConfigDict(arbitrary_types_allowed=True),
+            },
+        )
+        assert _readers(model, Bag([[1]]), Bag([[1]])) == (0.0, ["fd"], 0.0)
 
     def test_a_declared_comparator_is_kept(self):
         model = _holder(Any, ComparableField(comparator=LevenshteinComparator()))

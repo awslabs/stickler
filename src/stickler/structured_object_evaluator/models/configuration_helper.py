@@ -6,6 +6,7 @@ and the object-pair comparison gate.
 
 import inspect
 from collections.abc import Mapping as abc_Mapping
+from collections.abc import MutableSet
 from collections.abc import Set as abc_Set
 from typing import TYPE_CHECKING, Any, Dict, List, get_args, get_origin
 
@@ -666,10 +667,15 @@ class ConfigurationHelper:
         annotation = ConfigurationHelper.strip_annotation_wrappers(annotation)
         # A bare builtin such as `tuple` is its own origin, where the typing
         # spelling `Tuple` reports `tuple`; both name the same value. A
-        # subclass test, because a NamedTuple is its own origin and
-        # `AbstractSet` reports `collections.abc.Set`.
+        # subclass test, because a NamedTuple is its own origin. `AbstractSet`
+        # and `MutableSet` report their abc origin, and pydantic stores a set
+        # for both. Any other abstract set, such as a dict view or a user
+        # class, keeps its rule: its members need not be hashable, as in
+        # `_same_kind_of_collection`.
         origin = get_origin(annotation) or annotation
-        return isinstance(origin, type) and issubclass(origin, (tuple, abc_Set))
+        if origin in (abc_Set, MutableSet):
+            return True
+        return isinstance(origin, type) and issubclass(origin, (tuple, set, frozenset))
 
     @staticmethod
     def _is_exact_collection_field(field_info) -> bool:
