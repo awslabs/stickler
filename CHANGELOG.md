@@ -303,6 +303,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Decision metrics accept a dict or list `doc_id`.** With a decision model,
+  a `doc_id` such as file metadata (`{"file": "x.json"}`) raised `unhashable
+  type`, so every document landed in `errors` and `decision_metrics` was
+  `None` while the ordinary metrics still counted it. Equal ids are now one
+  document, so `repeated_doc_ids` and shard merging treat them like string ids
+  ([#702](https://github.com/awslabs/stickler/issues/702)).
+
 - **A tuple held in a list is scored as one value, not by its repr.**
   `List[Tuple[int, int]]` with no comparator named scored each element by the
   edit distance between `"(1, 2)"` and `"(2, 1)"`, so a swapped pair kept most
