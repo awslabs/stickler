@@ -7,7 +7,7 @@ from typing import List, Optional
 import numpy as np
 import pytest
 
-from stickler import StructuredModel
+from stickler import ComparableField, StructuredModel
 from stickler.decisions import (
     Choice,
     Noul,
@@ -121,6 +121,79 @@ def test_reused_doc_id_is_rejected():
     assert len(res.decision_metrics["fields"]["q"]["records"]) == 1
     assert res.accumulator_errors == {"decision_metrics": 1}
     assert "already evaluated" in res.errors[0]["error"]
+
+
+# #704: a rejected repeat is an error only, counted nowhere.
+
+
+def _counts(res):
+    return res.document_count, res.metrics, res.field_metrics, res.decision_metrics
+
+
+def test_rejected_repeat_counts_nowhere():
+    M = model_from_questions({"q": {"type": "choice", "criteria": ["a", "b"]}})
+    pred = M.from_json({"q": {"type": "choice", "probabilities": {"a": 0.7, "b": 0.3}}})
+    ev, once = (BulkStructuredModelEvaluator(target_schema=M, document_non_matches=True) for _ in range(2))
+    ev.update(M(q="a"), pred, doc_id="d0")
+    ev.update(M(q="b"), pred, doc_id="d0")
+    once.update(M(q="a"), pred, doc_id="d0")
+    res = ev.compute()
+    assert (res.document_count, res.metrics["tp"], res.metrics["fd"]) == (1, 1, 0)
+    assert res.decision_metrics["document_count"] == 1
+    assert _counts(res) == _counts(once.compute())
+    assert res.non_matches == []
+    assert res.accumulator_errors == {"decision_metrics": 1}
+    assert len(res.errors) == 1 and "already evaluated" in res.errors[0]["error"]
+
+
+def test_rejected_repeat_is_not_written_to_jsonl(tmp_path):
+    path = tmp_path / "docs.jsonl"
+    ev = BulkStructuredModelEvaluator(target_schema=YesNo, individual_results_jsonl=str(path))
+    ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id="same")
+    ev.update(YesNo(q=False), YesNo.from_json({"q": noul(0.8)}), doc_id="same")
+    ev.close()
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [line["doc_id"] for line in lines] == ["same"]
+    assert [line["comparison_result"]["overall_score"] for line in lines] == [1.0]
+
+
+def test_merged_shards_with_a_rejected_repeat_agree():
+    def shard(docs):
+        ev = BulkStructuredModelEvaluator(target_schema=YesNo)
+        for doc_id, gold in docs:
+            ev.update(YesNo(q=gold), YesNo.from_json({"q": noul(0.9)}), doc_id=doc_id)
+        return ev
+
+    a, b = shard([("a", True), ("a", False)]), shard([("b", True), ("b", False)])
+    a.merge_state(b.get_state())
+    res = a.compute()
+    assert _counts(res) == _counts(shard([("a", True), ("b", True)]).compute())
+    assert res.decision_metrics["document_count"] == res.document_count == 2
+    assert res.accumulator_errors == {"decision_metrics": 2}
+
+
+def test_grouped_repeat_counts_everywhere():
+    ev = BulkStructuredModelEvaluator(
+        target_schema=YesNo, accumulators=[DecisionAccumulator(YesNo, repeated_doc_ids="group")]
+    )
+    ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id="a")
+    ev.update(YesNo(q=False), YesNo.from_json({"q": noul(0.9)}), doc_id="a")
+    res = ev.compute()
+    assert res.errors == []
+    assert (res.document_count, res.metrics["tp"], res.metrics["fd"]) == (2, 1, 1)
+    assert len(res.decision_metrics["fields"]["q"]["records"]) == 2
+
+
+def test_repeated_doc_id_without_decision_fields_counts_twice():
+    class Plain(StructuredModel):
+        queue: Optional[str] = ComparableField()
+
+    ev = BulkStructuredModelEvaluator(target_schema=Plain)
+    ev.update(Plain(queue="billing"), Plain(queue="billing"), doc_id="same")
+    ev.update(Plain(queue="billing"), Plain(queue="other"), doc_id="same")
+    res = ev.compute()
+    assert res.errors == []
+    assert (res.document_count, res.metrics["tp"], res.metrics["fd"]) == (2, 1, 1)
 
 
 def test_repeated_doc_ids_can_be_grouped():

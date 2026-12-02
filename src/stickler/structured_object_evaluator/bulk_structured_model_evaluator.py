@@ -344,15 +344,15 @@ class BulkStructuredModelEvaluator:
                 document_field_comparisons=True,
             )
 
-            # Delegate to update_from_comparison_result which handles both
+            # Delegate to _accumulate_result, which handles both
             # confusion matrix accumulation and confidence extraction
             # (via prediction_raw in the comparison result).
-            self.update_from_comparison_result(comparison_result, given_doc_id)
+            accepted = self._accumulate_result(comparison_result, given_doc_id)
 
             # JSONL append of raw comparison result after accumulation
             # succeeds, so the file reflects "successfully accumulated"
             # rather than "attempted".
-            if self.individual_results_jsonl:
+            if self.individual_results_jsonl and accepted:
                 if self._jsonl_handle is None:
                     self._jsonl_handle = open(
                         self.individual_results_jsonl, "a", encoding="utf-8"
@@ -392,8 +392,17 @@ class BulkStructuredModelEvaluator:
                 ``field_comparisons`` are optional (used for confidence).
             doc_id: Optional document identifier for error tracking. An id
                 given here is also the document's identity for accumulators
-                that group by document; a generated one is not.
+                that group by document; a generated one is not. A document an
+                accumulator rejects in ``start_document`` (such as a repeated
+                ``doc_id``) is recorded as that accumulator's error and counted
+                nowhere else.
         """
+        self._accumulate_result(comparison_result, doc_id)
+
+    def _accumulate_result(
+        self, comparison_result: Dict[str, Any], doc_id: Optional[str]
+    ) -> bool:
+        """``update_from_comparison_result``; False if an accumulator rejected the document."""
         given_doc_id = doc_id
         if doc_id is None:
             doc_id = f"doc_{self._processed_count}"
@@ -402,6 +411,20 @@ class BulkStructuredModelEvaluator:
         # input surfaces directly instead of silently bumping fn.
         if "confusion_matrix" not in comparison_result:
             raise ValueError("comparison_result missing 'confusion_matrix' key")
+
+        # Every accumulator starts the document before anything is counted, so
+        # a document one of them rejects (a repeated doc_id) counts nowhere.
+        for acc in self._accumulators:
+            # getattr: an accumulator written against the interface
+            # without subclassing it may not define the hook.
+            start = getattr(acc, "start_document", None)
+            if start is None:
+                continue
+            try:
+                start(given_doc_id)
+            except Exception as acc_err:
+                self._record_accumulator_failure(doc_id, acc.name, acc_err)
+                return False
 
         try:
             # Collect non-matches if enabled and present
@@ -421,24 +444,9 @@ class BulkStructuredModelEvaluator:
             prediction_raw = comparison_result.get("prediction_raw")
             for acc in self._accumulators:
                 try:
-                    # getattr: an accumulator written against the interface
-                    # without subclassing it may not define the hook.
-                    start = getattr(acc, "start_document", None)
-                    if start is not None:
-                        start(given_doc_id)
                     acc.accumulate(comparison_result, prediction_raw)
                 except Exception as acc_err:
-                    self._accumulator_errors[acc.name] += 1
-                    acc_error_record = _error_record(
-                        doc_id, acc_err, accumulator=acc.name
-                    )
-                    if not self.elide_errors:
-                        self._errors.append(acc_error_record)
-                    if self.verbose:
-                        print(
-                            f"Accumulator {acc.name!r} failed on {doc_id}: "
-                            f"{acc_err}"
-                        )
+                    self._record_accumulator_failure(doc_id, acc.name, acc_err)
 
             self._processed_count += 1
 
@@ -448,6 +456,14 @@ class BulkStructuredModelEvaluator:
 
         except Exception as e:
             self._record_document_failure(doc_id, e)
+        return True
+
+    def _record_accumulator_failure(self, doc_id: str, name: str, exc: Exception) -> None:
+        self._accumulator_errors[name] += 1
+        if not self.elide_errors:
+            self._errors.append(_error_record(doc_id, exc, accumulator=name))
+        if self.verbose:
+            print(f"Accumulator {name!r} failed on {doc_id}: {exc}")
 
     def _record_document_failure(self, doc_id: str, exc: Exception) -> None:
         error_record = _error_record(doc_id, exc)

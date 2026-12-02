@@ -23,7 +23,10 @@ Each release links to full notes on the
   log loss and label AUROC for Noul; RPS for Score). `accept_or_escalate()`
   reports coverage and accuracy at confidence thresholds, and AURC with
   missing answers counted as errors (`aurc`) or left out (`aurc_answered`).
-  `confidence_intervals()` bootstraps the rates by document. Decision fields
+  `confidence_intervals()` bootstraps the rates by document. A repeated
+  `doc_id` is an error and is counted nowhere, unless
+  `DecisionAccumulator(..., repeated_doc_ids="group")` pools it
+  ([#704](https://github.com/awslabs/stickler/issues/704)). Decision fields
   work in nested models and lists of models, must be `Optional`, and export
   to JSON Schema as `x-aws-stickler-decision`. `on_invalid="missing"` on a
   field scores a malformed answer as no answer, counted as `rejected` and
@@ -42,7 +45,8 @@ Each release links to full notes on the
   `ProcessEvaluation.decision_metrics` (None without decision fields),
   `ReportConfig.include_decision_metrics`, and
   `PostComparisonAccumulator.start_document(doc_id)`, a no-op hook the
-  evaluator calls before `accumulate`
+  evaluator calls before counting a document; if it raises, the document is
+  only an error
   ([#469](https://github.com/awslabs/stickler/issues/469))
 - `AngleComparator`, which compares angles such as heading or yaw by their
   shortest difference around the circle, so `359` and `1` are 2 degrees apart.
