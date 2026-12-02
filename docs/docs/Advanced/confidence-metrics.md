@@ -173,7 +173,7 @@ AUROC treats confidence evaluation as a binary classification problem:
 
 AUROC returns `None` when all predictions match (no negative class) or all fail (no positive class).
 
-AUROC measures ranking, not calibration. To check whether 0.9 means 90% right, use `BrierScoreMetric` or `ECEMetric`.
+AUROC measures ranking, not calibration. To check whether 0.9 means 90% right, use `ECEMetric` and compare each bin's `accuracy` with its `mean_confidence`. `BrierScoreMetric` also rewards confidence that separates right answers from wrong ones, so a lower Brier score alone does not mean better calibration.
 
 ## Error Capture at Review Budget
 
