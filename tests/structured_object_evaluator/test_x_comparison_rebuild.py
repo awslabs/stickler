@@ -10,13 +10,14 @@ comparators stickler itself writes there, silently became
 """
 
 import warnings
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import pytest
 from pydantic import Field
 
 from stickler import ComparableField, StructuredModel
 from stickler.comparators import (
+    AngleComparator,
     BBoxIoUComparator,
     DateComparator,
     ExactComparator,
@@ -25,6 +26,7 @@ from stickler.comparators import (
     NormalizedComparator,
     NumericComparator,
     PhoneComparator,
+    PointDistanceComparator,
 )
 from stickler.comparators.anls import ANLSStarComparator
 from stickler.comparators.base import BaseComparator
@@ -148,6 +150,24 @@ CASES = [
         {"comparator": BBoxIoUComparator(), "threshold": 0.4},
         [[0, 0, 10, 10]],
         [[0, 0, 10, 5]],
+        0.5,
+    ),
+    (
+        "angle",
+        float,
+        {"comparator": AngleComparator(max_angular_difference=5)},
+        359.0,
+        1.0,
+        1.0,
+    ),
+    # A single point is annotated as a tuple, as the comparators guide says:
+    # a List[float] point scores 0.0 on the original, before any rebuild.
+    (
+        "point-distance",
+        Tuple[float, float],
+        {"comparator": PointDistanceComparator(max_distance=10.0)},
+        [0.0, 0.0],
+        [3.0, 4.0],
         0.5,
     ),
 ]
