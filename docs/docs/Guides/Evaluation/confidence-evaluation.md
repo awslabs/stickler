@@ -140,7 +140,7 @@ warnings.filterwarnings(
 )
 ```
 
-Under pytest, a `warnings.filterwarnings(...)` call at module import time is overridden by pytest's per-test filters. Set the filter inside a test or fixture, or use the pytest configuration below (including the separate `UserWarning` filter explained next):
+Under pytest, a `warnings.filterwarnings(...)` call at module import time is overridden by pytest's per-test filters. Set the filter inside a test or a function-scoped fixture (pytest restores the filters after each test, so a session- or module-scoped fixture covers only the first test in its scope), or use the pytest configuration below (including the separate `UserWarning` filter explained next):
 
 ```toml
 [tool.pytest.ini_options]
