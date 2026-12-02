@@ -211,7 +211,10 @@ class ThresholdHelper:
         top-level field, a nested-model field or a list item. A score that
         meets the threshold only through the ``is_above_threshold`` allowance
         is shown with ``repr``, so the gap stays visible: ``0.7 + 0.1`` reads
-        ``0.7999999999999999``, not ``0.8``.
+        ``0.7999999999999999``, not ``0.8``. Other scores are shown to three
+        decimals unless that would round them across the threshold, in which
+        case they are shown with ``repr`` too (``0.7996 < 0.8``, not
+        ``0.800 < 0.8``).
 
         Args:
             is_match: The verdict from ``is_above_threshold``
@@ -226,8 +229,13 @@ class ThresholdHelper:
                 return f"within threshold tolerance ({float(score)!r} vs {threshold})"
             if math.isclose(score, 1.0):
                 return "exact match"
-            return f"above threshold ({score:.3f} >= {threshold})"
-        return f"below threshold ({score:.3f} < {threshold})"
+        shown = f"{score:.3f}"
+        # Never round a score across the threshold it was tested against.
+        if (float(shown) >= threshold) != is_match:
+            shown = repr(float(score))
+        if is_match:
+            return f"above threshold ({shown} >= {threshold})"
+        return f"below threshold ({shown} < {threshold})"
 
     @staticmethod
     def classify_match(score: float, threshold: float) -> str:

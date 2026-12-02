@@ -32,6 +32,10 @@ class Listed(StructuredModel):
     names: list[str] = ComparableField(comparator=NearComparator(), threshold=0.8)
 
 
+class Items(StructuredModel):
+    items: list[Flat]
+
+
 def _rows(gt, pred):
     return gt.compare_with(
         pred, include_confusion_matrix=True, document_field_comparisons=True
@@ -48,6 +52,11 @@ def _rows(gt, pred):
             id="nested-model field",
         ),
         pytest.param(Listed(names=["a"]), Listed(names=["b"]), id="list item"),
+        pytest.param(
+            Items(items=[Flat(name="a")]),
+            Items(items=[Flat(name="b")]),
+            id="list-of-models field",
+        ),
     ],
 )
 def test_a_score_inside_the_allowance_gets_the_same_reason_everywhere(gt, pred):
@@ -64,13 +73,20 @@ def test_a_score_inside_the_allowance_gets_the_same_reason_everywhere(gt, pred):
         (True, 0.9, "above threshold (0.900 >= 0.8)"),
         (True, 0.8, "above threshold (0.800 >= 0.8)"),
         (True, NEAR, TOLERANCE_REASON),
-        (False, 0.8 - 1e-9, "below threshold (0.800 < 0.8)"),
+        (False, 0.8 - 1e-9, "below threshold (0.7999999990000001 < 0.8)"),
+        (False, 0.7996, "below threshold (0.7996 < 0.8)"),
         (False, 0.5, "below threshold (0.500 < 0.8)"),
     ],
 )
 def test_match_reason(is_match, score, expected):
     assert ThresholdHelper.is_above_threshold(score, 0.8) is is_match
     assert ThresholdHelper.match_reason(is_match, score, 0.8) == expected
+
+
+def test_an_above_score_is_not_rounded_below_its_threshold():
+    assert ThresholdHelper.match_reason(True, 0.8004, 0.8004) == (
+        "above threshold (0.8004 >= 0.8004)"
+    )
 
 
 def test_a_numpy_score_reads_as_a_plain_float():
