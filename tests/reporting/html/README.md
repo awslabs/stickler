@@ -44,7 +44,9 @@ Three states, and they must stay distinguishable:
   result without the key (#425). Says nothing about whether fields
   matched, so the section reports the records as missing.
 - `[]`: collected, none produced. The only state that may claim success, and only when no document
-  raised: a document in `errors` was never compared (#425).
+  raised: a document that raised was never compared (#425). An `errors` record with an
+  `accumulator` key does not count, since its document was compared. Under `elide_errors=True` a
+  document that raised leaves no record, so the section still claims success.
 - a populated list: rendered as the table, capped by `ReportConfig.max_non_matches_displayed`.
 
 The terminal printers in `structured_object_evaluator/utils/pretty_print.py` carry the same

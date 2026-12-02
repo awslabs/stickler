@@ -246,6 +246,13 @@ Each release links to full notes on the
   1.0.2 left unchecked, such as a `$ref` target under an `x-*` key, still
   import with the keys dropped
   ([#609](https://github.com/awslabs/stickler/issues/609)).
+- **`ProcessEvaluation.non_matches` is `None` instead of `[]` when there are
+  no records and a `compare_with()` result had no `non_matches` key**, as
+  from `aggregate_from_comparisons()` or `update_from_comparison_result()`
+  on default `compare_with()` results. This is a breaking change: code that
+  iterates `non_matches` from those results now raises `TypeError`, and
+  `save_metrics()` writes `null` for it. Records that were collected are
+  still returned ([#425](https://github.com/awslabs/stickler/issues/425)).
 
 ### Removed
 
@@ -380,11 +387,8 @@ Each release links to full notes on the
   varied between runs
   ([#601](https://github.com/awslabs/stickler/issues/601)).
 - The HTML report and the terminal printer no longer print "No non-matches
-  found." for a bulk run that has no records to show it.
-  `ProcessEvaluation.non_matches` is now `None` instead of `[]` when there are
-  no records and a `compare_with()` result had no `non_matches` key, as from
-  `aggregate_from_comparisons()` on default results. When documents raised, both
-  say how many could not be compared
+  found." for a bulk run that has no records to show it. When documents
+  raised, both say how many could not be compared
   ([#425](https://github.com/awslabs/stickler/issues/425)).
 
 ### Performance
