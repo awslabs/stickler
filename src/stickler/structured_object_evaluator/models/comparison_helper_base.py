@@ -395,16 +395,20 @@ class ComparisonHelperBase(ABC):
                         "threshold; field comparator/threshold overrides are not supported"
                     )
                 match_threshold = None
+            # Resolve the fallback before matching. A direct collector that
+            # passes only a comparator otherwise hands the matcher None, so a
+            # tie is still broken by position and the pairs are classified
+            # against the default afterwards.
+            if match_threshold is None:
+                match_threshold = self.get_match_threshold(
+                    NullHelper.present(gt_list) or NullHelper.present(pred_list)
+                )
             assignments, matched_pairs_with_scores = self.get_optimal_assignments(
                 gt_list, pred_list, **self._supported_options(
                     self.get_optimal_assignments, comparator=comparator,
                     match_threshold=match_threshold,
                 )
             )
-            if match_threshold is None:
-                match_threshold = self.get_match_threshold(
-                    NullHelper.present(gt_list) or NullHelper.present(pred_list)
-                )
             verdicts = None
             if comparator is not None:
                 # A direct collector or legacy override has no side context.

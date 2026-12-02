@@ -269,9 +269,14 @@ Each release links to full notes on the
 
 ### Fixed
 
-- A list field of scalar values no longer scores differently when elements are
-  reordered and several assignments tie on total similarity. The tie now goes to
-  the assignment with more pairs meeting the field's threshold (#658).
+- **A list of values scores the same in any order when pairings tie.** The
+  solver picked among equally good pairings by position, so reordering a
+  `List[str]` could move it from 2 TP and 1 FD (`0.5`) to 1 TP and 2 FD
+  (`0.25`). A tie now goes to the pairing with more pairs meeting the field's
+  threshold, then to the one where those pairs score more.
+  `List[StructuredModel]` is unchanged. `HungarianMatcher` takes the rule as a
+  new `tie_break_threshold` argument, off by default
+  ([#658](https://github.com/awslabs/stickler/issues/658)).
 - **A tuple held in a list is scored as one value, not by its repr.**
   `List[Tuple[int, int]]` with no comparator named scored each element by the
   edit distance between `"(1, 2)"` and `"(2, 1)"`, so a swapped pair kept most

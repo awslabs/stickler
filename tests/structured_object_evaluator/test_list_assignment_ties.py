@@ -6,6 +6,10 @@ from typing import List
 import pytest
 
 from stickler import ComparableField, StructuredModel
+from stickler.comparators.levenshtein import LevenshteinComparator
+from stickler.structured_object_evaluator.models.non_matches_helper import (
+    NonMatchesHelper,
+)
 
 
 class _Model(StructuredModel):
@@ -39,3 +43,19 @@ def test_tie_break_reports_the_pairs_that_were_counted():
     )
 
     assert len(result["non_matches"]) == 1
+
+
+def test_direct_collector_breaks_ties_without_an_explicit_threshold():
+    """A collector that receives only a comparator still pairs by the default bar."""
+    gt = ["bcc", "caaa", "cbac"]
+    helper = NonMatchesHelper()
+    comparator = LevenshteinComparator()
+    for pred in permutations(["baaa", "bbaa", "bbac"]):
+        implied = helper.collect_list_non_matches(
+            "values", gt, list(pred), comparator=comparator
+        )
+        explicit = helper.collect_list_non_matches(
+            "values", gt, list(pred), comparator=comparator, match_threshold=0.7
+        )
+        assert len(implied) == 1
+        assert len(implied) == len(explicit)
