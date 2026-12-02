@@ -80,7 +80,11 @@ _UNHASHABLE = object()
 
 
 def _frozen(value: Any) -> Hashable:
-    """``value`` if hashable, else a hashable stand-in that is equal exactly when the values are."""
+    """``value`` if hashable; a dict, list or tuple as a hashable key, equal when the values are.
+
+    Raises:
+        TypeError: For any other unhashable value, at any depth.
+    """
     try:
         hash(value)
         return value
@@ -89,17 +93,17 @@ def _frozen(value: Any) -> Hashable:
     if isinstance(value, dict):
         return (_UNHASHABLE, "dict", frozenset((_frozen(k), _frozen(v)) for k, v in value.items()))
     if isinstance(value, (list, tuple)):
-        return (_UNHASHABLE, type(value).__name__, tuple(_frozen(v) for v in value))
-    if isinstance(value, set):
-        return frozenset(value)  # equal to the set, and hashes alike
-    return (_UNHASHABLE, type(value).__name__, repr(value))
+        return (_UNHASHABLE, "list" if isinstance(value, list) else "tuple", tuple(_frozen(v) for v in value))
+    raise TypeError(
+        f"doc_id of type {type(value).__name__} is not hashable; pass a str, int, tuple, dict or list"
+    )
 
 
 def _doc_key(doc_id: Any) -> Optional[Hashable]:
     """The identity a ``doc_id`` stands for; None for no id (None or NaN).
 
-    Any ``doc_id`` the evaluator accepts is an identity, including a dict or
-    list such as file metadata: equal ids are one document.
+    A hashable ``doc_id``, or a dict or list of them such as file metadata, is
+    an identity: equal ids are one document.
     """
     if doc_id is None or (isinstance(doc_id, float) and math.isnan(doc_id)):
         return None

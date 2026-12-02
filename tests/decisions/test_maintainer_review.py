@@ -182,6 +182,17 @@ def test_distinct_unhashable_doc_ids_are_distinct_documents(ids):
     assert res.decision_metrics["document_count"] == 2
 
 
+@pytest.mark.parametrize(
+    "doc_id, type_name", [(np.zeros(3), "ndarray"), ({"file": np.zeros(3)}, "ndarray"), ({1, 2}, "set")]
+)
+def test_other_unhashable_doc_id_is_a_clear_error(doc_id, type_name):
+    ev = BulkStructuredModelEvaluator(target_schema=YesNo)
+    ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id=doc_id)
+    res = ev.compute()
+    assert res.accumulator_errors == {"decision_metrics": 1}
+    assert f"doc_id of type {type_name} is not hashable" in res.errors[0]["error"]
+
+
 def test_equal_unhashable_doc_id_is_rejected():
     ev = BulkStructuredModelEvaluator(target_schema=YesNo)
     ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id={"file": "a", "page": 1})

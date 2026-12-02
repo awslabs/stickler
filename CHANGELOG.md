@@ -30,8 +30,9 @@ Each release links to full notes on the
   warned about, instead of raising for the whole document. A decision field
   whose gold is `None` was not asked: it is left out of every decision metric,
   the confusion matrix, `field_comparisons`, `field_scores` and the weight of
-  `overall_score`. Models without decision fields score and save as before
-  ([#469](https://github.com/awslabs/stickler/issues/469))
+  `overall_score`. `doc_id` may be any hashable value, a dict or a list;
+  equal ids are one document. Models without decision fields score and save
+  as before ([#469](https://github.com/awslabs/stickler/issues/469))
 - `stickler.integrations.systemone` (experimental): `model_from_questions()`
   builds the eval model from the questions sent to a System One model, and
   `from_systemone()` passes a response's answers through. No dependency on
@@ -302,13 +303,6 @@ Each release links to full notes on the
   ([#610](https://github.com/awslabs/stickler/issues/610)).
 
 ### Fixed
-
-- **Decision metrics accept a dict or list `doc_id`.** With a decision model,
-  a `doc_id` such as file metadata (`{"file": "x.json"}`) raised `unhashable
-  type`, so every document landed in `errors` and `decision_metrics` was
-  `None` while the ordinary metrics still counted it. Equal ids are now one
-  document, so `repeated_doc_ids` and shard merging treat them like string ids
-  ([#702](https://github.com/awslabs/stickler/issues/702)).
 
 - **A tuple held in a list is scored as one value, not by its repr.**
   `List[Tuple[int, int]]` with no comparator named scored each element by the
