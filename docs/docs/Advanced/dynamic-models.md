@@ -480,11 +480,16 @@ declared type cannot support reports `type`, because the type default is what
 shipped -- `row['why']` records the refusal. These are the same values
 `stickler.evaluate()` reports, so the two paths read alike.
 
-`explicit` is not always a field you configured. A model built with `from_json_schema()`
-and no inference flag infers nothing, so `explain()` reports every field as `explicit`,
-including fields left at the type default. A model from `from_pydantic()`, or a
-hand-written `StructuredModel` class, does the same: its fields report `explicit` even
-where Stickler picked the comparator from the type or the name.
+`explicit` is not always a field you configured. A model from `from_json_schema()`
+infers only the fields that `x-aws-stickler-infer-unspecified` or
+`x-aws-stickler-comparator: "auto"` reaches, so every other field reports `explicit`,
+including fields left at the type default. A model from `from_pydantic()` reports
+`explicit` for every field, even where Stickler picked the comparator from the type or
+the name; run `stickler.eval_for()` on the Pydantic class itself to see `type` and
+`name-token`. A hand-written `StructuredModel` class also reports `explicit` for every
+field, but nothing there is picked from the name, and a bare `int` or `float` field is
+compared as text by `LevenshteinComparator` (see
+[Precedence, in one line](../Getting-Started/thresholds-and-metrics.md#precedence-in-one-line)).
 
 `row['why']` gives the full reasoning:
 
