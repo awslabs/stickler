@@ -22,14 +22,13 @@ from stickler.reporting.html.html_reporter import EvaluationHTMLReporter
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
 )
-from stickler.structured_object_evaluator.models.model_factory import ModelFactory
 
 NAME = "a<b>c'\"&x"
 ESCAPED = "a&lt;b&gt;c&#x27;&quot;&amp;x"
 
 
 def _from_config():
-    return ModelFactory.create_model_from_json(
+    return StructuredModel.model_from_json(
         {
             "fields": {
                 "vendor": {"type": "str", "comparator": "auto"},
