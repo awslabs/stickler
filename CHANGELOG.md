@@ -303,13 +303,15 @@ Each release links to full notes on the
 
 ### Fixed
 
-- **A non-finite comparator score no longer hangs a list comparison.** Munkres
-  does not terminate on an `inf` or `nan` cost, so a comparator that returned
+- **A comparator score outside `0.0` to `1.0` no longer hangs a list
+  comparison.** Munkres does not terminate on an `inf` or `nan` cost, and
+  stalls on a finite one far outside the range, so a comparator that returned
   one for a mismatch, with `clip_under_threshold=False`, left `compare_with()`
   on a two-item `List[StructuredModel]` running forever, and the ANLS* list
   solver hung the same way. Both now check the matrix before solving and raise
-  `ValueError` naming the comparator and the offending pair. A finite score
-  outside `0.0` to `1.0` is left alone, since the solver terminates on it
+  `ValueError` naming the comparator and the offending pair. A smaller
+  out-of-range score such as `1.5`, which used to be scored as is, raises too,
+  and `SemanticComparator` clips a negative cosine similarity to `0.0`
   ([#684](https://github.com/awslabs/stickler/issues/684)).
 - **A tuple held in a list is scored as one value, not by its repr.**
   `List[Tuple[int, int]]` with no comparator named scored each element by the

@@ -5,9 +5,10 @@ to ensure it works correctly and maintains compatibility with existing code.
 """
 
 import signal
-from typing import List
+from typing import Any, List
 
 import pytest
+from pydantic import BaseModel
 
 from stickler.algorithms import HungarianMatcher
 from stickler.comparators import LevenshteinComparator, NumericComparator
@@ -300,11 +301,78 @@ class TestNonFiniteScoreNeverReachesTheSolver:
         assert "StructuredModelComparator" in str(error)
         assert "field comparator on the model" in str(error)
 
-    def test_a_finite_score_outside_the_range_is_not_this_guards_business(self):
-        # 1.5 and -0.25 are contract violations too, but they are finite and
-        # the solver terminates on them. This guard exists for the hang (#684),
-        # so it must not start rejecting scores it was never asked about.
-        matcher = HungarianMatcher(comparator=NonFiniteComparator(-0.25))
-        indices, matrix = matcher.match(["a", "b"], ["b", "c"])
-        assert len(indices) == 2
-        assert matrix.shape == (2, 2)
+    @pytest.mark.parametrize("value", [1.5, -0.25, 1e30])
+    def test_a_finite_score_outside_the_range_raises_too(self, value):
+        # A large finite score hangs munkres too, so the guard checks the
+        # documented range rather than finiteness alone.
+        @_with_timeout(5)
+        def run():
+            matcher = HungarianMatcher(comparator=NonFiniteComparator(value))
+            with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+                matcher.match(["a", "b"], ["b", "c"])
+
+        run()
+
+    def test_a_large_finite_score_through_compare_with_names_the_users_comparator(self):
+        # For a List[Any] of plain models the matcher holds the private
+        # _ClassGatedComparator, so the message used to name that class rather
+        # than the user's comparator. It now unwraps it and says which model and
+        # field the comparator sits on. Both callers drop None before matching,
+        # so with a None first the indices count non-null items.
+        @_with_timeout(5)
+        def run():
+            from stickler import ComparableField, StructuredModel
+            from stickler.comparators.base import BaseComparator
+
+            class Weird(BaseComparator):
+                def _compare(self, a, b):
+                    return 1e30 if a != b else 1.0
+
+            class Plain(BaseModel):
+                name: str
+
+            class Doc(StructuredModel):
+                items: List[Any] = ComparableField(comparator=Weird())
+
+            with pytest.raises(ValueError) as excinfo:
+                Doc(items=[None, Plain(name="a"), Plain(name="b")]).compare_with(
+                    Doc(items=[Plain(name="x"), Plain(name="y")])
+                )
+            return str(excinfo.value)
+
+        message = run()
+        assert "Weird" in message
+        assert "_ClassGatedComparator" not in message
+        assert "Doc.items" in message
+        assert "returned 1e+30" in message
+        assert "ground truth item 0 and prediction item 0" in message
+        assert "counting non-null items" in message
+
+    @pytest.mark.parametrize("value", [1e30, 1e40, 1e300])
+    def test_the_issue_repro_with_a_large_finite_score_raises_promptly(self, value):
+        # The issue's models with Weird returning a large finite value for a
+        # mismatch: on the previous head this was still running after 60 s,
+        # since Munkres shrinks the cost by at most sys.maxsize per pass.
+        @_with_timeout(5)
+        def run():
+            from stickler import ComparableField, StructuredModel
+            from stickler.comparators.base import BaseComparator
+
+            class Weird(BaseComparator):
+                def _compare(self, a, b):
+                    return value if a != b else 1.0
+
+            class Item(StructuredModel):
+                name: str = ComparableField(
+                    comparator=Weird(), threshold=0.5, clip_under_threshold=False
+                )
+
+            class Doc(StructuredModel):
+                items: List[Item] = ComparableField()
+
+            with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+                Doc(items=[Item(name="a"), Item(name="b")]).compare_with(
+                    Doc(items=[Item(name="b"), Item(name="c")])
+                )
+
+        run()

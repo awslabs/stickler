@@ -194,6 +194,40 @@ class HungarianMatcher:
                 raise
             return compare(self._comparable_form(item1), self._comparable_form(item2))
 
+    def _score_out_of_range_message(self, value: float, i: int, j: int) -> str:
+        """Name the comparator that returned ``value`` for items ``i`` and ``j``.
+
+        A ``List[Any]`` of models holds a private gate around the user's
+        comparator, so the message names the inner one and says which model and
+        field it sits on. The index is into the list after ``None`` items are
+        dropped, which both callers do before matching, so it is said.
+        """
+        comparator = self.comparator
+        where = ""
+        inner = getattr(comparator, "_inner", None)
+        if inner is not None:
+            model = getattr(comparator, "_model_cls", None)
+            field = getattr(comparator, "_field_name", "")
+            comparator = inner
+            if model is not None:
+                where = (
+                    f" on {model.__name__}.{field}"
+                    if field
+                    else f" on {model.__name__}"
+                )
+        name = getattr(comparator, "__name__", None) or type(comparator).__name__
+        return (
+            f"{name}{where} returned {value} for ground truth item {i} and "
+            f"prediction item {j} (counting non-null items). A comparator's score "
+            "must be a finite number between 0.0 and 1.0."
+            + (
+                " The score comes from a field comparator on the model, not from "
+                "StructuredModelComparator itself."
+                if isinstance(self.comparator, StructuredModelComparator)
+                else ""
+            )
+        )
+
     def match(self, list1: Any, list2: Any) -> Tuple[List[Tuple[int, int]], np.ndarray]:
         """Find optimal assignments between two lists.
 
@@ -230,25 +264,16 @@ class HungarianMatcher:
                 for j, item2 in enumerate(list2):
                     similarity_matrix[i, j] = self._score(item1, item2)
 
-            # Munkres does not terminate on an inf or nan cost, so a comparator
-            # that breaks the 0.0..1.0 contract hangs here for good (#684).
-            # Reject it before the solve; a finite score outside the range is
-            # not this check's business, since the solver terminates on it.
-            if not np.isfinite(similarity_matrix).all():
-                comparator = getattr(
-                    self.comparator, "__name__", type(self.comparator).__name__
-                )
-                i, j = np.argwhere(~np.isfinite(similarity_matrix))[0]
+            # Munkres does not terminate on an inf or nan cost, and a large finite
+            # one hangs it too: its search for the smallest cost starts at
+            # sys.maxsize, so a cost past that shrinks by at most sys.maxsize per
+            # pass. Reject anything outside 0.0..1.0 before the solve, with a
+            # little slack for float rounding.
+            in_range = (similarity_matrix >= -1e-9) & (similarity_matrix <= 1.0 + 1e-9)
+            if not in_range.all():
+                i, j = np.argwhere(~in_range)[0]
                 raise ValueError(
-                    f"{comparator} returned a non-finite score "
-                    f"({similarity_matrix[i, j]}) for items {i} and {j}. A comparator's "
-                    "score must be a finite number between 0.0 and 1.0."
-                    + (
-                        " The score comes from a field comparator on the model, "
-                        "not from StructuredModelComparator itself."
-                        if isinstance(self.comparator, StructuredModelComparator)
-                        else ""
-                    )
+                    self._score_out_of_range_message(similarity_matrix[i, j], i, j)
                 )
 
             # Check matrix size

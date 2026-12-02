@@ -158,15 +158,17 @@ class TestANLSNone:
         assert nls_list == [0.0]
 
 
-class TestANLSListRejectsANonFiniteScore:
-    """#684: the ANLS* solver must not be handed an inf or nan cost.
+class TestANLSListRejectsAScoreOutsideTheRange:
+    """#684: the ANLS* solver must not be handed an inf, nan or large cost.
 
     ``ANLSList`` runs Munkres itself, separately from ``HungarianMatcher`` (see
-    the ``algorithms`` README), so it needs its own guard before the solve.
+    the ``algorithms`` README), so it needs its own guard before the solve. A
+    large finite cost hangs it too: Munkres shrinks the cost by at most
+    ``sys.maxsize`` per pass.
     """
 
-    @pytest.mark.parametrize("value", [float("inf"), float("nan"), float("-inf")])
-    def test_a_non_finite_leaf_score_raises_instead_of_hanging(self, value):
+    @pytest.mark.parametrize("value", [float("inf"), float("nan"), float("-inf"), 1e30])
+    def test_a_leaf_score_outside_the_range_raises_instead_of_hanging(self, value):
         class NonFiniteNode:
             """A tree node whose NLS is the contract-breaking score."""
 
@@ -184,7 +186,7 @@ class TestANLSListRejectsANonFiniteScore:
 
         def on_alarm(signum, frame):
             raise TimeoutError(
-                "_hungarian did not return: solver got a non-finite cost"
+                "_hungarian did not return: solver got a cost outside 0.0..1.0"
             )
 
         gt = ANLSList([1], is_gt=True, comparator=LevenshteinComparator())
@@ -195,7 +197,7 @@ class TestANLSListRejectsANonFiniteScore:
         old = signal.signal(signal.SIGALRM, on_alarm)
         signal.alarm(5)
         try:
-            with pytest.raises(ValueError, match="non-finite score"):
+            with pytest.raises(ValueError, match="between 0.0 and 1.0"):
                 gt._hungarian(pred, (), [{}])
         finally:
             signal.alarm(0)
