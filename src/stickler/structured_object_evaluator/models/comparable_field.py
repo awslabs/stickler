@@ -95,9 +95,6 @@ def _mark_unstated(field, *, threshold: bool = False, clip: bool = False) -> Non
         extra._threshold_explicit = False
     if clip:
         extra._clip_explicit = False
-        metadata = getattr(extra, "_comparison_metadata", None)
-        if isinstance(metadata, dict):
-            metadata["clip_explicit"] = False
 
 
 def ComparableField(
@@ -250,9 +247,6 @@ def ComparableField(
         # Read back when a field is rebuilt from this dict, so an inferred
         # comparator is not restored as a declared one (#432).
         "comparator_explicit": comparator_was_explicit,
-        # Likewise for clip, which the read-time object-grade substitution
-        # turns off unless the caller declared it.
-        "clip_explicit": clip_was_explicit,
     }
 
     # Create json_schema_extra function that stores runtime data

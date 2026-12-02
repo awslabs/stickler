@@ -6,7 +6,6 @@ and the object-pair comparison gate.
 
 import inspect
 from collections.abc import Mapping as abc_Mapping
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Dict, List, get_args, get_origin
 
 from pydantic import BaseModel
@@ -325,7 +324,9 @@ class ConfigurationHelper:
         overridden, so declaring Levenshtein on a dict warns once and scores 0.0
         rather than raising, which would end a corpus run on document N.
 
-        ``extra`` carries ``_clip_explicit`` and ``_clip_under_threshold``.
+        ``extra`` is the ``ComparableField`` closure, which carries
+        ``_clip_explicit`` and ``_clip_under_threshold``; the ``x-comparison``
+        path passes None and uses only the comparator.
         """
         clip_under_threshold = getattr(extra, "_clip_under_threshold", True)
         if ConfigurationHelper._wants_object_grade_comparison(
@@ -928,30 +929,22 @@ class ConfigurationHelper:
                 clip_under_threshold = comparison_config.get(
                     "clip_under_threshold", True
                 )
-                # Every x-comparison stickler writes records both bits, so a
+                # Every x-comparison stickler writes records the bit, so a
                 # comparator it inferred does not come back as declared. A
-                # hand-written dict without them declared whatever it names.
+                # hand-written dict without it declared whatever it names.
                 comparator_explicit = comparison_config.get(
                     "comparator_explicit", "comparator_type" in comparison_config
                 )
                 if not comparator_explicit:
-                    # The read-time substitution the callable path makes, so a
-                    # field the class-definition one could not reach (a
-                    # forward-referenced annotation) matches the original.
-                    comparator, clip_under_threshold = (
-                        ConfigurationHelper._read_time_inferred_comparator(
-                            cls,
-                            field_name,
-                            field_info,
-                            comparator,
-                            SimpleNamespace(
-                                _clip_explicit=comparison_config.get(
-                                    "clip_explicit",
-                                    "clip_under_threshold" in comparison_config,
-                                ),
-                                _clip_under_threshold=clip_under_threshold,
-                            ),
-                        )
+                    # The read-time comparator swap the callable path makes,
+                    # for a field the class-definition one could not reach (a
+                    # forward-referenced annotation). Only the comparator: the
+                    # dict does not record whether clip was declared, so its
+                    # clip_under_threshold is kept as written, and an
+                    # object-grade field may still clip where the original
+                    # does not.
+                    comparator, _ = ConfigurationHelper._read_time_inferred_comparator(
+                        cls, field_name, field_info, comparator, None
                     )
 
                 from .comparison_info import ComparableFieldConfig

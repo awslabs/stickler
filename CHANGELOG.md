@@ -316,11 +316,12 @@ Each release links to full notes on the
   model, a BERT model that cannot download, a bad `comparator_config`), still
   scores with Levenshtein but emits a `UserWarning` naming the field and the
   reason.
-  `x-comparison` now records `comparator_explicit` and `clip_explicit`, so an
-  inferred comparator no longer comes back marked as declared, and the rebuilt
-  field gets the same read-time substitution as the original: a
-  forward-referenced `List["Line"]` of plain models scores identical lists 1.0
-  with ANLS* rather than 0.0 with Levenshtein
+  `x-comparison` now records `comparator_explicit`, so an inferred comparator
+  no longer comes back marked as declared, and the rebuilt field gets the
+  same read-time comparator swap as the original: a forward-referenced
+  `List["Line"]` of plain models scores identical lists 1.0 with ANLS* rather
+  than 0.0 with Levenshtein. Its `clip_under_threshold` is kept as exported,
+  so it may still zero a partial score the original keeps
   ([#432](https://github.com/awslabs/stickler/issues/432)).
 - **A tuple held in a list is scored as one value, not by its repr.**
   `List[Tuple[int, int]]` with no comparator named scored each element by the
