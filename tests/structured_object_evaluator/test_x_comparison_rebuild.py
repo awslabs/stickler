@@ -410,3 +410,15 @@ class TestComparatorExplicitSurvivesTheRebuild:
     def test_hand_written_dict_naming_a_comparator_is_declared(self):
         model = _hand_built({"comparator_type": "ExactComparator"})
         assert model._get_comparison_info("d").comparator_explicit is True
+
+    @pytest.mark.parametrize("stated", [False, True])
+    def test_exported_clip_bit_matches_the_runtime_one(self, stated):
+        """An importer's defaulted clip must not export as a declared one."""
+        field = {"type": "str", "comparator": "ExactComparator"}
+        if stated:
+            field["clip_under_threshold"] = True
+        model = StructuredModel.model_from_json(
+            {"model_name": "Imported", "fields": {"d": field}}
+        )
+        extra = model.model_fields["d"].json_schema_extra
+        assert _exported(model)["clip_explicit"] is extra._clip_explicit is stated

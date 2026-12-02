@@ -312,10 +312,15 @@ Each release links to full notes on the
   `comparator_config`, so **scores move for affected rebuilt models**: two
   disjoint dicts in a `List[Dict]` go from 0.80 to 0.0, and the same date in
   two formats from 0.0 to 1.0, as on the original. A name the registry does
-  not know, or one it cannot build from config alone (`LLMComparator`), still
-  scores with Levenshtein but emits a `UserWarning` naming the field.
-  `x-comparison` now records `comparator_explicit`, so an inferred comparator
-  no longer comes back marked as declared
+  not know, or a comparator that fails to build (`LLMComparator` with no
+  model, a BERT model that cannot download, a bad `comparator_config`), still
+  scores with Levenshtein but emits a `UserWarning` naming the field and the
+  reason.
+  `x-comparison` now records `comparator_explicit` and `clip_explicit`, so an
+  inferred comparator no longer comes back marked as declared, and the rebuilt
+  field gets the same read-time substitution as the original: a
+  forward-referenced `List["Line"]` of plain models scores identical lists 1.0
+  with ANLS* rather than 0.0 with Levenshtein
   ([#432](https://github.com/awslabs/stickler/issues/432)).
 - **A tuple held in a list is scored as one value, not by its repr.**
   `List[Tuple[int, int]]` with no comparator named scored each element by the
