@@ -784,15 +784,27 @@ class ConfigurationHelper:
         # `model_identity`, not the bare name: every dynamic model is named
         # `DynamicModel`, so keyed (or worded) on that only the first would warn.
         where = f"{model_identity(cls.__name__, cls.__annotations__)}.{field_name}"
+        # Look the class up first, so a constructor's own KeyError is not
+        # reported as an unknown name. `get()`, not `is_registered()`: a
+        # built-in whose extra is installed but fails to import is still
+        # registered, and `get()` raises KeyError for it.
         try:
-            return registry.create_instance(name, config)
+            registry.get(name)
         except KeyError:
             reason = (
                 "is not a registered comparator (or its optional extra is not "
                 f"installed). Registered: {', '.join(registry.list_available())}"
             )
-        except (TypeError, ValueError) as error:
-            reason = f"could not be built from comparator_config {config!r}: {error}"
+        else:
+            # Anything the build raises takes the warned fallback: a model
+            # download failing (ImportError), a non-mapping config
+            # (AttributeError), a bad option value (KeyError, ValueError).
+            try:
+                return registry.create_instance(name, config)
+            except Exception as error:
+                reason = (
+                    f"could not be built from comparator_config {config!r}: {error}"
+                )
         warn_once(
             "x-comparison-comparator-fallback",
             f"{where}:{name}",

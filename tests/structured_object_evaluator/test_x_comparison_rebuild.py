@@ -326,6 +326,57 @@ def test_comparator_that_cannot_be_built_from_config_warns():
     assert isinstance(comparator, LevenshteinComparator)
 
 
+class _ImportFails(BaseComparator):
+    """Stands in for BERTComparator when its model download fails."""
+
+    def __init__(self, threshold=None):
+        raise ImportError("model could not be downloaded")
+
+    def _compare(self, a, b):  # pragma: no cover - never built
+        return 0.0
+
+
+@pytest.mark.parametrize(
+    "comparison, cause",
+    [
+        pytest.param(
+            {"comparator_type": "_ImportFails432"},
+            "model could not be downloaded",
+            id="constructor-raises-import-error",
+        ),
+        pytest.param(
+            {"comparator_type": "DateComparator", "comparator_config": ["x"]},
+            r"\['x'\]",
+            id="config-is-a-list",
+        ),
+        # The constructor's own KeyError used to read as an unknown name.
+        pytest.param(
+            {
+                "comparator_type": "SemanticComparator",
+                "comparator_config": {"sim_function": "bogus"},
+            },
+            "bogus",
+            id="constructor-raises-key-error",
+        ),
+    ],
+)
+def test_every_build_failure_warns_and_falls_back(comparison, cause):
+    registry = get_global_registry()
+    registry.register("_ImportFails432", _ImportFails)
+    try:
+        model = _model(
+            f"BuildFails{comparison['comparator_type']}",
+            str,
+            Field(default=None, json_schema_extra={"x-comparison": comparison}),
+        )
+        with pytest.warns(UserWarning, match=rf"could not be built.*{cause}") as record:
+            comparator = model._get_comparison_info("d").comparator
+    finally:
+        registry._registry.pop("_ImportFails432", None)
+    assert isinstance(comparator, LevenshteinComparator)
+    assert not any("not a registered" in str(w.message) for w in record)
+
+
 def test_null_comparator_config_is_treated_as_empty():
     model = _hand_built(
         {"comparator_type": "DateComparator", "comparator_config": None}
