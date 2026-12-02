@@ -62,7 +62,7 @@ aggregate {'tp': 8, 'fd': 0, 'fn': 0, 'fa': 0}
 Stickler pairs the two lists one to one with the [Hungarian algorithm](../../Advanced/hungarian-matching.md). The rules for pairing, counts and scores are stated once in the [list contract](../../Advanced/classification-logic.md#list-contract). For a detection list they come to this:
 
 - A pair's similarity is the weighted mean of its field scores. A pair at or above the element class's `match_threshold` (default `0.7`) is a TP, below it an FD.
-- Hungarian always pairs `min(len(truth), len(pred))` objects. Only the rest are FN (truth) or FA (prediction).
+- Hungarian makes as many pairs as it can, at most `min(len(truth), len(pred))`, and never a pair that a `required_match` field vetoes. Only the rest are FN (truth) or FA (prediction).
 
 ## A wrong class can still pair
 
@@ -80,11 +80,11 @@ aggregate {'tp': 7, 'fd': 1, 'fn': 0, 'fa': 0}
 
 An `x` off by 1.0 m, twice its tolerance, gives the same counts. The error shows only in `aggregate`, as one wrong field.
 
-To make every field decide the pair, set `match_threshold = 1.0` on the detection class. This works because every field here scores only `0.0` or `1.0`. With a graded score such as IoU, `1.0` rejects every imperfect match; see [2D boxes](#2d-boxes). Raising the weight of one field protects that field only, because the other fields can still carry the mean over the bar.
+To keep a wrong class from pairing, set `required_match=True` on `cls`. A pair whose `cls` scores below its `threshold` is never made ([Evaluation](../Evaluation/README.md)). Set it on `x`, `y` and `z` too if a position outside its tolerance must not pair either.
 
 ```python
 class StrictDet(Det):
-    match_threshold = 1.0
+    cls: str = ComparableField(comparator=ExactComparator(), threshold=1.0, required_match=True)
 
 
 class StrictFrame(StructuredModel):
@@ -93,22 +93,17 @@ class StrictFrame(StructuredModel):
 
 strict = show(StrictFrame, truth, wrong_class)
 print("recall", strict["overall"]["derived"]["cm_recall"])
-strict = show(StrictFrame, truth, wrong_class, recall_with_fd=True)
-print("recall", strict["overall"]["derived"]["cm_recall"])
 ```
 
 ```text
-overall   {'tp': 1, 'fd': 1, 'fn': 0, 'fa': 0}
-aggregate {'tp': 4, 'fd': 0, 'fn': 0, 'fa': 0}
-recall 1.0
-overall   {'tp': 1, 'fd': 1, 'fn': 0, 'fa': 0}
+overall   {'tp': 1, 'fd': 0, 'fn': 1, 'fa': 1}
 aggregate {'tp': 4, 'fd': 0, 'fn': 0, 'fa': 0}
 recall 0.5
 ```
 
-The wrong pair is one FD, not one FN plus one FA as a detection metric counts it. Recall leaves FDs out by default. Pass `recall_with_fd=True` to count them against recall ([why](../../Advanced/hungarian-matching.md#fd-and-recall)).
+The Pallet is one FN plus one FA, as a detection metric counts it, so `cm_recall` is `0.5` without `recall_with_fd`, which only changes recall when there are FDs ([FD and recall](../../Advanced/hungarian-matching.md#fd-and-recall)).
 
-A missed object and an unrelated extra detection in the same frame also pair, as one FD:
+A missed object and an unrelated extra detection of another class in the same frame count the same way:
 
 ```python
 missed_and_extra = [pred[0], {"cls": "Box", "x": 20.0, "y": 20.0, "z": 3.0}]
@@ -116,7 +111,7 @@ show(StrictFrame, truth, missed_and_extra)
 ```
 
 ```text
-overall   {'tp': 1, 'fd': 1, 'fn': 0, 'fa': 0}
+overall   {'tp': 1, 'fd': 0, 'fn': 1, 'fa': 1}
 aggregate {'tp': 4, 'fd': 0, 'fn': 0, 'fa': 0}
 ```
 
@@ -131,7 +126,7 @@ from stickler import BBoxIoUComparator
 
 
 class Box(StructuredModel):
-    cls: str = ComparableField(comparator=ExactComparator(), threshold=1.0)
+    cls: str = ComparableField(comparator=ExactComparator(), threshold=1.0, required_match=True)
     box: Tuple[float, float, float, float] = ComparableField(
         comparator=BBoxIoUComparator(), threshold=0.5
     )
@@ -159,7 +154,7 @@ aggregate {'tp': 1, 'fd': 1, 'fn': 0, 'fa': 0}
 
 The box at IoU 0.43 is a TP. Pairing uses the raw IoU, not the IoU after the field `threshold`: the pair scores `(1 + 0.43) / 2 = 0.71`, which meets `0.7`. The field `threshold` only sets the box field's own score to `0.0`, so the miss shows in `aggregate` as one FD.
 
-To require the right class and an IoU of at least `0.5`, set `match_threshold = 0.75`. With two fields at equal weight, the right class at IoU `0.5` scores `(1 + 0.5) / 2 = 0.75`, and a wrong class scores at most `0.5`:
+`required_match` cannot set this bar: it takes only `str`, `int`, `float` and `bool` fields, and a box field with it raises `ValueError`. To require an IoU of at least `0.5`, set `match_threshold = 0.75`. With two fields at equal weight, the right class at IoU `0.5` scores `(1 + 0.5) / 2 = 0.75`. The required `cls` still rejects a wrong class:
 
 ```python
 class IoUBox(Box):
@@ -197,15 +192,15 @@ Person IoU 0.48
 overall   {'tp': 0, 'fd': 1, 'fn': 0, 'fa': 0}
 aggregate {'tp': 0, 'fd': 1, 'fn': 0, 'fa': 0}
 Pallet IoU 1.00
-overall   {'tp': 0, 'fd': 1, 'fn': 0, 'fa': 0}
-aggregate {'tp': 0, 'fd': 1, 'fn': 0, 'fa': 0}
+overall   {'tp': 0, 'fd': 0, 'fn': 1, 'fa': 1}
+aggregate {'tp': 0, 'fd': 0, 'fn': 1, 'fa': 1}
 ```
 
-For other fields or weights, set `match_threshold` to the pair score of the weakest match you accept, then check that a wrong class at IoU `1.0` scores below it. With weight `1.0` on `cls` and `3.0` on `box`, the right class at IoU `0.5` scores `(1 + 3 × 0.5) / 4 = 0.625`, but a wrong class at IoU `1.0` scores `0.75` and passes. This sets the bar for each pair, not the pairing: Hungarian maximizes the summed pair score, so in a crowded frame an object can pair with a weaker candidate and count as an FD even when another prediction meets the bar. [Bounding Box mAP Metrics](../../Advanced/bbox-map-metrics.md#scope) covers one box per document field, not many boxes of one class per frame.
+For other fields or weights, set `match_threshold` to the pair score of the weakest match you accept. With weight `1.0` on `cls` and `3.0` on `box`, the right class at IoU `0.5` scores `(1 + 3 × 0.5) / 4 = 0.625`. A wrong class at IoU `1.0` would score `0.75`, but the required `cls` keeps it an FN plus an FA. This sets the bar for each pair, not the pairing: Hungarian maximizes the summed pair score, so in a crowded frame an object can pair with a weaker candidate and count as an FD even when another prediction meets the bar. [Bounding Box mAP Metrics](../../Advanced/bbox-map-metrics.md#scope) covers one box per document field, not many boxes of one class per frame.
 
 ## Read the results
 
-On the list field, `overall` counts objects and `aggregate` counts field values inside the paired objects. Read `overall` for detection precision and recall. `aggregate` covers only the fields of TP pairs, so with `match_threshold = 1.0` a failed pair adds nothing to it, unless no pair in the list was accepted, including a frame where one side is empty. Then `aggregate` counts objects, as in the FD rows above ([why](../../Advanced/aggregate-metrics.md#aggregate-counts-objects-for-an-all-rejected-list)). Summed over frames, those object counts mix with field counts. See [`overall` vs `aggregate`](../Evaluation/understanding-results.md#overall-vs-aggregate). To see what failed, read `non_matches`: each FD row holds both objects. The index in `field_path` is the truth position, or the prediction position for an FA row.
+On the list field, `overall` counts objects and `aggregate` counts field values inside the paired objects. Read `overall` for detection precision and recall. `aggregate` covers only the fields of TP pairs, so an FD, FN or FA object adds nothing to it, unless no pair in the list was accepted, including a frame where one side is empty. Then `aggregate` counts objects, as in the rejected boxes above ([why](../../Advanced/aggregate-metrics.md#aggregate-counts-objects-for-an-all-rejected-list)). Summed over frames, those object counts mix with field counts. See [`overall` vs `aggregate`](../Evaluation/understanding-results.md#overall-vs-aggregate). To see what failed, read `non_matches`: a field that fails inside a TP pair gets its own row, and an FD, FN or FA object gets one row with the objects. The index in `field_path` is the truth position, or the prediction position for an FA row.
 
 ```python
 x_off = [pred[0], {**pred[1], "x": 3.1}]
@@ -220,11 +215,13 @@ for row in result["non_matches"]:
 ```
 
 ```text
-aggregate fd 0
-dets[0] false_discovery
- truth {'cls': 'Forklift', 'x': 2.0, 'y': 5.0, 'z': 0.0}
- pred  {'cls': 'Forklift', 'x': 3.1, 'y': 5.0, 'z': 0.0}
+aggregate fd 1
+dets[0].x false_discovery
+ truth 2.0
+ pred  3.1
 ```
+
+The pair is still a TP, because only `cls` is required, so the position miss is one field row.
 
 ## Many frames
 
@@ -249,13 +246,11 @@ for i, (frame_truth, frame_pred) in enumerate(frames):
 dets = evaluator.compute().field_metrics["dets"]
 print({k: dets[k] for k in ("tp", "fd", "fn", "fa")})
 print({k: round(dets[k], 2) for k in ("cm_precision", "cm_recall", "cm_f1")})
-print("recall with fd", dets["tp"] / (dets["tp"] + dets["fn"] + dets["fd"]))
 ```
 
 ```text
-{'tp': 3, 'fd': 1, 'fn': 1, 'fa': 1}
-{'cm_precision': 0.6, 'cm_recall': 0.75, 'cm_f1': 0.67}
-recall with fd 0.6
+{'tp': 3, 'fd': 0, 'fn': 2, 'fa': 2}
+{'cm_precision': 0.6, 'cm_recall': 0.6, 'cm_f1': 0.6}
 ```
 
-The bulk evaluator has no `recall_with_fd`, so `cm_recall` leaves FDs out. Compute `tp / (tp + fn + fd)` from the counts to count them.
+The bulk evaluator has no `recall_with_fd`, so `cm_recall` leaves FDs out, such as a box below the IoU bar. Compute `tp / (tp + fn + fd)` from the counts to count them.
