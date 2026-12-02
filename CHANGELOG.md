@@ -304,9 +304,9 @@ Each release links to full notes on the
   only string values, a `Literal` of strings, a `NewType` or `type` alias of
   `str`, and a union whose arms other than `None` are all `str` or one of these
   do not warn ([#662](https://github.com/awslabs/stickler/issues/662)).
-  In `to_json_schema()`, a list whose element is such a union with a `None`
-  arm, such as `List[Union[str, Literal["b"], None]]`, writes nullable items,
-  so the rebuilt model accepts its `None` items.
+  In `to_json_schema()`, a field or list element whose union has a `None`
+  arm, such as `Union[str, Literal["b"], None]`, is written nullable,
+  so the rebuilt model accepts `None` where the original does.
   `to_stickler_config()` also warns for a list element type
   `model_from_json()` cannot read, such as `List[Decimal]`. `model_from_json()`
   turns a list default on a tuple field back into a tuple

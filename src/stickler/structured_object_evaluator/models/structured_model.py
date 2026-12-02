@@ -39,7 +39,7 @@ from .evaluator_format_helper import EvaluatorFormatHelper
 from .metrics_helper import MetricsHelper
 from .null_helper import NullHelper
 from .optional_annotation import (
-    is_union,
+    annotation_is_nullable,
     union_args,
     unwrap_annotated,
     unwrap_optional,
@@ -2309,16 +2309,10 @@ class StructuredModel(BaseModel):
                 # PYTHON_TYPE_TO_JSON_TYPE, so it fell through to "string".
                 # Annotated is stripped for the same reason, so
                 # `List[Annotated[Card, "m"]]` reaches the recursive branch.
-                _, element_is_nullable = cls._unwrap_optional(unwrap_annotated(args[0]))
-                # A union of several arms plus None is nullable too.
-                # `_unwrap_optional` reads only `Optional[T]`, so
+                # Any union with a None arm, not only `Optional[T]`:
                 # `List[Union[str, Literal["b"], None]]` wrote string items
                 # without null, and the rebuilt model rejected its None items.
-                element_annotation = unwrap_annotated(args[0])
-                if is_union(element_annotation) and type(None) in get_args(
-                    element_annotation
-                ):
-                    element_is_nullable = True
+                element_is_nullable = annotation_is_nullable(args[0])
                 element_type = ConfigurationHelper.strip_annotation_wrappers(args[0])
 
                 if cls._is_structured_model_type(element_type):
@@ -2403,12 +2397,14 @@ class StructuredModel(BaseModel):
             else:
                 # Primitive type - use converter for consistent formatting.
                 # field_type is already unwrapped above, so pass whether the
-                # original annotation was Optional so nullability round-trips.
-                _, field_is_nullable = cls._unwrap_optional(field_info.annotation)
+                # original annotation accepts None so nullability round-trips.
+                # Any union with a None arm counts: reading only `Optional[T]`
+                # wrote a required `Union[str, Literal["b"], None]` as
+                # `{"type": "string"}`, and the rebuilt model rejected None.
                 property_schema = converter.field_to_property(
                     field_type,
                     field_info,
-                    is_nullable=field_is_nullable,
+                    is_nullable=annotation_is_nullable(field_info.annotation),
                     where=f"to_json_schema() field '{cls.__name__}.{field_name}'",
                 )
 
@@ -2733,7 +2729,7 @@ class StructuredModel(BaseModel):
                 return None
             names.append(arm.__name__)
         name = f"Union[{', '.join(names)}]"
-        if nullable or type(None) in get_args(annotation):
+        if nullable or annotation_is_nullable(annotation):
             name = f"Optional[{name}]"
         return name
 

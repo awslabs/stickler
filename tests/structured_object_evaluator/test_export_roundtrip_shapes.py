@@ -40,6 +40,7 @@ from typing import (
     Optional,
     Tuple,
     Union,
+    get_args,
 )
 
 import pytest
@@ -548,7 +549,11 @@ def test_an_unmapped_type_is_written_as_a_string_and_warns(
     else:
         export = lambda: Holder.to_stickler_config()["fields"]  # noqa: E731
     exported, message = _unmapped_warnings(export)
-    assert exported["value"]["type"] == written_as
+    # A None arm keeps the JSON Schema type nullable, as `Optional[str]` does.
+    nullable = path == "json_schema" and type(None) in get_args(annotation)
+    assert exported["value"]["type"] == (
+        [written_as, "null"] if nullable else written_as
+    )
     assert f"field 'Holder.value' has no export type for {annotation!r}" in message
     assert f'It is written as "{written_as}"' in message
 
@@ -619,8 +624,11 @@ def test_a_type_a_string_field_holds_is_written_as_a_string_without_a_warning(
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        assert Holder.to_json_schema()["properties"]["value"]["type"] == "string"
+        json_type = Holder.to_json_schema()["properties"]["value"]["type"]
         assert Holder.to_stickler_config()["fields"]["value"]["type"] == "str"
+    # A None arm keeps the JSON Schema type nullable, as `Optional[str]` does.
+    nullable = type(None) in get_args(annotation)
+    assert json_type == (["string", "null"] if nullable else "string")
 
 
 @pytest.mark.parametrize(
@@ -677,6 +685,28 @@ def test_a_list_element_with_a_none_arm_keeps_its_none_items(element):
     assert schema["properties"]["items"]["items"] == {"type": ["string", "null"]}
     rebuilt = StructuredModel.from_json_schema(json.loads(json.dumps(schema)))
     assert rebuilt(items=["a", None]).items == ["a", None]
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        Optional[str],
+        Union[str, Literal["b"], None],
+        Union[Letter, str, None],
+        Literal["a"] | Literal["b"] | None,
+    ],
+)
+def test_a_required_field_with_a_none_arm_keeps_null(annotation):
+    # The list rule, on a scalar: a required union of several arms plus None
+    # wrote `{"type": "string"}`, and the rebuilt model rejected None.
+    class Holder(StructuredModel):
+        f: annotation = ComparableField(default=...)
+
+    schema = Holder.to_json_schema()
+    assert schema["properties"]["f"]["type"] == ["string", "null"]
+    assert schema["required"] == ["f"]
+    rebuilt = StructuredModel.from_json_schema(json.loads(json.dumps(schema)))
+    assert rebuilt(f=None).f is None
 
 
 @pytest.mark.parametrize(
