@@ -382,10 +382,8 @@ class ConfigurationHelper:
         own matcher and ``match_threshold`` (#415).
 
         Other spellings (``List[Union[A, B]]``, ``List[Any]``, ``Sequence[A]``)
-        are left out. A union of models must keep its 1.0.0 export shape until
-        1.1.0, which this must not change. Their scores do not depend on this
-        answer, since ``StructuredListComparator`` reads the field's stated
-        clip directly.
+        are left out. Their scores do not depend on this answer, since
+        ``StructuredListComparator`` reads the field's stated clip directly.
         """
         from .structured_model import StructuredModel
 

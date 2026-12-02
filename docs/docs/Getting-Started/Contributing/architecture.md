@@ -273,10 +273,10 @@ else:
     threshold_applied_similarities.append(score)
 ```
 
-!!! warning "`PrimitiveListComparator` and `StructuredListComparator` do not clip, and that is not the whole story"
+!!! warning "`PrimitiveListComparator` does not clip, and that is not the whole story"
 
-    Neither comparator clips: both copy the score `unordered_list_metrics` returns,
-    which has already applied the rule above. This page previously documented only
+    `PrimitiveListComparator` does not clip: it copies the score
+    `unordered_list_metrics` returns, which has already applied the rule above. This page previously documented only
     that layer and stated that lists are exempt from `clip_under_threshold`
     entirely, which was wrong in both directions -- lists did clip, and a field
     asking to keep partial credit was ignored.
