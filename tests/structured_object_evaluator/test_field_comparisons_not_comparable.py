@@ -73,3 +73,48 @@ def test_a_below_threshold_pair_keeps_its_reason():
     row = result["field_comparisons"][0]
     assert row["match"] is False
     assert row["reason"] == "below threshold (0.667 < 0.9)"
+
+
+def _nodes_with_mark(node, path=""):
+    """Every node of a confusion matrix that carries a `not_comparable` key."""
+    found = []
+    if isinstance(node, dict):
+        if "not_comparable" in node:
+            found.append(path or "(root)")
+        for key, child in node.get("fields", {}).items():
+            found.extend(_nodes_with_mark(child, f"{path}/fields[{key}]"))
+    return found
+
+
+def test_the_mark_stays_out_of_the_confusion_matrix():
+    # The mark is how the collector learns the dispatcher's verdict. It is not
+    # part of the public matrix, which on `dev` has no such key.
+    result = _compare("abc", [1])
+
+    assert result["field_comparisons"][0]["reason"] == "not comparable"
+    assert _nodes_with_mark(result["confusion_matrix"]) == []
+    assert "not_comparable" not in result["confusion_matrix"]["fields"]["v"]
+
+
+def test_the_mark_stays_out_of_a_nested_models_matrix_too():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+
+        class Inner(StructuredModel):
+            v: Any = ComparableField(threshold=0.0)
+
+        class Outer(StructuredModel):
+            inner: Inner
+
+        result = Outer(inner=Inner(v="abc")).compare_with(
+            Outer(inner=Inner(v=[1])),
+            include_confusion_matrix=True,
+            document_field_comparisons=True,
+        )
+
+    row = next(r for r in result["field_comparisons"] if r["expected_key"] == "inner.v")
+    assert row["match"] is False and row["reason"] == "not comparable"
+    assert _nodes_with_mark(result["confusion_matrix"]) == []
+    # The matrix still counts the false discovery at the leaf.
+    leaf = result["confusion_matrix"]["fields"]["inner"]["fields"]["v"]["overall"]
+    assert (leaf["tp"], leaf["fd"]) == (0, 1)
