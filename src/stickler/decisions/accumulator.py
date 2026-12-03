@@ -28,6 +28,7 @@ import warnings
 from typing import Any, Dict, Hashable, Iterator, List, Literal, Optional, Tuple, Type
 
 from stickler.structured_object_evaluator.models.post_comparison_accumulator import (
+    DocumentRejected,
     PostComparisonAccumulator,
 )
 
@@ -143,27 +144,31 @@ class DecisionAccumulator(PostComparisonAccumulator):
         self._docs = 0
         self._doc_ids: List[Any] = []  # the doc_id of each document index
         self._index_of: Dict[Hashable, int] = {}
-        self._current: Optional[int] = None
+        # The doc_id start_document accepted; the next accumulate records it.
+        # None (no id, or no start_document call) is a new anonymous document.
+        self._pending: Any = None
 
     def start_document(self, doc_id: Any) -> None:
         """Set the document the next ``accumulate`` call belongs to.
 
+        Only checks the id: it is recorded as seen by ``accumulate``, which the
+        evaluator calls once the document is counted, so a document that fails
+        before then does not use up its id.
+
         Raises:
-            ValueError: If ``doc_id`` was seen before and ``repeated_doc_ids``
-                is ``"raise"``.
+            DocumentRejected: If ``doc_id`` was seen before and
+                ``repeated_doc_ids`` is ``"raise"``.
         """
         key = _doc_key(doc_id)
         if key is not None and key in self._index_of:
             if self.repeated_doc_ids == "raise":
-                raise ValueError(
+                raise DocumentRejected(
                     f"doc_id {doc_id!r} was already evaluated. Documents are the bootstrap's "
                     "resampling unit, so a repeat would count as an independent document. Use "
                     "unique doc_ids, or DecisionAccumulator(..., repeated_doc_ids='group') to "
                     "pool repeated runs of the same items."
                 )
-            self._current = self._index_of[key]
-            return
-        self._current = self._new_doc(doc_id)
+        self._pending = doc_id
 
     def _new_doc(self, doc_id: Any) -> int:
         index = self._docs
@@ -241,7 +246,10 @@ class DecisionAccumulator(PostComparisonAccumulator):
     ) -> None:
         if prediction_raw is None:
             prediction_raw = comparison_result.get("prediction_raw") or {}
-        doc, self._current = self._current, None
+        doc_id, self._pending = self._pending, None
+        key = _doc_key(doc_id)
+        # The document exists even if its decisions raise below, as it is counted.
+        doc = self._index_of[key] if key is not None and key in self._index_of else self._new_doc(doc_id)
         # Read every decision before recording any, so a document that raises
         # adds nothing rather than some of its fields.
         pending = []
@@ -258,8 +266,6 @@ class DecisionAccumulator(PostComparisonAccumulator):
                     raise
                 record.update(probs=None, rejected=True)
             pending.append((path, record))
-        if doc is None:  # called without start_document (not through the evaluator)
-            doc = self._new_doc(None)
         for path, record in pending:
             self._records[path].append({"doc": doc, **record})
 

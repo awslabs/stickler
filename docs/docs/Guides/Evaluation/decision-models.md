@@ -155,7 +155,7 @@ q["correctness"]["confusion"]         # {'billing': {'billing': 1, '(no answer)'
 q["calibration"]["nll"]               # 0.524
 ```
 
-Each `doc_id` is one document, the unit the confidence intervals resample. Passing the same `doc_id` twice is an error recorded in `res.errors`, because repeated runs of one item are not independent documents. To pool repeats, pass `accumulators=[DecisionAccumulator(Triage, repeated_doc_ids="group")]` (from `stickler.decisions`), which keeps every row of a `doc_id` in one document. `save_metrics()` writes the decision metrics once, under `accumulator_metrics["decision_metrics"]`.
+Each `doc_id` is one document, the unit the confidence intervals resample. Passing the same `doc_id` twice is an error recorded in `res.errors`, and the repeat is left out of every count, because repeated runs of one item are not independent documents. To pool repeats, pass `accumulators=[DecisionAccumulator(Triage, repeated_doc_ids="group")]` (from `stickler.decisions`), which keeps every row of a `doc_id` in one document. `save_metrics()` writes the decision metrics once, under `accumulator_metrics["decision_metrics"]`.
 
 ## Accept or escalate
 
