@@ -25,6 +25,7 @@ from stickler.structured_object_evaluator.bulk_structured_model_evaluator import
     BulkStructuredModelEvaluator,
 )
 from stickler.structured_object_evaluator.models.post_comparison_accumulator import (
+    DocumentRejected,
     PostComparisonAccumulator,
 )
 
@@ -144,6 +145,7 @@ def test_rejected_repeat_counts_nowhere():
     assert res.non_matches == []
     assert res.accumulator_errors == {"decision_metrics": 1}
     assert len(res.errors) == 1 and "already evaluated" in res.errors[0]["error"]
+    assert res.errors[0]["error_type"] == "DocumentRejected"
 
 
 def test_rejected_repeat_is_not_written_to_jsonl(tmp_path):
@@ -183,29 +185,60 @@ def test_document_that_fails_to_count_does_not_use_up_its_doc_id():
     assert len(res.errors) == 1 and res.accumulator_errors is None
 
 
-def test_document_another_accumulator_rejects_counts_nowhere():
-    class RejectsBad:  # duck-typed, as the evaluator allows
-        name = "rejects_bad"
+class _RejectsBad:  # duck-typed, as the evaluator allows
+    name = "rejects_bad"
 
-        def reset(self):
-            pass
+    def __init__(self, error):
+        self.error, self.n = error, 0
 
-        def start_document(self, doc_id):
-            if doc_id == "bad":
-                raise ValueError("bad document")
+    def reset(self):
+        self.n = 0
 
-        def accumulate(self, comparison_result, prediction_raw):
-            pass
+    def start_document(self, doc_id):
+        if doc_id == "bad":
+            raise self.error("bad document")
 
-        def compute(self):
-            return None
+    def accumulate(self, comparison_result, prediction_raw):
+        self.n += 1
 
-    ev = BulkStructuredModelEvaluator(target_schema=YesNo, accumulators=[DecisionAccumulator(YesNo), RejectsBad()])
+    def compute(self):
+        return {"n": self.n}
+
+
+@pytest.mark.parametrize("error, counted", [(DocumentRejected, 1), (ValueError, 2)])
+def test_only_document_rejected_from_a_hook_drops_the_document(error, counted):
+    acc = _RejectsBad(error)
+    ev = BulkStructuredModelEvaluator(target_schema=YesNo, accumulators=[DecisionAccumulator(YesNo), acc])
     for doc_id in ("a", "bad"):
         ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id=doc_id)
     res = ev.compute()
-    assert res.decision_metrics["document_count"] == res.document_count == 1
+    assert res.decision_metrics["document_count"] == res.document_count == res.metrics["tp"] == counted
     assert res.accumulator_errors == {"rejects_bad": 1}
+    assert acc.n == 1  # its accumulate is skipped either way
+
+
+@pytest.mark.parametrize("doc_id", [{1, 2}, np.zeros(3)])
+def test_unusable_doc_id_still_counts_the_document(doc_id):
+    ev = BulkStructuredModelEvaluator(target_schema=YesNo)
+    ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id=doc_id)
+    res = ev.compute()
+    assert (res.document_count, res.metrics["tp"]) == (1, 1)
+    assert res.decision_metrics is None
+    assert res.accumulator_errors == {"decision_metrics": 1}
+    assert res.errors[0]["error_type"] == "TypeError"
+
+
+def test_error_rate_counts_rejected_repeats(tmp_path):
+    ev = BulkStructuredModelEvaluator(target_schema=YesNo)
+    for _ in range(4):
+        ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id="same")
+    other = BulkStructuredModelEvaluator(target_schema=YesNo)
+    other.merge_state(ev.get_state())
+    for e in (ev, other):
+        e.save_metrics(str(tmp_path / "m.json"))
+        summary = json.loads((tmp_path / "m.json").read_text())["evaluation_summary"]
+        assert (summary["total_documents_processed"], summary["error_count"]) == (1, 3)
+        assert summary["error_rate"] == 0.75
 
 
 def test_grouped_repeat_counts_everywhere():

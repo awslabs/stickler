@@ -46,8 +46,9 @@ Each release links to full notes on the
   `ProcessEvaluation.decision_metrics` (None without decision fields),
   `ReportConfig.include_decision_metrics`, and
   `PostComparisonAccumulator.start_document(doc_id)`, a no-op hook the
-  evaluator calls before counting a document; if it raises, the document is
-  only an error
+  evaluator calls before counting a document; if it raises
+  `DocumentRejected` (same module), the document is only an error, and any
+  other exception skips only that accumulator
   ([#469](https://github.com/awslabs/stickler/issues/469))
 - `AngleComparator`, which compares angles such as heading or yaw by their
   shortest difference around the circle, so `359` and `1` are 2 degrees apart.

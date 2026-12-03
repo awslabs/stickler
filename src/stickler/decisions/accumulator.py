@@ -28,6 +28,7 @@ import warnings
 from typing import Any, Dict, Hashable, Iterator, List, Literal, Optional, Tuple, Type
 
 from stickler.structured_object_evaluator.models.post_comparison_accumulator import (
+    DocumentRejected,
     PostComparisonAccumulator,
 )
 
@@ -155,13 +156,13 @@ class DecisionAccumulator(PostComparisonAccumulator):
         before then does not use up its id.
 
         Raises:
-            ValueError: If ``doc_id`` was seen before and ``repeated_doc_ids``
-                is ``"raise"``.
+            DocumentRejected: If ``doc_id`` was seen before and
+                ``repeated_doc_ids`` is ``"raise"``.
         """
         key = _doc_key(doc_id)
         if key is not None and key in self._index_of:
             if self.repeated_doc_ids == "raise":
-                raise ValueError(
+                raise DocumentRejected(
                     f"doc_id {doc_id!r} was already evaluated. Documents are the bootstrap's "
                     "resampling unit, so a repeat would count as an independent document. Use "
                     "unique doc_ids, or DecisionAccumulator(..., repeated_doc_ids='group') to "
