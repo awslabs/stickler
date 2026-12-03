@@ -1,6 +1,8 @@
 """Exact string comparison comparator."""
 
+import math
 from collections.abc import Mapping as abc_Mapping
+from collections.abc import Set as abc_Set
 from typing import Any, Dict, Optional
 
 from stickler.comparators.base import BaseComparator
@@ -99,6 +101,19 @@ class ExactComparator(BaseComparator):
             str1 = canonicalize_json_sorted(str1)
             str2 = canonicalize_json_sorted(str2)
 
+        # A set is compared as a set, not stringified. `str(set)` follows
+        # iteration order, which depends on PYTHONHASHSEED and on how the set was
+        # built, so two equal sets scored 0.0 or 1.0 from one run to the next.
+        # BOTH sides, for the same reason as the mapping branch above.
+        # Each member keeps its type, so `1`, `1.0` and `True` stay as far apart
+        # as they are when compared as scalars; plain set equality would merge
+        # them, because it uses `==`.
+        if isinstance(str1, abc_Set) and isinstance(str2, abc_Set):
+            fold = not self.case_sensitive
+            left = {_normalize_member(value, fold) for value in str1}
+            right = {_normalize_member(value, fold) for value in str2}
+            return 1.0 if left == right else 0.0
+
         # Convert to strings if they aren't already
         str1 = str(str1)
         str2 = str(str2)
@@ -116,3 +131,27 @@ class ExactComparator(BaseComparator):
         if not self.case_sensitive:
             parts.append("case_sensitive=False")
         return f"ExactComparator({', '.join(parts)})"
+
+
+def _normalize_member(value: Any, fold: bool) -> tuple:
+    """Make one set member comparable without depending on iteration order.
+
+    Returns ``(type, value)`` so that members Python treats as equal but that
+    are written differently, such as ``1``, ``1.0`` and ``True``, stay distinct.
+    A string is case-folded when ``fold`` is set. A nested set becomes a
+    frozenset of normalised members, so it is both order-independent and folded.
+    A float NaN becomes one fixed marker, so two NaN members compare equal, as
+    two NaN values do under the shared policy.
+    """
+    if isinstance(value, abc_Set):
+        return (frozenset, frozenset(_normalize_member(item, fold) for item in value))
+    if isinstance(value, tuple):
+        return (type(value), tuple(_normalize_member(item, fold) for item in value))
+    if fold and isinstance(value, str):
+        return (str, value.casefold())
+    if isinstance(value, float) and math.isnan(value):
+        # A float NaN is absent under the shared policy (BaseComparator.compare),
+        # and two absent values score 1.0. A set tests membership with ==, and
+        # NaN != NaN, so give every NaN one marker to make that hold for members.
+        return (float, "nan")
+    return (type(value), value)
