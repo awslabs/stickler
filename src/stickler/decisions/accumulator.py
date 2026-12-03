@@ -75,11 +75,39 @@ def _lookup(data: Any, key: Optional[str]) -> Any:
     return data
 
 
+# Tags the frozen form of an unhashable doc_id, so it cannot equal a hashable id.
+_UNHASHABLE = object()
+
+
+def _frozen(value: Any) -> Hashable:
+    """``value`` if hashable; a dict, list or tuple as a hashable key, equal when the values are.
+
+    Raises:
+        TypeError: For any other unhashable value, at any depth.
+    """
+    try:
+        hash(value)
+        return value
+    except TypeError:
+        pass
+    if isinstance(value, dict):
+        return (_UNHASHABLE, "dict", frozenset((_frozen(k), _frozen(v)) for k, v in value.items()))
+    if isinstance(value, (list, tuple)):
+        return (_UNHASHABLE, "list" if isinstance(value, list) else "tuple", tuple(_frozen(v) for v in value))
+    raise TypeError(
+        f"doc_id of type {type(value).__name__} is not hashable; pass a str, int, tuple, dict or list"
+    )
+
+
 def _doc_key(doc_id: Any) -> Optional[Hashable]:
-    """The identity a ``doc_id`` stands for; None for no id (None or NaN)."""
+    """The identity a ``doc_id`` stands for; None for no id (None or NaN).
+
+    A hashable ``doc_id``, or a dict or list of them such as file metadata, is
+    an identity: equal ids are one document.
+    """
     if doc_id is None or (isinstance(doc_id, float) and math.isnan(doc_id)):
         return None
-    return doc_id
+    return _frozen(doc_id)
 
 
 class DecisionAccumulator(PostComparisonAccumulator):
@@ -140,9 +168,10 @@ class DecisionAccumulator(PostComparisonAccumulator):
     def _new_doc(self, doc_id: Any) -> int:
         index = self._docs
         self._docs += 1
-        self._doc_ids.append(doc_id if _doc_key(doc_id) is not None else None)
-        if _doc_key(doc_id) is not None:
-            self._index_of[doc_id] = index
+        key = _doc_key(doc_id)
+        self._doc_ids.append(doc_id if key is not None else None)
+        if key is not None:
+            self._index_of[key] = index
         return index
 
     def _decisions(self, rows: List[Dict[str, Any]]) -> Iterator[Tuple[str, Any, Optional[str], Any]]:
@@ -313,7 +342,7 @@ class DecisionAccumulator(PostComparisonAccumulator):
         docs = int(other_state.get("docs", 0))
         doc_ids = list(other_state.get("doc_ids") or [None] * docs)
         if self.repeated_doc_ids == "raise":
-            clash = [d for d in doc_ids if _doc_key(d) is not None and d in self._index_of]
+            clash = [d for d in doc_ids if _doc_key(d) is not None and _doc_key(d) in self._index_of]
             if clash:
                 raise ValueError(f"doc_ids {clash[:5]} appear in both states; use repeated_doc_ids='group' to pool them")
         mapping = {}
