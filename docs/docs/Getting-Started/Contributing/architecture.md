@@ -136,7 +136,8 @@ The dispatcher routes each field comparison through a 5-step decision tree:
 #   (value, value), neither a list, dict or model → FieldComparator when
 #     the field declared its comparator; an inferred one also needs numbers
 #     incl. Decimal, or related date/time/timedelta/UUID/Enum values (#383).
-#     The rule is comparison_helper.scalar_pair_reaches_comparator, shared
+#     Two tuples or two sets under an inferred one → ExactComparator (#391).
+#     The rule is comparison_helper.scalar_pair_comparator, shared
 #     with compare_field_raw so compare() and compare_with() agree.
 #   (list, list) where list[0] is StructuredModel → StructuredListComparator
 #   (list, list) otherwise → PrimitiveListComparator

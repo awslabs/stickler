@@ -786,8 +786,9 @@ class StructuredModel(BaseModel):
         ``ConfigurationHelper.is_object_grade_annotation``.
 
         A fifth annotation is substituted here with a different comparator: a
-        list of tuples, which gets ``ExactComparator`` (#659). See the comment
-        at the branch below for why it is not object-grade.
+        tuple, set or frozenset, or a list of one, which gets
+        ``ExactComparator`` (#659, #391). See the comment at the branch below
+        for why it is not object-grade.
 
         ``ComparableField`` resolves its comparator default before the field's
         annotation exists, so it cannot know a field is one of those and installs
@@ -872,8 +873,8 @@ class StructuredModel(BaseModel):
                         _amend_clip_default(field_info, extra, clip)
                 continue
 
-            # A list of tuples takes the same path with a different comparator
-            # (#659). It is deliberately NOT object-grade: ANLS* reads a tuple as
+            # A tuple, set or frozenset, or a list of one, gets ExactComparator
+            # (#659, #391). It is deliberately NOT object-grade: ANLS* reads a tuple as
             # one of several allowed answers, so `(1, 2)` against `(2, 1)` scored
             # 1.0. It fell to the type-blind LevenshteinComparator, which scores
             # each element by the edit distance between two reprs and gave the
@@ -885,7 +886,7 @@ class StructuredModel(BaseModel):
             object_grade = ConfigurationHelper.is_object_grade_annotation(field_info)
             if object_grade:
                 comparator = ANLSStarComparator()
-            elif ConfigurationHelper._is_list_of_tuples(field_info):
+            elif ConfigurationHelper._is_exact_collection_field(field_info):
                 comparator = ExactComparator()
             else:
                 continue
