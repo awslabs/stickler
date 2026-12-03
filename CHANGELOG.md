@@ -366,6 +366,12 @@ Each release links to full notes on the
   only string values, a `Literal` of strings, a `NewType` or `type` alias of
   `str`, and a union whose arms other than `None` are all `str` or one of these
   do not warn ([#662](https://github.com/awslabs/stickler/issues/662)).
+  In `to_json_schema()`, a field typed as a union of several arms with
+  `None`, such as `Union[str, Literal["b"], None]`, and a list of one, are
+  written nullable, so the rebuilt model accepts `None` where the original
+  does. A nested list of one, a `type` alias or `NewType` of an optional type,
+  a required `Optional` nested model, and `to_stickler_config()` still lose
+  `None`, as in 1.0.x ([#727](https://github.com/awslabs/stickler/issues/727)).
   `to_stickler_config()` also warns for a list element type
   `model_from_json()` cannot read, such as `List[Decimal]`. `model_from_json()`
   turns a list default on a tuple field back into a tuple
