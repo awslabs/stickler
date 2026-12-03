@@ -677,3 +677,59 @@ def test_a_ground_truth_the_comparator_can_read_still_matches(ground_truth, pred
     Model = schema_model("number")
     result = Model(amount=ground_truth).compare_with(Model(amount=prediction))
     assert result["field_scores"]["amount"] == 1.0
+
+
+def _child_of(base, builder):
+    """A class built on ``base`` by ``builder``, adding an integer ``qty`` field."""
+    if builder == "stickler_config":
+        return base.model_from_json(
+            {
+                "model_name": "Child",
+                "fields": {"qty": {"type": "int", "comparator": "NumericComparator"}},
+            }
+        )
+    return base.from_json_schema(
+        {"type": "object", "title": "Child", "properties": {"qty": {"type": "integer"}}}
+    )
+
+
+@pytest.mark.parametrize("builder", ["stickler_config", "json_schema"])
+def test_a_class_built_on_a_generated_class_keeps_the_fallback_on_inherited_fields(
+    builder,
+):
+    """Each generated class registers its own validator, so a child adds to it.
+
+    pydantic keys inherited validators by name. With one shared name, the
+    child's validator, which lists only the child's own numeric fields,
+    replaced the parent's, and an inherited field rejected ``"N/A"`` again.
+    """
+    Base = schema_model("number")
+    Child = _child_of(Base, builder)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        instance = Child(amount="N/A", qty="n/a")
+    assert instance.amount == "N/A"
+    assert instance.qty == "n/a"
+    assert (
+        Child(amount=1, qty=2).compare_with(Child(amount="N/A", qty=2))["field_scores"][
+            "amount"
+        ]
+        == 0.0
+    )
+
+
+@pytest.mark.parametrize("builder", ["stickler_config", "json_schema"])
+def test_three_levels_of_generated_classes_keep_every_fallback(builder):
+    Base = schema_model("number")
+    Child = _child_of(Base, builder)
+    Grandchild = Child.from_json_schema(
+        {
+            "type": "object",
+            "title": "Grandchild",
+            "properties": {"rate": {"type": "number"}},
+        }
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        instance = Grandchild(amount="N/A", qty="n/a", rate="tbd")
+    assert (instance.amount, instance.qty, instance.rate) == ("N/A", "n/a", "tbd")

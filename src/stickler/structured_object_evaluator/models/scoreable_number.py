@@ -27,6 +27,7 @@ those classes are the caller's own, and their validation is the caller's to
 choose.
 """
 
+import itertools
 from typing import Annotated, Any, Dict, List
 
 from pydantic import ValidationError, field_validator
@@ -136,10 +137,13 @@ def serialize_by_value(annotation: Any) -> Any:
     return Annotated[annotation, _SERIALIZE_BY_VALUE]
 
 
+# One name per generated class: pydantic keys inherited validators by name, so a
+# shared name would let a class built on a generated class replace the
+# validator that covers the fields it inherits.
+_VALIDATOR_IDS = itertools.count()
+
+
 def scoreable_number_validators(names: List[str]) -> Dict[str, Any]:
     """The ``__validators__`` that keep a non-numeric string in ``names``."""
-    return {
-        "_keep_unparseable_numeric_string": field_validator(*names, mode="wrap")(
-            _keep_unparseable_string
-        ),
-    }
+    name = f"_keep_unparseable_numeric_string_{next(_VALIDATOR_IDS)}"
+    return {name: field_validator(*names, mode="wrap")(_keep_unparseable_string)}

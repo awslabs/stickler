@@ -260,13 +260,14 @@ prediction = Invoice(amount="N/A")        # builds; amount == "N/A"
 Invoice(amount=1234.5).compare_with(prediction)["field_scores"]["amount"]   # 0.0
 ```
 
-A value the numeric type accepts is stored exactly as before, so `"1234.50"` still becomes
-`1234.5`. `model_dump()`, `model_dump(mode="json")` and `model_dump_json()` return a kept
-string as the string, and validating the dump the way the string was kept builds the same
-instance. That means lax validation, or strict validation for a numeric string such as
-`"1234.5"` that only strict validation keeps; lax validation reads that one as a number. The field's `FieldInfo.annotation` stays `float` or `int`, so
-`to_json_schema()`, `model_json_schema()` and the comparator are unchanged; its
-`FieldInfo.metadata` holds the serializer that dumps a kept string as a string.
+A value the numeric type accepts is stored as that number, so `"1234.50"` becomes `1234.5`.
+`model_dump()`, `model_dump(mode="json")` and `model_dump_json()` return a kept string as the
+string, and validating the dump again builds the same instance. A numeric string that only strict
+validation keeps, such as `"1234.5"`, needs strict validation again, since lax validation reads it
+as a number. The field's `FieldInfo.annotation` is `float` or `int` even when it holds a string,
+so `to_json_schema()` and `model_json_schema()` describe a number and the comparator is chosen
+as for any number field; its `FieldInfo.metadata` holds the serializer that dumps a kept string
+as a string.
 
 What a field accepts as a number depends on its type. An `integer` field keeps `"1e3"`,
 `"1.50"` and `"inf"` as strings, because none of them is an integer, and `NumericComparator`
@@ -277,8 +278,8 @@ is not an integer, such as `12.5`, while the string `"12.5"` is kept.
 Strict validation, including `model_validate_json(..., strict=True)`, rejects a numeric
 string, so there `"1234.5"` is kept as the string `"1234.5"` rather than raising.
 
-The same applies to a ground truth. One holding `"N/A"` used to fail when it was built; it is now
-kept. A ground truth the comparator cannot read, such as `"N/A"`, scores 0.0 against every
+The same applies to a ground truth: one holding `"N/A"` builds and keeps the string. A ground
+truth the comparator cannot read, such as `"N/A"`, scores 0.0 against every
 prediction, `"N/A"` included. One it can read still matches: `"$1,250"` or `"١٢٥٠"` against
 `1250` scores 1.0. An empty string is read as absent on either side, as in any field, so `""`
 against `""` or `None` matches.
