@@ -405,6 +405,23 @@ def _wants_inference(field_config: Dict[str, Any], infer_unspecified: bool) -> b
     return infer_unspecified
 
 
+def _decision_default(spec: Any, default: Any, field_path: str) -> Any:
+    """A decision field's default, checked against its question.
+
+    pydantic does not validate a default, so an answer the question does not
+    have would otherwise reach scoring. ``None`` (not asked) is always valid.
+    """
+    if default is None:
+        return None
+    try:
+        spec.index_of_value(default)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid default for decision field '{field_path}': {exc}"
+        ) from exc
+    return default
+
+
 class FieldConverter:
     """Converter for JSON field configurations to Pydantic fields."""
 
@@ -454,7 +471,14 @@ class FieldConverter:
                 f"Field '{field_path}' is a {spec.kind} decision field, so its "
                 f"type is {python_type.__name__!r}, got {type_string!r}"
             )
-        kwargs: Dict[str, Any] = {"default": None}
+        if field_config.get("alias") is not None:
+            raise ValueError(
+                f"Field '{field_path}' is a {spec.kind} decision field, which "
+                "does not support 'alias'; name the field after the question id"
+            )
+        kwargs: Dict[str, Any] = {
+            "default": _decision_default(spec, field_config.get("default"), field_path)
+        }
         if field_config.get("description"):
             kwargs["description"] = field_config["description"]
         try:

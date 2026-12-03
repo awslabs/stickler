@@ -122,3 +122,50 @@ def test_a_decision_key_that_cannot_hold_is_refused(field, message):
 def test_an_optional_type_is_accepted():
     m = StructuredModel.model_from_json(_config(type="Optional[bool]"))
     assert decision_fields(m)["q"].kind == "noul"
+
+
+class WithDefaults(StructuredModel):
+    queue: Optional[str] = Choice(criteria=["billing", "sales"], default="billing")
+    severity: Optional[int] = Score(criteria=["low", "mid", "high"], default=1)
+    note: str = ComparableField()
+
+
+def test_round_trip_keeps_a_decision_default():
+    rebuilt = _rebuild(WithDefaults)
+    for model in (WithDefaults, rebuilt):
+        got = model(note="x").compare_with(model(queue="sales", note="x"))["field_scores"]
+        assert got == {"queue": 0.0, "severity": 1.0, "note": 1.0}
+    assert rebuilt(note="x").queue == "billing"
+    # and a second export writes the same default
+    assert _rebuild(rebuilt).model_fields["queue"].default == "billing"
+
+
+@pytest.mark.parametrize(
+    "field, message",
+    [
+        ({"alias": "Q"}, "does not support 'alias'"),
+        ({"default": "retail"}, "Invalid default for decision field 'q'"),
+    ],
+    ids=["alias", "default-not-an-option"],
+)
+def test_a_choice_config_that_cannot_hold_is_refused(field, message):
+    config = {"model_name": "M", "fields": {"q": {
+        "type": "str", "decision": {"type": "choice", "criteria": ["billing", "sales"]}, **field}}}
+    with pytest.raises(ValueError, match=message):
+        StructuredModel.model_from_json(config)
+
+
+def _schema(**prop):
+    return {"type": "object", "title": "M", "properties": {"q": {
+        "type": ["string", "null"], "x-aws-stickler-decision": {"type": "choice", "criteria": ["billing", "sales"]},
+        **prop}}}
+
+
+def test_the_schema_importer_reads_a_decision_default():
+    m = StructuredModel.from_json_schema(_schema(default="sales"))
+    assert m().q == "sales"
+
+
+def test_the_schema_importer_refuses_a_default_that_is_not_an_answer():
+    with pytest.raises(ValueError, match="Invalid default for decision field 'q'"):
+        StructuredModel.from_json_schema(_schema(default="retail"))
