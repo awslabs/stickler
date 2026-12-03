@@ -476,8 +476,17 @@ class FieldConverter:
                 f"Field '{field_path}' is a {spec.kind} decision field, which "
                 "does not support 'alias'; name the field after the question id"
             )
+        # `required` and `default` read as on the plain field path: `required`
+        # wins over a default, and a field with neither defaults to None.
+        default = field_config.get("default", ...)
+        if field_config.get("required", False):
+            default = ...
+        elif default is ...:
+            default = None
         kwargs: Dict[str, Any] = {
-            "default": _decision_default(spec, field_config.get("default"), field_path)
+            "default": default
+            if default is ...
+            else _decision_default(spec, default, field_path)
         }
         if field_config.get("description"):
             kwargs["description"] = field_config["description"]

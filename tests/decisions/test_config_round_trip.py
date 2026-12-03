@@ -140,6 +140,32 @@ def test_round_trip_keeps_a_decision_default():
     assert _rebuild(rebuilt).model_fields["queue"].default == "billing"
 
 
+class WithRequired(StructuredModel):
+    c: Optional[str] = Choice(criteria=["x", "y"], default=...)
+    note: str = ComparableField()
+
+
+def test_round_trip_keeps_a_required_decision_field():
+    rebuilt = _rebuild(WithRequired)
+    for model in (WithRequired, rebuilt, _rebuild(rebuilt)):
+        assert model.model_fields["c"].is_required()
+        with pytest.raises(ValueError, match="c"):
+            model(note="x")
+        assert model(c=None, note="x").c is None  # required, but may be unasked
+
+
+@pytest.mark.parametrize(
+    "field, required",
+    [({}, False), ({"required": False}, False), ({"required": True}, True),
+     ({"required": True, "default": "x"}, True)],
+    ids=["unset", "false", "true", "true-beats-default"],
+)
+def test_a_choice_config_reads_required_as_a_plain_field_does(field, required):
+    config = {"model_name": "M", "fields": {"q": {
+        "type": "str", "decision": {"type": "choice", "criteria": ["x", "y"]}, **field}}}
+    assert StructuredModel.model_from_json(config).model_fields["q"].is_required() is required
+
+
 @pytest.mark.parametrize(
     "field, message",
     [
