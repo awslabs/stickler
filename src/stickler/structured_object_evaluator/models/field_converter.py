@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple, Type, get_args, get_origin
 from pydantic import Field
 
 from stickler.utils.deprecation import warn_once
+from stickler.utils.optional_annotation import is_union, unwrap_optional
 
 from .comparable_field import (
     ComparableField,
@@ -84,10 +85,25 @@ _UNKNOWN_KEY_STACKLEVEL = 7
 
 
 def _tuple_default(value: Any, annotation: Any) -> Any:
-    """A JSON list as the tuple ``annotation`` names, at every tuple level."""
-    if not (
-        isinstance(value, list) and ConfigurationHelper.is_tuple_annotation(annotation)
-    ):
+    """A JSON list as the tuples ``annotation`` names, at every level.
+
+    Descends lists and ``Optional[...]``, so a tuple inside ``List[...]`` or
+    ``Optional[List[...]]`` is rebuilt too. A multi-arm union is left alone:
+    ``Union[List[int], Tuple[int, int]]`` would otherwise turn a ``List[int]``
+    default into a tuple. A value with no tuple to rebuild is returned as the
+    same object.
+    """
+    if not isinstance(value, list):
+        return value
+    annotation, _ = unwrap_optional(annotation)
+    if is_union(annotation):
+        return value
+    if get_origin(annotation) is list and get_args(annotation):
+        (element,) = get_args(annotation)
+        items = [_tuple_default(item, element) for item in value]
+        changed = any(new is not old for new, old in zip(items, value))
+        return items if changed else value
+    if not ConfigurationHelper.is_tuple_annotation(annotation):
         return value
     args = get_args(annotation)
     if len(args) == 2 and args[1] is Ellipsis:
@@ -627,8 +643,9 @@ class FieldConverter:
             field_type = Optional[field_type]
         # JSON has no tuple, so a tuple default arrives as a list. pydantic
         # does not validate a default, so it stayed a list and scored 0.0
-        # against the equal tuple the original model scored 1.0 (#636).
-        elif ConfigurationHelper.is_tuple_annotation(field_type):
+        # against the equal tuple the original model scored 1.0 (#636). A
+        # tuple inside a list default arrives the same way (#695).
+        else:
             default = _tuple_default(default, field_type)
 
         # Create ComparableField
