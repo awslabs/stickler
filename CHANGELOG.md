@@ -88,6 +88,36 @@ Each release links to full notes on the
 
 ### Changed
 
+- **`clip_under_threshold` now applies to a `List[StructuredModel]` field.**
+  It was accepted there and ignored, so an item below the element class's
+  `match_threshold` (an FD) kept its partial score either way. With
+  `clip_under_threshold=True` that item now contributes `0.0` to the list's
+  score. The default is `False`, as on dict and plain-model fields and lists of
+  them, so a list that does not set it scores as before; on the JSON Schema
+  path the same holds for an array of models without
+  `x-aws-stickler-clip-under-threshold`, and on the Stickler-config path for a
+  `list_structured_model` without `clip_under_threshold`. Scores change for a
+  list field that sets it to `True`: one line item with two of its three exact
+  fields wrong scores `0.0` instead of `0.33`. The list's own counts do not
+  change, and its `raw_similarity_score` stays unclipped at the list level. A
+  list that holds such a list scores each item through its `compare_with`, so
+  its score and `raw_similarity_score` reflect the inner clip, and a list two
+  levels up can count an item differently, as with any clip inside a list item
+  ([#437](https://github.com/awslabs/stickler/issues/437)).
+  - **A schema or config exported by 1.0.x clips.** `to_json_schema()` and
+    `to_stickler_config()` in 1.0.x wrote `true` on every array of models
+    declared with `ComparableField` that did not set the flag, and that `true`
+    now takes effect on import, so the
+    example above scores `0.0` instead of `0.33` from such a file. To keep
+    1.0.x scores, delete `x-aws-stickler-clip-under-threshold` (or
+    `clip_under_threshold`) from those arrays, or set it to `false`.
+  - `to_json_schema()` and `to_stickler_config()` now export `false` for a
+    `List[StructuredModel]` that sets nothing, where they exported `true`, so a
+    round trip keeps its score, and `explain()` reports `False` for it. A few
+    other spellings, such as `List[Union[A, B]]` or `Sequence[A]`, still report
+    `True` and score with it off
+    ([#415](https://github.com/awslabs/stickler/issues/415)).
+
 - **The Stickler-config and JSON Schema importers now resolve an unstated
   `threshold` and `clip_under_threshold` as the documented Python path
   (`ComparableField`) does.** Both importers filled in their
