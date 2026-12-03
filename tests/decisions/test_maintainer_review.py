@@ -259,6 +259,95 @@ def test_merging_shards_that_share_a_doc_id_raises():
         shards[0].merge_state(shards[1].get_state())
 
 
+# #702: a dict or list doc_id (file metadata) is an identity like any other.
+
+
+def test_dict_doc_id_gets_decision_metrics():
+    M = model_from_questions({"q": {"type": "choice", "criteria": ["a", "b"]}})
+    ev = BulkStructuredModelEvaluator(target_schema=M)
+    pred = M.from_json({"q": {"type": "choice", "probabilities": {"a": 0.7, "b": 0.3}}})
+    ev.update(M(q="a"), pred, doc_id={"file": "x.json"})
+    res = ev.compute()
+    assert res.errors == []
+    assert res.decision_metrics["document_count"] == 1
+    assert res.metrics["tp"] == 1
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [
+        [{"file": "a"}, {"file": "b"}],
+        [["a", 1], ["b", 1]],
+        [["a"], ("a",)],  # unequal in Python, so two documents
+        [{"file": ["a"]}, "a"],
+    ],
+)
+def test_distinct_unhashable_doc_ids_are_distinct_documents(ids):
+    ev = BulkStructuredModelEvaluator(target_schema=YesNo)
+    for doc_id in ids:
+        ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id=doc_id)
+    res = ev.compute()
+    assert res.errors == []
+    assert res.decision_metrics["document_count"] == 2
+
+
+@pytest.mark.parametrize(
+    "doc_id, type_name", [(np.zeros(3), "ndarray"), ({"file": np.zeros(3)}, "ndarray"), ({1, 2}, "set")]
+)
+def test_other_unhashable_doc_id_is_a_clear_error(doc_id, type_name):
+    ev = BulkStructuredModelEvaluator(target_schema=YesNo)
+    ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id=doc_id)
+    res = ev.compute()
+    assert res.accumulator_errors == {"decision_metrics": 1}
+    assert f"doc_id of type {type_name} is not hashable" in res.errors[0]["error"]
+
+
+def test_equal_unhashable_doc_id_is_rejected():
+    ev = BulkStructuredModelEvaluator(target_schema=YesNo)
+    ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id={"file": "a", "page": 1})
+    ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.8)}), doc_id={"page": 1, "file": "a"})
+    res = ev.compute()
+    assert res.decision_metrics["document_count"] == 1
+    assert res.accumulator_errors == {"decision_metrics": 1}
+    assert "doc_id {'page': 1, 'file': 'a'} was already evaluated" in res.errors[0]["error"]
+
+
+def test_equal_unhashable_doc_ids_can_be_grouped():
+    ev = BulkStructuredModelEvaluator(
+        target_schema=YesNo, accumulators=[DecisionAccumulator(YesNo, repeated_doc_ids="group")]
+    )
+    for doc_id in ({"f": "a"}, ["b"], {"f": "a"}, ["b"]):
+        ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id=doc_id)
+    dm = ev.compute().decision_metrics
+    assert dm["document_count"] == 2
+    assert [r["doc"] for r in dm["fields"]["q"]["records"]] == [0, 1, 0, 1]
+
+
+def test_merging_shards_with_unhashable_doc_ids():
+    def shard(doc_id, repeated_doc_ids="raise"):
+        ev = BulkStructuredModelEvaluator(
+            target_schema=YesNo, accumulators=[DecisionAccumulator(YesNo, repeated_doc_ids=repeated_doc_ids)]
+        )
+        ev.update(YesNo(q=True), YesNo.from_json({"q": noul(0.9)}), doc_id=doc_id)
+        return ev
+
+    a, b = shard({"file": "a"}), shard({"file": "b"})
+    a.merge_state(b.get_state())
+    assert a.compute().decision_metrics["document_count"] == 2
+    acc = a._accumulators[0]
+    assert acc.get_state()["doc_ids"] == [{"file": "a"}, {"file": "b"}]  # the ids as given
+
+    a, b = shard({"file": "a"}), shard({"file": "a"})
+    with pytest.raises(ValueError, match=r"\[\{'file': 'a'\}\] appear in both states"):
+        a.merge_state(b.get_state())
+
+    a, b = shard({"file": "a"}, "group"), shard({"file": "a"}, "group")
+    a.merge_state(b.get_state())
+    dm = a.compute().decision_metrics
+    assert dm["document_count"] == 1
+    assert [r["doc"] for r in dm["fields"]["q"]["records"]] == [0, 0]
+
+
 def test_accumulator_without_the_hook_still_runs():
     class DuckTyped:
         name = "duck"
