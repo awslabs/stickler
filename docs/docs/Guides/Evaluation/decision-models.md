@@ -45,7 +45,11 @@ class Triage(StructuredModel):
     severity: Optional[int] = Score(criteria=["low", "medium", "high"])
 ```
 
-Decision fields mix freely with ordinary `ComparableField`s. `to_json_schema()` records each one's question under `x-aws-stickler-decision`, and `from_json_schema()` rebuilds it.
+Decision fields mix freely with ordinary `ComparableField`s. `to_json_schema()` records each one's question under `x-aws-stickler-decision`, and `to_stickler_config()` records it under `decision`, with the same content. `from_json_schema()` and `model_from_json()` rebuild the decision field from it. In a hand-written config, `decision` stands in for a comparator, the field's `type` must be its answer type (`str` for Choice, `int` for Score, `bool` for Noul), a `default` must be one of its answers, `required` works as it does on any field, and `alias` is refused, as it is in Python:
+
+```json
+"urgent": {"type": "bool", "decision": {"type": "noul", "on_invalid": "missing"}}
+```
 
 ## Gold labels
 
