@@ -64,13 +64,59 @@ Each release links to full notes on the
   `"PointDistanceComparator"` in a Stickler config or
   `x-aws-stickler-comparator`, with `max_distance` in the comparator config.
   Annotate a single point field as a `Tuple`: a `List[float]` point field
-  always scores 0.0. A `Tuple` field exports as a string type, so a single
-  point field does not round-trip through `to_json_schema()` or
-  `to_stickler_config()`; a list of points does.
+  always scores 0.0. A `Tuple` point field round-trips through
+  `to_stickler_config()` but not `to_json_schema()`, which writes a `Tuple`
+  as a string type ([#636](https://github.com/awslabs/stickler/issues/636));
+  a `List[List[float]]` list of points round-trips through both.
 - `model_from_json()` reads a variable-length tuple, `"Tuple[int, ...]"`; a
   config that uses `...` cannot be read by earlier versions.
+- `ComparableField(required_match=True)` makes a primitive field a veto when
+  objects are paired in a list: a pair whose required field is not at or above
+  its threshold is excluded before the assignment, which keeps as many allowed
+  pairs as it can. An object left with no allowed partner counts as a false
+  negative or a false alarm, never a false discovery. Off by default; scores
+  and counts do not change unless a field sets it. Only `str`, `int`, `float`
+  and `bool` fields may be required, and a class may not hold a single nested
+  model that has required fields (`ValueError` when the class is defined, or on
+  first use for a nested class defined further down). When the two objects have
+  different classes, a field required by either one vetoes the pair. The
+  unmatched objects follow the `aggregate` rule for any FN or FA item: left out
+  when a sibling was accepted, in the list's own counts when none was.
+  `HungarianMatcher` takes a new `is_pair_excluded` keyword for this. Python
+  only: `to_json_schema()` and `to_stickler_config()` do not write it, and
+  `model_from_json()` and `from_json_schema()` do not read it.
 
 ### Changed
+
+- **`clip_under_threshold` now applies to a `List[StructuredModel]` field.**
+  It was accepted there and ignored, so an item below the element class's
+  `match_threshold` (an FD) kept its partial score either way. With
+  `clip_under_threshold=True` that item now contributes `0.0` to the list's
+  score. The default is `False`, as on dict and plain-model fields and lists of
+  them, so a list that does not set it scores as before; on the JSON Schema
+  path the same holds for an array of models without
+  `x-aws-stickler-clip-under-threshold`, and on the Stickler-config path for a
+  `list_structured_model` without `clip_under_threshold`. Scores change for a
+  list field that sets it to `True`: one line item with two of its three exact
+  fields wrong scores `0.0` instead of `0.33`. The list's own counts do not
+  change, and its `raw_similarity_score` stays unclipped at the list level. A
+  list that holds such a list scores each item through its `compare_with`, so
+  its score and `raw_similarity_score` reflect the inner clip, and a list two
+  levels up can count an item differently, as with any clip inside a list item
+  ([#437](https://github.com/awslabs/stickler/issues/437)).
+  - **A schema or config exported by 1.0.x clips.** `to_json_schema()` and
+    `to_stickler_config()` in 1.0.x wrote `true` on every array of models
+    declared with `ComparableField` that did not set the flag, and that `true`
+    now takes effect on import, so the
+    example above scores `0.0` instead of `0.33` from such a file. To keep
+    1.0.x scores, delete `x-aws-stickler-clip-under-threshold` (or
+    `clip_under_threshold`) from those arrays, or set it to `false`.
+  - `to_json_schema()` and `to_stickler_config()` now export `false` for a
+    `List[StructuredModel]` that sets nothing, where they exported `true`, so a
+    round trip keeps its score, and `explain()` reports `False` for it. A few
+    other spellings, such as `List[Union[A, B]]` or `Sequence[A]`, still report
+    `True` and score with it off
+    ([#415](https://github.com/awslabs/stickler/issues/415)).
 
 - **The Stickler-config and JSON Schema importers now resolve an unstated
   `threshold` and `clip_under_threshold` as the documented Python path
@@ -223,6 +269,22 @@ Each release links to full notes on the
   install without scipy now gets real semantic scores instead of falling back
   to exact string equality. Add scipy yourself if you import it directly
   ([#605](https://github.com/awslabs/stickler/issues/605)).
+
+- **`to_json_schema()` and `to_stickler_config()` raise `ValueError` for a
+  union with a model arm or a model in a nested list, which 1.0.x only warned
+  about.** This is a breaking change: 1.0.x exported both typed as a string
+  with a `UserWarning`, and the re-imported model could not load or score the
+  field as the original did. It covers a field such as `Union[Card, Bank]` or
+  `Union[Plain, str]`, the same union as a list element, such as
+  `List[Union[Card, Bank]]`, and a `StructuredModel` inside a nested list, such
+  as `List[List[Card]]`. The error names the model and the field. That
+  includes the `Union[Card, Bank]` that `from_json_schema()` builds from a
+  multi-arm `anyOf`. Declare a union as a single model type, wrap the inner
+  list in its own `StructuredModel` (a list of rows, each holding a list of
+  models), or leave the field out of the exported model.
+  `JsonSchemaFieldConverter.field_to_property()` and
+  `field_to_stickler_config()` raise for the same types
+  ([#349](https://github.com/awslabs/stickler/issues/349)).
 
 - **`from_json_schema()` raises `ValueError` for the model keys that 1.0.2
   only warned about.** This is a breaking change: a schema that loaded on
@@ -385,6 +447,15 @@ counts it (one FD). It was reported as a match at threshold 0.0, and with a
   is now a fractional expected count (a float) instead of an integer that
   varied between runs
   ([#601](https://github.com/awslabs/stickler/issues/601)).
+- `LLMComparator.get_comparison_details` now calls the model once and scores
+  the reply it returns as `llm_response`. It called the model a second time
+  for `comparison_result`, so the score could come from a different reply
+  than the one shown, and each call cost two Bedrock requests. When either
+  value is `None` or NaN it no longer calls the model: `comparison_result`
+  follows the `None` policy as before, and `prompt` and `llm_response` are
+  `None`. The warning for a reply that is neither `true` nor `false` now
+  points at the caller of `get_comparison_details`
+  ([#589](https://github.com/awslabs/stickler/issues/589)).
 
 ### Performance
 
@@ -394,6 +465,10 @@ counts it (one FD). It was reported as a match at threshold 0.0, and with a
 
 ### Documentation
 
+- The bounding box mAP page says boxes have no page: the same coordinates on
+  another page score IoU `1.0`, and `_page` is ignored. For a multi-page
+  document, compare each page as its own document
+  ([#339](https://github.com/awslabs/stickler/issues/339)).
 - The comparator guide has a Language Support section
   ([#592](https://github.com/awslabs/stickler/issues/592)). It gives the score
   each text comparator returns for Arabic spelling variants, diacritics,
@@ -806,9 +881,14 @@ counts it (one FD). It was reported as a match at threshold 0.0, and with a
   ([#454](https://github.com/awslabs/stickler/issues/454))
 - **The HTML report's Executive Summary now colours its metric cards and shows
   the right document count.** A guard on a method that does not exist kept every
-  card blue regardless of `color_thresholds`, and the Documents card ignored a
-  results dict's `document_count` key and could render `None`. The count is
-  now read in one place, `DataExtractor.get_document_count`
+  float score blue regardless of `color_thresholds`. An integer score such as
+  `1` showed uncoloured, and now shows as `1.000` in a threshold colour. The
+  Documents card ignored a results dict's `document_count` key and could render
+  `None`. The count is now read in one place,
+  `DataExtractor.get_document_count`. The bulk title and
+  `ReportResult.metadata["document_count"]` now show `1` instead of `None` for a
+  `ProcessEvaluation` without a count, and the metadata reports a results dict's
+  own `document_count` instead of `1`
   ([#467](https://github.com/awslabs/stickler/issues/467))
 
 - **The HTML report is fast to write again with `individual_results_jsonl_path`.**
