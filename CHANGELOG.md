@@ -12,6 +12,18 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Fixed
+
+- A `field_comparisons` row that meets its threshold only through the `1e-10`
+  allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
+  top-level or nested-model field too, where it read `above threshold` (or
+  `exact match` at a threshold of `1.0`), and the score is shown in full
+  (`0.7999999999999999`, not `0.8`). An `above threshold` or `below threshold`
+  reason also shows the full score where three decimals would round it across
+  the threshold (`0.7996 < 0.8`, not `0.800 < 0.8`). Every row with the same
+  verdict gets its reason from `ThresholdHelper.match_reason`
+  ([#462](https://github.com/awslabs/stickler/issues/462)).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
