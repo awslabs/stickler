@@ -12,6 +12,14 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Documentation
+
+- Dynamic Model Creation no longer reads as if 0.85 were the `str` default:
+  `vendor: str` gets it from its name, and a `str` field that no name rule
+  matches gets 0.7. The page also says when `explain()` reports `explicit`
+  for a field you did not configure
+  ([#489](https://github.com/awslabs/stickler/issues/489)).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
@@ -535,12 +543,6 @@ Each release links to full notes on the
   [#510](https://github.com/awslabs/stickler/issues/510)
 
 ### Documentation
-
-- Dynamic Model Creation no longer reads as if 0.85 were the `str` default:
-  `vendor: str` gets it from its name, and a `str` field that no name rule
-  matches gets 0.7. The page also says when `explain()` reports `explicit`
-  for a field you did not configure
-  ([#489](https://github.com/awslabs/stickler/issues/489)).
 
 - The bounding box mAP page says boxes have no page: the same coordinates on
   another page score IoU `1.0`, and `_page` is ignored. For a multi-page
