@@ -10,7 +10,7 @@ Stickler uses specialized comparators for different data types: exact matching f
 
 Consider an invoice extraction agent that perfectly captures shipment numbers (which must be exact or packages get routed to the wrong warehouse) but sometimes garbles driver notes like "delivered to front door" vs "left at entrance." Those note variations don't affect logistics operations at all. Traditional evaluation treats both error types identically and reports your agent as "95% accurate" without telling you if that 5% error rate matters. Stickler tells you exactly where the errors are and whether they're actually problems.
 
-Whether you're extracting data from documents, performing ETL transformations, evaluating ML model outputs, or simply trying to diff complex JSON structures, Stickler transforms evaluation from a technical afterthought into a business-aligned decision tool.
+Whether you're extracting data from documents, performing ETL transformations, evaluating ML model outputs such as [3D detections or decision models](#use-cases), or simply trying to diff complex JSON structures, Stickler transforms evaluation from a technical afterthought into a business-aligned decision tool.
 
 ## Installation
 ```bash
@@ -21,7 +21,7 @@ That installs the comparison engine and confidence calibration, which is everyth
 
 | Extra | Adds | For |
 |---|---|---|
-| `[semantic]` | boto3, scipy | `SemanticComparator` (Bedrock embeddings) |
+| `[semantic]` | boto3 | `SemanticComparator` (Bedrock embeddings) |
 | `[llm]` | strands-agents, jinja2 | `LLMComparator` (LLM-as-judge comparison) |
 | `[bert]` | evaluate, torch, bert-score | `BERTComparator` (BERTScore similarity) |
 | `[docsplit]` | pandas | Document packet splitting metrics |
@@ -284,11 +284,13 @@ Omitting it is safe but blunt. The fallback reads structure and never field name
 | `"LevenshteinComparator"` | Names, addresses, text with typos | Calculates edit distance between strings. Score = 1 - (edits / max_length) |
 | `"ExactComparator"` | IDs, codes, booleans, exact matches | Returns 1.0 for exact match, 0.0 otherwise |
 | `"NumericComparator"` | Prices, quantities, measurements | Compares numbers with configurable tolerance |
+| `"AngleComparator"` | Heading, yaw, orientation | Matches when the shortest difference around the circle is within `max_angular_difference` |
 | `"FuzzyComparator"` | Flexible text, descriptions | Token-based fuzzy matching (order-independent) |
 | `"SemanticComparator"` | Semantic similarity | Embedding-based comparison for meaning |
 | `"BERTComparator"` | Deep semantic understanding | BERT model for contextual similarity. Needs the `[bert]` extra |
 | `"LLMComparator"` | Complex semantic evaluation | LLM-powered comparison with reasoning. Needs the `[llm]` extra |
 | `"BBoxIoUComparator"` | Bounding boxes, spatial localization | Intersection over Union (IoU) between two boxes; accepts `[[x1,y1],[x2,y2]]` or `[x1,y1,x2,y2]`. See [Bounding Box mAP Metrics](docs/docs/Advanced/bbox-map-metrics.md) for end-to-end mAP scoring |
+| `"PointDistanceComparator"` | 2D or 3D positions, keypoints | Euclidean distance; score = 1 - (distance / max_distance), floored at 0. Needs `max_distance` in the comparator config |
 | `"NormalizedComparator"` | Formatting-insensitive equality | Compares after an explicit set of normalizations — by default case, whitespace, and punctuation |
 | `"ANLSStarComparator"` | Dicts and nesting with keys unknown up front | Scores structured values by ANLS*. Where the keys *are* known, a nested model is the better tool |
 | `"DateComparator"` | Dates in mixed formats, partial dates, ranges | Parses both sides as dates and scores on a tier system |
@@ -346,7 +348,8 @@ even though the field on the built class ends up a plain `str` — read the choi
 
 **Type:** `number` (0.0 to 1.0, inclusive)  
 **Required:** No  
-**Default:** position-dependent, not one number. `0.5` for a plain scalar, an array of plain
+**Default:** a threshold named on the comparator, in `x-aws-stickler-comparator-config` or by a
+custom comparator's constructor, unless the property is an array of models. Otherwise position-dependent, not one number. `0.5` for a plain scalar, an array of plain
 scalars, and an array of models; `0.7` for an object with `properties`; `1.0` for a free-form
 `{"type": "object"}` (or an array of them) and for any property or array `items` with `enum`,
 `const`, or a string `format` of `date`/`date-time`/`uri`/`uuid`/`time`, whether or not a
@@ -354,6 +357,14 @@ comparator is declared. See the table in
 [Evaluation](https://awslabs.github.io/stickler/Guides/Evaluation/#extension-reference).
 
 Minimum similarity score required for binary match classification.
+
+The threshold a property uses, this key or a `threshold` in `x-aws-stickler-comparator-config`,
+must be a number from 0.0 to 1.0. Anything else, such as `85`, `"0.9"` or `true`, raises
+`ValueError` on import:
+
+```text
+ValueError: Invalid threshold for field 'total_amount' of model 'Invoice': the field sets no "x-aws-stickler-threshold", so it adopts its comparator's: "x-aws-stickler-comparator-config": {"threshold": 85}. A threshold is the minimum similarity score for a match, from 0.0 to 1.0. 85 is above 1.0, so even identical values would not match. If 85 is a percentage, write "x-aws-stickler-comparator-config": {"threshold": 0.85}, or "x-aws-stickler-threshold": 0.85 on the property, which wins over the comparator's.
+```
 
 **How Threshold Works:**
 - Similarity score **≥ threshold** → Classified as **MATCH** (True Positive or True Negative)
@@ -470,9 +481,9 @@ Relative importance of this field in aggregate scoring and weighted averages.
 
 **Type:** `boolean`  
 **Required:** No  
-**Default:** `true`
+**Default:** `true`, except `false` for a free-form `{"type": "object"}` or an array of them
 
-Controls whether similarity scores below threshold are clipped to 0.0. Clipping is **on** unless you turn it off, so a field scoring just under its threshold reports `0.0` rather than its raw similarity.
+Controls whether similarity scores below threshold are clipped to 0.0. Clipping is **on** for a scalar unless you turn it off, so a field scoring just under its threshold reports `0.0` rather than its raw similarity. A free-form object keeps the partial credit its comparator gives, such as `ANLSStarComparator`'s, unless you set `true`. The default `ExactComparator` scores it `0.0` or `1.0`, so clipping does not change it.
 
 **How Clipping Works:**
 - `true`: Scores below threshold are **set to 0.0** (hard cutoff)
@@ -684,6 +695,32 @@ Every extension, its default, and the default threshold for each field position 
 - **Complete examples**: [`examples/scripts/json_schema_demo.py`](examples/scripts/json_schema_demo.py)
 - **Dynamic model creation**: [`docs/StructuredModel_Dynamic_Creation.md`](docs/StructuredModel_Dynamic_Creation.md)
 - **Comparator details**: [`src/stickler/comparators/Comparators.md`](src/stickler/comparators/Comparators.md)
+
+## Use cases
+
+### Physical AI: 3D detection
+
+A detection benchmark counts an object predicted in the wrong place, or with the wrong class, as one miss plus one false alarm. By default Stickler still pairs it when the rest of the object agrees, so a regressed detector can read as a match. `ComparableField(required_match=True)` makes a field a veto when objects are paired in a list: a pair whose required field is below its threshold is excluded, and an object left with no allowed partner counts as a false negative or a false alarm, as a detector benchmark counts it.
+
+```python
+from stickler import ComparableField, ExactComparator, NumericComparator, StructuredModel
+
+class Det(StructuredModel):
+    cls: str = ComparableField(comparator=ExactComparator(), threshold=1.0, required_match=True)
+    x: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.5), required_match=True)
+    y: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.5), required_match=True)
+    z: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.5), required_match=True)
+```
+
+`PointDistanceComparator` scores 2D or 3D points by Euclidean distance, and `AngleComparator` scores headings by their shortest difference around the circle. A point field cannot be `required_match`, which accepts only `str`, `int`, `float` and `bool` fields, so a required position is separate float fields, as above.
+
+Notebook: [`Warehouse_3D_Detection_Regression.ipynb`](examples/notebooks/Warehouse_3D_Detection_Regression.ipynb) scores synthetic regressed predictions against real warehouse ground truth from NVIDIA Physical AI SmartSpaces. It shows a checkpoint that lost about 10% of people passing a CI gate under the default schema, and failing it under `required_match`. It runs on CPU in about 6 minutes, plus a 341 MB download.
+
+### Decision models
+
+A decision model answers a typed question with a probability distribution instead of free text: one option out of a set (`Choice`), a level on an ordered scale (`Score`), or yes or no (`Noul`). Stickler scores those answers against gold labels and answers the deployment question first: if you accept every decision above a confidence threshold, how much is handled automatically, and how much of that is wrong. Accuracy, per-class metrics, the confusion matrix and calibration explain the answer. `stickler.decisions` is experimental.
+
+Guide: [Evaluating Decision Models](https://awslabs.github.io/stickler/Guides/Evaluation/decision-models/). Notebook: [`Evaluate_A_Decider_Model.ipynb`](examples/notebooks/Evaluate_A_Decider_Model.ipynb) scores a decider on 100 support tickets, offline. Its stored responses are synthetic placeholders, so its numbers are not a measurement of any model.
 
 ## Examples
 

@@ -29,7 +29,8 @@ StructuredModel
 │       │       └── MetricsHelper       # Derived metrics (precision, recall, F1)
 │       ├── NonMatchCollector           # Non-match documentation
 │       ├── FieldComparisonCollector    # Field-level comparison docs
-│       └── ConfusionMatrixBuilder      # Aggregate metrics
+│       ├── AggregateMetricsCalculator  # Aggregate metrics
+│       └── DerivedMetricsCalculator    # Precision, recall, F1, accuracy
 │
 ├── ComparisonHelper          # List metrics & Hungarian integration
 │   └── ThresholdHelper       # Threshold comparison logic
@@ -49,7 +50,8 @@ StructuredModel
 | HungarianHelper | `models/hungarian_helper.py` |
 | NonMatchCollector | `models/non_match_collector.py` |
 | FieldComparisonCollector | `models/field_comparison_collector.py` |
-| ConfusionMatrixBuilder | `models/confusion_matrix_builder.py` |
+| AggregateMetricsCalculator | `models/aggregate_metrics_calculator.py` |
+| DerivedMetricsCalculator | `models/derived_metrics_calculator.py` |
 | NullHelper | `models/null_helper.py` |
 | ResultHelper | `models/result_helper.py` |
 | ThresholdHelper | `models/threshold_helper.py` |
@@ -134,7 +136,8 @@ The dispatcher routes each field comparison through a 5-step decision tree:
 #   (value, value), neither a list, dict or model → FieldComparator when
 #     the field declared its comparator; an inferred one also needs numbers
 #     incl. Decimal, or related date/time/timedelta/UUID/Enum values (#383).
-#     The rule is comparison_helper.scalar_pair_reaches_comparator, shared
+#     Two tuples or two sets under an inferred one → ExactComparator (#391).
+#     The rule is comparison_helper.scalar_pair_comparator, shared
 #     with compare_field_raw so compare() and compare_with() agree.
 #   (list, list) where list[0] is StructuredModel → StructuredListComparator
 #   (list, list) otherwise → PrimitiveListComparator
@@ -248,7 +251,7 @@ Weights are configured per-field via `ComparableField` metadata. Default weight 
 
 ### `clip_under_threshold`
 
-When enabled on a field, a score below the threshold contributes 0.0 instead of its partial similarity. On a `StructuredModel` declared in Python it is on by default, except on dict and plain-model fields and lists of them. JSON Schema and the zero-config path have their own defaults ([JSON Schema](../../Guides/Evaluation/README.md#extension-reference), [zero-config](../../API-Reference/auto.md#inference)). It holds for every field kind except `List[StructuredModel]`, where it currently has no effect, a known gap (see the warning below); the layer that applies it differs.
+When enabled on a field, a score below the threshold contributes 0.0 instead of its partial similarity. On a `StructuredModel` declared in Python it is on by default, except on dict and plain-model fields, lists of them, and lists of `StructuredModel`. For a few spellings of a list of models `explain()` still reports `True` when it is unset, a [known gap](../../Advanced/classification-logic.md#list-contract). JSON Schema and the zero-config path have their own defaults ([JSON Schema](../../Guides/Evaluation/README.md#extension-reference), [zero-config](../../API-Reference/auto.md#inference)). It holds for every field kind; the layer that applies it differs.
 
 For a primitive or a single nested `StructuredModel`, `FieldComparator` clips when producing `threshold_applied_score`, and the engine's percolation loop uses the already-clipped score:
 
@@ -271,10 +274,10 @@ else:
     threshold_applied_similarities.append(score)
 ```
 
-!!! warning "`PrimitiveListComparator` and `StructuredListComparator` do not clip, and that is not the whole story"
+!!! warning "`PrimitiveListComparator` does not clip, and that is not the whole story"
 
-    Neither comparator clips: both copy the score `unordered_list_metrics` returns,
-    which has already applied the rule above. This page previously documented only
+    `PrimitiveListComparator` does not clip: it copies the score
+    `unordered_list_metrics` returns, which has already applied the rule above. This page previously documented only
     that layer and stated that lists are exempt from `clip_under_threshold`
     entirely, which was wrong in both directions -- lists did clip, and a field
     asking to keep partial credit was ignored.
@@ -287,12 +290,11 @@ else:
     Classification is separate and is never affected by this setting. A pair below
     the threshold is one `fd` whether or not its score is kept.
 
-    One gap remains, tracked in
-    [#330](https://github.com/awslabs/stickler/issues/330):
-    `List[StructuredModel]` does not honour the flag, because each pair is scored
-    through the item's own `compare_with` and clipping has already happened per
-    item. For the same reason its `raw_similarity_score` is unclipped only at the
-    list level.
+    `List[StructuredModel]` scores each pair through the item's own
+    `compare_with`, so its fields are clipped per item first. For the same reason
+    its `raw_similarity_score` is unclipped only at the list level. The list
+    field's own `clip_under_threshold` is applied in `StructuredListComparator`:
+    a pair below the element class's `match_threshold` (an `fd`) contributes 0.0.
 
 ### `_aggregate_to_overall()`
 
@@ -326,9 +328,11 @@ The single-traversal design collects all three in **one pass** through `compare_
 Optional features are computed only when requested:
 
 ```python
-# See: comparison_engine.py:279-306
+# See: ComparisonEngine.compare_with in comparison_engine.py
 if include_confusion_matrix:
-    confusion_matrix = self.confusion_matrix_builder.build_confusion_matrix(...)
+    confusion_matrix = AggregateMetricsCalculator().calculate_aggregate_metrics(...)
+    if add_derived_metrics:
+        confusion_matrix = DerivedMetricsCalculator().add_derived_metrics_to_result(...)
 if document_non_matches:
     non_matches = self.non_match_collector.collect_enhanced_non_matches(...)
 if document_field_comparisons:

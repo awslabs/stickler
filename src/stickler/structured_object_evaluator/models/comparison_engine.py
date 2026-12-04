@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Union
 from stickler.structured_object_evaluator.models.bbox import MAPCalculator
 from stickler.utils.deprecation import warn_once
 
+from .aggregate_metrics_calculator import AggregateMetricsCalculator
+from .derived_metrics_calculator import DerivedMetricsCalculator
 from .reporting_context import ReportingContext
 
 if TYPE_CHECKING:
@@ -35,7 +37,6 @@ class ComparisonEngine:
     It coordinates between:
     - ComparisonDispatcher: Routes field comparisons to appropriate handlers
     - NonMatchCollector: Collects and documents non-matching fields
-    - ConfusionMatrixBuilder: Adds aggregate and derived confusion matrix metrics
     
     The engine implements a single-traversal optimization where all comparison
     data (scores, metrics, non-matches) is collected in one pass through the
@@ -45,7 +46,6 @@ class ComparisonEngine:
         model: The ground truth StructuredModel instance used for comparison
         dispatcher: ComparisonDispatcher for routing field comparisons
         non_match_collector: NonMatchCollector for documenting non-matches
-        confusion_matrix_builder: ConfusionMatrixBuilder for orchestrating metrics
     """
 
     def __init__(self, model: "StructuredModel"):
@@ -60,7 +60,6 @@ class ComparisonEngine:
         self._dispatcher = None
         self._non_match_collector = None
         self._field_comparison_collector = None
-        self._confusion_matrix_builder = None
 
     @property
     def dispatcher(self):
@@ -85,14 +84,6 @@ class ComparisonEngine:
             from .field_comparison_collector import FieldComparisonCollector
             self._field_comparison_collector = FieldComparisonCollector(self.model)
         return self._field_comparison_collector
-
-    @property
-    def confusion_matrix_builder(self):
-        """Lazy initialization of ConfusionMatrixBuilder."""
-        if self._confusion_matrix_builder is None:
-            from .confusion_matrix_builder import ConfusionMatrixBuilder
-            self._confusion_matrix_builder = ConfusionMatrixBuilder(self.model)
-        return self._confusion_matrix_builder
 
     def compare_recursive(
         self, other: "StructuredModel", *, _report_context: Optional[ReportingContext] = None
@@ -168,6 +159,8 @@ class ComparisonEngine:
         # Score percolation variables
         total_score = 0.0
         total_weight = 0.0
+        scored_fields = 0
+        unasked_fields = 0
 
         for field_name in self.model.__class__.model_fields:
             if field_name == "extra_fields":
@@ -179,6 +172,18 @@ class ComparisonEngine:
             # Enhanced dispatch returns both metrics AND scores
             field_result = dispatcher.dispatch_field_comparison(field_name, gt_val, pred_val)
 
+            # A decision question with no gold answer was not asked for this
+            # document: it adds no counts and carries no weight.
+            if gt_val is None and self._is_decision_field(field_name):
+                unasked_fields += 1
+                for counts in (field_result, field_result.get("overall"), field_result.get("aggregate")):
+                    if isinstance(counts, dict):
+                        for metric in ("tp", "fa", "fd", "fp", "tn", "fn"):
+                            if metric in counts:
+                                counts[metric] = 0
+                result["fields"][field_name] = field_result
+                continue
+
             result["fields"][field_name] = field_result
 
             # Simple aggregation to overall metrics
@@ -186,6 +191,7 @@ class ComparisonEngine:
 
             # Score percolation - aggregate scores upward
             if "similarity_score" in field_result and "weight" in field_result:
+                scored_fields += 1
                 weight = field_result["weight"]
                 threshold_applied_score = field_result["threshold_applied_score"]
                 total_score += threshold_applied_score * weight
@@ -199,6 +205,9 @@ class ComparisonEngine:
         # Calculate overall similarity score from percolated scores
         if total_weight > 0:
             result["overall"]["similarity_score"] = total_score / total_weight
+        elif unasked_fields and not scored_fields:
+            # Only unasked decisions: nothing disagreed, as compare() also says.
+            result["overall"]["similarity_score"] = 1.0
 
         return result
 
@@ -286,6 +295,9 @@ class ComparisonEngine:
         # Extract scoring information from recursive result
         field_scores = {}
         for field_name, field_result in recursive_result["fields"].items():
+            # An unasked decision field (gold None) has no score to report.
+            if getattr(self.model, field_name, None) is None and self._is_decision_field(field_name):
+                continue
             if isinstance(field_result, dict):
                 # Use threshold_applied_score when available, which respects clip_under_threshold setting
                 if "threshold_applied_score" in field_result:
@@ -306,12 +318,14 @@ class ComparisonEngine:
 
         # Add optional features using already-computed recursive result
         if include_confusion_matrix:
-            # Use ConfusionMatrixBuilder to orchestrate metrics calculation
-            confusion_matrix = self.confusion_matrix_builder.build_confusion_matrix(
-                recursive_result,
-                add_derived_metrics=add_derived_metrics,
-                recall_with_fd=recall_with_fd
+            confusion_matrix = AggregateMetricsCalculator().calculate_aggregate_metrics(
+                recursive_result
             )
+            if add_derived_metrics:
+                derived_calculator = DerivedMetricsCalculator()
+                confusion_matrix = derived_calculator.add_derived_metrics_to_result(
+                    confusion_matrix, recall_with_fd
+                )
 
             result["confusion_matrix"] = confusion_matrix
 
@@ -326,7 +340,7 @@ class ComparisonEngine:
         # Add optional field comparison documentation
         if document_field_comparisons:
             # Use FieldComparisonCollector for comprehensive field-level comparisons
-            field_comparisons = self.field_comparison_collector.collect_field_comparisons(
+            field_comparisons = self._collect_field_comparisons(
                 recursive_result, other, report_context
             )
             result["field_comparisons"] = field_comparisons
@@ -346,10 +360,8 @@ class ComparisonEngine:
             # raises, but at the compare_with level we know the user wants
             # confidence and can wire the data through themselves.
             if "field_comparisons" not in result:
-                field_comparisons = (
-                    self.field_comparison_collector.collect_field_comparisons(
-                        recursive_result, other, report_context
-                    )
+                field_comparisons = self._collect_field_comparisons(
+                    recursive_result, other, report_context
                 )
                 result["field_comparisons"] = field_comparisons
 
@@ -401,10 +413,8 @@ class ComparisonEngine:
 
             # Auto-enable field_comparisons (mirrors add_confidence_metrics).
             if "field_comparisons" not in result:
-                field_comparisons = (
-                    self.field_comparison_collector.collect_field_comparisons(
-                        recursive_result, other, report_context
-                    )
+                field_comparisons = self._collect_field_comparisons(
+                    recursive_result, other, report_context
                 )
                 result["field_comparisons"] = field_comparisons
 
@@ -506,6 +516,38 @@ class ComparisonEngine:
                     overall[metric] += field_result[metric]
                 elif "overall" in field_result and metric in field_result["overall"]:
                     overall[metric] += field_result["overall"][metric]
+
+    def _collect_field_comparisons(self, recursive_result, other, report_context):
+        """field_comparisons rows, without rows for unasked decision questions.
+
+        A decision field whose gold is None was not asked, so it has no
+        comparison to report, and the confidence metrics must not pair it.
+        """
+        rows = self.field_comparison_collector.collect_field_comparisons(
+            recursive_result, other, report_context
+        )
+        from stickler.decisions.primitives import decision_paths, has_decision_fields
+
+        if not has_decision_fields(self.model.__class__):
+            return rows
+        import re
+
+        paths = decision_paths(self.model.__class__)
+        return [
+            row
+            for row in rows
+            if not (
+                isinstance(row, dict)
+                and row.get("expected_value") is None
+                and re.sub(r"\[\d+\]", "[]", str(row.get("expected_key") or row.get("actual_key") or "")) in paths
+            )
+        ]
+
+    def _is_decision_field(self, field_name: str) -> bool:
+        """Whether a field is a Choice, Score or Noul decision field."""
+        info = self.model.__class__.model_fields.get(field_name)
+        extra = getattr(info, "json_schema_extra", None)
+        return getattr(extra, "_decision_spec", None) is not None
 
     def _count_extra_fields_as_false_alarms(self, other: "StructuredModel") -> int:
         """Count hallucinated fields (extra fields) in the prediction as False Alarms.

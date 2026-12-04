@@ -12,6 +12,12 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   `from_json()` (rich-value unwrapping) and `compare_with()` (delegates to the engine).
 - `comparable_field.py`, `field.py`, `comparison_info.py` — field declaration
   (`ComparableField`), per-field comparator/threshold/weight metadata.
+- `threshold_rule.py`: the rule a threshold or `match_threshold` must meet
+  (a number from 0.0 to 1.0; `as_threshold` converts a `Decimal`, `Fraction`,
+  numpy number or 0-d array with `float()`) and the one `ValueError` message
+  all three paths raise for it, spelled per path (`PYTHON`, `CONFIG`,
+  `SCHEMA`), with where it was set (`location`). The config importer's
+  wrappers re-raise it unprefixed (`is_threshold_error`).
 - `model_factory.py`, `field_converter.py`, `type_resolver.py` — building models
   from Stickler's compact JSON config.
 - `configuration_helper.py` — configuration helpers for comparison and ingestion.
@@ -22,7 +28,10 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   adapts nested models to `StructuredModel`. Evaluation annotations stay
   permissive so malformed predictions reach the comparator instead of raising
   during model construction. The converter retains the public compatibility
-  entry point and the inverse field-export helpers.
+  entry point and the inverse field-export helpers. A field type those helpers
+  cannot map is written as a string, with a `UserWarning` naming the model,
+  field and type when a string field rejects some of its values
+  (`string_accepts_every_value`).
 - `optional_annotation.py` — the single source for destructuring a type
   annotation: union arms in every spelling (`Optional[T]`, `Union[T, None]`,
   `T | None`) and `Annotated` unwrapping. Ask through it rather than rebuilding
@@ -59,14 +68,12 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   `field_comparisons` rows (each carries a GT-side `expected_key` and a
   prediction-side `actual_key`, which diverge for reordered list items).
 - `non_match_collector.py`, `null_helper.py`, `result_helper.py`,
-  `evaluator_format_helper.py` — result shaping. Without
-  `document_non_matches=True`, evaluator-format `non_matches` is `[]` (as in
-  1.0.0) although no records were collected, so it reads as "none found" until
-  1.1.0 omits the key.
+  `evaluator_format_helper.py` — result shaping. Evaluator-format output
+  carries `non_matches` only with `document_non_matches=True`, as the default
+  dict does, so a missing key means "not collected" and `[]` "none found".
 
 **Metrics**
-- `confusion_matrix_builder.py`,
-  `derived_metrics_calculator.py`, `aggregate_metrics_calculator.py`,
+- `derived_metrics_calculator.py`, `aggregate_metrics_calculator.py`,
   `metrics_helper.py`, `threshold_helper.py` — confusion-matrix and derived/
   aggregate metric rollups.
 - `rich_value_helper.py` — unwraps the Rich Value Pattern
