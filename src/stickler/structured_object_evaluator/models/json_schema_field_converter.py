@@ -459,6 +459,15 @@ class JsonSchemaFieldConverter:
         )
         field_config.update(extensions)
 
+        # A Choice, Score or Noul field records its question, as
+        # field_to_property() does, so model_from_json() rebuilds a decision
+        # field rather than a plain exact-match one.
+        from stickler.decisions.primitives import field_decision_spec
+
+        spec = field_decision_spec(field_info)
+        if spec is not None:
+            field_config["decision"] = spec.to_schema()
+
         # Add Pydantic field params
         field_config["required"] = field_info.is_required()
         add_exportable_default(
