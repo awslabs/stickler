@@ -23,6 +23,14 @@ Each release links to full notes on the
   the threshold (`0.7996 < 0.8`, not `0.800 < 0.8`). Every row with the same
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
+- **A list of values scores the same in any order when pairings tie.** Upgrade
+  note: counts and scores can move for a primitive, dict or plain-model list
+  whose pairings tie. The solver picked among equally good pairings by
+  position, so reordering a `List[str]` could move it from 2 TP and 1 FD
+  (`0.5`) to 1 TP and 2 FD (`0.25`). A tie now goes to the pairing with more
+  pairs meeting the field's threshold, then to the one where those pairs score
+  more. `List[StructuredModel]` is unchanged
+  ([#658](https://github.com/awslabs/stickler/issues/658)).
 
 ## [1.1.0] - 2026-12-04
 
