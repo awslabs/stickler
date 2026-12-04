@@ -10,6 +10,8 @@ order comes from the question.
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal
+from numbers import Real
 from typing import Any, Dict, Mapping
 
 import numpy as np
@@ -57,8 +59,25 @@ def is_systemone_answer(value: Any) -> bool:
     return isinstance(value, Mapping) and value.get("type") in ANSWER_TYPES
 
 
+def _is_number(value: Any) -> bool:
+    """A real number, as the threshold importers read one: an ``int``, a ``float``, a
+    ``Decimal``, a ``Fraction``, a numpy scalar or a 0-d numpy array of numbers.
+    ``False`` for anything else, booleans included.
+    """
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (Real, Decimal)):
+        return True
+    dtype = getattr(value, "dtype", None)
+    return getattr(value, "ndim", None) == 0 and getattr(dtype, "kind", None) in (
+        "i",
+        "u",
+        "f",
+    )
+
+
 def _probability(value: Any, where: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not _is_number(value):
         raise AnswerError(f"{where}: probability must be a number, got {value!r}")
     p = float(value)
     if not np.isfinite(p) or p < 0.0 or p > 1.0:
