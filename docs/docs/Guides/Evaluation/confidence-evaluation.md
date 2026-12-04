@@ -166,3 +166,4 @@ Filtering by message keeps unrelated `DeprecationWarning`s from other libraries 
 
 - [Confidence Metrics (Advanced)](../../Advanced/confidence-metrics.md): full technical reference
 - [Bulk Evaluation](bulk-evaluation.md): the bulk evaluator that powers dataset-level confidence metrics
+- [Evaluating Decision Models](decision-models.md): Choice, Score and Noul answers from System One models such as Strands Decider

@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, get_args, get_origin
 from pydantic import BaseModel
 
 from stickler.comparators.base import BaseComparator
+from stickler.comparators.exact import ExactComparator
 
 from .hungarian_helper import HungarianHelper
 from .null_helper import NullHelper
@@ -237,8 +238,8 @@ _SCALAR_TYPES = (
 _NUMBERS = (int, float, decimal.Decimal)
 # Values with their own branch in both readers; never decided here.
 _STRUCTURED = (list, dict, BaseModel)
-# Not decided here yet: tuples and sets keep their pre-#383 behaviour in each
-# reader until collection comparison has its own contract (#391).
+# Scores a tuple or set pair under an inferred comparator (#391).
+_ONE_VALUE = ExactComparator()
 _COLLECTIONS = (tuple, set, frozenset)
 
 # PEP 695 `type X = ...` aliases exist from Python 3.12.
@@ -327,12 +328,12 @@ def _element_is_scalar(element: Any) -> Optional[bool]:
     )
 
 
-def scalar_pair_reaches_comparator(
-    gt_val: Any, pred_val: Any, *, comparator_explicit: bool
-) -> bool:
-    """Whether a field's comparator scores this pair, rather than it mismatching.
+def scalar_pair_comparator(
+    comparator: BaseComparator, gt_val: Any, pred_val: Any, *, comparator_explicit: bool
+) -> Optional[BaseComparator]:
+    """The comparator that scores a pair of non-structured values, or None.
 
-    The one rule for a pair of non-structured values, read by both
+    None means the pair mismatches. The one rule for such a pair, read by both
     ``ComparisonDispatcher`` (``compare_with``) and
     :meth:`ComparisonHelper.compare_field_raw` (``compare`` and the Hungarian
     cost matrix). Spelling it in each let the two disagree, the contradiction
@@ -358,29 +359,51 @@ def scalar_pair_reaches_comparator(
       different such classes, or a member against a bare value, are a
       mismatch.
 
+    Two tuples, or two sets, are one value each and go to ``ExactComparator``
+    instead (#391), as a tuple or set annotation already infers. The value
+    decides here, so an ``Any`` or ``Sequence[int]`` field holding them scores
+    the same as a ``Tuple`` or ``Set`` field.
+
     Before #383 the dispatcher accepted only the first bullet, and a declared
     comparator for anything else was never called.
     """
     if isinstance(gt_val, _STRUCTURED) or isinstance(pred_val, _STRUCTURED):
-        return False
+        return None
     if comparator_explicit:
-        return True
+        return comparator
+    if _same_kind_of_collection(gt_val, pred_val):
+        return _ONE_VALUE
     if isinstance(gt_val, enum.Enum) or isinstance(pred_val, enum.Enum):
-        return (
+        related = (
             isinstance(gt_val, enum.Enum)
             and isinstance(pred_val, enum.Enum)
             and _related(gt_val, pred_val)
         )
+        return comparator if related else None
     if isinstance(gt_val, (str, int, float)) and isinstance(
         pred_val, (str, int, float)
     ):
-        return True
+        return comparator
     if isinstance(gt_val, _NUMBERS) and isinstance(pred_val, _NUMBERS):
-        return True
-    return (
+        return comparator
+    if (
         isinstance(gt_val, _SCALAR_TYPES)
         and isinstance(pred_val, _SCALAR_TYPES)
         and _related(gt_val, pred_val)
+    ):
+        return comparator
+    return None
+
+
+def _same_kind_of_collection(a: Any, b: Any) -> bool:
+    """Both tuples, or both sets; a tuple against a set or list is neither.
+
+    A set means ``set`` or ``frozenset``: a dict view is an abstract set too,
+    but its members need not be hashable, so it keeps its rule from before.
+    """
+    sets = (set, frozenset)
+    return (isinstance(a, tuple) and isinstance(b, tuple)) or (
+        isinstance(a, sets) and isinstance(b, sets)
     )
 
 
@@ -785,18 +808,25 @@ class ComparisonHelper:
         if isinstance(self_value, BaseModel) and isinstance(other_value, BaseModel):
             return comparator.compare(self_value, other_value)
 
-        # Tuples and sets keep their pre-#383 behaviour here (#391).
-        if isinstance(self_value, _COLLECTIONS) or isinstance(
-            other_value, _COLLECTIONS
+        # A declared comparator scores any pair holding a tuple or set here, as
+        # before #391, even a tuple against a list that compare_with() calls a
+        # mismatch.
+        if info.comparator_explicit and (
+            isinstance(self_value, _COLLECTIONS)
+            or isinstance(other_value, _COLLECTIONS)
         ):
             return comparator.compare(self_value, other_value)
 
         # Every other pair goes through the dispatcher's own rule, so a pair
         # `compare_with` calls a mismatch scores 0.0 here too (#233, #383).
-        if not scalar_pair_reaches_comparator(
-            self_value, other_value, comparator_explicit=info.comparator_explicit
-        ):
+        pair_comparator = scalar_pair_comparator(
+            comparator,
+            self_value,
+            other_value,
+            comparator_explicit=info.comparator_explicit,
+        )
+        if pair_comparator is None:
             return 0.0
 
         # Use the comparator to calculate raw similarity (no threshold)
-        return comparator.compare(self_value, other_value)
+        return pair_comparator.compare(self_value, other_value)
