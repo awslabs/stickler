@@ -23,6 +23,7 @@ from stickler.decisions import (
     confidence_intervals,
     decision_fields,
 )
+from stickler.decisions.escalate import DEFAULT_TAUS
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
 )
@@ -215,6 +216,30 @@ class TestAcceptOrEscalate:
     def test_requires_decision_metrics(self):
         with pytest.raises(ValueError):
             accept_or_escalate({})
+
+    @pytest.mark.parametrize("tau", [float("nan"), -0.1, 1.5, float("inf")])
+    def test_a_tau_outside_0_1_raises(self, tau):
+        """A confidence threshold is a probability; ``confidence_intervals`` checks its
+        ``alpha`` the same way."""
+        with pytest.raises(ValueError, match="taus must all be in \\[0, 1\\]"):
+            accept_or_escalate(run(), taus=[0.6, tau])
+
+    def test_a_tau_outside_0_1_raises_for_per_field_taus(self):
+        with pytest.raises(ValueError, match="taus must all be in \\[0, 1\\]"):
+            accept_or_escalate(run(), taus={"queue": [0.6], "urgent": [1.5]})
+
+    def test_the_default_taus_pass_their_own_check(self):
+        assert all(0.0 <= tau <= 1.0 for tau in DEFAULT_TAUS)
+
+    @pytest.mark.parametrize("target", [float("nan"), -0.1, 1.5, float("inf")])
+    def test_a_target_accuracy_outside_0_1_raises(self, target):
+        with pytest.raises(ValueError, match="target_accuracy must be in \\[0, 1\\]"):
+            accept_or_escalate(run(), target_accuracy=target)
+
+    def test_a_target_accuracy_at_the_ends_is_kept(self):
+        """0 and 1 are reachable accuracies and stay allowed."""
+        for target in (0.0, 1.0):
+            assert accept_or_escalate(run(), target_accuracy=target).target_accuracy == target
 
 
 class TestConfidenceIntervals:
