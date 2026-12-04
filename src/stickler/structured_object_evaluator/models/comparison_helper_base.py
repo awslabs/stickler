@@ -1,7 +1,6 @@
 """Base class for comparison helpers in StructuredModel comparisons."""
 
 import inspect
-import math
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
@@ -100,15 +99,7 @@ class ComparisonHelperBase(ABC):
         Returns:
             Descriptive reason string
         """
-        if is_match:
-            if score < threshold:
-                return f"within threshold tolerance ({score:.12g} vs {threshold})"
-            elif math.isclose(score,1.0):
-                return "exact match"
-            else:
-                return f"above threshold ({score:.3f} >= {threshold})"
-        else:
-            return f"below threshold ({score:.3f} < {threshold})"
+        return ThresholdHelper.match_reason(is_match, score, threshold)
 
     def serialize_object(self, obj: Any) -> Any:
         """Serialize an object, handling StructuredModel serialization.
