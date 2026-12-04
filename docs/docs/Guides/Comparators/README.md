@@ -768,7 +768,29 @@ The two paths do not share these defaults. Inference — `stickler.evaluate`, `e
 `from_pydantic` — reads field *names* as well as types and picks different thresholds; see
 [Choosing a Configuration Path](../../Getting-Started/choosing-a-configuration-path.md). And a bare
 `ComparableField()` is a third case again: with no `comparator=`, it is LevenshteinComparator at 0.5
-whatever the annotation.
+for a scalar annotation; tuples and sets are below.
+
+### Tuples and sets
+
+A `Tuple`, `Set` or `FrozenSet` field that names no comparator, alone or as a list element, is
+compared by `ExactComparator`, and so is a `NamedTuple` or `AbstractSet` one: 1.0 when the two
+values are equal, 0.0 otherwise, with no partial credit. A tuple is compared by its printed text, a
+set by membership in any order. A set or numpy array inside a tuple is printed too, so a set's order
+can follow `PYTHONHASHSEED`; declare a comparator if a tuple holds one. Two empty values match; an
+empty value against `None` is a false negative. Members keep their type, so in an untyped `tuple` or
+`set`, `1`, `1.0` and `True` differ; a typed field such as `Tuple[float, float]` converts its
+members first, so `(1, 2)` matches `(1.0, 2.0)`.
+
+For tolerance, declare a comparator: [`PointDistanceComparator`](#pointdistancecomparator) for
+points, [`BBoxIoUComparator`](#bboxioucomparator) for boxes, or your own. A `Tuple[str, str]` loses
+the partial credit its strings would get as separate `str` fields: `("Acme Corp", "NY")` against
+`("Acme Corporation", "NY")` scores 0.0. Use two fields if each string needs it.
+
+`"comparator": "auto"` in a Stickler config picks the same `ExactComparator`. A field typed `Any` or
+`Sequence[int]` that names no comparator compares two tuples, or two sets, the same way, on a nested
+model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
+scores 0.0. A tuple or set inside a `List[Any]` still uses the list's comparator.
+
 ### Nested models: `StructuredModel` versus plain `BaseModel`
 
 The `object` row above applies to a nested **`StructuredModel`**. A nested plain

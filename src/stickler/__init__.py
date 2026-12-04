@@ -141,7 +141,7 @@ def __dir__() -> list:
     """Include lazily-available comparators in `dir(stickler)`."""
     return sorted(set(globals()) | set(__all__))
 
-__version__ = "1.0.2"
+__version__ = "1.1.0"
 __all__ = [
     # Models and evaluation
     "StructuredModel",
