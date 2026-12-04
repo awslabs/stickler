@@ -3,7 +3,10 @@
 import math
 from collections.abc import Mapping as abc_Mapping
 from collections.abc import Set as abc_Set
+from decimal import Decimal
 from typing import Any, Dict, Optional
+
+import numpy as np
 
 from stickler.comparators.base import BaseComparator
 from stickler.utils.canonical import canonicalize_json_sorted
@@ -136,22 +139,44 @@ class ExactComparator(BaseComparator):
 def _normalize_member(value: Any, fold: bool) -> tuple:
     """Make one set member comparable without depending on iteration order.
 
-    Returns ``(type, value)`` so that members Python treats as equal but that
-    are written differently, such as ``1``, ``1.0`` and ``True``, stay distinct.
+    A member is told apart exactly as it is when compared as a scalar
+    (``ExactComparator._compare``), which reads a value by its type and its
+    text. So the key is ``(type, str(value))``: members Python treats as equal
+    but that are written differently, such as ``1``, ``1.0`` and ``True``, or
+    ``0.0`` and ``-0.0``, stay distinct, where the ``==`` of a set merges them.
     A string is case-folded when ``fold`` is set. A nested set becomes a
     frozenset of normalised members, so it is both order-independent and folded.
-    A float NaN becomes one fixed marker, so two NaN members compare equal, as
-    two NaN values do under the shared policy.
+    A NaN becomes one marker for its type, so two NaN members of one type compare
+    equal and two of different types stay apart, as they do as scalars.
     """
     if isinstance(value, abc_Set):
         return (frozenset, frozenset(_normalize_member(item, fold) for item in value))
     if isinstance(value, tuple):
         return (type(value), tuple(_normalize_member(item, fold) for item in value))
-    if fold and isinstance(value, str):
-        return (str, value.casefold())
-    if isinstance(value, float) and math.isnan(value):
+    if type(value) is str:
+        # Only a plain str is folded. A str subclass, such as a str-mixin enum
+        # member, is its own type as a scalar, so it keeps its type and text.
+        return (str, value.casefold()) if fold else (str, value)
+    if _is_nan(value):
         # A float NaN is absent under the shared policy (BaseComparator.compare),
         # and two absent values score 1.0. A set tests membership with ==, and
         # NaN != NaN, so give every NaN one marker to make that hold for members.
-        return (float, "nan")
-    return (type(value), value)
+        # The marker keeps the type: the scalar path scores a NaN against a NaN of
+        # another type 0.0, and a member is scored the same way.
+        return (type(value), "nan")
+    return (type(value), str(value))
+
+
+def _is_nan(value: Any) -> bool:
+    """A NaN of any real-number type: a Python float, a numpy float scalar or 0-d
+    array, or a ``Decimal``. ``isinstance(value, float)`` misses the last two
+    families, as it misses ``np.float32`` everywhere else.
+    """
+    if isinstance(value, float):
+        return math.isnan(value)
+    if isinstance(value, Decimal):
+        return value.is_nan()
+    dtype = getattr(value, "dtype", None)
+    if getattr(value, "ndim", None) == 0 and getattr(dtype, "kind", None) == "f":
+        return bool(np.isnan(value))
+    return False

@@ -1,5 +1,11 @@
 """Tests for ExactComparator."""
 
+from decimal import Decimal
+from enum import Enum
+
+import numpy as np
+import pytest
+
 from stickler.comparators import ExactComparator
 
 
@@ -243,6 +249,36 @@ class TestExactComparatorSets:
         assert self.comparator.compare({1}, {1}) == 1.0
         assert self.comparator.compare({1.0}, {1.0}) == 1.0
 
+    # The same rule, for the pairs `==` merges and the scalar path still keeps
+    # apart, because it compares their text.
+
+    @pytest.mark.parametrize(
+        "left, right",
+        [
+            pytest.param(0.0, -0.0, id="0.0--0.0"),
+            pytest.param(Decimal("1"), Decimal("1.0"), id="Decimal-1-1.0"),
+        ],
+    )
+    def test_members_that_compare_equal_but_are_written_differently_stay_apart(
+        self, left, right
+    ):
+        assert left == right  # the set's `==` would merge them
+        assert self.comparator.compare(left, right) == 0.0
+        assert self.comparator.compare({left}, {right}) == 0.0
+        assert self.comparator.compare({left}, {left}) == 1.0
+
+    def test_a_str_enum_member_is_not_its_plain_string(self):
+        """A str-mixin enum member is a str, so `==` and the fold both merge it with
+        its plain value. The scalar path reads it by its type, and so does a member."""
+
+        class SE(str, Enum):
+            A = "A"
+
+        for comparator in (self.comparator, self.case_insensitive):
+            assert comparator.compare(SE.A, "A") == 0.0
+            assert comparator.compare({SE.A}, {"A"}) == 0.0
+            assert comparator.compare({SE.A}, {SE.A}) == 1.0
+
     def test_case_insensitive_folds_nested_sets(self):
         """Case folding reaches a set inside the set, whatever the inner order."""
         assert (
@@ -283,3 +319,43 @@ class TestExactComparatorSets:
     def test_a_none_member_is_not_the_nan_marker(self):
         assert self.comparator.compare({None}, {float("nan")}) == 0.0
         assert self.comparator.compare({None}, {None}) == 1.0
+
+    # A NaN of any real-number type gets the marker, not only a Python float. The
+    # scalar path scores two NaNs of one type 1.0 and two of different types 0.0,
+    # and a member is scored the same way.
+
+    @pytest.mark.parametrize(
+        "nan_of",
+        [
+            pytest.param(float, id="float"),
+            pytest.param(lambda: np.float32("nan"), id="np.float32"),
+            pytest.param(lambda: np.float64("nan"), id="np.float64"),
+            pytest.param(lambda: Decimal("NaN"), id="Decimal"),
+        ],
+    )
+    def test_two_nan_members_of_one_type_compare_equal(self, nan_of):
+        nan = nan_of()
+        assert self.comparator.compare(nan, nan_of()) == 1.0
+        assert self.comparator.compare({nan}, {nan_of()}) == 1.0
+        assert self.comparator.compare({("a", nan)}, {("a", nan_of())}) == 1.0
+
+    def test_a_numpy_or_decimal_nan_member_is_still_not_a_number(self):
+        nan = np.float32("nan")
+        assert self.comparator.compare({nan}, {1.0}) == 0.0
+        assert self.comparator.compare({nan, 1.0}, {1.0}) == 0.0
+        assert self.comparator.compare({Decimal("NaN")}, {1.0}) == 0.0
+
+    @pytest.mark.parametrize(
+        "left, right",
+        [
+            pytest.param(lambda: np.float32("nan"), lambda: float("nan"), id="np32-float"),
+            pytest.param(lambda: np.float32("nan"), lambda: np.float64("nan"), id="np32-np64"),
+            pytest.param(lambda: float("nan"), lambda: Decimal("NaN"), id="float-Decimal"),
+            pytest.param(lambda: np.float32("nan"), lambda: Decimal("NaN"), id="np32-Decimal"),
+        ],
+    )
+    def test_nan_members_of_different_types_stay_apart(self, left, right):
+        """As the scalar path keeps them apart, which reads them by their type."""
+        a, b = left(), right()
+        assert self.comparator.compare(a, b) == 0.0
+        assert self.comparator.compare({a}, {b}) == 0.0
