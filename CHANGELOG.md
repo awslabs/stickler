@@ -12,6 +12,12 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Documentation
+
+- A new use-case guide, Evaluating Object Detections from Robots and Cameras,
+  scores per-frame lists of detected objects against ground truth
+  ([#538](https://github.com/awslabs/stickler/issues/538)).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
@@ -536,9 +542,6 @@ Each release links to full notes on the
 
 ### Documentation
 
-- A new use-case guide, Evaluating Object Detections from Robots and Cameras,
-  scores per-frame lists of detected objects against ground truth
-  ([#538](https://github.com/awslabs/stickler/issues/538)).
 - The bounding box mAP page says boxes have no page: the same coordinates on
   another page score IoU `1.0`, and `_page` is ignored. For a multi-page
   document, compare each page as its own document
