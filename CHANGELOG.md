@@ -12,6 +12,15 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Changed
+
+- **`FuzzyComparator` raises `ValueError` for an unknown or non-string
+  `method`.** Upgrade note: a config with a typo in `method` now fails to load.
+  An unknown string used to score as `ratio`, but the Comparators guide's
+  `method` row lists the only four: `ratio`, `partial_ratio`,
+  `token_sort_ratio` and `token_set_ratio`. Python and config values must use
+  one of them.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
@@ -329,11 +338,6 @@ Each release links to full notes on the
   1.0.2 left unchecked, such as a `$ref` target under an `x-*` key, still
   import with the keys dropped
   ([#609](https://github.com/awslabs/stickler/issues/609)).
-
-- `FuzzyComparator` raises `ValueError` for an unknown or non-string `method`.
-  Unknown strings previously fell back to `ratio`. Python and config values
-  must use one of `ratio`, `partial_ratio`,
-  `token_sort_ratio` or `token_set_ratio`.
 
 ### Removed
 
