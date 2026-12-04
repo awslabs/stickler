@@ -76,6 +76,11 @@ _CJK_NUMERALS = frozenset("〇一二三四五六七八九十百千万萬億亿�
 _NUMBER = re.compile(r"[0-9]+(?:[.,][0-9]+)*")
 _SEPARATOR_CHARS = _ALL_POINTS + _ALL_COMMAS
 _DIGIT_RUN = re.compile(r"\d+(?:[" + re.escape(_SEPARATOR_CHARS) + r"]\d+)*")
+# A number in scientific notation with ASCII digits, as JSON and str() write
+# it: str(Decimal("0.00000012")) is "1.2E-7". The exponent has at most five
+# digits: the decimal context allows 999999, and tolerance arithmetic on
+# exponents near that limit raises Overflow.
+_SCIENTIFIC_NUMBER = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]{1,5}")
 # ISO 4217 codes of the currencies that are legal tender in some territory, as
 # CLDR 47 lists them.
 _CURRENCY_CODES = frozenset(
@@ -472,6 +477,11 @@ class NumericComparator(BaseComparator):
     It supports relative and absolute tolerance for comparison.
     Booleans are non-numeric inputs and score 0.0.
 
+    A value that is exactly a number in scientific notation, such as
+    ``"1.5E+3"``, reads as that number when its exponent has at most five
+    digits. ``str()`` writes some ``Decimal`` values this way:
+    ``Decimal("0.00000012")`` is ``"1.2E-7"``.
+
     String values may use decimal digits in other scripts (Arabic-Indic,
     Persian, Devanagari, Thai, fullwidth, ...). A string whose digits are all
     outside ASCII is read when it holds one unambiguous number, and otherwise
@@ -587,6 +597,11 @@ class NumericComparator(BaseComparator):
 
         if not isinstance(value, str):
             value = str(value)
+
+        # A number in scientific notation is read whole. The character filter
+        # below would drop the "E", reading "1.5E+3" as 1.53.
+        if _SCIENTIFIC_NUMBER.fullmatch(value.strip()):
+            return Decimal(value.strip())
 
         marked_negative = False
         if not value.isascii():
