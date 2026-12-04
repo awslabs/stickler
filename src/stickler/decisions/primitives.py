@@ -129,6 +129,8 @@ def _score_spec(criteria: Sequence[Any]) -> DecisionSpec:
     if len(criteria) < 2:
         raise ValueError("A Score question needs at least two levels")
     names = tuple(_level_name(level, i) for i, level in enumerate(criteria))
+    if len(set(names)) != len(names):
+        raise ValueError(f"Score level names must be unique, got {list(names)}")
     # A probability key of ASCII digits is read as a level number. A level
     # named "2" at position 0 would make the key "2" mean two different levels.
     clashes = [(i, n) for i, n in enumerate(names) if re.fullmatch(r"[0-9]+", n) and int(n) != i]
