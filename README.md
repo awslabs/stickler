@@ -708,6 +708,8 @@ from stickler import ComparableField, ExactComparator, NumericComparator, Struct
 class Det(StructuredModel):
     cls: str = ComparableField(comparator=ExactComparator(), threshold=1.0, required_match=True)
     x: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.5), required_match=True)
+    y: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.5), required_match=True)
+    z: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.5), required_match=True)
 ```
 
 `PointDistanceComparator` scores 2D or 3D points by Euclidean distance, and `AngleComparator` scores headings by their shortest difference around the circle. A point field cannot be `required_match`, which accepts only `str`, `int`, `float` and `bool` fields, so a required position is separate float fields, as above.
