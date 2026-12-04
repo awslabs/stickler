@@ -356,6 +356,12 @@ Each release links to full notes on the
 
 ### Fixed
 
+- `field_comparisons` reports a top-level or nested-model field whose pair
+cannot be compared (mismatched types, or two objects the field cannot score as
+one) as `match: False` with reason `not comparable`, as the confusion matrix
+counts it (one FD). It was reported as a match at threshold 0.0, and with a
+`below threshold` reason otherwise
+([#509](https://github.com/awslabs/stickler/issues/509)).
 - **A tuple held in a list is scored as one value, not by its repr.**
   Upgrade note: scores move for a list of tuples with no comparator named.
   `List[Tuple[int, int]]` with no comparator named scored each element by the

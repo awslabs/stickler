@@ -297,10 +297,15 @@ misconfiguration to notice.
 misbehaves. This is one broken value rather than a "low thresholds are risky"
 heuristic, which is why the warning fires only for `0.0`.
 
-What is genuinely invariant at `0.0` is that **no false discovery can ever be
-reported**, since FD means "compared and scored below threshold" and nothing
-scores below `0.0`. Perfect precision and recall are *not* invariant, and it is
-worth knowing why, because it is easy to over-claim here. Unmatched items are not
+What is genuinely invariant at `0.0` is that **no compared pair can be a
+false discovery**, since FD means "compared and scored below threshold" and
+nothing scores below `0.0`. One kind of pair is still an FD at `0.0`, as at
+every threshold: a pair that cannot be compared, because its types do not
+match or the field cannot score two objects as one. It was never compared, so
+the threshold does not reach it, and the confusion matrix counts it as one FD.
+Its `field_comparisons` row says `match: False` with reason `not comparable`.
+Perfect precision and recall are *not* invariant either, and it is worth
+knowing why, because it is easy to over-claim here. Unmatched items are not
 subject to any threshold, so:
 
 - 2 ground-truth objects against 3 predictions still yields an FA, giving

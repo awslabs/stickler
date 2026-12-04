@@ -155,21 +155,28 @@ class FieldComparisonCollector:
                     threshold_score = field_result.get("threshold_applied_score", raw_score)
                     weight = field_result.get("weight", 1.0)
                     weighted_score = threshold_score * weight
-                    
-                    # Determine if this is a match based on threshold
+
+                    # Determine if this is a match based on threshold. A pair the
+                    # dispatcher could not compare is already judged: one FD at
+                    # 0.0. Reading that 0.0 as a score would call it a match at a
+                    # threshold of 0.0, where the confusion matrix says FD (#509).
                     info = self.model._get_comparison_info(field_name)
-                    is_match = bool(
-                        ThresholdHelper.is_above_threshold(raw_score, info.threshold)
-                    )
-                    
-                    # Determine reason
-                    if is_match:
-                        if math.isclose(raw_score, 1.0):
-                            reason = "exact match"
-                        else:
-                            reason = f"above threshold ({raw_score:.3f} >= {info.threshold})"
+                    if field_result.get("not_comparable"):
+                        is_match = False
+                        reason = "not comparable"
                     else:
-                        reason = f"below threshold ({raw_score:.3f} < {info.threshold})"
+                        is_match = bool(
+                            ThresholdHelper.is_above_threshold(raw_score, info.threshold)
+                        )
+
+                        # Determine reason
+                        if is_match:
+                            if math.isclose(raw_score, 1.0):
+                                reason = "exact match"
+                            else:
+                                reason = f"above threshold ({raw_score:.3f} >= {info.threshold})"
+                        else:
+                            reason = f"below threshold ({raw_score:.3f} < {info.threshold})"
                     
                     # Use scoring's float-NaN-as-missing rule without changing the displayed values.
                     missing_reason = _missing_side_reason(gt_val, pred_val)
