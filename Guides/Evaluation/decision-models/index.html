@@ -1,0 +1,3116 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://awslabs.github.io/stickler/Guides/Evaluation/decision-models/">
+      
+      
+        <link rel="prev" href="../confidence-evaluation/">
+      
+      
+        <link rel="next" href="../understanding-results/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Evaluating Decision Models - Stickler</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../../assets/_mkdocstrings.css">
+    
+    <script>__md_scope=new URL("../../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#evaluating-decision-models" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../../.." title="Stickler" class="md-header__button md-logo" aria-label="Stickler" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Stickler
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Evaluating Decision Models
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/awslabs/stickler" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    awslabs/stickler
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../.." class="md-tabs__link">
+          
+  
+  
+  Home
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../../Getting-Started/" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../" class="md-tabs__link">
+          
+  
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../../Advanced/" class="md-tabs__link">
+          
+  
+  
+  Advanced
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../../API-Reference/" class="md-tabs__link">
+          
+  
+  
+  API Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../.." title="Stickler" class="md-nav__button md-logo" aria-label="Stickler" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Stickler
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/awslabs/stickler" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    awslabs/stickler
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Home
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stickler Documentation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/ultra-quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ultra Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/choosing-a-configuration-path/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Choosing a Configuration Path
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/thresholds-and-metrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thresholds and Metrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/known-issues/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Known Issues
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_7" id="__nav_2_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/Contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing to Stickler
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/Contributing/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engine Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/Contributing/development-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development Environment Setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/Contributing/testing-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing Guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/Contributing/code-style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code Style Guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/Contributing/pull-request-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pull Request Guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Getting-Started/Contributing/maintainers-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Maintainer's Guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_2" id="__nav_3_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparators
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Comparators
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../Comparators/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparators
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../Comparators/date-comparator/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Date Comparator
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../Comparators/postal-codes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Postal Codes and Addresses
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../Comparators/llm-as-a-judge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM-as-a-Judge Comparators
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3_3" id="__nav_3_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evaluation
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Customizing Your Evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bulk-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bulk Evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../confidence-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Confidence Evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluating Decision Models
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluating Decision Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+  
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-questions-are-the-schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The questions are the schema
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gold-labels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Gold labels
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#answers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Answers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unasked-vs-missing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unasked vs missing
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#running-the-evaluator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Running the evaluator
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#accept-or-escalate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Accept or escalate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#correctness-and-calibration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Correctness and calibration
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#confidence-intervals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Confidence intervals
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#nested-and-list-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Nested and list fields
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#out-of-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Out of scope
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#further-reading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Further reading
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../understanding-results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Understanding Results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_4" id="__nav_3_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use Cases
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Use Cases
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../Use-Cases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use Cases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../Use-Cases/evaluate-strands-agent/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluating a Strands Agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../Use-Cases/idp-accelerator/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IDP Accelerator Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../Document_Packet_Splitting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Document Packet Splitting Evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_6" id="__nav_3_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Integrations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Integrations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../Integrations/strands-evals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Strands Evals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_7" id="__nav_3_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Best Practices
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Best Practices
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../Best-Practices/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Best Practices
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../Best-Practices/agentic-development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agentic Development
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Advanced
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Advanced
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Advanced/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Advanced Topics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Advanced/rich-value-pattern/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rich Value Pattern
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Advanced/classification-logic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Classification Logic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Advanced/hungarian-matching/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hungarian Matching
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Advanced/threshold-gated-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How Below-Threshold Pairs Are Classified
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Advanced/dynamic-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dynamic Model Creation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Advanced/confidence-metrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Confidence Metrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Advanced/bbox-map-metrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bounding Box mAP Metrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Advanced/map-reduce-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Map/Reduce Evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Advanced/aggregate-metrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregate Metrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../Advanced/model-export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model Export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    API Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../API-Reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SDK Documentation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../API-Reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../API-Reference/auto/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Auto (Zero-Config Evaluation)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../API-Reference/comparators/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Comparators
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../API-Reference/evaluator/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluator
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../API-Reference/models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../API-Reference/utils/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Utils
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+  
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-questions-are-the-schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The questions are the schema
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gold-labels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Gold labels
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#answers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Answers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unasked-vs-missing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unasked vs missing
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#running-the-evaluator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Running the evaluator
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#accept-or-escalate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Accept or escalate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#correctness-and-calibration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Correctness and calibration
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#confidence-intervals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Confidence intervals
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#nested-and-list-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Nested and list fields
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#out-of-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Out of scope
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#further-reading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Further reading
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="evaluating-decision-models">Evaluating Decision Models</h1>
+<p>A decision model answers a typed question with a probability distribution instead of free text. Strands Decider, OpenJev and Jev speak the <a href="https://docs.typesafe.ai/primitives">System One</a> format, built on three question types: <strong>Choice</strong> (one option out of a set), <strong>Score</strong> (a level on an ordered scale) and <strong>Noul</strong> (yes or no).</p>
+<p>Stickler scores those answers against your gold labels. It answers the deployment question first: if you accept every decision above a confidence threshold and escalate the rest, how much is handled automatically, and how much of that is wrong. Correctness and calibration explain the answer. For a runnable walkthrough on 100 support tickets, see <a href="https://github.com/awslabs/stickler/blob/dev/examples/notebooks/Evaluate_A_Decider_Model.ipynb"><code>Evaluate_A_Decider_Model.ipynb</code></a>.</p>
+<div class="admonition warning">
+<p class="admonition-title">Experimental</p>
+<p><code>stickler.decisions</code> and <code>stickler.integrations.systemone</code> are experimental. Their names and result keys may change in a minor release.</p>
+</div>
+<h2 id="the-questions-are-the-schema">The questions are the schema</h2>
+<p>Pass the <code>questions</code> dict you send the model to <code>model_from_questions</code>. Each question id becomes a field; <code>type</code> sets the field kind and <code>criteria</code> the options (Choice) or levels, lowest first (Score).</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">stickler.integrations.systemone</span><span class="w"> </span><span class="kn">import</span> <span class="n">model_from_questions</span><span class="p">,</span> <span class="n">from_systemone</span>
+
+<span class="n">questions</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">&quot;queue&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;type&quot;</span><span class="p">:</span> <span class="s2">&quot;choice&quot;</span><span class="p">,</span> <span class="s2">&quot;instructions&quot;</span><span class="p">:</span> <span class="s2">&quot;Which team should handle this?&quot;</span><span class="p">,</span>
+              <span class="s2">&quot;criteria&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;billing&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;sales&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;retail&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">}},</span>
+    <span class="s2">&quot;urgent&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;type&quot;</span><span class="p">:</span> <span class="s2">&quot;noul&quot;</span><span class="p">,</span> <span class="s2">&quot;instructions&quot;</span><span class="p">:</span> <span class="s2">&quot;Does this convey urgency?&quot;</span><span class="p">},</span>
+    <span class="s2">&quot;severity&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;type&quot;</span><span class="p">:</span> <span class="s2">&quot;score&quot;</span><span class="p">,</span> <span class="s2">&quot;instructions&quot;</span><span class="p">:</span> <span class="s2">&quot;How severe is it?&quot;</span><span class="p">,</span>
+                 <span class="s2">&quot;criteria&quot;</span><span class="p">:</span> <span class="p">[</span><span class="s2">&quot;low&quot;</span><span class="p">,</span> <span class="s2">&quot;medium&quot;</span><span class="p">,</span> <span class="s2">&quot;high&quot;</span><span class="p">]},</span>
+<span class="p">}</span>
+<span class="n">Triage</span> <span class="o">=</span> <span class="n">model_from_questions</span><span class="p">(</span><span class="n">questions</span><span class="p">,</span> <span class="n">weights</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;queue&quot;</span><span class="p">:</span> <span class="mf">2.0</span><span class="p">})</span>
+
+<span class="n">pred</span> <span class="o">=</span> <span class="n">Triage</span><span class="o">.</span><span class="n">from_json</span><span class="p">(</span><span class="n">from_systemone</span><span class="p">(</span><span class="n">response</span><span class="p">))</span>   <span class="c1"># response: the System One response dict</span>
+</code></pre></div>
+<p>Questions may be wire dicts or <code>typesafe_sdk</code> objects; neither <code>typesafe_sdk</code> nor <code>strands-decider</code> is a dependency. <code>weights</code> is the only Stickler-specific input, and a weight for an unknown question raises <code>ValueError</code>. <code>from_systemone</code> returns the response's <code>answers</code> unchanged.</p>
+<p>To declare the model by hand, use <code>Choice</code>, <code>Score</code> and <code>Noul</code> from <code>stickler.decisions</code>. They take the same <code>criteria</code> shapes, and this class scores identically to the one above:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Optional</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">stickler</span><span class="w"> </span><span class="kn">import</span> <span class="n">StructuredModel</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">stickler.decisions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Choice</span><span class="p">,</span> <span class="n">Noul</span><span class="p">,</span> <span class="n">Score</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Triage</span><span class="p">(</span><span class="n">StructuredModel</span><span class="p">):</span>
+    <span class="n">queue</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">Choice</span><span class="p">(</span><span class="n">criteria</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;billing&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;sales&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;retail&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">},</span> <span class="n">weight</span><span class="o">=</span><span class="mf">2.0</span><span class="p">)</span>
+    <span class="n">urgent</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">bool</span><span class="p">]</span> <span class="o">=</span> <span class="n">Noul</span><span class="p">()</span>
+    <span class="n">severity</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="n">Score</span><span class="p">(</span><span class="n">criteria</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;low&quot;</span><span class="p">,</span> <span class="s2">&quot;medium&quot;</span><span class="p">,</span> <span class="s2">&quot;high&quot;</span><span class="p">])</span>
+</code></pre></div>
+<p>Decision fields mix freely with ordinary <code>ComparableField</code>s. <code>to_json_schema()</code> records each one's question under <code>x-aws-stickler-decision</code>, and <code>to_stickler_config()</code> records it under <code>decision</code>, with the same content. <code>from_json_schema()</code> and <code>model_from_json()</code> rebuild the decision field from it. In a hand-written config, <code>decision</code> stands in for a comparator, the field's <code>type</code> must be its answer type (<code>str</code> for Choice, <code>int</code> for Score, <code>bool</code> for Noul), a <code>default</code> must be one of its answers, <code>required</code> works as it does on any field, and <code>alias</code> is refused, as it is in Python:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">&quot;urgent&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;type&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;bool&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;decision&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;type&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;noul&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;on_invalid&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;missing&quot;</span><span class="p">}}</span>
+</code></pre></div>
+<h2 id="gold-labels">Gold labels</h2>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Gold value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Choice</td>
+<td>an option key: <code>"billing"</code></td>
+</tr>
+<tr>
+<td>Score</td>
+<td>a level number from 0: <code>1</code> for <code>"medium"</code></td>
+</tr>
+<tr>
+<td>Noul</td>
+<td><code>True</code> or <code>False</code></td>
+</tr>
+<tr>
+<td>any</td>
+<td><code>None</code>: the question was not asked for this document</td>
+</tr>
+</tbody>
+</table>
+<p>A value that is not one of the question's answers, gold or predicted, raises a pydantic <code>ValidationError</code> when the model is built:</p>
+<div class="highlight"><pre><span></span><code><span class="n">Triage</span><span class="p">(</span><span class="n">queue</span><span class="o">=</span><span class="s2">&quot;retail2&quot;</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>ValidationError: 1 validation error for Triage
+queue
+  Value error, &#39;retail2&#39; is not an option of this Choice question; options are [&#39;billing&#39;, &#39;sales&#39;, &#39;retail&#39;] [type=value_error, input_value=&#39;retail2&#39;, input_type=str]
+</code></pre></div>
+<p>A Score of <code>5</code> on three levels raises the same way (<code>Level 5 is outside 0..2</code>).</p>
+<h2 id="answers">Answers</h2>
+<p>The predicted side of <code>Triage.from_json(...)</code> is a System One answer object per field:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="s2">&quot;queue&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;type&quot;</span><span class="p">:</span> <span class="s2">&quot;choice&quot;</span><span class="p">,</span> <span class="s2">&quot;probabilities&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;billing&quot;</span><span class="p">:</span> <span class="mf">0.77</span><span class="p">,</span> <span class="s2">&quot;sales&quot;</span><span class="p">:</span> <span class="mf">0.12</span><span class="p">,</span> <span class="s2">&quot;retail&quot;</span><span class="p">:</span> <span class="mf">0.11</span><span class="p">}},</span>
+ <span class="s2">&quot;urgent&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;type&quot;</span><span class="p">:</span> <span class="s2">&quot;noul&quot;</span><span class="p">,</span> <span class="s2">&quot;noul&quot;</span><span class="p">:</span> <span class="mf">0.86</span><span class="p">},</span>
+ <span class="s2">&quot;severity&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;type&quot;</span><span class="p">:</span> <span class="s2">&quot;score&quot;</span><span class="p">,</span> <span class="s2">&quot;probabilities&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;0&quot;</span><span class="p">:</span> <span class="mf">0.20</span><span class="p">,</span> <span class="s2">&quot;1&quot;</span><span class="p">:</span> <span class="mf">0.57</span><span class="p">,</span> <span class="s2">&quot;2&quot;</span><span class="p">:</span> <span class="mf">0.23</span><span class="p">}}}</span>
+</code></pre></div>
+<ul>
+<li><strong>Only <code>probabilities</code> (Choice, Score) or <code>noul</code> is read.</strong> <code>choice</code>, <code>score</code>, <code>confidence</code> and <code>legend</code> may be present and are ignored. The predicted answer is the argmax, in question order on ties; a Noul is yes when <code>noul &gt;= 0.5</code>.</li>
+<li><strong>Confidence is the probability of the predicted answer</strong>: the top value in <code>probabilities</code>, or <code>max(p, 1 - p)</code> for a Noul. An answer's own <code>confidence</code> field measures how peaked the distribution is, not P(correct), so it is never used. The same value feeds <code>res.confidence_metrics</code>.</li>
+<li><strong>Score keys</strong> may be level numbers (<code>"0"</code>) or level names (<code>"low"</code>). A key of ASCII digits is always a level number, so a level may be named after a number only if it is its own position: <code>Score(["2", "1", "0"])</code> raises.</li>
+<li><strong>A prediction must be an answer object.</strong> A bare value such as <code>{"queue": "billing"}</code> has no probabilities to score, so the bulk evaluator rejects it (<code>AnswerError</code>, recorded in <code>res.errors</code>) rather than scoring it as a certain answer. With <code>on_invalid="missing"</code> it counts as rejected instead (see below).</li>
+</ul>
+<p><code>stickler.decisions.AnswerError</code> (a <code>ValueError</code>) is raised by <code>from_json</code> when an answer cannot be scored against its question:</p>
+<div class="highlight"><pre><span></span><code>AnswerError: field &#39;queue&#39;: question is &#39;choice&#39; but the answer&#39;s type is &#39;noul&#39;
+AnswerError: field &#39;queue&#39;: probabilities are missing for [&#39;retail&#39;]
+AnswerError: field &#39;queue&#39;: probabilities sum to 0.900000, not 1
+</code></pre></div>
+<p>It also raises for an unknown option key, a probability outside 0 to 1, an unknown Score level, and the same answer given twice (<code>"0"</code> and <code>"low"</code>). Servers round each probability, so a sum off 1 by at most <code>max(0.01, 0.0005 × options)</code> is renormalised; a sum within 1e-9 of 1 is used as given.</p>
+<p>One malformed answer raises for the whole document by default. To keep the document's other answers, set <code>on_invalid="missing"</code> on the field (<code>Choice(..., on_invalid="missing")</code>), or on every field with <code>model_from_questions(questions, on_invalid="missing")</code>. The malformed answer then scores as no answer, and <code>coverage</code> counts it as <code>rejected</code>, apart from answers that never came back. A rejected answer moves every metric exactly as a missing one does, and the bulk evaluator warns when a field has any, since a high share usually means the converter that builds the answers is broken. The HTML report shows the count beside coverage. Treat <code>on_invalid="missing"</code> as a safety net for the odd bad answer, not as a way to accept answers a converter cannot build.</p>
+<p>An answer must give a probability for every option. Read every option at the source, for example by restricting generation to the option tokens (vLLM's <code>allowed_token_ids</code> with processed log-probs) or by scoring each option, which gives an exact distribution with nothing to fill. A top-k log-prob readout of the whole vocabulary leaves out options, and its leftover mass is mostly tokens that are not options, so splitting it evenly over the omitted options makes answers underconfident. If a fill is unavoidable, give each omitted option a small floor and renormalise, and keep in mind that the floor changes NLL and Brier:</p>
+<div class="highlight"><pre><span></span><code><span class="n">floor</span> <span class="o">=</span> <span class="mf">1e-6</span>
+<span class="n">raw</span> <span class="o">=</span> <span class="p">{</span><span class="n">o</span><span class="p">:</span> <span class="n">top_k</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">o</span><span class="p">,</span> <span class="n">floor</span><span class="p">)</span> <span class="k">for</span> <span class="n">o</span> <span class="ow">in</span> <span class="n">options</span><span class="p">}</span>
+<span class="n">total</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">raw</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
+<span class="n">probabilities</span> <span class="o">=</span> <span class="p">{</span><span class="n">o</span><span class="p">:</span> <span class="n">p</span> <span class="o">/</span> <span class="n">total</span> <span class="k">for</span> <span class="n">o</span><span class="p">,</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">raw</span><span class="o">.</span><span class="n">items</span><span class="p">()}</span>
+</code></pre></div>
+<p>Leaving the omitted options out and relying on <code>on_invalid="missing"</code> instead would reject almost every top-k answer, since some small option always falls below the cut.</p>
+<h2 id="unasked-vs-missing">Unasked vs missing</h2>
+<ul>
+<li><strong>Unasked</strong>: gold is <code>None</code>. The field is left out of every decision metric, the coverage denominator, and the document's <code>field_scores</code> and <code>overall_score</code>.</li>
+<li><strong>Missing</strong>: gold exists but no answer came back (refused, errored, timed out). It counts as wrong for <code>accuracy</code>, is excluded from calibration and from <code>answered_accuracy</code>, and is counted in <code>coverage</code>.</li>
+<li><strong>Rejected</strong>: an answer came back but could not be scored, on a field with <code>on_invalid="missing"</code>. It is treated like a missing answer, and counted separately in <code>coverage</code>.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><span class="n">gold</span> <span class="o">=</span> <span class="n">Triage</span><span class="p">(</span><span class="n">queue</span><span class="o">=</span><span class="s2">&quot;sales&quot;</span><span class="p">,</span> <span class="n">urgent</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">severity</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>   <span class="c1"># severity not asked</span>
+<span class="n">r</span> <span class="o">=</span> <span class="n">gold</span><span class="o">.</span><span class="n">compare_with</span><span class="p">(</span><span class="n">Triage</span><span class="o">.</span><span class="n">from_json</span><span class="p">({</span><span class="s2">&quot;queue&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;type&quot;</span><span class="p">:</span> <span class="s2">&quot;choice&quot;</span><span class="p">,</span> <span class="s2">&quot;probabilities&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;billing&quot;</span><span class="p">:</span> <span class="mf">0.6</span><span class="p">,</span> <span class="s2">&quot;sales&quot;</span><span class="p">:</span> <span class="mf">0.3</span><span class="p">,</span> <span class="s2">&quot;retail&quot;</span><span class="p">:</span> <span class="mf">0.1</span><span class="p">}}}))</span>
+<span class="n">r</span><span class="p">[</span><span class="s2">&quot;field_scores&quot;</span><span class="p">]</span>   <span class="c1"># {&#39;queue&#39;: 0.0, &#39;urgent&#39;: 0.0}</span>
+</code></pre></div>
+<p><code>queue</code> is wrong and <code>urgent</code> is missing; <code>severity</code> does not appear.</p>
+<h2 id="running-the-evaluator">Running the evaluator</h2>
+<p>The examples use four tickets; the fourth has no <code>queue</code> answer.</p>
+<table>
+<thead>
+<tr>
+<th>ticket</th>
+<th>gold <code>queue</code>, <code>urgent</code>, <code>severity</code></th>
+<th><code>queue</code> P(billing, sales, retail)</th>
+<th><code>urgent</code> P(yes)</th>
+<th><code>severity</code> P(low, medium, high)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>t1</td>
+<td>billing, True, 1</td>
+<td>0.77, 0.12, 0.11</td>
+<td>0.86</td>
+<td>0.20, 0.57, 0.23</td>
+</tr>
+<tr>
+<td>t2</td>
+<td>sales, False, 0</td>
+<td>0.60, 0.30, 0.10</td>
+<td>0.30</td>
+<td>0.70, 0.25, 0.05</td>
+</tr>
+<tr>
+<td>t3</td>
+<td>retail, True, 2</td>
+<td>0.05, 0.05, 0.90</td>
+<td>0.40</td>
+<td>0.05, 0.55, 0.40</td>
+</tr>
+<tr>
+<td>t4</td>
+<td>billing, False, 1</td>
+<td>(missing)</td>
+<td>0.10</td>
+<td>0.10, 0.30, 0.60</td>
+</tr>
+</tbody>
+</table>
+<p><code>BulkStructuredModelEvaluator</code> detects decision fields in <code>target_schema</code> and needs no configuration:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">stickler.structured_object_evaluator.bulk_structured_model_evaluator</span><span class="w"> </span><span class="kn">import</span> <span class="n">BulkStructuredModelEvaluator</span>
+
+<span class="n">ev</span> <span class="o">=</span> <span class="n">BulkStructuredModelEvaluator</span><span class="p">(</span><span class="n">target_schema</span><span class="o">=</span><span class="n">Triage</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">doc_id</span><span class="p">,</span> <span class="n">gold</span><span class="p">,</span> <span class="n">answers</span> <span class="ow">in</span> <span class="n">tickets</span><span class="p">:</span>
+    <span class="n">ev</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">Triage</span><span class="p">(</span><span class="o">**</span><span class="n">gold</span><span class="p">),</span> <span class="n">Triage</span><span class="o">.</span><span class="n">from_json</span><span class="p">(</span><span class="n">answers</span><span class="p">),</span> <span class="n">doc_id</span><span class="o">=</span><span class="n">doc_id</span><span class="p">)</span>
+<span class="n">res</span> <span class="o">=</span> <span class="n">ev</span><span class="o">.</span><span class="n">compute</span><span class="p">()</span>
+
+<span class="n">q</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">decision_metrics</span><span class="p">[</span><span class="s2">&quot;fields&quot;</span><span class="p">][</span><span class="s2">&quot;queue&quot;</span><span class="p">]</span>
+<span class="n">q</span><span class="p">[</span><span class="s2">&quot;correctness&quot;</span><span class="p">][</span><span class="s2">&quot;accuracy&quot;</span><span class="p">]</span>          <span class="c1"># 0.5</span>
+<span class="n">q</span><span class="p">[</span><span class="s2">&quot;correctness&quot;</span><span class="p">][</span><span class="s2">&quot;answered_accuracy&quot;</span><span class="p">]</span> <span class="c1"># 0.667</span>
+<span class="n">q</span><span class="p">[</span><span class="s2">&quot;correctness&quot;</span><span class="p">][</span><span class="s2">&quot;coverage&quot;</span><span class="p">]</span>          <span class="c1"># {&#39;ratio&#39;: 0.75, &#39;ok&#39;: 3, &#39;missing&#39;: 1, &#39;rejected&#39;: 0}</span>
+<span class="n">q</span><span class="p">[</span><span class="s2">&quot;correctness&quot;</span><span class="p">][</span><span class="s2">&quot;confusion&quot;</span><span class="p">]</span>         <span class="c1"># {&#39;billing&#39;: {&#39;billing&#39;: 1, &#39;(no answer)&#39;: 1}, &#39;sales&#39;: {&#39;billing&#39;: 1}, &#39;retail&#39;: {&#39;retail&#39;: 1}}</span>
+<span class="n">q</span><span class="p">[</span><span class="s2">&quot;calibration&quot;</span><span class="p">][</span><span class="s2">&quot;nll&quot;</span><span class="p">]</span>               <span class="c1"># 0.524</span>
+</code></pre></div>
+<p>Each <code>doc_id</code> is one document, the unit the confidence intervals resample. Passing the same <code>doc_id</code> twice is an error recorded in <code>res.errors</code>, and the repeat is left out of every count, because repeated runs of one item are not independent documents. To pool repeats, pass <code>accumulators=[DecisionAccumulator(Triage, repeated_doc_ids="group")]</code> (from <code>stickler.decisions</code>), which keeps every row of a <code>doc_id</code> in one document. <code>save_metrics()</code> writes the decision metrics once, under <code>accumulator_metrics["decision_metrics"]</code>.</p>
+<h2 id="accept-or-escalate">Accept or escalate</h2>
+<p><code>accept_or_escalate</code> measures accepting each decision whose confidence is at least <code>tau</code> and escalating the rest. Missing answers are always escalated. It reports per field by default, because confidence scales differ by type: a Noul's never goes below 0.5.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">stickler.decisions</span><span class="w"> </span><span class="kn">import</span> <span class="n">accept_or_escalate</span>
+
+<span class="n">ops</span> <span class="o">=</span> <span class="n">accept_or_escalate</span><span class="p">(</span><span class="n">res</span><span class="p">,</span> <span class="n">taus</span><span class="o">=</span><span class="p">[</span><span class="mf">0.6</span><span class="p">,</span> <span class="mf">0.7</span><span class="p">,</span> <span class="mf">0.8</span><span class="p">],</span> <span class="n">target_accuracy</span><span class="o">=</span><span class="mf">0.95</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">ops</span><span class="o">.</span><span class="n">table</span><span class="p">())</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>queue  (n=4, AURC=0.208, answered only 0.111)
+  tau   coverage  accuracy_accepted  errors_escalated
+  0.60  0.75      0.67               1 / 2
+  0.70  0.50      1.00               2 / 2
+  0.80  0.25      1.00               2 / 2
+  coverage at accuracy &gt;= 0.95: 0.50 (tau = 0.770)
+
+urgent  (n=4, AURC=0.062)
+  ...
+</code></pre></div>
+<p><code>coverage</code> and <code>coverage_at_target</code> divide by every asked decision, and a missing answer is never accepted. AURC, the area under the risk-coverage curve, summarises every threshold at once (lower is better). It is the mean selective risk over coverage, with tied confidences cut together:</p>
+<ul>
+<li><code>aurc</code> runs over every asked decision, with missing answers accepted last as errors, so a model cannot improve it by not answering;</li>
+<li><code>aurc_answered</code> is the standard selective-prediction AURC over answered decisions only. The two are equal when nothing is missing.</li>
+</ul>
+<p><code>ops.fields[name]</code> holds the same numbers (<code>rows</code>, <code>aurc</code>, <code>aurc_answered</code>, <code>coverage_at_target</code>, <code>tau_at_target</code>); <code>ops.to_dict()</code> is JSON-serialisable. <code>taus</code> may be a dict of field to thresholds. <code>pool=True</code> pools all fields into one entry, and <code>fields=[...]</code> selects some.</p>
+<p>Stickler measures at the thresholds you give it; it does not choose one. A <code>tau_at_target</code> read off the run it is reported on is optimistic, so pick it on a dev run and report it on a held-out test run:</p>
+<div class="highlight"><pre><span></span><code><span class="n">tau</span> <span class="o">=</span> <span class="n">accept_or_escalate</span><span class="p">(</span><span class="n">res_dev</span><span class="p">,</span> <span class="n">target_accuracy</span><span class="o">=</span><span class="mf">0.95</span><span class="p">)</span><span class="o">.</span><span class="n">fields</span><span class="p">[</span><span class="s2">&quot;queue&quot;</span><span class="p">][</span><span class="s2">&quot;tau_at_target&quot;</span><span class="p">]</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">accept_or_escalate</span><span class="p">(</span><span class="n">res_test</span><span class="p">,</span> <span class="n">taus</span><span class="o">=</span><span class="p">[</span><span class="n">tau</span><span class="p">],</span> <span class="n">fields</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;queue&quot;</span><span class="p">])</span><span class="o">.</span><span class="n">table</span><span class="p">())</span>
+</code></pre></div>
+<p><code>tau_at_target</code> is <code>None</code> when no threshold reaches the target.</p>
+<h2 id="correctness-and-calibration">Correctness and calibration</h2>
+<p>Each field holds <code>kind</code>, <code>labels</code>, <code>correctness</code>, <code>calibration</code> and the per-decision <code>records</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th><code>correctness</code></th>
+<th><code>calibration</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>every type</td>
+<td><code>accuracy</code>, <code>balanced_accuracy</code> (mean recall over gold classes), <code>answered_accuracy</code>, <code>coverage</code></td>
+<td><code>auroc</code> (confidence vs. correct), <code>ece_mass</code> (equal-mass bins, ties kept together; bins in <code>ece_mass_bins</code>), <code>coverage</code></td>
+</tr>
+<tr>
+<td>Choice</td>
+<td><code>per_class</code> (precision, recall, f1, support), <code>macro_f1</code>, <code>confusion</code></td>
+<td><code>brier_multiclass</code>, <code>nll</code>, <code>nll_median</code></td>
+</tr>
+<tr>
+<td>Noul</td>
+<td><code>precision</code>, <code>recall</code>, <code>f1</code> of yes at <code>threshold</code> 0.5, and <code>recall_no</code></td>
+<td><code>auroc_label</code> (P(yes) vs. gold), <code>brier</code>, <code>log_loss</code>, <code>log_loss_median</code></td>
+</tr>
+<tr>
+<td>Score</td>
+<td><code>qwk</code>, <code>mae_argmax</code>, <code>mae_expected</code> (from the probability-weighted level)</td>
+<td><code>rps</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>accuracy</code> and <code>balanced_accuracy</code> count a missing answer as wrong. A metric that is undefined on the data is <code>None</code>, not 0.0: a precision for an option never predicted, a recall for one never in gold, an AUROC on one class. <code>macro_f1</code> averages over the options seen in gold or predictions, as sklearn does by default. The medians sit beside the mean log losses because one confident wrong answer can dominate a mean.</p>
+<p>Confidences are compared after rounding to 12 decimals, so a Noul "no" sent as P(yes) = 0.43 ties with a "yes" at 0.57. Below 30 answered decisions a field's calibration metrics are mostly noise, and the evaluator warns; read them with confidence intervals.</p>
+<h2 id="confidence-intervals">Confidence intervals</h2>
+<p><code>confidence_intervals</code> bootstraps the rates and scores of one run: every metric in the tables above except counts, confusion cells and bins. It resamples documents, not decisions, because decisions about one document are correlated.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">stickler.decisions</span><span class="w"> </span><span class="kn">import</span> <span class="n">confidence_intervals</span>
+
+<span class="n">ci</span> <span class="o">=</span> <span class="n">confidence_intervals</span><span class="p">(</span><span class="n">res</span><span class="p">,</span> <span class="n">n_boot</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<span class="n">ci</span><span class="p">[</span><span class="s2">&quot;urgent&quot;</span><span class="p">][</span><span class="s2">&quot;calibration&quot;</span><span class="p">][</span><span class="s2">&quot;brier&quot;</span><span class="p">]</span>   <span class="c1"># {&#39;low&#39;: 0.0148, &#39;high&#39;: 0.2749}</span>
+<span class="n">ci</span><span class="p">[</span><span class="s2">&quot;settings&quot;</span><span class="p">]</span>                         <span class="c1"># {&#39;n_boot&#39;: 1000, &#39;seed&#39;: 0, &#39;alpha&#39;: 0.05, &#39;n_bins&#39;: 10, &#39;unit&#39;: &#39;document&#39;}</span>
+</code></pre></div>
+<p>Every bounded metric keeps its place in the nested result, as <code>{"low", "high"}</code>. <code>metrics=["accuracy", "ece_mass"]</code> bounds only those. <code>ece_mass</code> uses the same bins as the run (<code>n_bins</code> overrides them). The same seed gives the same intervals. It runs after <code>compute()</code>, on the stored records, so it needs only <code>res</code>.</p>
+<p>These are percentile intervals. <code>ece_mass</code> is biased upward under resampling, so on a small run its interval can sit above the estimate.</p>
+<h2 id="nested-and-list-fields">Nested and list fields</h2>
+<p>Decision fields work inside nested models and lists of models. Metrics are keyed by path, with list indexes removed so every item contributes to one set of metrics:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">List</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">stickler</span><span class="w"> </span><span class="kn">import</span> <span class="n">ComparableField</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Msg</span><span class="p">(</span><span class="n">StructuredModel</span><span class="p">):</span>
+    <span class="n">text</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">ComparableField</span><span class="p">()</span>
+    <span class="n">intent</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">Choice</span><span class="p">(</span><span class="n">criteria</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;ask&quot;</span><span class="p">,</span> <span class="s2">&quot;complain&quot;</span><span class="p">])</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Thread</span><span class="p">(</span><span class="n">StructuredModel</span><span class="p">):</span>
+    <span class="n">msgs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="n">Msg</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span>
+
+<span class="c1"># ... evaluate as above ...</span>
+<span class="nb">list</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">decision_metrics</span><span class="p">[</span><span class="s2">&quot;fields&quot;</span><span class="p">])</span>   <span class="c1"># [&#39;msgs[].intent&#39;]</span>
+</code></pre></div>
+<p>A nested model's field is keyed with a dot (<code>customer.tier</code>). List items are paired by Stickler's usual list matching before their decisions are read; a gold item with no predicted partner counts as missing.</p>
+<p>The same list field has a different key in each part of the result. Pass <code>fields=</code> to <code>accept_or_escalate</code> and <code>confidence_intervals</code> in the <code>decision_metrics</code> form:</p>
+<table>
+<thead>
+<tr>
+<th>Where</th>
+<th>Key</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>res.decision_metrics["fields"]</code></td>
+<td><code>msgs[].intent</code></td>
+</tr>
+<tr>
+<td><code>res.confidence_metrics["fields"]</code></td>
+<td><code>msgs[0].intent</code>, one per item</td>
+</tr>
+<tr>
+<td><code>res.field_metrics</code></td>
+<td><code>msgs.intent</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="out-of-scope">Out of scope</h2>
+<ul>
+<li><strong>Comparing two runs</strong> (paired deltas, McNemar's test).</li>
+<li><strong>Choosing thresholds</strong> or fitting calibrators: that is policy for the system acting on the decisions.</li>
+<li><strong>Robustness and metamorphic testing</strong>: see <a href="https://github.com/JevBench/jevbench">JevBench</a>, which tests coherence on fixed public tasks. Stickler scores your decisions against your gold labels.</li>
+</ul>
+<h2 id="further-reading">Further reading</h2>
+<ul>
+<li><a href="../confidence-evaluation/">Confidence Evaluation</a>: confidence metrics on ordinary extraction fields</li>
+<li><a href="../bulk-evaluation/">Bulk Evaluation</a>: the evaluator, including <code>get_state</code> / <code>merge_state</code> for distributed runs</li>
+</ul>
+
+
+
+
+
+
+
+  
+  
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      <div class="md-progress" data-md-component="progress" role="progressbar"></div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../../..", "features": ["content.code.copy", "content.code.select", "navigation.instant", "navigation.instant.prefetch", "navigation.instant.progress", "navigation.tabs", "navigation.tabs.sticky", "navigation.sections", "navigation.top", "search.highlight"], "search": "../../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+        <script src="https://unpkg.com/mermaid@11/dist/mermaid.min.js"></script>
+      
+    
+  </body>
+</html>
