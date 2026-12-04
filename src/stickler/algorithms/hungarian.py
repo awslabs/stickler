@@ -39,7 +39,6 @@ class HungarianMatcher:
         size_threshold: int = HUNGARIAN_SIZE_WARNING_THRESHOLD,
         normalize_values: bool = True,
         match_threshold: float = 0.7,
-        tie_break_threshold: Optional[float] = None,
         is_pair_excluded: Optional[Callable[[Any, Any], bool]] = None,
     ):
         """Initialize the Hungarian matcher.
@@ -74,10 +73,6 @@ class HungarianMatcher:
                              never sees ``""`` standing in for a missing
                              element.
             match_threshold: Minimum similarity score to consider a match as TP
-            tie_break_threshold: If given, assignments with equal total
-                similarity are ranked by how many pairs meet this threshold,
-                then by the similarity those pairs add up to, so the counts
-                do not depend on element order. Reported scores are unchanged.
             is_pair_excluded: Tells whether a pair must never be assigned, as
                           whatever its score. The pair is left unmatched, so it
                           is neither a TP nor an FD. None excludes nothing.
@@ -86,7 +81,7 @@ class HungarianMatcher:
         self.size_threshold = size_threshold
         self.normalize_values = normalize_values
         self.match_threshold = match_threshold
-        self.tie_break_threshold = tie_break_threshold
+        self._tie_break_threshold: Optional[float] = None
         self.is_pair_excluded = is_pair_excluded
 
     def _normalize_value(self, value: Any) -> Any:
@@ -205,7 +200,7 @@ class HungarianMatcher:
 
     def _ranking_matrix(self, similarity_matrix: np.ndarray) -> np.ndarray:
         """Similarities as the solver should rank them, ties broken."""
-        if self.tie_break_threshold is None:
+        if self._tie_break_threshold is None:
             return similarity_matrix
 
         # Imported here for the same reason as in calculate_metrics.
@@ -215,7 +210,7 @@ class HungarianMatcher:
 
         pairs = min(similarity_matrix.shape)
         above = np.vectorize(ThresholdHelper.is_above_threshold)(
-            similarity_matrix, self.tie_break_threshold
+            similarity_matrix, self._tie_break_threshold
         )
         # One more pair above the threshold outweighs any sum of similarities,
         # which the division by ``pairs + 1`` keeps below one.

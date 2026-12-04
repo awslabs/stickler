@@ -12,6 +12,17 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Fixed
+
+- **A list of values scores the same in any order when pairings tie.** Upgrade
+  note: counts and scores can move for a primitive, dict or plain-model list
+  whose pairings tie. The solver picked among equally good pairings by
+  position, so reordering a `List[str]` could move it from 2 TP and 1 FD
+  (`0.5`) to 1 TP and 2 FD (`0.25`). A tie now goes to the pairing with more
+  pairs meeting the field's threshold, then to the one where those pairs score
+  more. `List[StructuredModel]` is unchanged
+  ([#658](https://github.com/awslabs/stickler/issues/658)).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
@@ -356,14 +367,6 @@ Each release links to full notes on the
 
 ### Fixed
 
-- **A list of values scores the same in any order when pairings tie.** The
-  solver picked among equally good pairings by position, so reordering a
-  `List[str]` could move it from 2 TP and 1 FD (`0.5`) to 1 TP and 2 FD
-  (`0.25`). A tie now goes to the pairing with more pairs meeting the field's
-  threshold, then to the one where those pairs score more.
-  `List[StructuredModel]` is unchanged. `HungarianMatcher` takes the rule as a
-  new `tie_break_threshold` argument, off by default
-  ([#658](https://github.com/awslabs/stickler/issues/658)).
 - **A tuple held in a list is scored as one value, not by its repr.**
   Upgrade note: scores move for a list of tuples with no comparator named.
   `List[Tuple[int, int]]` with no comparator named scored each element by the

@@ -196,8 +196,8 @@ def _match_non_structured_lists(
         element_comparator,
         match_threshold=0.0,
         normalize_values=False,
-        tie_break_threshold=threshold,
     )
+    matcher._tie_break_threshold = threshold
     pairs = matcher.calculate_metrics(gt_list, pred_list)["matched_pairs"]
     if warn_selected and isinstance(element_comparator, _ClassGatedComparator):
         element_comparator.warn_for_selected(gt_list, pred_list, pairs)
