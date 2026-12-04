@@ -9,6 +9,8 @@ import os
 import threading
 import weakref
 from collections.abc import Mapping as abc_Mapping
+from collections.abc import MutableSet
+from collections.abc import Set as abc_Set
 from typing import TYPE_CHECKING, Any, Dict, List, get_args, get_origin
 
 from pydantic import BaseModel
@@ -789,13 +791,30 @@ class ConfigurationHelper:
             return False
 
     @staticmethod
-    def _is_list_of_tuples(field_info) -> bool:
-        """Whether an annotation is a list whose ELEMENT is a tuple.
+    def _names_exact_collection(annotation) -> bool:
+        """Whether an annotation, wrappers removed, is a tuple, set or frozenset."""
+        annotation = ConfigurationHelper.strip_annotation_wrappers(annotation)
+        # A bare builtin such as `tuple` is its own origin, where the typing
+        # spelling `Tuple` reports `tuple`; both name the same value. A
+        # subclass test, because a NamedTuple is its own origin. `AbstractSet`
+        # and `MutableSet` report their abc origin, and pydantic stores a set
+        # for both. Any other abstract set, such as a dict view or a user
+        # class, keeps its rule: its members need not be hashable, as in
+        # `_same_kind_of_collection`.
+        origin = get_origin(annotation) or annotation
+        if origin in (abc_Set, MutableSet):
+            return True
+        return isinstance(origin, type) and issubclass(origin, (tuple, set, frozenset))
 
-        `List[Tuple[int, int]]` otherwise reaches the scalar fallback, whose
-        LevenshteinComparator scores each element by the edit distance between
-        their reprs. That gave a swapped pair most of the credit: `(1, 2)`
-        against `(2, 1)` scored 0.67 (#659).
+    @staticmethod
+    def _is_exact_collection_field(field_info) -> bool:
+        """Whether a field is a tuple, set or frozenset, or a list of one.
+
+        Each is one value, so with no comparator named it is scored by
+        `ExactComparator`: 1.0 when the two are equal, 0.0 otherwise. The
+        scalar fallback's LevenshteinComparator scored the edit distance
+        between two reprs, so `(1, 2)` against `(2, 1)` scored 0.67 (#659), and
+        a set's repr follows PYTHONHASHSEED (#391).
 
         A tuple is not routed to `is_object_grade_annotation` on purpose.
         ANLSStarComparator reads a tuple as one of several allowed answers, so
@@ -803,26 +822,24 @@ class ConfigurationHelper:
 
         Read by `StructuredModel._install_object_grade_comparators`, which
         installs `ExactComparator` on the field at class-definition time so the
-        export names it too, and by `get_comparison_info` as the last-resort
-        copy of that substitution.
+        export names it too, by `get_comparison_info` as the last-resort copy of
+        that substitution, and by its fallback for a field with no
+        `ComparableField`.
         """
         try:
             annotation = ConfigurationHelper.strip_annotation_wrappers(
                 field_info.annotation
             )
+            if ConfigurationHelper._names_exact_collection(annotation):
+                return True
             if get_origin(annotation) not in (list, List):
                 return False
             args = get_args(annotation)
-            if not args:
-                return False
             # `Optional[Tuple[...]]` and `Annotated[Tuple[...], ...]` are the
             # same element with a wrapper, so the wrapper comes off first;
             # without this they kept LevenshteinComparator and the one
             # annotation scored two ways.
-            element = ConfigurationHelper.strip_annotation_wrappers(args[0])
-            # A bare builtin `tuple` is its own origin, where the typing
-            # spelling `Tuple` reports `tuple`; both name the same element.
-            return element is tuple or get_origin(element) is tuple
+            return bool(args) and ConfigurationHelper._names_exact_collection(args[0])
         except Exception:
             return False
 
@@ -952,18 +969,17 @@ class ConfigurationHelper:
                 # explicit choice is never overridden, so declaring Levenshtein
                 # on a dict warns once and scores 0.0 rather than raising: raising
                 # would end a corpus run on document N after succeeding on N-1.
-                if not getattr(
-                    json_func, "_comparator_explicit", True
-                ) and ConfigurationHelper._wants_object_grade_comparison(
+                explicit = getattr(json_func, "_comparator_explicit", True)
+                if not explicit and ConfigurationHelper._wants_object_grade_comparison(
                     cls, field_name, field_info
                 ):
                     comparator = ANLSStarComparator()
                     clip_under_threshold = ConfigurationHelper.object_grade_clip(
                         json_func
                     )
-                elif not getattr(
-                    json_func, "_comparator_explicit", True
-                ) and ConfigurationHelper._is_list_of_tuples(field_info):
+                elif not explicit and ConfigurationHelper._is_exact_collection_field(
+                    field_info
+                ):
                     # The last-resort copy for a list of tuples, on the same
                     # terms as the object-grade one above. The substitution that
                     # matters is the one `_install_object_grade_comparators`
@@ -977,6 +993,10 @@ class ConfigurationHelper:
                     # default is left as it is, as it is on that path: this is a
                     # list like any other, not an object-grade shape.
                     comparator = ExactComparator()
+                    # Effectively explicit, as the install path marks it. An
+                    # inferred comparator never sees a tuple or set pair, which
+                    # would mismatch instead of being scored.
+                    explicit = True
 
                 from .comparison_info import ComparableFieldConfig
 
@@ -985,10 +1005,7 @@ class ConfigurationHelper:
                     threshold=threshold,
                     weight=weight,
                     clip_under_threshold=clip_under_threshold,
-                    # Read exactly as the substitution above reads it.
-                    comparator_explicit=getattr(
-                        json_func, "_comparator_explicit", True
-                    ),
+                    comparator_explicit=explicit,
                 )
 
         # FALLBACK: Legacy JSON schema approach for backward compatibility
@@ -1085,6 +1102,17 @@ class ConfigurationHelper:
         # Default fallback for primitive fields - use class-level threshold if available
         default_threshold = getattr(cls, "match_threshold", 0.5)
         from .comparison_info import ComparableFieldConfig
+
+        # A tuple or set field with no `ComparableField`, or a list of one, has
+        # no metadata for the install path to amend, so it is decided here, on
+        # the same terms.
+        if ConfigurationHelper._is_exact_collection_field(field_info):
+            return ComparableFieldConfig(
+                comparator=ExactComparator(),
+                threshold=default_threshold,
+                weight=1.0,
+                comparator_explicit=True,
+            )
 
         return ComparableFieldConfig(
             comparator=LevenshteinComparator(), threshold=default_threshold, weight=1.0

@@ -2,12 +2,17 @@
 
 All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
-adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html), except that
+a breaking change an earlier release announced ships in a minor release. See
+[RELEASING.md](RELEASING.md#what-counts-as-a-breaking-change) for what counts
+as breaking.
 
 Each release links to full notes on the
 [GitHub Releases page](https://github.com/awslabs/stickler/releases).
 
 ## [Unreleased]
+
+## [1.1.0] - 2026-12-04
 
 ### Added
 
@@ -23,15 +28,20 @@ Each release links to full notes on the
   log loss and label AUROC for Noul; RPS for Score). `accept_or_escalate()`
   reports coverage and accuracy at confidence thresholds, and AURC with
   missing answers counted as errors (`aurc`) or left out (`aurc_answered`).
-  `confidence_intervals()` bootstraps the rates by document. Decision fields
+  `confidence_intervals()` bootstraps the rates by document. A repeated
+  `doc_id` is an error and is counted nowhere, unless
+  `DecisionAccumulator(..., repeated_doc_ids="group")` pools it
+  ([#704](https://github.com/awslabs/stickler/issues/704)). Decision fields
   work in nested models and lists of models, must be `Optional`, and export
-  to JSON Schema as `x-aws-stickler-decision`. `on_invalid="missing"` on a
+  as `x-aws-stickler-decision` in JSON Schema and as `decision` in a Stickler
+  config, so both round trips rebuild them. `on_invalid="missing"` on a
   field scores a malformed answer as no answer, counted as `rejected` and
   warned about, instead of raising for the whole document. A decision field
   whose gold is `None` was not asked: it is left out of every decision metric,
   the confusion matrix, `field_comparisons`, `field_scores` and the weight of
-  `overall_score`. Models without decision fields score and save as before
-  ([#469](https://github.com/awslabs/stickler/issues/469))
+  `overall_score`. `doc_id` may be any hashable value, a dict or a list;
+  equal ids are one document. Models without decision fields score and save
+  as before ([#469](https://github.com/awslabs/stickler/issues/469))
 - `stickler.integrations.systemone` (experimental): `model_from_questions()`
   builds the eval model from the questions sent to a System One model, and
   `from_systemone()` passes a response's answers through. No dependency on
@@ -42,7 +52,9 @@ Each release links to full notes on the
   `ProcessEvaluation.decision_metrics` (None without decision fields),
   `ReportConfig.include_decision_metrics`, and
   `PostComparisonAccumulator.start_document(doc_id)`, a no-op hook the
-  evaluator calls before `accumulate`
+  evaluator calls before counting a document; if it raises
+  `DocumentRejected` (same module), the document is only an error, and any
+  other exception skips only that accumulator
   ([#469](https://github.com/awslabs/stickler/issues/469))
 - `AngleComparator`, which compares angles such as heading or yaw by their
   shortest difference around the circle, so `359` and `1` are 2 degrees apart.
@@ -89,7 +101,8 @@ Each release links to full notes on the
 ### Changed
 
 - **`clip_under_threshold` now applies to a `List[StructuredModel]` field.**
-  It was accepted there and ignored, so an item below the element class's
+  Upgrade note: scores move for a list field that sets it to `True`, including
+  one loaded from a 1.0.x export (below). It was accepted there and ignored, so an item below the element class's
   `match_threshold` (an FD) kept its partial score either way. With
   `clip_under_threshold=True` that item now contributes `0.0` to the list's
   score. The default is `False`, as on dict and plain-model fields and lists of
@@ -120,7 +133,8 @@ Each release links to full notes on the
 
 - **The Stickler-config and JSON Schema importers now resolve an unstated
   `threshold` and `clip_under_threshold` as the documented Python path
-  (`ComparableField`) does.** Both importers filled in their
+  (`ComparableField`) does.** Upgrade note: verdicts move for an imported
+  field that relied on either default (below). Both importers filled in their
   own defaults (0.5 and `true`) before building the field, so every imported
   field read as "the author stated this", and the two defaults that key on that
   were skipped. Verdicts move wherever a field relied on that:
@@ -147,9 +161,14 @@ Each release links to full notes on the
     comparator threshold is checked as a field threshold is; see the next item.
   - **A threshold that is not a number from 0.0 to 1.0 raises `ValueError`
     in 1.1.0 when the class is defined or the config or schema is loaded.**
-    This is a breaking change: some inputs that loaded on 1.0.x now raise
-    (listed below). It applies to the threshold the field ends up with, and to
-    `match_threshold`:
+    Upgrade note: some inputs that loaded on 1.0.x now raise (listed below).
+    This is not a breaking change, because the 1.0.x docs already required a
+    number from 0.0 to 1.0: the Evaluation guide's `ComparableField` table
+    gives `threshold` as a `float` (0.0 to 1.0), its JSON Schema extension
+    table gives `x-aws-stickler-threshold` and `x-aws-stickler-match-threshold`
+    as numbers from 0.0 to 1.0, and `BaseComparator` documents its `threshold`
+    as a similarity threshold from 0.0 to 1.0. It applies to the threshold the
+    field ends up with, and to `match_threshold`:
     - Python: `ComparableField(threshold=...)`, also inside `Annotated[...]`
       and on a field whose type is defined further down the module; a
       comparator threshold the field adopts, such as
@@ -253,10 +272,12 @@ Each release links to full notes on the
   neither and now names both, along with `-weight` and `-clip-under-threshold`
   overrides.
 
-- `model_from_json()` raises `ValueError` for `match_threshold` on a
-  primitive field, naming the field and the model. It is the object-level
-  threshold, so 1.0.x ignored it there with a warning; use `threshold` on
-  the field, or set `match_threshold` on the model or a `structured_model`,
+- **`model_from_json()` raises `ValueError` for `match_threshold` on a
+  primitive field, which 1.0.x only warned about.** This is a breaking change:
+  a config that loaded on 1.0.x with that warning now raises, as 1.0.2
+  announced. The error names the field and the model. `match_threshold` is the
+  object-level threshold, so 1.0.x ignored it there; use `threshold` on the
+  field, or set `match_threshold` on the model or a `structured_model`,
   `list_structured_model` or `optional_structured_model` field. The JSON Schema
   importer already refused the same misplacement
   ([#607](https://github.com/awslabs/stickler/issues/607)).
@@ -326,9 +347,11 @@ Each release links to full notes on the
   unchanged, and so are scores and counts
   ([#608](https://github.com/awslabs/stickler/issues/608)).
 
-- The deprecated `stickler.structured_object_evaluator.models.confusion_matrix_calculator`
-  shim that 1.0.2 restored for 1.0.x is gone. Nothing in Stickler used it;
-  `compare_with(include_confusion_matrix=True)` reports the counts
+- **The deprecated `stickler.structured_object_evaluator.models.confusion_matrix_calculator`
+  shim that 1.0.2 restored for 1.0.x is gone.** This is a breaking change:
+  importing the module now raises `ModuleNotFoundError`, as 1.0.2 announced
+  with a `DeprecationWarning`. Nothing in Stickler used it; read the counts
+  from `compare_with(include_confusion_matrix=True)` instead
   ([#610](https://github.com/awslabs/stickler/issues/610)).
 
 ### Fixed
@@ -342,12 +365,13 @@ Each release links to full notes on the
   new `tie_break_threshold` argument, off by default
   ([#658](https://github.com/awslabs/stickler/issues/658)).
 - **A tuple held in a list is scored as one value, not by its repr.**
+  Upgrade note: scores move for a list of tuples with no comparator named.
   `List[Tuple[int, int]]` with no comparator named scored each element by the
   edit distance between `"(1, 2)"` and `"(2, 1)"`, so a swapped pair kept most
   of the credit and `[(1, 2), (3, 4)]` against `[(2, 1), (3, 4)]` scored `0.83`.
   The inferred comparator for a list of tuples is now `ExactComparator`, so that
   pair scores `0.0` and the list `0.5`. A comparator named with `comparator=`
-  is never replaced. A tuple field on its own is unchanged
+  is never replaced
   ([#659](https://github.com/awslabs/stickler/issues/659)). `to_stickler_config()`
   and `to_json_schema()` name `ExactComparator` for such a list, so a model
   re-imported from that export scores the pair the same way.
@@ -362,7 +386,10 @@ Each release links to full notes on the
   is now written by name, and an optional list element keeps its `Optional`
   (`List[Optional[Tuple[float, float]]]`); a tuple with an element that has
   no config name, such as `Optional[float]`, is still `tuple`. A nested tuple
-  default re-imports as tuples at every level, not as inner lists.
+  default re-imports as tuples at every level, not as inner lists, and so do
+  the tuples in a list default (`List[Tuple[int, int]]`,
+  `Optional[List[...]]`), which scored `0.0` against the equal tuples
+  ([#695](https://github.com/awslabs/stickler/issues/695)).
   `model_from_json()` raises `ValueError` for `...` anywhere but the second of
   two `Tuple` arguments.
 - **An exported field type that re-imports as a string field now warns.**
@@ -374,6 +401,12 @@ Each release links to full notes on the
   only string values, a `Literal` of strings, a `NewType` or `type` alias of
   `str`, and a union whose arms other than `None` are all `str` or one of these
   do not warn ([#662](https://github.com/awslabs/stickler/issues/662)).
+  In `to_json_schema()`, a field typed as a union of several arms with
+  `None`, such as `Union[str, Literal["b"], None]`, and a list of one, are
+  written nullable, so the rebuilt model accepts `None` where the original
+  does. A nested list of one, a `type` alias or `NewType` of an optional type,
+  a required `Optional` nested model, and `to_stickler_config()` still lose
+  `None`, as in 1.0.x ([#727](https://github.com/awslabs/stickler/issues/727)).
   `to_stickler_config()` also warns for a list element type
   `model_from_json()` cannot read, such as `List[Decimal]`. `model_from_json()`
   turns a list default on a tuple field back into a tuple
@@ -382,7 +415,8 @@ Each release links to full notes on the
   any position (`"List[Union]"`). Before, the result depended on the Python
   version; up to 3.13 `list[Union]` accepted any value unvalidated.
 - **`BBoxIoUComparator` on a list field scores the box, not its coordinates.**
-  A field holding one box as a list (`List[float]`, `Optional[List[float]]`,
+  Upgrade note: scores and counts move for a list-typed box field that uses
+  `BBoxIoUComparator`. A field holding one box as a list (`List[float]`, `Optional[List[float]]`,
   `Sequence[float]`, bare `list`, or a JSON Schema `array` or config `list`
   field) paired the coordinates one by one and scored `0.0` even against an
   identical box, with one count per coordinate. It now scores the IoU and
@@ -444,10 +478,21 @@ Each release links to full notes on the
   exported the unusable `List[Union]`, and the `list[int | str]` spelling raised
   `AttributeError` at export
   ([#476](https://github.com/awslabs/stickler/issues/476)).
+- **Replaying the results JSONL gives the same bbox mAP as `update()` when a
+  box is NaN or infinite.** Upgrade note: the results JSONL now writes a NaN or
+  infinite value in `ground_truth_bboxes` or `prediction_bboxes` as the string
+  `"nan"`, `"inf"` or `"-inf"`, as it already did for a confidence, where 1.0.2
+  wrote `null`. Replay read `null` as no box, so replayed mAP differed from
+  `update()` (0.6262 against 0.5842 on a three-document repro). This is not a
+  breaking change: the map-reduce guide says replay produces identical metrics
+  to `update()` (`Advanced/map-reduce-evaluation.md`, "When these conditions
+  are met"), and a non-finite scalar `_bbox` is not one of the two box formats
+  the bbox guide accepts (`Advanced/bbox-map-metrics.md`, "Supported formats")
+  ([#600](https://github.com/awslabs/stickler/issues/600)).
 - `ErrorCaptureAtBudgetMetric` no longer depends on input order when a review
-  budget cuts through a group of tied confidences. In that case `errors_found`
-  is now a fractional expected count (a float) instead of an integer that
-  varied between runs
+  budget cuts through a group of tied confidences. Upgrade note: in that case
+  `errors_found` is now a fractional expected count (a float) instead of an
+  integer that varied between runs
   ([#601](https://github.com/awslabs/stickler/issues/601)).
 - `LLMComparator.get_comparison_details` now calls the model once and scores
   the reply it returns as `llm_response`. It called the model a second time
@@ -458,6 +503,38 @@ Each release links to full notes on the
   `None`. The warning for a reply that is neither `true` nor `false` now
   points at the caller of `get_comparison_details`
   ([#589](https://github.com/awslabs/stickler/issues/589)).
+
+- **A `Tuple`, `Set` or `FrozenSet` field with no comparator named is compared
+  exactly.** Upgrade note: scores move for these fields. It scored `0.0` against an identical value in `compare_with()`,
+  while `compare()` scored edit distance over the repr, so an identical
+  `List[StructuredModel]` with a tuple sub-field scored `0.5`. The inferred
+  comparator is now `ExactComparator`, for the field, a `NamedTuple` or
+  `AbstractSet` one too, and for a list of them, as for a list of tuples
+  ([#659](https://github.com/awslabs/stickler/issues/659)): `1.0` for equal
+  values, `0.0` otherwise. Empty values are values: `()` against `()` is a true
+  positive, against `None` a false negative. `to_stickler_config()` and
+  `to_json_schema()` name `ExactComparator`. A comparator named with
+  `comparator=` is never replaced; declare one, such as
+  `PointDistanceComparator`, for partial credit. A field typed `Any` or
+  `Sequence[int]` with no comparator named compares two tuples, or two sets, the
+  same way, at the top level, on a nested model and in a list-of-models item:
+  two identical tuples there scored `0.0` in `compare_with()` and `1.0` in
+  `compare()`. A tuple or set inside a `List[Any]` still uses the list's
+  comparator. With an inferred comparator, `compare()` now scores a tuple
+  against a list or a set as `0.0`, as `compare_with()` does. A declared
+  comparator gives the same scores as before in both readers, except
+  `ExactComparator` on two sets, which now compares them by membership (next
+  item) ([#391](https://github.com/awslabs/stickler/issues/391)).
+
+- **`ExactComparator` compares two sets by membership.** Upgrade note: scores
+  move for set and frozenset values compared with `ExactComparator`, including
+  a `Set[str]` field with `"comparator": "auto"`. 1.0.x compared their string
+  forms, which follow iteration order, so two equal sets could score `1.0` or
+  `0.0` depending on `PYTHONHASHSEED`, and a `frozenset` never equalled an
+  equal `set`: `ExactComparator().compare(frozenset({"a"}), {"a"})` goes from
+  `0.0` to `1.0`. With `case_sensitive=False` the members are folded. A set
+  against a list, or against a string, is still unequal
+  ([#656](https://github.com/awslabs/stickler/issues/656)).
 
 ### Performance
 
@@ -3811,7 +3888,8 @@ Initial public release: structured JSON comparison with configurable
 comparators, Hungarian-algorithm list matching, confusion-matrix metrics, and
 HTML reporting.
 
-[Unreleased]: https://github.com/awslabs/stickler/compare/v1.0.2...dev
+[Unreleased]: https://github.com/awslabs/stickler/compare/v1.1.0...dev
+[1.1.0]: https://github.com/awslabs/stickler/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/awslabs/stickler/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/awslabs/stickler/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/awslabs/stickler/compare/v0.7.0...v1.0.0
