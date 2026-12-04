@@ -24,6 +24,14 @@ Each release links to full notes on the
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
 
+### Documentation
+
+- The docs recipe for silencing the `auroc_confidence_metric`
+  `DeprecationWarning` never matched it (it filtered on the comparison engine
+  module). It now filters by message, adds the pytest `filterwarnings` form, and
+  names the second `UserWarning` that `compare_with(add_confidence_metrics=True)`
+  emits.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
