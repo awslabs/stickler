@@ -12,6 +12,22 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Fixed
+
+- **`from_json_schema()` raises for a decision property whose type is not its
+  kind's answer type.** 1.1.0 ignored the property's `type` and rebuilt it as
+  its kind's type anyway, so an `integer` Choice came back as `Optional[str]`
+  with no warning ([#707](https://github.com/awslabs/stickler/issues/707)).
+  It now raises `ValueError` naming the field unless the `type` is `string`
+  for Choice, `integer` for Score or `boolean` for Noul, alone or with `null`,
+  with no `enum`, `const` or `format`. Upgrade note: a schema with such a
+  property now fails to load. The decision-models guide already required this:
+  "the field's `type` must be its answer type (`str` for Choice, `int` for
+  Score, `bool` for Noul)". That line is written for a hand-written config;
+  the guide now says the same for a JSON Schema property. `required` on a
+  decision property is unchanged, and schemas written by `to_json_schema()`
+  are not affected.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
