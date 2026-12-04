@@ -51,6 +51,8 @@ Decision fields mix freely with ordinary `ComparableField`s. `to_json_schema()` 
 "urgent": {"type": "bool", "decision": {"type": "noul", "on_invalid": "missing"}}
 ```
 
+In a JSON Schema, a decision property's `type` must likewise be its answer type (`string`, `integer` or `boolean`, alone or with `null`), with no `enum`, `const` or `format`; `from_json_schema()` raises `ValueError` otherwise.
+
 ## Gold labels
 
 | Type | Gold value |
