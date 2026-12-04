@@ -25,7 +25,6 @@ class TestComparatorsScenarios:
             self.fuzzy_token_sort = FuzzyComparator(method="token_sort_ratio")
             self.fuzzy_token_set = FuzzyComparator(method="token_set_ratio")
             self.fuzzy_partial = FuzzyComparator(method="partial_ratio")
-            self.fuzzy_weighted = FuzzyComparator(method="weighted_ratio")
 
     def test_names_and_people(self):
         """Test comparators with names and people data."""
@@ -124,7 +123,7 @@ class TestComparatorsScenarios:
 
             # Slightly different descriptions
             prod3 = "Red cotton t-shirt, L size"
-            assert self.fuzzy_weighted.compare(prod1, prod3) >= 0.85
+            assert self.fuzzy_ratio.compare(prod1, prod3) >= 0.85
 
     def test_mix_and_match(self):
         """Test using multiple comparators for the best results."""
@@ -149,7 +148,6 @@ class TestComparatorsScenarios:
             token_sort_score = self.fuzzy_token_sort.compare(str1, str2)
             token_set_score = self.fuzzy_token_set.compare(str1, str2)
             partial_score = self.fuzzy_partial.compare(str1, str2)
-            weighted_score = self.fuzzy_weighted.compare(str1, str2)
 
             # For these specific examples, at least one fuzzy score should be
             # significantly better than the Levenshtein score
@@ -160,7 +158,6 @@ class TestComparatorsScenarios:
                     token_sort_score,
                     token_set_score,
                     partial_score,
-                    weighted_score,
                 ]
             ), f"No significant improvement with fuzzy matching for '{str1}' and '{str2}'"
 
@@ -177,7 +174,7 @@ class TestComparatorsScenarios:
 
         if RAPIDFUZZ_AVAILABLE:
             # Fuzzy matcher should perform better with accent differences
-            assert self.fuzzy_weighted.compare(spanish1, spanish2) >= 0.8
+            assert self.fuzzy_ratio.compare(spanish1, spanish2) >= 0.8
 
         # Non-Latin scripts (if supported by the implementation)
         try:
