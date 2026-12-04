@@ -12,6 +12,16 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Fixed
+
+- **`NumericComparator` matches a difference exactly at its tolerance.**
+  Upgrade note: scores move for a difference exactly at the tolerance, which
+  now matches. The exact decimal difference was compared against the float's binary value, so
+  `absolute_tolerance=0.3` failed `8.0` against `8.3` while `0.5` passed `2.0`
+  against `2.5`. `absolute_tolerance`, `tolerance` and `relative_tolerance` are
+  now read as written
+  ([#648](https://github.com/awslabs/stickler/issues/648)).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
@@ -356,12 +366,6 @@ Each release links to full notes on the
 
 ### Fixed
 
-- **`NumericComparator` matches a difference exactly at its tolerance.** The
-  exact decimal difference was compared against the float's binary value, so
-  `absolute_tolerance=0.3` failed `8.0` against `8.3` while `0.5` passed `2.0`
-  against `2.5`. `absolute_tolerance`, `tolerance` and `relative_tolerance` are
-  now read as written
-  ([#648](https://github.com/awslabs/stickler/issues/648)).
 - **A tuple held in a list is scored as one value, not by its repr.**
   Upgrade note: scores move for a list of tuples with no comparator named.
   `List[Tuple[int, int]]` with no comparator named scored each element by the
