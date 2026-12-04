@@ -12,6 +12,17 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Fixed
+
+- **`SemanticComparator` matches scipy again for `np.longdouble` embeddings.**
+  The numpy cosine similarity from 1.1.0 rounded the cosine distance to a
+  Python float before subtracting it from 1, so on platforms where
+  `np.longdouble` is 80-bit (Linux x86_64) scores could differ from
+  `1 - scipy.spatial.distance.cosine` by a few ulp. The subtraction now happens
+  in the input's precision and the result is rounded once. Scores for float64,
+  float32, float16, integer and list inputs are unchanged
+  ([#700](https://github.com/awslabs/stickler/issues/700)).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
