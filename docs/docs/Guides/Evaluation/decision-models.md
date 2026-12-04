@@ -45,7 +45,11 @@ class Triage(StructuredModel):
     severity: Optional[int] = Score(criteria=["low", "medium", "high"])
 ```
 
-Decision fields mix freely with ordinary `ComparableField`s. `to_json_schema()` records each one's question under `x-aws-stickler-decision`, and `from_json_schema()` rebuilds it.
+Decision fields mix freely with ordinary `ComparableField`s. `to_json_schema()` records each one's question under `x-aws-stickler-decision`, and `to_stickler_config()` records it under `decision`, with the same content. `from_json_schema()` and `model_from_json()` rebuild the decision field from it. In a hand-written config, `decision` stands in for a comparator, the field's `type` must be its answer type (`str` for Choice, `int` for Score, `bool` for Noul), a `default` must be one of its answers, `required` works as it does on any field, and `alias` is refused, as it is in Python:
+
+```json
+"urgent": {"type": "bool", "decision": {"type": "noul", "on_invalid": "missing"}}
+```
 
 ## Gold labels
 
@@ -151,7 +155,7 @@ q["correctness"]["confusion"]         # {'billing': {'billing': 1, '(no answer)'
 q["calibration"]["nll"]               # 0.524
 ```
 
-Each `doc_id` is one document, the unit the confidence intervals resample. Passing the same `doc_id` twice is an error recorded in `res.errors`, because repeated runs of one item are not independent documents. To pool repeats, pass `accumulators=[DecisionAccumulator(Triage, repeated_doc_ids="group")]` (from `stickler.decisions`), which keeps every row of a `doc_id` in one document. `save_metrics()` writes the decision metrics once, under `accumulator_metrics["decision_metrics"]`.
+Each `doc_id` is one document, the unit the confidence intervals resample. Passing the same `doc_id` twice is an error recorded in `res.errors`, and the repeat is left out of every count, because repeated runs of one item are not independent documents. To pool repeats, pass `accumulators=[DecisionAccumulator(Triage, repeated_doc_ids="group")]` (from `stickler.decisions`), which keeps every row of a `doc_id` in one document. `save_metrics()` writes the decision metrics once, under `accumulator_metrics["decision_metrics"]`.
 
 ## Accept or escalate
 
