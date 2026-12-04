@@ -12,6 +12,13 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Fixed
+
+- **`LLMComparator` no longer raises `KeyError: 'text'` when the reply does not
+  start with a text block**, as with a reasoning model that sends
+  `reasoningContent` first. The verdict is read from the reply's text blocks; a
+  reply with none still raises, now as a `ValueError` that says so.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
@@ -356,10 +363,6 @@ Each release links to full notes on the
 
 ### Fixed
 
-- **`LLMComparator` no longer raises `KeyError: 'text'` when the reply does not
-  start with a text block**, as with a reasoning model that sends
-  `reasoningContent` first. The verdict is read from the reply's text blocks; a
-  reply with none still raises, now as a `ValueError` that says so.
 - **A tuple held in a list is scored as one value, not by its repr.**
   Upgrade note: scores move for a list of tuples with no comparator named.
   `List[Tuple[int, int]]` with no comparator named scored each element by the
