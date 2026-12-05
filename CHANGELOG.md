@@ -14,6 +14,20 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`explain()`, `to_json_schema()` and `to_stickler_config()` report an unset
+  `clip_under_threshold` as `False` for every list of models.**
+  `List[Union[A, B]]`, `Sequence[A]`, `List[Any]`, a bare `List[Optional[A]]`
+  and a bare `List[Annotated[A, ...]]` reported `True` while the list scored
+  with clipping off, and a `List["Item"]` whose class is defined later was
+  settled by a per-class registry. The default is resolved when the field is
+  read, so those reports match the score. The registry, its lock, the
+  `os.register_at_fork` hook and the per-class finalizers are gone.
+  Upgrade note: an unset `List[Any]` now reports `False` on every path, so a
+  list of non-model values in that field keeps a below-threshold element's
+  partial score instead of contributing `0.0`. Scores for a list of models
+  are unchanged
+  ([#691](https://github.com/awslabs/stickler/issues/691)).
+
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or

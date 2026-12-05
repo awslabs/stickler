@@ -4,14 +4,12 @@ Owns annotation predicates, read-time get_comparison_info, from_json ingestion,
 and the object-pair comparison gate.
 """
 
+import collections.abc
 import inspect
-import os
-import threading
-import weakref
 from collections.abc import Mapping as abc_Mapping
 from collections.abc import MutableSet
 from collections.abc import Set as abc_Set
-from typing import TYPE_CHECKING, Any, Dict, List, get_args, get_origin
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, get_args, get_origin
 
 from pydantic import BaseModel
 
@@ -34,102 +32,6 @@ if TYPE_CHECKING:
         ComparableFieldConfig,
     )
 from stickler.comparators.structured import StructuredModelComparator
-
-# Classes whose list-of-models clip default waits for a forward reference to
-# resolve (#415), each mapped to the finalizer that refreshes the flag if the
-# class is collected while pending, and whether there are any. The flag is
-# False whenever none is pending, so `get_comparison_info` pays one global read
-# per call; a class stops being pending the first time one of its recorded
-# fields is read after pydantic completes it, or when it is garbage collected.
-# Weak keys, so a dynamically created model is not kept alive by being recorded
-# here. The lock covers recording, settling and the collection callback; the
-# per-call read of the flag stays lock-free. Re-entrant because a collection
-# can run while the lock is held (inside `note` or `settle`), and its callback
-# takes the lock too.
-_DEFERRED_CLIP_SEEN = False
-_DEFERRED_CLIP_CLASSES: "weakref.WeakKeyDictionary[type, weakref.finalize]" = (
-    weakref.WeakKeyDictionary()
-)
-_DEFERRED_CLIP_LOCK = threading.RLock()
-
-
-def _reset_deferred_clip_lock_after_fork() -> None:
-    """A forked child gets a fresh lock, as ``logging`` does for its own: a
-    lock some other thread held at the fork would never be released there."""
-    global _DEFERRED_CLIP_LOCK
-    _DEFERRED_CLIP_LOCK = threading.RLock()
-
-
-if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_reset_deferred_clip_lock_after_fork)
-
-
-def _refresh_deferred_clip_flag() -> None:
-    """Recompute the flag from the live pending classes. Callers hold the lock.
-
-    Iterates rather than taking ``len``: iteration yields only classes that are
-    still alive, whatever order the collection callbacks run in.
-    """
-    global _DEFERRED_CLIP_SEEN
-    _DEFERRED_CLIP_SEEN = any(True for _ in _DEFERRED_CLIP_CLASSES.keys())
-
-
-def _on_deferred_class_collected() -> None:
-    with _DEFERRED_CLIP_LOCK:
-        _refresh_deferred_clip_flag()
-
-
-def note_deferred_clip_fields(cls, field_names) -> None:
-    """Record fields whose list-of-models clip default is settled later.
-
-    Called for a class pydantic could not complete at definition, whose
-    forward references hide a ``List["Item"]`` from the class-definition
-    amendment. ``_settle_deferred_clip_fields`` applies the default once the
-    class is complete.
-    """
-    global _DEFERRED_CLIP_SEEN
-    names = frozenset(field_names)
-    if not names:
-        return
-    with _DEFERRED_CLIP_LOCK:
-        cls._stickler_deferred_clip_fields = names
-        if cls not in _DEFERRED_CLIP_CLASSES:
-            finalizer = weakref.finalize(cls, _on_deferred_class_collected)
-            # Nothing to refresh at interpreter exit, and taking the lock then
-            # could hang on a daemon thread that holds it.
-            finalizer.atexit = False
-            _DEFERRED_CLIP_CLASSES[cls] = finalizer
-        _DEFERRED_CLIP_SEEN = True
-
-
-def _settle_deferred_clip_fields(cls) -> None:
-    """Apply the list-of-models clip default to a completed class's recorded
-    fields, as ``_install_object_grade_comparators`` does at definition, and
-    stop tracking the class.
-
-    Amending the field's metadata here, rather than answering per read, is
-    what lets the per-comparison check stop: afterwards the field reads, scores
-    and exports as one amended at definition does. The class's finalizer is
-    detached, so a settled class leaves nothing registered behind.
-    """
-    from .structured_model import _amend_clip_default
-
-    with _DEFERRED_CLIP_LOCK:
-        for name in getattr(cls, "_stickler_deferred_clip_fields", ()):
-            field_info = cls.model_fields.get(name)
-            extra = getattr(field_info, "json_schema_extra", None)
-            if callable(extra) and ConfigurationHelper.is_list_of_structured_models(
-                field_info
-            ):
-                clip = ConfigurationHelper.object_grade_clip(extra)
-                if clip != getattr(extra, "_clip_under_threshold", True):
-                    _amend_clip_default(field_info, extra, clip)
-        cls._stickler_deferred_clip_fields = frozenset()
-        finalizer = _DEFERRED_CLIP_CLASSES.pop(cls, None)
-        if finalizer is not None:
-            finalizer.detach()
-        _refresh_deferred_clip_flag()
-
 
 # Comparators that must not be handed a mapping, matched by exact class name.
 # Differently named external comparators are left alone, but this also misses
@@ -384,8 +286,8 @@ class ConfigurationHelper:
         own matcher and ``match_threshold`` (#415).
 
         Other spellings (``List[Union[A, B]]``, ``List[Any]``, ``Sequence[A]``)
-        are left out. Their scores do not depend on this answer, since
-        ``StructuredListComparator`` reads the field's stated clip directly.
+        are left out here. :meth:`model_list_clip` recognises them when the
+        clip is read, so ``explain()`` and the exporters agree with the score.
         """
         from .structured_model import StructuredModel
 
@@ -401,6 +303,80 @@ class ConfigurationHelper:
             return bool(args) and is_model(strip(args[0]))
         except (TypeError, AttributeError):
             return False
+
+    @staticmethod
+    def _annotation_is_model_list(annotation) -> bool:
+        """Whether ``annotation`` is a list of models, in any spelling.
+
+        ``List[A]`` and a list element wrapped in ``Optional`` or
+        ``Annotated``, plus the spellings :meth:`is_list_of_structured_models`
+        leaves out: ``List[Union[A, B]]`` (every non-``None`` arm a
+        ``StructuredModel``), ``Sequence[A]`` and ``List[Any]``. A forward
+        reference that has not resolved yet is not one.
+        """
+        import typing_extensions
+
+        from .structured_model import StructuredModel
+
+        def is_model(arg) -> bool:
+            return inspect.isclass(arg) and issubclass(arg, StructuredModel)
+
+        def is_any(arg) -> bool:
+            return arg is Any or arg is typing_extensions.Any
+
+        strip = ConfigurationHelper.strip_annotation_wrappers
+        try:
+            annotation = strip(annotation)
+            origin = get_origin(annotation)
+            if origin is not list and origin is not collections.abc.Sequence:
+                return False
+            args = get_args(annotation)
+            if not args:
+                return False
+            element = strip(args[0])
+            if origin is list and is_any(element):
+                return True
+            if is_model(element):
+                return True
+            arms = union_args(element)
+            return bool(arms) and all(is_model(strip(arm)) for arm in arms)
+        except (TypeError, AttributeError):
+            return False
+
+    @staticmethod
+    def model_list_clip(field_info) -> Optional[bool]:
+        """The clip a list of models reports, or ``None`` when it is not one.
+
+        Off unless the field states ``clip_under_threshold``. Read from the
+        annotation as it is now, so a forward reference pydantic has resolved
+        is included, and so are the spellings the class-definition amendment
+        does not rewrite. ``StructuredListComparator`` and
+        ``get_comparison_info`` both ask here, and so do the exporters.
+        """
+        if field_info is None or not ConfigurationHelper._annotation_is_model_list(
+            getattr(field_info, "annotation", None)
+        ):
+            return None
+        extra = getattr(field_info, "json_schema_extra", None)
+        if callable(extra):
+            return ConfigurationHelper.object_grade_clip(extra)
+        return False
+
+    @staticmethod
+    def apply_model_list_clip(field_info, metadata: Dict[str, Any]) -> Dict[str, Any]:
+        """Replace an exported list-of-models clip with the value read now.
+
+        Metadata without the key is returned unchanged, so a bare annotation
+        still exports no clip.
+        """
+        if not isinstance(metadata, dict) or "clip_under_threshold" not in metadata:
+            return metadata
+        resolved = ConfigurationHelper.model_list_clip(field_info)
+        if resolved is None or metadata["clip_under_threshold"] is resolved:
+            return metadata
+        updated = dict(metadata)
+        updated["clip_under_threshold"] = resolved
+        return updated
 
     @staticmethod
     def object_grade_clip(extra) -> bool:
@@ -917,16 +893,6 @@ class ConfigurationHelper:
         Returns:
             ComparableFieldConfig object with comparison configuration
         """
-        # The read-time half of the list-of-models clip default, for a field
-        # whose forward reference `_install_object_grade_comparators` could not
-        # see (#415). Settled once, when the class is complete; this runs for
-        # every field of every pair, so it costs one global read otherwise.
-        if (
-            _DEFERRED_CLIP_SEEN
-            and field_name in getattr(cls, "_stickler_deferred_clip_fields", ())
-            and getattr(cls, "__pydantic_complete__", False)
-        ):
-            _settle_deferred_clip_fields(cls)
         field_info = cls.model_fields[field_name]
 
         # NEW HYBRID APPROACH: Try function attribute access first (fixes custom comparators)
@@ -997,6 +963,14 @@ class ConfigurationHelper:
                     # inferred comparator never sees a tuple or set pair, which
                     # would mismatch instead of being scored.
                     explicit = True
+
+                # A list of models the class-definition amendment did not
+                # rewrite: a forward reference that has since resolved, or a
+                # spelling it does not recognise. The score already reads this
+                # value; the report has to as well (#691).
+                resolved_clip = ConfigurationHelper.model_list_clip(field_info)
+                if resolved_clip is not None:
+                    clip_under_threshold = resolved_clip
 
                 from .comparison_info import ComparableFieldConfig
 
@@ -1114,8 +1088,15 @@ class ConfigurationHelper:
                 comparator_explicit=True,
             )
 
+        # A bare ``List[Optional[A]]`` or ``List[Annotated[A, ...]]`` is not a
+        # structured field to the branch above, so it lands here. Its unset
+        # clip is still off (#691).
+        resolved_clip = ConfigurationHelper.model_list_clip(field_info)
         return ComparableFieldConfig(
-            comparator=LevenshteinComparator(), threshold=default_threshold, weight=1.0
+            comparator=LevenshteinComparator(),
+            threshold=default_threshold,
+            weight=1.0,
+            clip_under_threshold=(True if resolved_clip is None else resolved_clip),
         )
 
     @staticmethod

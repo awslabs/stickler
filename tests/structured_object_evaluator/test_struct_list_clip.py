@@ -13,7 +13,7 @@ from typing import Annotated, Any, List, Optional, Sequence, Union
 import pytest
 from pydantic import BaseModel
 
-from stickler import ComparableField, StructuredModel, evaluate
+from stickler import ComparableField, StructuredModel, eval_for, evaluate
 from stickler.comparators import ExactComparator, LevenshteinComparator
 from stickler.structured_object_evaluator.models.configuration_helper import (
     ConfigurationHelper,
@@ -413,6 +413,8 @@ def test_a_forward_referenced_list_reports_the_default_it_scores_with():
     pred = LateHolder(line_items=[LateItem(sku="A-100", amount=45, qty=2)])
 
     assert LateHolder._get_comparison_info("line_items").clip_under_threshold is False
+    explained = eval_for(LateHolder).explain()["line_items"]["clip_under_threshold"]
+    assert explained is False
     assert gt.compare_with(pred)["field_scores"]["line_items"] == pytest.approx(1 / 3)
 
 
@@ -475,10 +477,29 @@ def test_a_1_0_x_export_with_false_keeps_its_1_0_x_score():
 
 
 @pytest.mark.parametrize("cls", [UnionList, AnyList, SequenceList])
-def test_another_list_spelling_still_reports_its_unset_clip_as_true(cls):
-    """Pre-existing and left alone: the score keeps partial credit, but the
-    reported setting is the global default."""
-    assert cls._get_comparison_info("line_items").clip_under_threshold is True
+def test_explain_matches_the_score_for_an_unrecognised_list_of_models(cls):
+    """``List[Union[A, B]]``, ``List[Any]`` and ``Sequence[A]`` score with an
+    unset clip off. ``explain()`` reports that same value (#691)."""
+    gt = cls(line_items=[LineItem(sku="A-100", amount=40, qty=1)])
+    pred = cls(line_items=[LineItem(sku="A-100", amount=45, qty=2)])
+
+    assert eval_for(cls).explain()["line_items"]["clip_under_threshold"] is False
+    assert cls._get_comparison_info("line_items").clip_under_threshold is False
+    assert gt.compare_with(pred)["field_scores"]["line_items"] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize("cls", [SequenceList, AnyList])
+def test_an_unrecognised_list_exports_the_clip_it_scores_with(cls):
+    """``Sequence[A]`` and ``List[Any]`` are not written as a list of models,
+    but the clip key they already export is the resolved one."""
+    schema = cls.to_json_schema()
+    config = cls.to_stickler_config()
+
+    assert (
+        schema["properties"]["line_items"]["x-aws-stickler-clip-under-threshold"]
+        is False
+    )
+    assert config["fields"]["line_items"]["clip_under_threshold"] is False
 
 
 class Person(StructuredModel):
@@ -543,157 +564,6 @@ def test_a_read_before_the_element_is_defined_does_not_stick():
     assert _imported_scores(schema, config) == pytest.approx([1 / 3, 1 / 3])
 
 
-def _run_isolated(code):
-    """Run `code` in a fresh interpreter, so module-level state such as the
-    pending-class registry starts empty and no other test touches it."""
-    import subprocess
-    import sys
-    import textwrap
-
-    completed = subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(code)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert completed.returncode == 0, completed.stderr
-    return completed.stdout.split()
-
-
-def test_a_settled_class_is_no_longer_pending():
-    """Once the class completes and a recorded field is read, the class leaves
-    the registry and the per-read check turns off."""
-    output = _run_isolated(
-        """
-        from typing import List
-        from stickler import ComparableField, StructuredModel
-        from stickler.structured_object_evaluator.models import configuration_helper as ch
-
-        class Holder(StructuredModel):
-            line_items: List["Item"] = ComparableField()
-
-        class Item(StructuredModel):
-            sku: str = ComparableField()
-
-        print(Holder in ch._DEFERRED_CLIP_CLASSES, ch._DEFERRED_CLIP_SEEN)
-        finalizer = ch._DEFERRED_CLIP_CLASSES[Holder]
-        print(finalizer.atexit)
-        Holder.model_rebuild()
-        Holder._get_comparison_info("line_items")
-        print(Holder in ch._DEFERRED_CLIP_CLASSES, ch._DEFERRED_CLIP_SEEN)
-        print(Holder._stickler_deferred_clip_fields == frozenset())
-        print(finalizer.alive)
-        """
-    )
-
-    assert output == ["True", "True", "False", "False", "False", "True", "False"]
-
-
-def test_a_collected_pending_class_stops_the_per_read_check():
-    """A class whose forward reference never resolves stays pending until it
-    is garbage collected; then nothing is pending and the flag goes off."""
-    output = _run_isolated(
-        """
-        import gc, weakref
-        from typing import List
-        from stickler import ComparableField, StructuredModel
-        from stickler.structured_object_evaluator.models import configuration_helper as ch
-
-        def define():
-            class NeverResolved(StructuredModel):
-                line_items: List["UndefinedItem"] = ComparableField()
-            return NeverResolved
-
-        pending = define()
-        ref = weakref.ref(pending)
-        print(ch._DEFERRED_CLIP_SEEN)
-        del pending
-        gc.collect()
-        print(ref() is None, len(list(ch._DEFERRED_CLIP_CLASSES.keys())), ch._DEFERRED_CLIP_SEEN)
-        """
-    )
-
-    assert output == ["True", "True", "0", "False"]
-
-
-def test_a_collection_while_the_lock_is_held_does_not_deadlock():
-    """The collection callback takes the lock, and a collection can run on a
-    thread that already holds it (inside recording or settling)."""
-    output = _run_isolated(
-        """
-        import gc, threading
-        from typing import List
-        from stickler import ComparableField, StructuredModel
-        from stickler.structured_object_evaluator.models import configuration_helper as ch
-
-        def define():
-            class Garbage(StructuredModel):
-                line_items: List["UndefinedItem"] = ComparableField()
-
-        def collect_holding_the_lock():
-            with ch._DEFERRED_CLIP_LOCK:
-                define()
-                gc.collect()
-
-        worker = threading.Thread(target=collect_holding_the_lock, daemon=True)
-        worker.start()
-        worker.join(timeout=20)
-        print(worker.is_alive(), ch._DEFERRED_CLIP_SEEN)
-        """
-    )
-
-    assert output == ["False", "False"]
-
-
-def test_concurrent_first_reads_settle_once_and_agree(monkeypatch):
-    """Eight threads read a forward-referenced list at once: every read
-    reports the default, and the field is amended exactly once."""
-    import threading
-    import time
-
-    from stickler.structured_object_evaluator.models import structured_model
-
-    class RacingHolder(StructuredModel):
-        line_items: List["RacingItem"] = ComparableField()
-
-    class RacingItem(StructuredModel):
-        match_threshold = 0.8
-        sku: str = ComparableField(comparator=ExactComparator())
-
-    RacingHolder.model_rebuild()
-    amend = structured_model._amend_clip_default
-    amendments = []
-
-    def slow_amend(*args):
-        amendments.append(args)
-        time.sleep(0.05)
-        amend(*args)
-
-    monkeypatch.setattr(structured_model, "_amend_clip_default", slow_amend)
-    results = []
-    barrier = threading.Barrier(8)
-
-    def read():
-        barrier.wait()
-        results.append(
-            RacingHolder._get_comparison_info("line_items").clip_under_threshold
-        )
-
-    threads = [threading.Thread(target=read) for _ in range(8)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-
-    assert results == [False] * 8
-    assert len(amendments) == 1
-    schema = RacingHolder.to_json_schema()
-    assert (
-        schema["properties"]["line_items"]["x-aws-stickler-clip-under-threshold"]
-        is False
-    )
-
-
 class BareOptionalElement(StructuredModel):
     line_items: List[Optional[LineItem]]
 
@@ -711,17 +581,18 @@ class BareOptionalList(StructuredModel):
     [
         (BareList, False),
         (BareOptionalList, False),
-        # Not changed here: a bare annotation with an optional or `Annotated`
-        # element still reaches the primitive fallback, as on 1.0.x, and
-        # reports the global default. It scores the same as the others.
-        (BareOptionalElement, True),
-        (BareAnnotatedElement, True),
+        # A bare `List[Optional[A]]` or `List[Annotated[A, ...]]` used to reach
+        # the primitive fallback and report the global default. It scores with
+        # the clip off, and the report now says so (#691).
+        (BareOptionalElement, False),
+        (BareAnnotatedElement, False),
     ],
 )
 def test_bare_list_of_models_spellings(cls, reported):
     gt = cls(line_items=[LineItem(sku="A-100", amount=40, qty=1)])
     pred = cls(line_items=[LineItem(sku="A-100", amount=45, qty=2)])
 
+    assert eval_for(cls).explain()["line_items"]["clip_under_threshold"] is reported
     assert cls._get_comparison_info("line_items").clip_under_threshold is reported
     assert gt.compare_with(pred)["field_scores"]["line_items"] == pytest.approx(1 / 3)
 
@@ -758,8 +629,8 @@ SubHolder.model_rebuild()
 
 
 def test_settling_leaves_a_forward_referenced_single_model_alone():
-    """The recorded field is a single model, not a list, so settling must not
-    give it the list default."""
+    """A forward-referenced single model is not a list, so reading its clip
+    must not give it the list default."""
     gt = SubHolder(sub=LateSub(a="1", b="2"))
     pred = SubHolder(sub=LateSub(a="1", b="x"))
     score = gt.compare_with(pred)["field_scores"]["sub"]
@@ -777,85 +648,32 @@ def test_a_bare_list_of_models_exports_no_clip():
     assert "clip_under_threshold" not in config
 
 
-def test_recording_settling_and_collection_take_the_lock():
-    output = _run_isolated(
-        """
-        import gc, threading
-        from typing import List
-        from stickler import ComparableField, StructuredModel
-        from stickler.structured_object_evaluator.models import configuration_helper as ch
+def test_the_deferred_clip_registry_is_gone():
+    """No per-class clip registry, lock, fork hook or finalizer (#691)."""
+    import inspect
 
-        entered = []
-
-        class CountingLock:
-            def __init__(self):
-                self._lock = threading.RLock()
-
-            def __enter__(self):
-                entered.append(1)
-                return self._lock.__enter__()
-
-            def __exit__(self, *exc):
-                return self._lock.__exit__(*exc)
-
-        ch._DEFERRED_CLIP_LOCK = CountingLock()
-
-        class Holder(StructuredModel):
-            line_items: List["Item"] = ComparableField()
-
-        print(len(entered))
-
-        class Item(StructuredModel):
-            sku: str = ComparableField()
-
-        Holder.model_rebuild()
-        Holder._get_comparison_info("line_items")
-        print(len(entered))
-
-        def define():
-            class Garbage(StructuredModel):
-                line_items: List["UndefinedItem"] = ComparableField()
-
-        define()
-        before = len(entered)
-        gc.collect()
-        print(len(entered) - before >= 1)
-        """
+    from stickler.structured_object_evaluator.models import (
+        configuration_helper as helper,
     )
+    from stickler.structured_object_evaluator.models import structured_model
 
-    assert output[:2] == ["1", "2"]
-    assert output[2] == "True"
-
-
-@pytest.mark.skipif(not hasattr(__import__("os"), "fork"), reason="needs os.fork")
-def test_a_forked_child_gets_a_fresh_lock():
-    """A lock held by another thread at the fork would never be released in
-    the child; the child replaces it, as `logging` does for its own."""
-    output = _run_isolated(
-        """
-        import os, threading
-        from stickler.structured_object_evaluator.models import configuration_helper as ch
-
-        held = threading.Event()
-        release = threading.Event()
-
-        def hold():
-            with ch._DEFERRED_CLIP_LOCK:
-                held.set()
-                release.wait()
-
-        threading.Thread(target=hold, daemon=True).start()
-        held.wait()
-        read, write = os.pipe()
-        pid = os.fork()
-        if pid == 0:
-            acquired = ch._DEFERRED_CLIP_LOCK.acquire(timeout=5)
-            os.write(write, b"1" if acquired else b"0")
-            os._exit(0)
-        os.waitpid(pid, 0)
-        print(os.read(read, 1).decode())
-        release.set()
-        """
+    removed = (
+        "_DEFERRED_CLIP_CLASSES",
+        "_DEFERRED_CLIP_LOCK",
+        "_DEFERRED_CLIP_SEEN",
+        "note_deferred_clip_fields",
+        "_settle_deferred_clip_fields",
+        "_reset_deferred_clip_lock_after_fork",
+        "_on_deferred_class_collected",
+        "_refresh_deferred_clip_flag",
     )
-
-    assert output == ["1"]
+    for name in removed:
+        assert not hasattr(helper, name), name
+    assert not hasattr(StructuredModel, "_stickler_deferred_clip_fields")
+    helper_source = inspect.getsource(helper)
+    model_source = inspect.getsource(structured_model)
+    assert "register_at_fork" not in helper_source
+    assert "register_at_fork" not in model_source
+    assert "weakref" not in helper_source
+    assert "note_deferred_clip_fields" not in model_source
+    assert "_stickler_deferred_clip_fields" not in model_source
