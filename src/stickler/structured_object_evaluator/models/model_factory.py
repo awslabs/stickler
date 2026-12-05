@@ -289,7 +289,8 @@ class ModelFactory:
             _scoreable_numbers: Internal; the schema importer sets it. Keeps
                        a string an ``int`` or ``float`` field rejects, such as
                        ``"N/A"``, as written, so the field's comparator scores
-                       it instead of model construction raising.
+                       it instead of model construction raising. A decision
+                       field, such as a ``Score``, keeps its own validation.
             
         Returns:
             A fully functional StructuredModel subclass created with create_model()

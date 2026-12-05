@@ -1,4 +1,4 @@
-"""A non-numeric string in a numeric field scores 0.0 instead of raising (#310).
+"""A non-numeric string in a numeric field is scored instead of raising (#310).
 
 ``from_json_schema()`` and ``model_from_json()`` build a numeric field as
 ``float`` or ``int``. A prediction holding ``"N/A"`` there used to fail model
@@ -6,15 +6,19 @@ construction, so a bulk run died on that document. These classes now keep a
 string the numeric type rejects, as written, and ``NumericComparator`` scores
 it. A value the numeric type accepts is stored exactly as before.
 
-A class written by hand, or built with ``ModelFactory.create_model_from_fields()``,
-keeps pydantic's validation: those are the caller's own classes. So does a
-decision field, such as a ``Score``, in a rebuilt class.
+A class written by hand, built with ``ModelFactory.create_model_from_fields()``
+or built by ``from_pydantic()``, keeps pydantic's validation: those are the
+caller's own classes. So does a decision field, such as a ``Score``, in a
+rebuilt class.
 """
 
 import json
 import warnings
+from decimal import Decimal
+from fractions import Fraction
 from typing import List, Optional
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -873,3 +877,137 @@ def test_a_rebuilt_score_field_gets_neither_the_validator_nor_the_serializer(bui
     }
     assert "severity" not in validated
     assert "amount" in validated
+
+
+@pytest.mark.parametrize(
+    "annotation", [Optional[List[int]], Optional[dict], Optional[bool]], ids=str
+)
+def test_a_subclass_that_retypes_a_numeric_field_keeps_pydantic_validation(
+    annotation,
+):
+    """The inherited validator keeps a string only while the field is a number."""
+    Base = schema_model("number", required=False)
+    Sub = type(
+        "Sub",
+        (Base,),
+        {"__annotations__": {"amount": annotation}, "amount": None},
+    )
+    with pytest.raises(ValidationError):
+        Sub(amount="N/A")
+    assert Base(amount="N/A").amount == "N/A"
+
+
+class _PlainNumbers(StructuredModel):
+    """What a generated class's numeric fields dump like without the fallback."""
+
+    n: int = ComparableField(comparator=NumericComparator())
+    f: float = ComparableField(comparator=NumericComparator())
+    on: Optional[int] = ComparableField(comparator=NumericComparator(), default=None)
+
+
+def _generated_numbers():
+    return StructuredModel.from_json_schema(
+        {
+            "type": "object",
+            "title": "Numbers",
+            "properties": {
+                "n": {"type": "integer"},
+                "f": {"type": "number"},
+                "on": {"type": ["integer", "null"]},
+            },
+            "required": ["n", "f"],
+        }
+    )
+
+
+def _dumps(instance, field):
+    """Each dump of ``field``, with whether pydantic warned, or the error raised."""
+    out = {}
+    for mode in ("python", "json", "model_dump_json"):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                if mode == "model_dump_json":
+                    value = json.loads(instance.model_dump_json())[field]
+                else:
+                    value = instance.model_dump(mode=mode)[field]
+                result = (repr(value), type(value).__name__)
+            except Exception as error:  # noqa: BLE001 - compared, not handled
+                result = ("raises", type(error).__name__)
+        out[mode] = (result, any("serializ" in str(w.message) for w in caught))
+    return out
+
+
+_UNVALIDATED = {
+    "int": 1,
+    "true": True,
+    "false": False,
+    "float": 1.5,
+    "bigint": 2**70,
+    "inf": float("inf"),
+    "nan": float("nan"),
+    "none": None,
+    "list": [1],
+    "bytes": b"5",
+    "decimal": Decimal("1.5"),
+    "fraction": Fraction(3, 2),
+}
+
+
+_NUMPY_VALUES = {
+    "np.int64": np.int64(2),
+    "np.float32": np.float32(1.5),
+    "np.float64": np.float64(2.5),
+}
+
+
+# In ``model_dump(mode="json")`` only, these unvalidated values are written as
+# the number ``model_dump_json()`` already writes, where a class without the
+# fallback raises or warns. Every other dump of them is unchanged.
+_JSON_MODE_NOW_WRITTEN = {
+    ("f", "decimal"),
+    ("f", "fraction"),
+    ("f", "np.float32"),
+    ("f", "np.int64"),
+    ("n", "np.int64"),
+    ("on", "np.int64"),
+}
+
+
+@pytest.mark.parametrize("how", ["assign", "copy", "construct"])
+@pytest.mark.parametrize("field", ["n", "f", "on"])
+def test_a_value_set_without_validation_dumps_as_in_a_class_without_the_fallback(
+    field, how
+):
+    """A number set without validation dumps as it would without the fallback."""
+    Generated = _generated_numbers()
+    for name, value in {**_UNVALIDATED, **_NUMPY_VALUES}.items():
+        dumps = {}
+        for Model in (_PlainNumbers, Generated):
+            instance = Model(n=1, f=1.0, on=1)
+            if how == "assign":
+                setattr(instance, field, value)
+            elif how == "copy":
+                instance = instance.model_copy(update={field: value})
+            else:
+                instance = Model.model_construct(
+                    **{"n": 1, "f": 1.0, "on": 1, field: value}
+                )
+            dumps[Model] = _dumps(instance, field)
+        plain, generated = dumps[_PlainNumbers], dumps[Generated]
+        if (field, name) in _JSON_MODE_NOW_WRITTEN:
+            written, warned = generated.pop("json")
+            assert not warned, name
+            assert written[0] == generated["model_dump_json"][0][0], name
+            plain_json, plain_warned = plain.pop("json")
+            assert plain_json[0] == "raises" or plain_warned, name
+        assert generated == plain, name
+
+
+@pytest.mark.parametrize("field", ["n", "on"])
+def test_a_numpy_integer_set_without_validation_dumps_to_json(field):
+    """A value from a numpy column, assigned without validation, still dumps."""
+    instance = _generated_numbers()(n=1, f=1.0, on=1)
+    setattr(instance, field, np.int64(2))
+    assert json.loads(instance.model_dump_json())[field] == 2
+    assert instance.model_dump(mode="json")[field] == 2

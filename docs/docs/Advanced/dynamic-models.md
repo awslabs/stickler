@@ -264,7 +264,7 @@ A value the numeric type accepts is stored as that number, so `"1234.50"` become
 `model_dump()`, `model_dump(mode="json")` and `model_dump_json()` return a kept string as the
 string, and validating the dump again builds the same instance. A numeric string that only strict
 validation keeps, such as `"1234.5"`, needs strict validation again, since lax validation reads it
-as a number. The field's `FieldInfo.annotation` is `float` or `int` even when it holds a string,
+as a number. The field's `FieldInfo.annotation` is `float` or `int`, or `Optional` of one, even when it holds a string,
 so `to_json_schema()` and `model_json_schema()` describe a number and the comparator is chosen
 as for any number field; its `FieldInfo.metadata` holds the serializer that dumps a kept string
 as a string.
@@ -299,7 +299,9 @@ A class you write yourself, a class built by `ModelFactory.create_model_from_fie
 class built by `from_pydantic()` keep pydantic's validation. So
 does `stickler.evaluate()` on instances of your own pydantic class, since that class validates
 the value before Stickler sees it. A subclass that redeclares a numeric field (`amount: float`)
-inherits the validator but not the serializer, so it keeps `"N/A"` but `model_dump()` warns.
+inherits the validator but not the serializer, so it keeps `"N/A"` but `model_dump()` warns. A
+subclass that redeclares it as any other type, such as a list or a `Score`, keeps that type's
+validation.
 
 ---
 

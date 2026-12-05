@@ -21,17 +21,21 @@ A JSON Schema generator reads that serializer as no serializer at all, so
 ``model_json_schema()`` describes the field as before in both modes.
 
 Only strings fall back. A list or a dict in a numeric field still raises, as
-does any value in a numeric field of a class written by hand or built with
-``ModelFactory.create_model_from_fields()``: those classes are the caller's
-own, and their validation is the caller's to choose. A decision field, such as
-a ``Score`` typed ``Optional[int]``, keeps its own validation too.
+does a non-numeric string in a numeric field of a class written by hand, built
+with ``ModelFactory.create_model_from_fields()`` or built by ``from_pydantic()``:
+those classes are the caller's own, and their validation is the caller's to
+choose. A decision field, such as a ``Score`` typed ``Optional[int]``, keeps its
+own validation too, and so does a field a subclass redeclares as anything other
+than a number.
 """
 
 import itertools
+import numbers
+from decimal import Decimal
 from typing import Annotated, Any, Dict, List
 
 from pydantic import ValidationError, field_validator
-from pydantic_core import core_schema
+from pydantic_core import PydanticSerializationUnexpectedValue, core_schema
 
 from .optional_annotation import is_optional_union, unwrap_annotated, unwrap_optional
 
@@ -83,22 +87,27 @@ def _keep_unparseable_string(cls, value: Any, handler: Any, info: Any) -> Any:
     try:
         return handler(value)
     except ValidationError:
-        if isinstance(value, str) and not _is_decision_field(cls, info.field_name):
+        if isinstance(value, str) and _still_scoreable(cls, info.field_name):
             return value
         raise
 
 
-def _is_decision_field(cls: Any, name: Any) -> bool:
-    """Whether ``cls`` declares ``name`` as a decision field.
+def _still_scoreable(cls: Any, name: Any) -> bool:
+    """Whether ``cls`` still declares ``name`` as a plain number.
 
     Checked when a value is validated as well as when the class is built: the
     validator is inherited by name, so a subclass that redeclares an inherited
-    numeric field as a ``Score`` would otherwise keep a string there too.
+    numeric field as a ``Score``, a list or any other non-numeric type would
+    otherwise keep a string there too.
     """
     from stickler.decisions.primitives import field_decision_spec
 
     field_info = (getattr(cls, "model_fields", None) or {}).get(name)
-    return field_decision_spec(field_info) is not None
+    return (
+        field_info is not None
+        and _is_numeric_annotation(field_info.annotation)
+        and field_decision_spec(field_info) is None
+    )
 
 
 class _SerializeByValue:
@@ -111,15 +120,16 @@ class _SerializeByValue:
     ``model_dump(mode="json")`` would turn ``inf`` into ``None``, which the
     numeric serializer keeps.
 
-    A ``float`` field gets a third arm, last, for a value the first two do not
-    serialize: in practice an ``int`` or ``bool`` that reached the field without
-    validation, through attribute assignment, ``model_copy(update=)`` or
-    ``model_construct()``. The ``float`` arm rejects those, and the plain
-    ``float`` serializer converts them in JSON modes, so the arm does the same:
-    ``100`` dumps as ``100.0`` there and as ``100`` in Python mode, as before.
-    The arm's serializer is a plain function, which pydantic-core calls on any
-    value that reaches it, so it must come after ``str``: ahead of it, it would
-    turn a kept ``"١٢٥٠"`` into ``1250.0``.
+    A third arm, last, takes in JSON modes a number the first two do not
+    serialize: in practice one that reached the field without validation,
+    through attribute assignment, ``model_copy(update=)`` or
+    ``model_construct()``, such as an ``int`` in a ``float`` field or a
+    ``numpy.int64``. Without it the union would fall back to type inference,
+    which writes ``100`` where the ``float`` serializer writes ``100.0``, and
+    cannot write a numpy scalar to JSON at all. The arm converts such a value as
+    the field's own serializer does and declines anything else, a string
+    included, by raising ``PydanticSerializationUnexpectedValue``, so every
+    other value falls back, and warns, as before.
     """
 
     def __repr__(self) -> str:
@@ -128,24 +138,41 @@ class _SerializeByValue:
 
     def __get_pydantic_core_schema__(self, source: Any, handler: Any) -> Any:
         schema = handler(source)
-        # Order matters: pydantic-core does not type-check a plain function
-        # serializer, so the int arm would take any value that reached it.
-        # Behind `str`, it sees only what neither arm before it serializes.
-        choices = [dict(schema), core_schema.str_schema()]
-        if _numeric_type(source) is float:
-            choices.append(
-                core_schema.int_schema(
-                    serialization=core_schema.plain_serializer_function_ser_schema(
-                        float,
-                        # Documentation only: the JSON Schema generator does
-                        # not read a union serializer, so this changes no schema.
-                        return_schema=core_schema.float_schema(),
-                        when_used="json",
-                    )
-                )
+        convert = _as_float if _numeric_type(source) is float else _as_int
+        fallback = core_schema.any_schema(
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                convert, info_arg=True
             )
-        serialization = core_schema.union_schema(choices)
+        )
+        serialization = core_schema.union_schema(
+            [dict(schema), core_schema.str_schema(), fallback]
+        )
         return {**schema, "serialization": serialization}
+
+
+def _as_float(value: Any, info: Any) -> Any:
+    """A number as the ``float`` serializer writes it, which converts only in JSON.
+
+    In Python mode that serializer passes an ``int``, a ``bool`` or a ``float``
+    subclass through unchanged and warns for anything else. ``model_dump_json()``
+    writes any real number, ``Decimal`` included, as a float, and so does this
+    arm in ``model_dump(mode="json")``, where the plain serializer raises or
+    warns for a numpy scalar, a ``Fraction`` or a ``Decimal``.
+    """
+    if info.mode_is_json():
+        if isinstance(value, (numbers.Real, Decimal)):
+            return float(value)
+    elif isinstance(value, (int, float)):
+        return value
+    raise PydanticSerializationUnexpectedValue()
+
+
+def _as_int(value: Any, info: Any) -> Any:
+    """In JSON modes, an integer-like value, such as ``numpy.int64``, as an ``int``."""
+    # A bool never reaches this arm: the field's own schema serializes it.
+    if info.mode_is_json() and isinstance(value, numbers.Integral):
+        return int(value)
+    raise PydanticSerializationUnexpectedValue()
 
 
 _SERIALIZE_BY_VALUE = _SerializeByValue()

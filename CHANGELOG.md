@@ -39,12 +39,12 @@ Each release links to full notes on the
   `"N/A"`, scores 0.0 against every prediction (`""` is absent, so `""` against
   `""` or `None` scores 1.0). Only strings in a numeric or optional numeric
   field are kept; a list or a dict there, an element of a numeric array, a
-  union of two numeric types or a mixed numeric enum, and a class written by
-  hand or built by `ModelFactory.create_model_from_fields()` or
-  `from_pydantic()` still raise. Under
-  strict validation, including `model_validate_json(..., strict=True)`, a
-  numeric string such as `"1234.5"` is now kept as a string rather than
-  raising. A decision field, such as a `Score`, keeps its own validation
+  union of two numeric types or a mixed numeric enum, and a string in a class
+  written by hand or built by `ModelFactory.create_model_from_fields()` or
+  `from_pydantic()` still raise. A decision field, such as a `Score`, keeps its
+  own validation. Upgrade note: under strict validation, including
+  `model_validate_json(..., strict=True)`, a numeric string such as `"1234.5"`
+  is now kept as a string rather than raising
   ([#310](https://github.com/awslabs/stickler/issues/310)).
 
 ## [1.1.0] - 2026-12-04
