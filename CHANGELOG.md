@@ -47,7 +47,7 @@ Each release links to full notes on the
   schema- or config-built, still raise. A decision field, such as a `Score`,
   keeps its own validation, and so does a field a subclass redeclares as
   anything other than a number. `model_dump(mode="json")` now writes a
-  `Decimal`, `Fraction` or numpy number set on such a field without validation
+  `Decimal`, `Fraction` or numpy value set on such a field without validation
   as `model_dump_json()` does
   ([#310](https://github.com/awslabs/stickler/issues/310)).
 

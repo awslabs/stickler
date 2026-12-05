@@ -30,7 +30,7 @@ than a number.
 """
 
 import itertools
-import numbers
+import operator
 from typing import Annotated, Any, Dict, List
 
 from pydantic import ValidationError, field_validator
@@ -174,10 +174,18 @@ def _as_float(value: Any, info: Any) -> Any:
 
 
 def _as_int(value: Any, info: Any) -> Any:
-    """In JSON modes, an integer-like value, such as ``numpy.int64``, as an ``int``."""
-    # A bool is written as an int, as the int serializer writes it.
-    if info.mode_is_json() and isinstance(value, numbers.Integral):
-        return int(value)
+    """In JSON modes, an integer-like value, such as ``numpy.int64``, as an ``int``.
+
+    "Integer-like" is what the ``int`` serializer reads in ``model_dump_json()``:
+    a value with ``__index__``. A bool is written as an int, as that serializer
+    writes it.
+    """
+    # operator.index() refuses a string or bytes, which then fall back as before.
+    if info.mode_is_json():
+        try:
+            return operator.index(value)
+        except TypeError:
+            pass
     raise PydanticSerializationUnexpectedValue()
 
 

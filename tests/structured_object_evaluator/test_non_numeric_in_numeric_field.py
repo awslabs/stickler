@@ -965,9 +965,11 @@ _NUMPY_VALUES = {
 }
 
 
-# In ``model_dump(mode="json")`` only, these unvalidated values are written as
-# the number ``model_dump_json()`` already writes, where a class without the
-# fallback raises or warns. Every other dump of them is unchanged.
+# Where a class without the fallback raises or warns in ``model_dump(mode="json")``
+# on an unvalidated value, the generated class may write instead the number
+# ``model_dump_json()`` writes. Which values those are depends on the numpy
+# version (``numpy.bool_`` has ``__index__`` before 2.3), so the test checks
+# the rule; these are the ones every supported version shows.
 _JSON_MODE_NOW_WRITTEN = {
     ("f", "decimal"),
     ("f", "fraction"),
@@ -975,7 +977,6 @@ _JSON_MODE_NOW_WRITTEN = {
     ("f", "np.float32"),
     ("f", "np.int64"),
     ("f", "np.uint8"),
-    ("f", "np.bool_"),
     ("f", "np.array"),
     ("n", "np.int64"),
     ("n", "np.uint8"),
@@ -1005,7 +1006,10 @@ def test_a_value_set_without_validation_dumps_as_in_a_class_without_the_fallback
                 )
             dumps[Model] = _dumps(instance, field)
         plain, generated = dumps[_PlainNumbers], dumps[Generated]
-        if (field, name) in _JSON_MODE_NOW_WRITTEN:
+        if (
+            generated["json"] != plain["json"]
+            or (field, name) in _JSON_MODE_NOW_WRITTEN
+        ):
             written, warned = generated.pop("json")
             assert not warned, name
             assert written[0] == generated["model_dump_json"][0][0], name
