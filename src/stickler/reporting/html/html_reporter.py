@@ -104,6 +104,7 @@ class EvaluationHTMLReporter:
             is_bulk = isinstance(evaluation_results, ProcessEvaluation)
             
             
+            copied_document_files = None
             if document_files:
                 copied_document_files = self._copy_files_to_report_dir(document_files, output_path)
             
@@ -114,7 +115,7 @@ class EvaluationHTMLReporter:
                 title=title, 
                 model_schema=model_schema, 
                 individual_results_jsonl_path=individual_results_jsonl_path, 
-                document_files=copied_document_files if document_files else None
+                document_files=copied_document_files
             )
             
             # Write to file
@@ -129,7 +130,9 @@ class EvaluationHTMLReporter:
                 output_path=output_path,
                 success=True,
                 generation_time_seconds=generation_time,
-                sections_included=self._get_sections_included(config, evaluation_results),
+                sections_included=self._get_sections_included(
+                    config, evaluation_results, has_document_files=bool(copied_document_files)
+                ),
                 metadata={
                     "is_bulk": is_bulk,
                     "document_count": self._get_document_count(evaluation_results),
@@ -335,7 +338,9 @@ class EvaluationHTMLReporter:
             logger.warning(f"CSS file {css_path} not found.")
         
     
-    def _get_sections_included(self, config: ReportConfig, results: Any = None) -> List[str]:
+    def _get_sections_included(
+        self, config: ReportConfig, results: Any = None, *, has_document_files: bool = False
+    ) -> List[str]:
         """Get list of sections included in the report."""
         sections = []
         if config.include_executive_summary:
@@ -348,6 +353,8 @@ class EvaluationHTMLReporter:
             sections.append("confusion_matrix")
         if config.include_non_matches:
             sections.append("non_matches")
+        if has_document_files and config.document_file_type in ("image", "pdf"):
+            sections.append("document_gallery")
         return sections
     
     def _get_document_count(self, results: Union[Dict, ProcessEvaluation]) -> int:
