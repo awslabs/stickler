@@ -122,7 +122,7 @@ This directory contains comprehensive examples demonstrating the core functional
   - Headline: only `required_match` makes Stickler's default report count like a detector; without it a checkpoint that lost 10% of people reads recall 0.97 and passes the gate
   - Also a near-vehicle safety slice, a rare-class collapse, `non_matches` on a scene map, a nuScenes-style greedy cross-check and a pass/fail CI gate
   - CPU only, about 6 min plus the download, about 2.2 GB peak memory
-  - Needs `required_match`, new in 1.1.0: `pip install "stickler-eval==1.1.0" "huggingface_hub>=0.25" "matplotlib>=3.8"`
+  - Needs `required_match`, new in 1.1.0: `pip install "stickler-eval==1.1.0" "munkres>=1.1.4,<2" "huggingface_hub>=0.25" "matplotlib>=3.8"`
   - The four charts are also saved in `examples/notebooks/img/warehouse_*.png` so they show without running it; re-export them when the results hash changes
 
 ## 🎯 What Each Example Demonstrates
