@@ -291,8 +291,12 @@ non-string type: two numeric types (`{"type": ["number", "integer"]}`), a numeri
 integers and decimals (`{"type": "number", "enum": [1, 2.5]}`), or a number and a boolean
 (`{"oneOf": [{"type": "integer"}, {"type": "boolean"}]}`).
 
-A class you write yourself, a class built by `ModelFactory.create_model_from_fields()` without
-`scoreable_numbers=True`, and a class built by `from_pydantic()` keep pydantic's validation. So
+A decision field keeps its own validation: a `Score` field imports as an optional integer, but a
+rebuilt class still raises `ValidationError` for a value that is not one of the question's level
+numbers, `"N/A"` included, as the original does.
+
+A class you write yourself, a class built by `ModelFactory.create_model_from_fields()`, and a
+class built by `from_pydantic()` keep pydantic's validation. So
 does `stickler.evaluate()` on instances of your own pydantic class, since that class validates
 the value before Stickler sees it. A subclass that redeclares a numeric field (`amount: float`)
 inherits the validator but not the serializer, so it keeps `"N/A"` but `model_dump()` warns.

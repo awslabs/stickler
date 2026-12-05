@@ -6,20 +6,21 @@ construction, so a bulk run died on that document. These classes now keep a
 string the numeric type rejects, as written, and ``NumericComparator`` scores
 it. A value the numeric type accepts is stored exactly as before.
 
-A class written by hand, or built with ``ModelFactory.create_model_from_fields()``
-without ``scoreable_numbers=True``, keeps pydantic's validation: those are the
-caller's own classes.
+A class written by hand, or built with ``ModelFactory.create_model_from_fields()``,
+keeps pydantic's validation: those are the caller's own classes. So does a
+decision field, such as a ``Score``, in a rebuilt class.
 """
 
 import json
 import warnings
-from typing import Optional
+from typing import List, Optional
 
 import pytest
 from pydantic import ValidationError
 
 from stickler import StructuredModel
 from stickler.comparators import NumericComparator
+from stickler.decisions import Score
 from stickler.structured_object_evaluator.models.comparable_field import (
     ComparableField,
 )
@@ -223,7 +224,7 @@ def test_create_model_from_fields_can_opt_in():
         field_definitions={
             "amount": (float, ComparableField(comparator=NumericComparator()))
         },
-        scoreable_numbers=True,
+        _scoreable_numbers=True,
     )
     assert Model(amount="N/A").amount == "N/A"
 
@@ -354,7 +355,7 @@ def test_an_annotated_numeric_field_can_opt_in():
                 ComparableField(comparator=NumericComparator(), default=None),
             ),
         },
-        scoreable_numbers=True,
+        _scoreable_numbers=True,
     )
     instance = Model(a="N/A", b="n/a")
     assert (instance.a, instance.b) == ("N/A", "n/a")
@@ -733,3 +734,80 @@ def test_three_levels_of_generated_classes_keep_every_fallback(builder):
         warnings.simplefilter("error")
         instance = Grandchild(amount="N/A", qty="n/a", rate="tbd")
     assert (instance.amount, instance.qty, instance.rate) == ("N/A", "n/a", "tbd")
+
+
+class _Triage(StructuredModel):
+    severity: Optional[int] = Score(criteria=["low", "medium", "high"])
+    amount: Optional[float] = ComparableField(comparator=NumericComparator())
+
+
+class _Ticket(StructuredModel):
+    triage: Optional[_Triage] = None
+    queue: List[_Triage] = []
+
+
+def _rebuilt(model, builder):
+    """``model`` exported and imported again by ``builder``."""
+    if builder == "stickler_config":
+        config = json.loads(json.dumps(model.to_stickler_config()))
+        return StructuredModel.model_from_json(config)
+    return StructuredModel.from_json_schema(model.to_json_schema())
+
+
+NOT_A_LEVEL = ["high", "5", "N/A", "", 3, -1]
+
+
+@pytest.mark.filterwarnings("ignore:Decision field")
+@pytest.mark.parametrize("builder", ["stickler_config", "json_schema"])
+@pytest.mark.parametrize("value", NOT_A_LEVEL)
+def test_a_rebuilt_score_field_rejects_what_the_original_rejects(builder, value):
+    """A Score field is typed ``Optional[int]`` but keeps its own validation.
+
+    Only one of the question's level numbers is an answer, so a rebuilt class
+    must raise where the original does, rather than keep the string.
+    """
+    Rebuilt = _rebuilt(_Triage, builder)
+    with pytest.raises(ValidationError):
+        _Triage(severity=value)
+    with pytest.raises(ValidationError):
+        Rebuilt(severity=value)
+
+
+@pytest.mark.filterwarnings("ignore:Decision field")
+@pytest.mark.parametrize("builder", ["stickler_config", "json_schema"])
+def test_a_rebuilt_score_field_accepts_each_level(builder):
+    Rebuilt = _rebuilt(_Triage, builder)
+    for level in (0, 1, 2, None):
+        assert Rebuilt(severity=level).severity == _Triage(severity=level).severity
+
+
+@pytest.mark.filterwarnings("ignore:Decision field")
+@pytest.mark.parametrize("builder", ["stickler_config", "json_schema"])
+def test_a_numeric_field_beside_a_score_field_still_keeps_a_string(builder):
+    """The Score field is left out by name; the class's other numbers keep the fallback."""
+    Rebuilt = _rebuilt(_Triage, builder)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        instance = Rebuilt(severity=1, amount="N/A")
+    assert instance.amount == "N/A"
+    with pytest.raises(ValidationError):
+        Rebuilt(severity="N/A", amount="N/A")
+
+
+@pytest.mark.filterwarnings("ignore:Decision field")
+@pytest.mark.parametrize("builder", ["stickler_config", "json_schema"])
+@pytest.mark.parametrize("where", ["nested", "list"])
+def test_a_score_field_in_a_rebuilt_nested_model_rejects_a_string(builder, where):
+    Rebuilt = _rebuilt(_Ticket, builder)
+    bad = {"severity": "high", "amount": "N/A"}
+    good = {"severity": 2, "amount": "N/A"}
+    data = (
+        (lambda t: {"triage": t}) if where == "nested" else (lambda t: {"queue": [t]})
+    )
+    with pytest.raises(ValidationError):
+        _Ticket(**data(bad))
+    with pytest.raises(ValidationError):
+        Rebuilt(**data(bad))
+    instance = Rebuilt(**data(good))
+    inner = instance.triage if where == "nested" else instance.queue[0]
+    assert (inner.severity, inner.amount) == (2, "N/A")

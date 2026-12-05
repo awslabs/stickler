@@ -267,7 +267,7 @@ class ModelFactory:
         match_threshold: float = 0.7,
         base_class: Type = None,
         *,
-        scoreable_numbers: bool = False,
+        _scoreable_numbers: bool = False,
     ) -> Type:
         """Create a StructuredModel subclass from pre-converted Pydantic fields.
         
@@ -286,11 +286,10 @@ class ModelFactory:
                            Must be between 0.0 and 1.0.
             base_class: The base class to extend (typically StructuredModel).
                        If None, will be imported to avoid circular dependency.
-            scoreable_numbers: Keep a string an ``int`` or ``float`` field
-                       rejects, such as ``"N/A"``, as written, so the field's
-                       comparator scores it instead of model construction
-                       raising. ``from_json_schema()`` and ``model_from_json()``
-                       set it; the default keeps pydantic's validation.
+            _scoreable_numbers: Internal; the schema importer sets it. Keeps
+                       a string an ``int`` or ``float`` field rejects, such as
+                       ``"N/A"``, as written, so the field's comparator scores
+                       it instead of model construction raising.
             
         Returns:
             A fully functional StructuredModel subclass created with create_model()
@@ -357,7 +356,7 @@ class ModelFactory:
             field_definitions,
             match_threshold,
             base_class,
-            scoreable_numbers=scoreable_numbers,
+            scoreable_numbers=_scoreable_numbers,
         )
 
     @staticmethod

@@ -22,9 +22,9 @@ A JSON Schema generator reads that serializer as no serializer at all, so
 
 Only strings fall back. A list or a dict in a numeric field still raises, as
 does any value in a numeric field of a class written by hand or built with
-``ModelFactory.create_model_from_fields()`` without ``scoreable_numbers=True``:
-those classes are the caller's own, and their validation is the caller's to
-choose.
+``ModelFactory.create_model_from_fields()``: those classes are the caller's
+own, and their validation is the caller's to choose. A decision field, such as
+a ``Score`` typed ``Optional[int]``, keeps its own validation too.
 """
 
 import itertools
@@ -59,13 +59,23 @@ def _is_numeric_annotation(annotation: Any) -> bool:
 
 
 def numeric_field_names(field_definitions: Dict[str, tuple]) -> List[str]:
-    """The fields of a ``create_model`` definition typed as a number."""
+    """The fields of a ``create_model`` definition typed as a number.
+
+    A decision field is left out: a ``Score`` field is typed ``Optional[int]``,
+    but only one of its question's level numbers is a valid answer, and its own
+    validator rejects anything else, ``"N/A"`` included. Keeping a string there
+    would let a rebuilt class accept an answer the original rejects.
+    """
+    # Imported here: stickler.decisions imports this package.
+    from stickler.decisions.primitives import field_decision_spec
+
     return [
         name
         for name, definition in field_definitions.items()
         if isinstance(definition, tuple)
         and definition
         and _is_numeric_annotation(definition[0])
+        and (len(definition) < 2 or field_decision_spec(definition[1]) is None)
     ]
 
 
