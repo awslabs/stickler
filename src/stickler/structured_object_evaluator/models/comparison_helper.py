@@ -240,7 +240,6 @@ _NUMBERS = (int, float, decimal.Decimal)
 _STRUCTURED = (list, dict, BaseModel)
 # Scores a tuple or set pair under an inferred comparator (#391).
 _ONE_VALUE = ExactComparator()
-_COLLECTIONS = (tuple, set, frozenset)
 
 # PEP 695 `type X = ...` aliases exist from Python 3.12.
 _TypeAliasType = getattr(typing, "TypeAliasType", None)
@@ -810,17 +809,10 @@ class ComparisonHelper:
         if isinstance(self_value, BaseModel) and isinstance(other_value, BaseModel):
             return comparator.compare(self_value, other_value)
 
-        # A declared comparator scores any pair holding a tuple or set here, as
-        # before #391, even a tuple against a list that compare_with() calls a
-        # mismatch.
-        if info.comparator_explicit and (
-            isinstance(self_value, _COLLECTIONS)
-            or isinstance(other_value, _COLLECTIONS)
-        ):
-            return comparator.compare(self_value, other_value)
-
         # Every other pair goes through the dispatcher's own rule, so a pair
         # `compare_with` calls a mismatch scores 0.0 here too (#233, #383).
+        # That includes a tuple or set against a list under a declared
+        # comparator, which this reader used to score on its own (#719).
         pair_comparator = scalar_pair_comparator(
             comparator,
             self_value,
