@@ -5,12 +5,18 @@ and the object-pair comparison gate.
 """
 
 import inspect
+import os
+import threading
+import weakref
 from collections.abc import Mapping as abc_Mapping
+from collections.abc import MutableSet
+from collections.abc import Set as abc_Set
 from typing import TYPE_CHECKING, Any, Dict, List, get_args, get_origin
 
 from pydantic import BaseModel
 
 from stickler.comparators.anls import ANLSStarComparator
+from stickler.comparators.exact import ExactComparator
 from stickler.comparators.levenshtein import LevenshteinComparator
 from stickler.utils.deprecation import warn_once
 
@@ -28,6 +34,102 @@ if TYPE_CHECKING:
         ComparableFieldConfig,
     )
 from stickler.comparators.structured import StructuredModelComparator
+
+# Classes whose list-of-models clip default waits for a forward reference to
+# resolve (#415), each mapped to the finalizer that refreshes the flag if the
+# class is collected while pending, and whether there are any. The flag is
+# False whenever none is pending, so `get_comparison_info` pays one global read
+# per call; a class stops being pending the first time one of its recorded
+# fields is read after pydantic completes it, or when it is garbage collected.
+# Weak keys, so a dynamically created model is not kept alive by being recorded
+# here. The lock covers recording, settling and the collection callback; the
+# per-call read of the flag stays lock-free. Re-entrant because a collection
+# can run while the lock is held (inside `note` or `settle`), and its callback
+# takes the lock too.
+_DEFERRED_CLIP_SEEN = False
+_DEFERRED_CLIP_CLASSES: "weakref.WeakKeyDictionary[type, weakref.finalize]" = (
+    weakref.WeakKeyDictionary()
+)
+_DEFERRED_CLIP_LOCK = threading.RLock()
+
+
+def _reset_deferred_clip_lock_after_fork() -> None:
+    """A forked child gets a fresh lock, as ``logging`` does for its own: a
+    lock some other thread held at the fork would never be released there."""
+    global _DEFERRED_CLIP_LOCK
+    _DEFERRED_CLIP_LOCK = threading.RLock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_deferred_clip_lock_after_fork)
+
+
+def _refresh_deferred_clip_flag() -> None:
+    """Recompute the flag from the live pending classes. Callers hold the lock.
+
+    Iterates rather than taking ``len``: iteration yields only classes that are
+    still alive, whatever order the collection callbacks run in.
+    """
+    global _DEFERRED_CLIP_SEEN
+    _DEFERRED_CLIP_SEEN = any(True for _ in _DEFERRED_CLIP_CLASSES.keys())
+
+
+def _on_deferred_class_collected() -> None:
+    with _DEFERRED_CLIP_LOCK:
+        _refresh_deferred_clip_flag()
+
+
+def note_deferred_clip_fields(cls, field_names) -> None:
+    """Record fields whose list-of-models clip default is settled later.
+
+    Called for a class pydantic could not complete at definition, whose
+    forward references hide a ``List["Item"]`` from the class-definition
+    amendment. ``_settle_deferred_clip_fields`` applies the default once the
+    class is complete.
+    """
+    global _DEFERRED_CLIP_SEEN
+    names = frozenset(field_names)
+    if not names:
+        return
+    with _DEFERRED_CLIP_LOCK:
+        cls._stickler_deferred_clip_fields = names
+        if cls not in _DEFERRED_CLIP_CLASSES:
+            finalizer = weakref.finalize(cls, _on_deferred_class_collected)
+            # Nothing to refresh at interpreter exit, and taking the lock then
+            # could hang on a daemon thread that holds it.
+            finalizer.atexit = False
+            _DEFERRED_CLIP_CLASSES[cls] = finalizer
+        _DEFERRED_CLIP_SEEN = True
+
+
+def _settle_deferred_clip_fields(cls) -> None:
+    """Apply the list-of-models clip default to a completed class's recorded
+    fields, as ``_install_object_grade_comparators`` does at definition, and
+    stop tracking the class.
+
+    Amending the field's metadata here, rather than answering per read, is
+    what lets the per-comparison check stop: afterwards the field reads, scores
+    and exports as one amended at definition does. The class's finalizer is
+    detached, so a settled class leaves nothing registered behind.
+    """
+    from .structured_model import _amend_clip_default
+
+    with _DEFERRED_CLIP_LOCK:
+        for name in getattr(cls, "_stickler_deferred_clip_fields", ()):
+            field_info = cls.model_fields.get(name)
+            extra = getattr(field_info, "json_schema_extra", None)
+            if callable(extra) and ConfigurationHelper.is_list_of_structured_models(
+                field_info
+            ):
+                clip = ConfigurationHelper.object_grade_clip(extra)
+                if clip != getattr(extra, "_clip_under_threshold", True):
+                    _amend_clip_default(field_info, extra, clip)
+        cls._stickler_deferred_clip_fields = frozenset()
+        finalizer = _DEFERRED_CLIP_CLASSES.pop(cls, None)
+        if finalizer is not None:
+            finalizer.detach()
+        _refresh_deferred_clip_flag()
+
 
 # Comparators that must not be handed a mapping, matched by exact class name.
 # Differently named external comparators are left alone, but this also misses
@@ -271,6 +373,36 @@ class ConfigurationHelper:
         )
 
     @staticmethod
+    def is_list_of_structured_models(field_info) -> bool:
+        """Whether a field is a list of one ``StructuredModel`` class.
+
+        The list and its element may each be optional or ``Annotated``
+        (``List[Optional[A]]``, ``List[Annotated[A, ...]]``), in any nesting
+        order, as ``strip_annotation_wrappers`` reads them. Such a list takes
+        the object-grade clip default (off unless stated) but not the
+        comparator substitution: its items are paired by the element class's
+        own matcher and ``match_threshold`` (#415).
+
+        Other spellings (``List[Union[A, B]]``, ``List[Any]``, ``Sequence[A]``)
+        are left out. Their scores do not depend on this answer, since
+        ``StructuredListComparator`` reads the field's stated clip directly.
+        """
+        from .structured_model import StructuredModel
+
+        def is_model(arg) -> bool:
+            return inspect.isclass(arg) and issubclass(arg, StructuredModel)
+
+        strip = ConfigurationHelper.strip_annotation_wrappers
+        try:
+            annotation = strip(getattr(field_info, "annotation", None))
+            if get_origin(annotation) is not list:
+                return False
+            args = get_args(annotation)
+            return bool(args) and is_model(strip(args[0]))
+        except (TypeError, AttributeError):
+            return False
+
+    @staticmethod
     def object_grade_clip(extra) -> bool:
         """The ``clip_under_threshold`` an object-grade field should carry.
 
@@ -394,6 +526,14 @@ class ConfigurationHelper:
             )
         except Exception:
             return False
+
+    @staticmethod
+    def is_tuple_annotation(annotation) -> bool:
+        """Whether an annotation is ``tuple`` or a parameterized tuple.
+
+        ``Optional[...]`` is not unwrapped.
+        """
+        return annotation is tuple or get_origin(annotation) is tuple
 
     @staticmethod
     def is_plain_model_field_type(field_info) -> bool:
@@ -651,6 +791,59 @@ class ConfigurationHelper:
             return False
 
     @staticmethod
+    def _names_exact_collection(annotation) -> bool:
+        """Whether an annotation, wrappers removed, is a tuple, set or frozenset."""
+        annotation = ConfigurationHelper.strip_annotation_wrappers(annotation)
+        # A bare builtin such as `tuple` is its own origin, where the typing
+        # spelling `Tuple` reports `tuple`; both name the same value. A
+        # subclass test, because a NamedTuple is its own origin. `AbstractSet`
+        # and `MutableSet` report their abc origin, and pydantic stores a set
+        # for both. Any other abstract set, such as a dict view or a user
+        # class, keeps its rule: its members need not be hashable, as in
+        # `_same_kind_of_collection`.
+        origin = get_origin(annotation) or annotation
+        if origin in (abc_Set, MutableSet):
+            return True
+        return isinstance(origin, type) and issubclass(origin, (tuple, set, frozenset))
+
+    @staticmethod
+    def _is_exact_collection_field(field_info) -> bool:
+        """Whether a field is a tuple, set or frozenset, or a list of one.
+
+        Each is one value, so with no comparator named it is scored by
+        `ExactComparator`: 1.0 when the two are equal, 0.0 otherwise. The
+        scalar fallback's LevenshteinComparator scored the edit distance
+        between two reprs, so `(1, 2)` against `(2, 1)` scored 0.67 (#659), and
+        a set's repr follows PYTHONHASHSEED (#391).
+
+        A tuple is not routed to `is_object_grade_annotation` on purpose.
+        ANLSStarComparator reads a tuple as one of several allowed answers, so
+        `(1, 2)` against `(2, 1)` scored 1.0, which is further from the truth.
+
+        Read by `StructuredModel._install_object_grade_comparators`, which
+        installs `ExactComparator` on the field at class-definition time so the
+        export names it too, by `get_comparison_info` as the last-resort copy of
+        that substitution, and by its fallback for a field with no
+        `ComparableField`.
+        """
+        try:
+            annotation = ConfigurationHelper.strip_annotation_wrappers(
+                field_info.annotation
+            )
+            if ConfigurationHelper._names_exact_collection(annotation):
+                return True
+            if get_origin(annotation) not in (list, List):
+                return False
+            args = get_args(annotation)
+            # `Optional[Tuple[...]]` and `Annotated[Tuple[...], ...]` are the
+            # same element with a wrapper, so the wrapper comes off first;
+            # without this they kept LevenshteinComparator and the one
+            # annotation scored two ways.
+            return bool(args) and ConfigurationHelper._names_exact_collection(args[0])
+        except Exception:
+            return False
+
+    @staticmethod
     def is_structured_field_type(field_info) -> bool:
         """Check if a field represents a structured type that needs special handling.
 
@@ -724,6 +917,16 @@ class ConfigurationHelper:
         Returns:
             ComparableFieldConfig object with comparison configuration
         """
+        # The read-time half of the list-of-models clip default, for a field
+        # whose forward reference `_install_object_grade_comparators` could not
+        # see (#415). Settled once, when the class is complete; this runs for
+        # every field of every pair, so it costs one global read otherwise.
+        if (
+            _DEFERRED_CLIP_SEEN
+            and field_name in getattr(cls, "_stickler_deferred_clip_fields", ())
+            and getattr(cls, "__pydantic_complete__", False)
+        ):
+            _settle_deferred_clip_fields(cls)
         field_info = cls.model_fields[field_name]
 
         # The comparator instance lives as an attribute on the json_schema_extra
@@ -767,15 +970,34 @@ class ConfigurationHelper:
                 # explicit choice is never overridden, so declaring Levenshtein
                 # on a dict warns once and scores 0.0 rather than raising: raising
                 # would end a corpus run on document N after succeeding on N-1.
-                if not getattr(
-                    json_func, "_comparator_explicit", True
-                ) and ConfigurationHelper._wants_object_grade_comparison(
+                explicit = getattr(json_func, "_comparator_explicit", True)
+                if not explicit and ConfigurationHelper._wants_object_grade_comparison(
                     cls, field_name, field_info
                 ):
                     comparator = ANLSStarComparator()
                     clip_under_threshold = ConfigurationHelper.object_grade_clip(
                         json_func
                     )
+                elif not explicit and ConfigurationHelper._is_exact_collection_field(
+                    field_info
+                ):
+                    # The last-resort copy for a list of tuples, on the same
+                    # terms as the object-grade one above. The substitution that
+                    # matters is the one `_install_object_grade_comparators`
+                    # makes at class-definition time, which also rewrites the
+                    # exported metadata. Swapping the comparator here ALONE was
+                    # the first version of #659's fix: the engine scored 0.5
+                    # while `to_stickler_config()` still named Levenshtein, and
+                    # a model re-imported from that export installed Levenshtein
+                    # explicitly and scored 0.8333 as before. Same consent rule
+                    # too: only when the caller named no comparator. The clip
+                    # default is left as it is, as it is on that path: this is a
+                    # list like any other, not an object-grade shape.
+                    comparator = ExactComparator()
+                    # Effectively explicit, as the install path marks it. An
+                    # inferred comparator never sees a tuple or set pair, which
+                    # would mismatch instead of being scored.
+                    explicit = True
 
                 from .comparison_info import ComparableFieldConfig
 
@@ -784,10 +1006,7 @@ class ConfigurationHelper:
                     threshold=threshold,
                     weight=weight,
                     clip_under_threshold=clip_under_threshold,
-                    # Read exactly as the substitution above reads it.
-                    comparator_explicit=getattr(
-                        json_func, "_comparator_explicit", True
-                    ),
+                    comparator_explicit=explicit,
                 )
 
         # FALLBACK: Legacy JSON schema approach for backward compatibility
@@ -841,6 +1060,12 @@ class ConfigurationHelper:
                 comparator=StructuredModelComparator(),
                 threshold=0.9,  # Higher threshold for structured object matching
                 weight=1.0,
+                # A bare `List[StructuredModel]` keeps partial credit, as one
+                # declared with `ComparableField()` does (#415). A single
+                # nested model keeps the default it had.
+                clip_under_threshold=not (
+                    ConfigurationHelper.is_list_of_structured_models(field_info)
+                ),
             )
 
         # A bare dict annotation declares no keys, so there is no per-key
@@ -878,6 +1103,17 @@ class ConfigurationHelper:
         # Default fallback for primitive fields - use class-level threshold if available
         default_threshold = getattr(cls, "match_threshold", 0.5)
         from .comparison_info import ComparableFieldConfig
+
+        # A tuple or set field with no `ComparableField`, or a list of one, has
+        # no metadata for the install path to amend, so it is decided here, on
+        # the same terms.
+        if ConfigurationHelper._is_exact_collection_field(field_info):
+            return ComparableFieldConfig(
+                comparator=ExactComparator(),
+                threshold=default_threshold,
+                weight=1.0,
+                comparator_explicit=True,
+            )
 
         return ComparableFieldConfig(
             comparator=LevenshteinComparator(), threshold=default_threshold, weight=1.0
