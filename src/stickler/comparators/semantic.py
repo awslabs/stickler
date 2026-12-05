@@ -74,8 +74,13 @@ class SemanticComparator(BaseComparator):
         similarity_function: The actual similarity function
     """
 
+    # Cosine similarity runs from -1.0 to 1.0, but a comparator's score is
+    # documented as 0.0 to 1.0 and the list solvers reject anything outside it,
+    # so a negative similarity (opposite vectors) is clipped to 0.0.
     SIMILARITY_FUNCTIONS = {
-        "cosine_similarity": lambda x, y: 1 - _cosine_distance(x, y)
+        "cosine_similarity": lambda x, y: float(
+            np.clip(1 - _cosine_distance(x, y), 0.0, 1.0)
+        )
     }
 
     DEFAULT_THRESHOLD = 0.7
