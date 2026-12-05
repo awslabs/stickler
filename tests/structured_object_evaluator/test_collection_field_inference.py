@@ -429,30 +429,17 @@ class _FixedScore(BaseComparator):
         return 0.42
 
 
-class TestADeclaredComparatorKeepsItsReachInCompare:
-    """compare() calls a declared comparator on a pair holding a tuple or set,
-    even against a list or a set, as before #391; an inferred one does not."""
+class TestADeclaredComparatorFollowsOneGateInCompare:
+    """compare() calls a declared comparator on a tuple against a set, as
+    compare_with() does, and an inferred one on neither. A tuple or set against
+    a list is a mismatch in both readers (#719): compare() used to call the
+    declared comparator there, while compare_with() reported a false discovery.
+    """
 
     @pytest.mark.parametrize(
         "annotation, comparator, gt, pred, score",
         [
-            (
-                Sequence[float],
-                PointDistanceComparator(max_distance=1.0),
-                (1.0, 2.0),
-                [1.0, 2.0],
-                1.0,
-            ),
-            (Any, _FixedScore(), (1.0, 2.0), [1.0, 2.0], 0.42),
-            (Any, _FixedScore(), [1.0, 2.0], (1.0, 2.0), 0.42),
             (Any, _FixedScore(), {1, 2}, (1, 2), 0.42),
-            (
-                Sequence[float],
-                BBoxIoUComparator(),
-                (0, 0, 10, 10),
-                [0, 0, 10, 10],
-                1.0,
-            ),
             (Any, LevenshteinComparator(), (1, 2), {1, 2}, 0.6667),
         ],
     )
@@ -462,6 +449,54 @@ class TestADeclaredComparatorKeepsItsReachInCompare:
             score, abs=1e-4
         )
         assert model(f=gt).compare(model(f=pred)) == pytest.approx(score, abs=1e-4)
+
+    @pytest.mark.parametrize(
+        "annotation, comparator, gt, pred",
+        [
+            (
+                Any,
+                PointDistanceComparator(max_distance=1.0),
+                (1.0, 2.0),
+                [1.0, 2.0],
+            ),
+            (
+                Sequence[float],
+                PointDistanceComparator(max_distance=1.0),
+                (1.0, 2.0),
+                [1.0, 2.0],
+            ),
+            (Any, _FixedScore(), (1.0, 2.0), [1.0, 2.0]),
+            (Any, _FixedScore(), [1.0, 2.0], (1.0, 2.0)),
+            (Any, _FixedScore(), {1, 2}, [1, 2]),
+            (Sequence[float], BBoxIoUComparator(), (0, 0, 10, 10), [0, 0, 10, 10]),
+        ],
+    )
+    def test_a_list_against_a_tuple_or_set_mismatches_in_both_readers(
+        self, annotation, comparator, gt, pred
+    ):
+        model = _holder(annotation, ComparableField(comparator=comparator))
+        assert _readers(model, gt, pred) == (0.0, ["fd"], 0.0)
+        assert model(f=gt).compare(model(f=pred)) == 0.0
+
+    def test_listed_models_do_not_pair_on_a_tuple_against_a_list(self):
+        """Pairing reads compare(), so the item paired at 1.0 and counted as a
+        true positive whose only field compare_with() scored 0.0."""
+
+        class Point(StructuredModel):
+            pt: Any = ComparableField(
+                comparator=PointDistanceComparator(max_distance=1.0)
+            )
+
+        class Scene(StructuredModel):
+            pts: List[Point] = ComparableField()
+
+        gt = Scene(pts=[Point(pt=(1.0, 2.0))])
+        pred = Scene(pts=[Point(pt=[1.0, 2.0])])
+        assert gt.pts[0].compare(pred.pts[0]) == 0.0
+        result = gt.compare_with(pred, include_confusion_matrix=True)
+        counts = result["confusion_matrix"]["fields"]["pts"]["overall"]
+        assert (counts["tp"], counts["fd"]) == (0, 1)
+        assert result["field_scores"]["pts"] == 0.0
 
     @pytest.mark.parametrize("gt, pred", [((1.0, 2.0), [1.0, 2.0]), ((1, 2), {1, 2})])
     def test_an_inferred_one_is_not_called(self, gt, pred):
@@ -491,8 +526,9 @@ class TestADeclaredComparatorScoresAsBefore:
     """A declared comparator on an ``Any`` field, measured before #391.
 
     Each row is ``(compare(), compare_with())`` for the pairs above, in order.
-    A tuple against a list still scores in ``compare()`` and 0.0 in
-    ``compare_with()``, as it did.
+    The rows that hold a list are the exception: ``compare()`` scored them, and
+    since #719 it gives 0.0 as ``compare_with()`` does. Where the two numbers
+    still differ, the raw score is under the field's threshold.
     """
 
     @pytest.mark.parametrize(
@@ -501,8 +537,8 @@ class TestADeclaredComparatorScoresAsBefore:
             pytest.param(
                 PointDistanceComparator(max_distance=1.0),
                 [
-                    (1.0, 0.0),
-                    (1.0, 0.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
                     (1.0, 1.0),
                     (0.0, 0.0),
                     (0.0, 0.0),
@@ -516,36 +552,36 @@ class TestADeclaredComparatorScoresAsBefore:
             pytest.param(
                 _TypeAware(),
                 [
-                    (0.7, 0.0),
-                    (0.7, 0.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
                     (0.3, 0.0),
                     (0.3, 0.0),
                     (0.7, 0.7),
                     (0.7, 0.7),
                     (0.3, 0.0),
-                    (0.7, 0.0),
-                    (0.7, 0.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
                 ],
                 id="custom",
             ),
             pytest.param(
                 LevenshteinComparator(),
                 [
-                    (0.8, 0.0),
-                    (0.8, 0.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
                     (1.0, 1.0),
                     (0.8, 0.8),
                     (0.6667, 0.6667),
                     (0.6667, 0.6667),
                     (0.5, 0.5),
-                    (0.8571, 0.0),
+                    (0.0, 0.0),
                     (0.0, 0.0),
                 ],
                 id="levenshtein",
             ),
             pytest.param(
                 BBoxIoUComparator(),
-                [(0.0, 0.0)] * 7 + [(1.0, 0.0), (0.0, 0.0)],
+                [(0.0, 0.0)] * 9,
                 id="bbox-iou",
             ),
         ],
