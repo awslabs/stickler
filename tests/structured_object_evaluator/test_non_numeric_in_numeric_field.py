@@ -6,9 +6,9 @@ construction, so a bulk run died on that document. These classes now keep a
 string the numeric type rejects, as written, and ``NumericComparator`` scores
 it. A value the numeric type accepts is stored exactly as before.
 
-A class written by hand, built with ``ModelFactory.create_model_from_fields()``
-or built by ``from_pydantic()``, keeps pydantic's validation: those are the
-caller's own classes. So does a decision field, such as a ``Score``, in a
+A class written by hand, built by ``from_pydantic()``, or built with
+``ModelFactory.create_model_from_fields()`` on a base of the caller's own, keeps
+pydantic's validation: those are the caller's own classes. So does a decision field, such as a ``Score``, in a
 rebuilt class.
 """
 
@@ -951,13 +951,17 @@ _UNVALIDATED = {
     "bytes": b"5",
     "decimal": Decimal("1.5"),
     "fraction": Fraction(3, 2),
+    "decimal nan": Decimal("NaN"),
 }
 
 
 _NUMPY_VALUES = {
     "np.int64": np.int64(2),
+    "np.uint8": np.uint8(3),
     "np.float32": np.float32(1.5),
     "np.float64": np.float64(2.5),
+    "np.bool_": np.bool_(True),
+    "np.array": np.array([1.0]),
 }
 
 
@@ -967,10 +971,16 @@ _NUMPY_VALUES = {
 _JSON_MODE_NOW_WRITTEN = {
     ("f", "decimal"),
     ("f", "fraction"),
+    ("f", "decimal nan"),
     ("f", "np.float32"),
     ("f", "np.int64"),
+    ("f", "np.uint8"),
+    ("f", "np.bool_"),
+    ("f", "np.array"),
     ("n", "np.int64"),
+    ("n", "np.uint8"),
     ("on", "np.int64"),
+    ("on", "np.uint8"),
 }
 
 

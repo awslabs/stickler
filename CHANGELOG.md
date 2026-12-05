@@ -25,7 +25,9 @@ Each release links to full notes on the
   ([#462](https://github.com/awslabs/stickler/issues/462)).
 
 - **A non-numeric string in a numeric field is scored instead of aborting the
-  run.** A prediction holding `"N/A"`, `""` or `"see attached"` in a `number` or
+  run.** Upgrade note: under strict validation, including
+  `model_validate_json(..., strict=True)`, a numeric string such as `"1234.5"`
+  is now kept as a string rather than raising. A prediction holding `"N/A"`, `""` or `"see attached"` in a `number` or
   `integer` property of `from_json_schema()`, or a `float` or `int` field of
   `model_from_json()`, raised `ValidationError` when the model was built, so a
   bulk run stopped at that document. Such a string is now kept as written and
@@ -40,11 +42,13 @@ Each release links to full notes on the
   `""` or `None` scores 1.0). Only strings in a numeric or optional numeric
   field are kept; a list or a dict there, an element of a numeric array, a
   union of two numeric types or a mixed numeric enum, and a string in a class
-  written by hand or built by `ModelFactory.create_model_from_fields()` or
-  `from_pydantic()` still raise. A decision field, such as a `Score`, keeps its
-  own validation. Upgrade note: under strict validation, including
-  `model_validate_json(..., strict=True)`, a numeric string such as `"1234.5"`
-  is now kept as a string rather than raising
+  written by hand, built by `from_pydantic()`, or built by
+  `ModelFactory.create_model_from_fields()` on a base that is not itself
+  schema- or config-built, still raise. A decision field, such as a `Score`,
+  keeps its own validation, and so does a field a subclass redeclares as
+  anything other than a number. `model_dump(mode="json")` now writes a
+  `Decimal`, `Fraction` or numpy number set on such a field without validation
+  as `model_dump_json()` does
   ([#310](https://github.com/awslabs/stickler/issues/310)).
 
 ## [1.1.0] - 2026-12-04
