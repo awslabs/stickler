@@ -816,25 +816,22 @@ class StructuredModel(BaseModel):
         which suppressed the substitution and made the round-tripped model raise
         on a field the original scored fine.
 
-        This covered ONLY the singular mapping until #319. The other three
-        shapes were substituted at read time alone, so the exported schema
-        disagreed with the engine for every one of them -- on a plain-model field
-        that divergence was introduced by #319 itself, and on ``List[Dict[...]]``
-        it was inherited. All four now take one path.
+        All four object-grade shapes (a mapping, a plain ``BaseModel``, and a
+        list of either) take this one path (#319) when the annotation has
+        resolved by class definition. A field whose annotation resolves only
+        later, such as a forward reference completed by ``model_rebuild()``,
+        misses it and is substituted at read time by
+        ``ConfigurationHelper.get_comparison_info`` instead.
 
         Nothing the caller stated is overridden: an explicit ``comparator`` or an
         explicit ``clip_under_threshold`` is left exactly as written.
         """
-        # Resolve annotations before testing them. Under `from __future__ import
-        # annotations` (PEP 563) or with a quoted annotation, `__annotations__`
-        # holds the STRING "Dict[str, Any]", which is not a mapping annotation,
-        # so every field was skipped and the substitution silently did nothing --
-        # reintroducing the exact schema/engine divergence this method exists to
-        # prevent, in any module that uses PEP 563.
-        # `model_fields` rather than `__annotations__`: its annotations are
-        # already resolved, so a module using `from __future__ import annotations`
-        # (PEP 563) is handled without special-casing the string form, and its
-        # `FieldInfo` is the object every reader consults.
+        # `model_fields`, not `__annotations__`: under `from __future__ import
+        # annotations` (PEP 563) or a quoted annotation, `__annotations__` holds
+        # the unresolved string "Dict[str, Any]", which the mapping check below
+        # would silently skip, reintroducing the schema/engine divergence this
+        # method exists to prevent. `model_fields`'s annotations are already
+        # resolved, and its `FieldInfo` is the object every reader consults.
         #
         # A class pydantic could not complete yet holds an unresolved forward
         # reference, so a `List["Item"]` cannot be recognised below. The fields
@@ -860,12 +857,9 @@ class StructuredModel(BaseModel):
             # built, and caching a False computed from an annotation that has not
             # resolved yet would outlive the annotation becoming readable.
             #
-            # This is the widening #316 deferred to here. It gated the comparator
-            # substitution to the singular mapping and admitted `List[Dict[...]]`
-            # for the clip amendment only, on the grounds that installing the
-            # comparator at definition time changes what `to_json_schema()` exports
-            # for that shape -- which is exactly the reader alignment this branch is
-            # for. All four object-grade shapes now take the one path.
+            # All four object-grade shapes take this one path (#319): installing
+            # the comparator at definition time, not read time, is what keeps
+            # `to_json_schema()` in agreement with the engine for each of them.
             if ConfigurationHelper.is_list_of_structured_models(field_info):
                 # `List[StructuredModel]` takes the object-grade clip default
                 # but keeps its own matcher, so only the clip is amended. Written
@@ -1796,7 +1790,7 @@ class StructuredModel(BaseModel):
         from .json_schema_field_converter import JsonSchemaFieldConverter
         from .model_factory import ModelFactory
 
-        # Subtask 4.2: Validate JSON Schema
+        # Validate against the JSON Schema spec before reading any field from it
         try:
             validate_json_schema(schema)
         except Exception as e:
@@ -1810,7 +1804,7 @@ class StructuredModel(BaseModel):
         ):
             raise ValueError("JSON Schema must contain 'properties'")
 
-        # Subtask 4.3: Extract model-level configuration
+        # Model-level metadata lives in x-aws-stickler-* extension keys
         model_name = schema.get("x-aws-stickler-model-name", "DynamicModel")
         match_threshold = schema.get("x-aws-stickler-match-threshold", 0.7)
 

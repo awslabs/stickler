@@ -77,7 +77,6 @@ class ANLSTree(abc.ABC):
             ValueError: If the object type is unsupported or if a tuple is used in a prediction.
         """
         # Import locally to avoid circular imports
-        # These classes will be implemented in separate files
         from .dict_tree import ANLSDict
         from .leaf_tree import ANLSLeaf
         from .list_tree import ANLSList
