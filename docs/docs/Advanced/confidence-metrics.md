@@ -167,11 +167,13 @@ AUROC treats confidence evaluation as a binary classification problem:
 
 | AUROC Range | Interpretation |
 |-------------|---------------|
-| 0.7 - 1.0 | Well calibrated. Confidence correlates with correctness. |
+| 0.7 - 1.0 | Confidence ranks right answers above wrong ones. |
 | ~0.5 | Random. Confidence provides no signal. |
-| < 0.5 | Inversely calibrated. Confidence correlates with errors. |
+| < 0.5 | Confidence is higher on errors. |
 
 AUROC returns `None` when all predictions match (no negative class) or all fail (no positive class).
+
+AUROC measures ranking, not calibration. To check whether 0.9 means 90% right, use `ECEMetric` and compare each bin's `accuracy` with its `mean_confidence`. `BrierScoreMetric` also rewards confidence that separates right answers from wrong ones, so a lower Brier score alone does not mean better calibration.
 
 ## Error Capture at Review Budget
 
