@@ -811,3 +811,65 @@ def test_a_score_field_in_a_rebuilt_nested_model_rejects_a_string(builder, where
     instance = Rebuilt(**data(good))
     inner = instance.triage if where == "nested" else instance.queue[0]
     assert (inner.severity, inner.amount) == (2, "N/A")
+
+
+@pytest.mark.filterwarnings("ignore:Decision field")
+@pytest.mark.parametrize("builder", ["stickler_config", "json_schema"])
+@pytest.mark.parametrize("value", ["high", "5", "N/A"])
+def test_a_score_question_rebuilt_from_its_export_rejects_a_string(builder, value):
+    """The decision models guide's own route: ``model_from_questions()``."""
+    from stickler.integrations.systemone import model_from_questions
+
+    Triage = model_from_questions(
+        {"severity": {"type": "score", "criteria": ["low", "medium", "high"]}}
+    )
+    Rebuilt = _rebuilt(Triage, builder)
+    with pytest.raises(ValidationError):
+        Triage(severity=value)
+    with pytest.raises(ValidationError):
+        Rebuilt(severity=value)
+    assert Rebuilt(severity=2).severity == 2
+
+
+@pytest.mark.filterwarnings("ignore:Decision field")
+@pytest.mark.parametrize("how", ["class", "factory"])
+def test_a_subclass_that_redeclares_a_numeric_field_as_a_score_keeps_its_validation(
+    how,
+):
+    """The fallback validator is inherited by name; a Score there still raises."""
+    Base = schema_model("number", required=False)
+    if how == "class":
+
+        class Sub(Base):
+            amount: Optional[int] = Score(criteria=["low", "mid", "high"])
+
+    else:
+        Sub = ModelFactory.create_model_from_fields(
+            "Sub",
+            {"amount": (Optional[int], Score(criteria=["low", "mid", "high"]))},
+            base_class=Base,
+        )
+    for value in ("high", "N/A"):
+        with pytest.raises(ValidationError):
+            Sub(amount=value)
+    assert Sub(amount=1).amount == 1
+    assert Base(amount="N/A").amount == "N/A"
+
+
+@pytest.mark.filterwarnings("ignore:Decision field")
+@pytest.mark.parametrize("builder", ["stickler_config", "json_schema"])
+def test_a_rebuilt_score_field_gets_neither_the_validator_nor_the_serializer(builder):
+    """A decision field is left out when the class is built, not only at validation."""
+    Rebuilt = _rebuilt(_Triage, builder)
+    severity = Rebuilt.model_fields["severity"]
+    assert not any("SerializeByValue" in repr(m) for m in severity.metadata)
+    assert any(
+        "SerializeByValue" in repr(m) for m in Rebuilt.model_fields["amount"].metadata
+    )
+    validated = {
+        field
+        for decorator in Rebuilt.__pydantic_decorators__.field_validators.values()
+        for field in decorator.info.fields
+    }
+    assert "severity" not in validated
+    assert "amount" in validated

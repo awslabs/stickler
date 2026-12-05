@@ -79,13 +79,26 @@ def numeric_field_names(field_definitions: Dict[str, tuple]) -> List[str]:
     ]
 
 
-def _keep_unparseable_string(cls, value: Any, handler: Any) -> Any:
+def _keep_unparseable_string(cls, value: Any, handler: Any, info: Any) -> Any:
     try:
         return handler(value)
     except ValidationError:
-        if isinstance(value, str):
+        if isinstance(value, str) and not _is_decision_field(cls, info.field_name):
             return value
         raise
+
+
+def _is_decision_field(cls: Any, name: Any) -> bool:
+    """Whether ``cls`` declares ``name`` as a decision field.
+
+    Checked when a value is validated as well as when the class is built: the
+    validator is inherited by name, so a subclass that redeclares an inherited
+    numeric field as a ``Score`` would otherwise keep a string there too.
+    """
+    from stickler.decisions.primitives import field_decision_spec
+
+    field_info = (getattr(cls, "model_fields", None) or {}).get(name)
+    return field_decision_spec(field_info) is not None
 
 
 class _SerializeByValue:
