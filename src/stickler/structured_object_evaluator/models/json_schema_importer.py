@@ -748,7 +748,10 @@ class JsonSchemaImporter:
             spec = spec_from_question(question["type"], question.get("criteria"))
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid x-aws-stickler-decision on field '{field_path}': {exc}") from exc
-        kwargs: Dict[str, Any] = {"default": None}
+        from .field_converter import _decision_default
+
+        default = None if field_info.is_required() else field_info.default
+        kwargs: Dict[str, Any] = {"default": _decision_default(spec, default, field_path)}
         if field_info.description:
             kwargs["description"] = field_info.description
         try:
