@@ -256,7 +256,7 @@ Weights are configured per-field via `ComparableField` metadata. Default weight 
 
 ### `clip_under_threshold`
 
-When enabled on a field, a score below the threshold contributes 0.0 instead of its partial similarity. On a `StructuredModel` declared in Python it is on by default, except on dict and plain-model fields, lists of them, and lists of `StructuredModel`. For a few spellings of a list of models `explain()` still reports `True` when it is unset, a [known gap](../../Advanced/classification-logic.md#list-contract). JSON Schema and the zero-config path have their own defaults ([JSON Schema](../../Guides/Evaluation/README.md#extension-reference), [zero-config](../../API-Reference/auto.md#inference)). It holds for every field kind; the layer that applies it differs.
+When enabled on a field, a score below the threshold contributes 0.0 instead of its partial similarity. On a `StructuredModel` declared in Python it is on by default, except on dict and plain-model fields, lists of them, and lists of `StructuredModel` (whatever the spelling, including `List[Union[A, B]]`, `Sequence[A]`, `List[Any]`, `List[Optional[A]]` and `List[Annotated[A, ...]]`). On a zero-config `List[BaseModel]`, `explain()` still reports `True` when it is unset, a [known gap](../../Advanced/classification-logic.md#list-contract). JSON Schema and the zero-config path have their own defaults ([JSON Schema](../../Guides/Evaluation/README.md#extension-reference), [zero-config](../../API-Reference/auto.md#inference)). It holds for every field kind; the layer that applies it differs.
 
 For a primitive or a single nested `StructuredModel`, `FieldComparator` clips when producing `threshold_applied_score`, and the engine's percolation loop uses the already-clipped score:
 

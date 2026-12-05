@@ -377,8 +377,12 @@ class JsonSchemaFieldConverter:
                 property_schema["additionalProperties"] = {"type": value_type}
         add_exportable_default(property_schema, field_info)
 
-        # Extract metadata and build extensions using consolidated helper
-        metadata = self._extract_field_metadata(field_info)
+        # Extract metadata and build extensions using consolidated helper.
+        # ``Sequence[Model]`` is exported as a scalar; its clip is still the
+        # list-of-models default (#691).
+        metadata = ConfigurationHelper.apply_model_list_clip(
+            field_info, self._extract_field_metadata(field_info)
+        )
         extensions = self._build_comparison_extensions(
             metadata, output_format="json_schema"
         )
@@ -452,8 +456,12 @@ class JsonSchemaFieldConverter:
                 warn_unmapped_export(field_type, where, '"str"')
         field_config = {"type": stickler_type}
 
-        # Extract metadata and build extensions using consolidated helper
-        metadata = self._extract_field_metadata(field_info)
+        # Extract metadata and build extensions using consolidated helper.
+        # As in field_to_property(): a ``Sequence[Model]`` is written as a
+        # scalar, and its clip is the list-of-models default (#691).
+        metadata = ConfigurationHelper.apply_model_list_clip(
+            field_info, self._extract_field_metadata(field_info)
+        )
         extensions = self._build_comparison_extensions(
             metadata, output_format="stickler_config"
         )
