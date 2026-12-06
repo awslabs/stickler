@@ -24,6 +24,17 @@ Each release links to full notes on the
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
 
+### Documentation
+
+- Best Practices starts from `stickler.evaluate(gt, pred).explain()`, says
+  clipping is on by default (its example now turns it off to keep partial
+  credit), sends dates to the `DateComparator` page and comparator speed to the
+  catalog's selection table, and says `document_non_matches` lists every field
+  that did not match. Agentic Development is for agents that use Stickler; the
+  repository navigation for agents that change Stickler moved to the
+  Contributing guide and now says there is one `AGENTS.md`
+  ([#499](https://github.com/awslabs/stickler/issues/499)).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
