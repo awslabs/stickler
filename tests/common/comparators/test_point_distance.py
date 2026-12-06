@@ -113,6 +113,34 @@ class TestStructuredModel:
         )
         assert result["field_scores"]["position"] == 0.5
 
+    def test_list_typed_single_point_field_scores_whole(self):
+        class Detection(StructuredModel):
+            position: List[float] = ComparableField(
+                comparator=PointDistanceComparator(max_distance=10.0),
+                threshold=0.5,
+            )
+
+        assert Detection(position=[1, 2, 3]).compare_with(
+            Detection(position=[1, 2, 3])
+        )["field_scores"]["position"] == 1.0
+        result = Detection(position=[0, 0, 0]).compare_with(
+            Detection(position=[0, 3, 4]), include_confusion_matrix=True
+        )
+        assert result["field_scores"]["position"] == 0.5
+        overall = result["confusion_matrix"]["fields"]["position"]["overall"]
+        assert {k: overall[k] for k in ("tp", "fd", "fa", "fn")} == {
+            "tp": 1,
+            "fd": 0,
+            "fa": 0,
+            "fn": 0,
+        }
+
+    def test_scores_as_one_value_hook(self, comparator):
+        assert comparator.scores_as_one_value([1, 2]) is True
+        assert comparator.scores_as_one_value([1, 2, 3]) is True
+        assert comparator.scores_as_one_value([[0, 0], [1, 1]]) is False
+        assert comparator.scores_as_one_value([1]) is False
+
     def test_list_of_points_field_matches_by_distance(self):
         class Scene(StructuredModel):
             points: List[List[float]] = ComparableField(
@@ -147,6 +175,50 @@ class TestImport:
         reimported = StructuredModel.from_json_schema(model.to_json_schema())
         comparator = reimported._get_comparison_info("points").comparator
         assert comparator.max_distance == 10.0
+
+    def test_json_schema_single_point_scores_identical_one_and_round_trips(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "pos": {
+                    "type": "array",
+                    "items": {"type": "number"},
+                    "x-aws-stickler-comparator": "PointDistanceComparator",
+                    "x-aws-stickler-comparator-config": {"max_distance": 1.0},
+                }
+            },
+        }
+        model = StructuredModel.from_json_schema(schema)
+        identical = model(pos=[1, 2, 3]).compare_with(model(pos=[1, 2, 3]))
+        assert identical["field_scores"]["pos"] == 1.0
+        assert model(pos=[0, 0]).compare_with(model(pos=[0.3, 0.4]))[
+            "field_scores"
+        ]["pos"] == pytest.approx(0.5)
+
+        reimported = StructuredModel.from_json_schema(model.to_json_schema())
+        assert reimported(pos=[1, 2, 3]).compare_with(
+            reimported(pos=[1, 2, 3])
+        )["field_scores"]["pos"] == 1.0
+
+    def test_stickler_config_list_single_point(self):
+        config = {
+            "model_name": "Detection",
+            "fields": {
+                "pos": {
+                    "type": "list",
+                    "comparator": "PointDistanceComparator",
+                    "comparator_config": {"max_distance": 10.0},
+                    "threshold": 0.5,
+                }
+            },
+        }
+        model = StructuredModel.model_from_json(config)
+        assert model(pos=[1, 2, 3]).compare_with(model(pos=[1, 2, 3]))[
+            "field_scores"
+        ]["pos"] == 1.0
+        assert model(pos=[0, 0]).compare_with(model(pos=[3, 4]))[
+            "field_scores"
+        ]["pos"] == 0.5
 
     def test_stickler_config_import(self):
         config = {
