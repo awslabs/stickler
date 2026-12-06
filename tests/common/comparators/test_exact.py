@@ -1,7 +1,8 @@
 """Tests for ExactComparator."""
 
 from decimal import Decimal
-from enum import Enum
+from enum import Enum, StrEnum
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -277,7 +278,8 @@ class TestExactComparatorSets:
 
     def test_a_str_enum_member_is_not_its_plain_string(self):
         """A str-mixin enum member is a str, so `==` and the fold both merge it with
-        its plain value. The scalar path reads it by its type, and so does a member."""
+        its plain value. The scalar path compares its str(), which is "SE.A", not
+        "A", so it stays apart there, and so it does as a member."""
 
         class SE(str, Enum):
             A = "A"
@@ -286,6 +288,54 @@ class TestExactComparatorSets:
             assert comparator.compare(SE.A, "A") == 0.0
             assert comparator.compare({SE.A}, {"A"}) == 0.0
             assert comparator.compare({SE.A}, {SE.A}) == 1.0
+
+    @pytest.mark.parametrize(
+        "member",
+        [
+            pytest.param(StrEnum("SE", {"A": "A"}).A, id="StrEnum"),
+            pytest.param(np.str_("A"), id="np.str_"),
+        ],
+    )
+    def test_a_str_subclass_member_is_its_plain_string(self, member):
+        """A str subclass whose `str()` is its text is that text as a scalar, in
+        both case modes, because the scalar path compares only `str()`. So it is
+        as a member. The str-mixin enum above differs: its `str()` is "SE.A".
+        """
+        for comparator in (self.comparator, self.case_insensitive):
+            assert str(member) == "A"
+            assert comparator.compare(member, "A") == 1.0
+            assert comparator.compare({member}, {"A"}) == 1.0
+            assert comparator.compare({member}, {member}) == 1.0
+
+    def test_case_insensitive_folds_a_str_subclass_member(self):
+        """The fold reaches the text of a str subclass, as it reaches a plain str."""
+        member = np.str_("A")
+        assert self.case_insensitive.compare(member, "a") == 1.0
+        assert self.case_insensitive.compare({member}, {"a"}) == 1.0
+        assert self.comparator.compare({member}, {"a"}) == 0.0
+
+    @pytest.mark.parametrize(
+        "left, right",
+        [
+            pytest.param(1, Fraction(1), id="int-Fraction"),
+            pytest.param(1, np.int64(1), id="int-np.int64"),
+        ],
+    )
+    def test_members_with_the_same_text_and_different_types_stay_apart(
+        self, left, right
+    ):
+        """`1` and `Fraction(1)` have the same text, so the scalar path, which
+        compares text only, scores them 1.0. As members they score 0.0, because
+        the key keeps the type. Both are non-strings, so both take the same
+        line of `_normalize_member`, and only the type in the key separates
+        them. The pairs `1`, `1.0` and `True` do not pin this: their text
+        already differs. `{1}` against `{"1"}` does not either: `"1"` leaves
+        by an earlier line, as a tuple.
+        """
+        assert not isinstance(left, str) and not isinstance(right, str)
+        assert str(left) == str(right)
+        assert self.comparator.compare(left, right) == 1.0
+        assert self.comparator.compare({left}, {right}) == 0.0
 
     def test_case_insensitive_folds_nested_sets(self):
         """Case folding reaches a set inside the set, whatever the inner order."""

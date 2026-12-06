@@ -139,13 +139,19 @@ class ExactComparator(BaseComparator):
 def _normalize_member(value: Any, fold: bool) -> tuple:
     """Make one set member comparable without depending on iteration order.
 
-    A member is told apart exactly as it is when compared as a scalar
-    (``ExactComparator._compare``), which reads a value by its type and its
-    text. So the key is ``(type, str(value))``: members Python treats as equal
-    but that are written differently, such as ``1``, ``1.0`` and ``True``, or
-    ``0.0`` and ``-0.0``, stay distinct, where the ``==`` of a set merges them.
+    A member is told apart as it is when compared as a scalar
+    (``ExactComparator._compare``), with one exception below. The scalar
+    path compares two values by their text, and by nothing else. So the
+    key holds the text: members Python treats as equal but that are
+    written differently, such as ``0.0`` and ``-0.0``, or ``Decimal("1")``
+    and ``Decimal("1.0")``, stay distinct, where the ``==`` of a set merges
+    them. A string, a str subclass included, is keyed by its text alone.
     A string is case-folded when ``fold`` is set. A nested set becomes a
     frozenset of normalised members, so it is both order-independent and folded.
+    The exception is the type in the key of a non-string member. Two values
+    of different types with the same text, such as ``1`` and ``Fraction(1)``,
+    score 1.0 as scalars and 0.0 as members. The type keeps ``1``, ``1.0``
+    and ``True`` apart, which the text alone would not.
     A NaN becomes one marker for its family, so two NaN members compare equal
     where the scalar path scores two NaNs 1.0, and stay apart where it scores
     them 0.0. The scalar path reads two NaNs by their text (``str()``), which
@@ -156,10 +162,13 @@ def _normalize_member(value: Any, fold: bool) -> tuple:
         return (frozenset, frozenset(_normalize_member(item, fold) for item in value))
     if isinstance(value, tuple):
         return (type(value), tuple(_normalize_member(item, fold) for item in value))
-    if type(value) is str:
-        # Only a plain str is folded. A str subclass, such as a str-mixin enum
-        # member, is its own type as a scalar, so it keeps its type and text.
-        return (str, value.casefold()) if fold else (str, value)
+    if isinstance(value, str):
+        # Every str is keyed by its text, a str subclass too. The scalar path
+        # runs str() and compares the result, so a StrEnum member and an
+        # np.str_ equal their plain string there. The str-mixin enum does not:
+        # its str() is "SE.A", so its text already keeps it apart.
+        text = str(value)
+        return (str, text.casefold() if fold else text)
     if _is_nan(value):
         # A float NaN is absent under the shared policy (BaseComparator.compare),
         # and two absent values score 1.0. A set tests membership with ==, and
