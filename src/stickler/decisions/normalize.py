@@ -79,7 +79,14 @@ def _is_number(value: Any) -> bool:
 def _probability(value: Any, where: str) -> float:
     if not _is_number(value):
         raise AnswerError(f"{where}: probability must be a number, got {value!r}")
-    p = float(value)
+    # Some Real values cannot be converted: float() raises on them. They are
+    # refused here as the same answer error, so none escapes it.
+    try:
+        p = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise AnswerError(
+            f"{where}: probability must be a number, got {value!r}"
+        ) from None
     if not np.isfinite(p) or p < 0.0 or p > 1.0:
         raise AnswerError(f"{where}: probability must be between 0 and 1, got {value!r}")
     return p

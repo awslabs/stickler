@@ -2,6 +2,8 @@
 
 import json
 import warnings
+from decimal import Decimal
+from fractions import Fraction
 from typing import List, Optional
 
 import numpy as np
@@ -622,6 +624,34 @@ BAD_CHOICE = {"type": "choice", "probabilities": {"billing": 1.7, "tech": 0.0}}
 def test_on_invalid_missing_keeps_the_other_answers():
     pred = Lenient.from_json({"queue": BAD_CHOICE, "urgent": GOOD_NOUL})
     assert (pred.queue, pred.urgent) == (None, True)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(np.timedelta64(1, "s"), id="np.timedelta64"),
+        pytest.param(Decimal("sNaN"), id="Decimal-sNaN"),
+        pytest.param(Fraction(10**400), id="Fraction-overflow"),
+    ],
+)
+def test_on_invalid_missing_covers_a_real_number_float_cannot_read(value):
+    """A number ``float()`` cannot convert is as malformed as 1.7: with
+    ``on_invalid="missing"`` it is rejected on its own, and the document loads."""
+    bad = {"type": "choice", "probabilities": {"billing": value, "tech": 0.0}}
+    pred = Lenient.from_json({"queue": bad, "urgent": GOOD_NOUL})
+    assert (pred.queue, pred.urgent) == (None, True)
+
+
+def test_a_real_number_float_cannot_read_raises_an_answer_error_by_default():
+    class Strict(StructuredModel):
+        queue: Optional[str] = Choice(["billing", "tech"])
+
+    bad = {
+        "type": "choice",
+        "probabilities": {"billing": np.timedelta64(1, "s"), "tech": 0.0},
+    }
+    with pytest.raises(AnswerError, match="probability must be a number"):
+        Strict.from_json({"queue": bad})
 
 
 def test_on_invalid_defaults_to_raise():

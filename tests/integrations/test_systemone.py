@@ -483,6 +483,12 @@ class TestPublishedShapes:
             pytest.param(np.bool_(True), id="np.bool_"),
             pytest.param("0.7", id="str"),
             pytest.param(None, id="None"),
+            # Registered as Real, but float() cannot convert them. They must
+            # be refused as an answer error, not escape from it.
+            pytest.param(np.timedelta64(1, "s"), id="np.timedelta64"),
+            pytest.param(Decimal("sNaN"), id="Decimal-sNaN"),
+            pytest.param(Fraction(10**400), id="Fraction-overflow"),
+            pytest.param(np.array([0.7]), id="1-d-array"),
         ],
     )
     def test_a_non_number_is_not_a_probability(self, value):
