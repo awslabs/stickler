@@ -1433,14 +1433,23 @@ class TestInputLengthCap:
             cmp.compare("Wednesday, January 1, 2025", "2025-01-01") == 1.0
         )
 
-    def test_cap_completes_quickly(self):
-        import time
+    def test_cap_rejects_before_parsing(self, monkeypatch):
+        # Check the work done, not the time taken: the over-length side
+        # must never reach dateutil, whatever the runner's speed.
+        from stickler.comparators import date as date_module
+
+        parsed = []
+        real_parse = date_module._dateutil_parser.parse
+
+        def recording_parse(timestr, *args, **kwargs):
+            parsed.append(timestr)
+            return real_parse(timestr, *args, **kwargs)
+
+        monkeypatch.setattr(date_module._dateutil_parser, "parse", recording_parse)
 
         cmp = DateComparator()
         big = "z" * 200_000
-        start = time.perf_counter()
-        cmp.compare(big, "2025-01-01")
-        elapsed = time.perf_counter() - start
-        # Generous bound: capped rejection is sub-millisecond; an
-        # uncapped dateutil parse of 200k chars is tens of ms or more.
-        assert elapsed < 0.01
+        assert cmp.compare(big, "2025-01-01") == 0.0
+        # The short side is still parsed, which shows the patch is live.
+        assert parsed
+        assert set(parsed) == {"2025-01-01"}

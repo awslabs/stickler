@@ -2,9 +2,9 @@
 
 """Test to verify the single traversal optimization works correctly."""
 
-import time
 from typing import List
 
+from stickler.comparators.base import BaseComparator
 from stickler.comparators.levenshtein import LevenshteinComparator
 from stickler.structured_object_evaluator.models.comparable_field import ComparableField
 from stickler.structured_object_evaluator.models.structured_model import StructuredModel
@@ -89,7 +89,7 @@ class TestSingleTraversalOptimization:
         assert "cm_recall" in confusion_matrix["overall"]["derived"]
         assert "cm_f1" in confusion_matrix["overall"]["derived"]
 
-    def test_performance_comparison_demo(self):
+    def test_performance_comparison_demo(self, monkeypatch):
         """Demonstrate that we're getting everything in a single pass."""
 
         class ComplexProduct(StructuredModel):
@@ -150,15 +150,26 @@ class TestSingleTraversalOptimization:
             ],
         )
 
-        # Single traversal gets everything at once
-        start_time = time.time()
+        # Count comparator calls rather than time them, so a slow runner
+        # can't fail the test.
+        original_compare = BaseComparator.compare
+        comparison_calls = 0
 
+        def count_compare(self, str1, str2):
+            nonlocal comparison_calls
+            comparison_calls += 1
+            return original_compare(self, str1, str2)
+
+        monkeypatch.setattr(BaseComparator, "compare", count_compare)
+
+        gt_order.compare_with(pred_order)
+        plain_calls = comparison_calls
+
+        # Single traversal gets everything at once
+        comparison_calls = 0
         result = gt_order.compare_with(
             pred_order, include_confusion_matrix=True, add_derived_metrics=True
         )
-
-        end_time = time.time()
-        duration = end_time - start_time
 
         # Verify we got comprehensive results from single traversal
         assert "field_scores" in result
@@ -173,8 +184,13 @@ class TestSingleTraversalOptimization:
         assert "overall" in cm["fields"]["products"]  # Hierarchical structure
         assert "fields" in cm["fields"]["products"]  # Nested fields captured
 
-        # Performance should be reasonable (less than 1 second for this small example)
-        assert duration < 1.0, f"Single traversal took too long: {duration:.3f}s"
+        # The confusion matrix and derived metrics come from the same
+        # traversal: no comparator call beyond what plain scoring makes.
+        assert plain_calls > 0, "the comparator patch saw no calls"
+        assert comparison_calls == plain_calls, (
+            f"Single traversal made {comparison_calls} comparator calls, "
+            f"plain scoring made {plain_calls}"
+        )
 
         # Should have some similarity score
         assert result["overall_score"] > 0.0, "Should have some similarity"
