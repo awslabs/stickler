@@ -119,6 +119,19 @@ class ANLSList(ANLSTree):
         if len(mat) == 0 or len(mat[0]) == 0:
             return mat, gts, [], []
 
+        # Munkres does not terminate on an inf or nan cost, and a large finite
+        # one hangs it too, so reject anything outside 0.0..1.0 before the
+        # solve, as algorithms/hungarian.py does for the other evaluation path.
+        # The slack admits the exact-match tie-break above.
+        for i, avg_row in enumerate(avg_mat):
+            for j, avg in enumerate(avg_row):
+                if not -1e-6 <= avg <= 1.0 + 1e-6:
+                    raise ValueError(
+                        f"{type(self._comparator).__name__} returned {avg} for "
+                        f"elements {i} and {j}. A comparator's score must be a "
+                        "finite number between 0.0 and 1.0."
+                    )
+
         # Run Hungarian algorithm
         m = Munkres()
         m_cost_matrix = make_cost_matrix(avg_mat)
