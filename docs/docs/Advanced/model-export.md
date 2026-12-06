@@ -42,7 +42,7 @@ its typing string (`"Tuple[float, float, float, float]"`, `"Tuple[int, ...]"`,
 as `Tuple[Optional[int], int]`, is written as `tuple`: it re-imports as a tuple without the length
 and element checks. `model_from_json()` reads `...` only as the second of two `Tuple` arguments.
 The default of a tuple field becomes a list in JSON and re-imports as a tuple, nested tuples
-included; a tuple inside a list default, as in `List[Tuple[int, int]]`, stays a list.
+included, and so does a tuple inside a list default, as in `List[Tuple[int, int]]`.
 `to_json_schema()` has no tuple type and writes it as `"string"`.
 
 A field type an exporter does not map is written as a string (`"string"`, `"str"`, or `string`

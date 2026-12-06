@@ -145,7 +145,7 @@ Per-field `mean_score` is reported at every nested path (leaf and object/list ag
 
 ## JSONL Output
 
-When you provide the `individual_results_jsonl` parameter, each call to `update()` appends a JSON line to the specified file:
+When you provide the `individual_results_jsonl` parameter, each counted call to `update()`, so not a rejected repeat, appends a JSON line to the specified file:
 
 ```python
 evaluator = BulkStructuredModelEvaluator(
