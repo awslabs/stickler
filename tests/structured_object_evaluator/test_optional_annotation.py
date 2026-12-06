@@ -7,9 +7,10 @@ union must not be mistaken for one.
 import ast
 import importlib.util
 from pathlib import Path
-from typing import Annotated, Any, Dict, List, Optional, Union
+from typing import Annotated, Any, Dict, List, Literal, NewType, Optional, Union
 
 from pydantic import Field
+from typing_extensions import TypeAliasType
 
 from stickler.structured_object_evaluator.models import (
     optional_annotation as model_optional_annotation,
@@ -154,6 +155,28 @@ class TestAnnotationIsNullable:
     def test_sees_through_annotated(self):
         assert annotation_is_nullable(Annotated[Union[_A, _B, None], "m"]) is True
         assert annotation_is_nullable(Annotated[str, "m"]) is False
+
+    def test_sees_through_aliases_newtypes_literals_and_nested_union_arms(self):
+        maybe_str = TypeAliasType("MaybeStr", str | None)
+        ns = NewType("NS", Optional[str])
+        assert annotation_is_nullable(maybe_str) is True
+        assert annotation_is_nullable(ns) is True
+        assert annotation_is_nullable(Union[Annotated[Optional[str], "m"], Literal["b"]]) is True
+        assert annotation_is_nullable(Literal["a", None]) is True
+        assert annotation_is_nullable(TypeAliasType("PlainStr", str)) is False
+        assert annotation_is_nullable(NewType("StrictStr", str)) is False
+        assert annotation_is_nullable(Literal["a", "b"]) is False
+
+    def test_shared_with_type_resolver_and_auto_inference(self):
+        from stickler.auto.inference import unwrap_optional as auto_unwrap
+        from stickler.structured_object_evaluator.models.type_resolver import (
+            is_optional_type,
+        )
+
+        maybe_str = TypeAliasType("MaybeStr", str | None)
+        for ann in (maybe_str, NewType("NS", Optional[str]), Literal["a", None]):
+            assert is_optional_type(ann) is True
+            assert auto_unwrap(ann)[1] is True
 
     def test_a_union_without_none_or_a_bare_type_is_not_nullable(self):
         assert annotation_is_nullable(Union[_A, _B]) is False

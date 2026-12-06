@@ -23,6 +23,7 @@ from stickler.utils.deprecation import warn_once
 from .comparable_field import _LEGACY_DEFAULT_THRESHOLD
 from .hungarian_helper import deferring_pair_warnings
 from .optional_annotation import (
+    annotation_is_nullable,
     is_union,
     union_args,
     unwrap_annotated,
@@ -1154,8 +1155,8 @@ class ConfigurationHelper:
             # spelling including `StructuredModel | None`. The union must
             # actually include None to be an "optional", but any arm may carry
             # the model, so a wider union still resolves.
-            if is_union(annotation) and type(None) in get_args(annotation):
-                for arg in union_args(annotation):
+            if annotation_is_nullable(annotation):
+                for arg in union_args(unwrap_annotated(annotation)):
                     if inspect.isclass(arg) and issubclass(arg, StructuredModel):
                         return True
             return False

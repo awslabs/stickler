@@ -7,7 +7,7 @@ enabling configuration-based type specification in model_from_json().
 import re
 from typing import Any, Dict, List, Tuple, Type, Union, get_args, get_origin
 
-from .optional_annotation import is_union, union_args
+from .optional_annotation import annotation_is_nullable, union_args
 
 
 class TypeResolver:
@@ -205,18 +205,8 @@ class TypeResolver:
         return args
 
     def is_optional_type(self, type_obj: Type) -> bool:
-        """Check if a type is Optional (Union with None).
-
-        Recognises every spelling: ``Optional[T]``, ``Union[T, None]`` and
-        ``T | None``.
-
-        Args:
-            type_obj: Type to check
-
-        Returns:
-            True if the type is Optional
-        """
-        return is_union(type_obj) and type(None) in get_args(type_obj)
+        """Check if a type is Optional (accepts ``None``)."""
+        return annotation_is_nullable(type_obj)
 
     def get_optional_inner_type(self, type_obj: Type) -> Type:
         """Get the inner type from an Optional type.

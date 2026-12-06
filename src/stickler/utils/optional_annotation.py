@@ -26,7 +26,18 @@ cross-package or heavy-dependency edges.
 """
 
 import types
-from typing import Annotated, Any, Tuple, Union, get_args, get_origin
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    NewType,
+    Optional,
+    Set,
+    Tuple,
+    Union,
+    get_args,
+    get_origin,
+)
 
 __all__ = [
     "is_union",
@@ -126,24 +137,54 @@ def is_optional_union(annotation: Any) -> bool:
     return len(non_none) == 1 and type(None) in args
 
 
-def annotation_is_nullable(annotation: Any) -> bool:
-    """Whether ``annotation`` accepts ``None``: a union with a ``None`` arm.
+def _unwrap_aliases_and_annotated(annotation: Any) -> Any:
+    """Strip ``Annotated``, ``NewType``, and PEP 695 ``TypeAliasType`` wrappers."""
+    seen: Set[int] = set()
+    while id(annotation) not in seen:
+        seen.add(id(annotation))
+        if get_origin(annotation) is Annotated:
+            annotation = get_args(annotation)[0]
+        elif isinstance(annotation, NewType):
+            annotation = annotation.__supertype__
+        elif type(annotation).__name__ == "TypeAliasType":
+            try:
+                annotation = annotation.__value__
+            except NameError:
+                return annotation
+        else:
+            break
+    return annotation
 
-    Broader than :func:`is_optional_union`, which answers only for a single
-    type plus ``None``. ``A | B | None`` accepts ``None`` too, and an exporter
-    that asked :func:`unwrap_optional` instead wrote it as non-nullable, so the
-    rebuilt model rejected the ``None`` the original accepts. ``Annotated`` is
-    seen through, since Pydantic keeps it on a list element or a union arm.
+
+def annotation_is_nullable(
+    annotation: Any, _seen: Optional[Set[int]] = None
+) -> bool:
+    """Whether ``annotation`` accepts ``None``.
+
+    Looks through ``Annotated``, ``NewType``, and PEP 695 ``TypeAliasType``
+    wrappers, handles ``Literal[..., None]``, and recurses into union arms so
+    ``Union[Annotated[Optional[str], ...], Literal["b"]]`` and aliases like
+    ``type MaybeStr = str | None`` all report ``True``.
 
     Args:
         annotation: Type annotation to inspect.
 
     Returns:
-        True if the annotation, once unwrapped from ``Annotated``, is a union
-        with ``NoneType`` among its arms.
+        True if values accepted by ``annotation`` include ``None``.
     """
-    annotation = unwrap_annotated(annotation)
-    return is_union(annotation) and type(None) in get_args(annotation)
+    annotation = _unwrap_aliases_and_annotated(annotation)
+    if annotation is type(None):
+        return True
+    if get_origin(annotation) is Literal:
+        return any(arg is None for arg in get_args(annotation))
+    if not is_union(annotation):
+        return False
+    seen = set() if _seen is None else _seen
+    key = id(annotation)
+    if key in seen:
+        return False
+    next_seen = seen | {key}
+    return any(annotation_is_nullable(arm, next_seen) for arm in get_args(annotation))
 
 
 def unwrap_optional(annotation: Any) -> Tuple[Any, bool]:
