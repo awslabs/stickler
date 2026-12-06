@@ -86,7 +86,7 @@ The predicted side of `Triage.from_json(...)` is a System One answer object per 
 
 - **Only `probabilities` (Choice, Score) or `noul` is read.** `choice`, `score`, `confidence` and `legend` may be present and are ignored. The predicted answer is the argmax, in question order on ties; a Noul is yes when `noul >= 0.5`.
 - **Confidence is the probability of the predicted answer**: the top value in `probabilities`, or `max(p, 1 - p)` for a Noul. An answer's own `confidence` field measures how peaked the distribution is, not P(correct), so it is never used. The same value feeds `res.confidence_metrics`.
-- **Score keys** may be level numbers (`"0"`) or level names (`"low"`). A key of ASCII digits is always a level number, so a level may be named after a number only if it is its own position: `Score(["2", "1", "0"])` raises.
+- **Score keys** may be level numbers (`"0"`) or level names (`"low"`). A key of ASCII digits is always a level number, so a level may be named after a number only if it is its own position: `Score(["2", "1", "0"])` raises. Level names must be unique, as Choice options must be: `Score(["low", "low", "high"])` raises.
 - **A prediction must be an answer object.** A bare value such as `{"queue": "billing"}` has no probabilities to score, so the bulk evaluator rejects it (`AnswerError`, recorded in `res.errors`) rather than scoring it as a certain answer. With `on_invalid="missing"` it counts as rejected instead (see below).
 
 `stickler.decisions.AnswerError` (a `ValueError`) is raised by `from_json` when an answer cannot be scored against its question:
