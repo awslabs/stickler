@@ -106,7 +106,7 @@ The `x-aws-stickler-*` extensions control comparison behavior on each property:
 | `x-aws-stickler-comparator-config` | Keyword arguments for the comparator. On an object with `properties` only its `threshold` is read; on an array of models nothing is. Every key not read warns. A `threshold` the field adopts must be a number from 0.0 to 1.0, or the import raises | `{"threshold": 0.9}` |
 | `x-aws-stickler-threshold` | Match threshold (0.0--1.0). Read on a scalar, an object, and an array of scalars; **ignored on an array of models** -- an array whose `items` declare `properties` -- where the element class's `x-aws-stickler-match-threshold` is the gate. Read, not ignored, on an array of free-form `{"type": "object"}` items, which become `List[dict]` | `0.8` |
 | `x-aws-stickler-weight` | Field importance weight | `2.0` |
-| `x-aws-stickler-clip-under-threshold` | Zero out scores below threshold. Defaults to `false` on a free-form object or an array of them, so a comparator such as `ANLSStarComparator` keeps its partial credit; the default `ExactComparator` scores each object `0.0` or `1.0`, so clipping does not change them | `true` |
+| `x-aws-stickler-clip-under-threshold` | Zero out scores below threshold. Defaults to `false` on a free-form object or an array of them, so a comparator such as `ANLSStarComparator` keeps its partial credit; the default `ExactComparator` scores each object `0.0` or `1.0`, so clipping does not change them. Also defaults to `false` on an array of models, where `true` scores an item below the element class's `x-aws-stickler-match-threshold` `0.0` | `true` |
 | `x-aws-stickler-model-name` | Class name (object-level) | `"Invoice"` |
 | `x-aws-stickler-match-threshold` | Hungarian match threshold (object-level) | `0.75` |
 | `x-aws-stickler-infer-unspecified` | Infer comparators for properties that name none (object-level). See [Inferring unspecified fields](#inferring-unspecified-fields) | `true` |
@@ -161,10 +161,9 @@ Object-level keys also raise at three positions where no class reads them. Besid
 `allOf` arm (inline or `$ref`) is merged into one class that nothing configures, and a root
 `$ref` builds the root class, which reads the keys beside that `$ref`; these two raise only
 if no other position builds the same object (a `$ref` under `not`, `additionalProperties`
-or `if` builds nothing). On an object-typed property at these positions, such as
-`{"type": "object", "$ref": "#/$defs/Row", "x-aws-stickler-match-threshold": 0.93}` or a
-property that only a root `"$ref": "#/$defs/Wrap/properties/inner"` reaches, they are
-ignored with a `UserWarning` instead; it becomes a `ValueError` in 1.1.0. The same
+or `if` builds nothing). This includes an object-typed property at these positions, such
+as `{"type": "object", "$ref": "#/$defs/Row", "x-aws-stickler-match-threshold": 0.93}` or a
+property that only a root `"$ref": "#/$defs/Wrap/properties/inner"` reaches. The same
 holds inside any `$ref` target that a position building a class references, wherever it
 sits, for example under `#/components/schemas/...`, or under `not`, `then`,
 `additionalProperties` or an `x-*` key in a `$defs` entry.
@@ -343,7 +342,7 @@ gated by `match_threshold`.
 
 A primitive or `list_structured_model` field that is not `required` and has no `default`, or `"default": null`, is built as `Optional[T]` with a `None` default, so it accepts `null`. A non-`None` default such as `"default": []` keeps the field non-nullable, and a `structured_model` field is never widened: it rejects `null` with or without a default (use `optional_structured_model`).
 
-A key that is not listed above is not read. Rather than being dropped in silence, it emits a `UserWarning` naming the key, the full field path (`billing.city`), and the keys that position does accept; the model still builds, without the key. `match_threshold` is accepted on any field but read only on the model and a `structured_model` field. On a primitive field it is ignored with its own `UserWarning`, as 1.0.0 ignored it; use `threshold` there. It becomes a `ValueError` in 1.1.0.
+A key that is not listed above is not read. Rather than being dropped in silence, it emits a `UserWarning` naming the key, the full field path (`billing.city`), and the keys that position does accept; the model still builds, without the key. `match_threshold` passes the unknown-key check on any field, but belongs on the model or on a `structured_model`, `list_structured_model` or `optional_structured_model` field. On a primitive field it raises a `ValueError`; use `threshold` there.
 
 ### Nested Model Example
 
@@ -645,7 +644,7 @@ Model = StructuredModel.model_from_json(config)
 
 ## Troubleshooting
 
-Every `model_from_json()` failure raises `ValueError`. Most are prefixed `Invalid field configuration:` or `Error converting field configurations:`; an invalid threshold is not, since its message names the field and the model itself. The message names the offending field and lists the valid values.
+Every `model_from_json()` failure raises `ValueError`. Most are prefixed `Invalid field configuration:`; a few found while converting a field, such as `match_threshold` on a primitive, are prefixed `Error converting field configurations:` instead. An invalid threshold has no prefix, since its message names the field and the model itself. The message names the offending field and lists the valid values.
 
 | Message | Cause | Fix |
 |-------|-------|-----|
@@ -659,6 +658,7 @@ Every `model_from_json()` failure raises `ValueError`. Most are prefixed `Invali
 | `Unknown comparator: 'x'. Available: [...]` | Comparator name not registered | Use a class name from the list; `BERTComparator` and `LLMComparator` appear only when the `[bert]` and `[llm]` extras are installed |
 | `Field 'x' with type 'structured_model' requires a 'fields' configuration` | Nested model without its own `fields` | Add the nested `fields` block |
 | `Field 'x' configuration must be a mapping, got int` | A field's value is not a config object | Wrap it: `{"x": {"type": "str", ...}}` |
+| `'match_threshold' is not read on primitive field 'x' of model 'Invoice'; ...` | Object-level threshold written on a leaf | Use `threshold` on the field, or move `match_threshold` to the model or a `structured_model`, `list_structured_model` or `optional_structured_model` field |
 
 These diagnostics are a `UserWarning` rather than a `ValueError`, because the key they name is not applied and the model still builds:
 
@@ -667,7 +667,6 @@ These diagnostics are a `UserWarning` rather than a `ValueError`, because the ke
 | `Field 'billing.city' does not accept 'threshhold' in its config; ignored.` | Unrecognized key on a field | Use one of the accepted keys the message lists |
 | `Model config does not accept 'match_threshhold'; ignored.` | Unrecognized key at the top level | Use one of `fields`, `model_name`, `match_threshold`, `infer_unspecified_fields` |
 | `'comparator' has no effect on field 'billing' of model 'Invoice' and is ignored` | A comparator, or a `comparator_config` key other than `threshold`, on a nested model, or any `comparator_config` key on a list of them. `from_json_schema()` warns the same way for `x-aws-stickler-comparator` and `-comparator-config` | Set comparators on the fields inside it, and the threshold with the key the message names |
-| `'match_threshold' is not read on primitive field 'x' of model 'Invoice'; ... ignored` | Object-level threshold written on a leaf; becomes a `ValueError` in 1.1.0 | Use `threshold` on the field, or move `match_threshold` to the model or a `structured_model` field |
 
 Each fires once per model, path and key, so repeated loads of the same config do not flood a batch run. All but the two unrecognized-key warnings name the model; those two do not, so Python's default filter shows each once across models that share the key. `from_json_schema()` does not deduplicate its own; Python's warning filter decides how often they show. Turn them into errors with `python -W error::UserWarning` to fail a build on a misspelled or misplaced key.
 

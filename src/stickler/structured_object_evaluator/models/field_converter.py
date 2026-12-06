@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple, Type, get_args, get_origin
 from pydantic import Field
 
 from stickler.utils.deprecation import warn_once
+from stickler.utils.optional_annotation import is_union, unwrap_optional
 
 from .comparable_field import (
     ComparableField,
@@ -18,6 +19,7 @@ from .comparable_field import (
     _named_comparator_threshold,
 )
 from .comparator_registry import create_comparator, normalize_comparator_config
+from .configuration_helper import ConfigurationHelper
 from .threshold_rule import (
     CONFIG,
     ComparatorSource,
@@ -69,6 +71,7 @@ ACCEPTED_FIELD_CONFIG_KEYS = frozenset(
         "fields",
         "match_threshold",
         "model_name",
+        "decision",
     }
 )
 
@@ -81,12 +84,34 @@ ACCEPTED_FIELD_CONFIG_KEYS = frozenset(
 #: model_from_json, caller.
 _UNKNOWN_KEY_STACKLEVEL = 7
 
-#: The same count for the ``match_threshold``-on-a-primitive warning, from
-#: ``warnings.warn``: warn_once, convert_field_config, the converter's
-#: convert_fields_config, its module-level wrapper, create_model_from_json,
-#: model_from_json, caller. Exact for a root field; a nested field is reached
-#: through more frames, and the message names its dotted path instead.
-_MATCH_THRESHOLD_STACKLEVEL = 7
+
+def _tuple_default(value: Any, annotation: Any) -> Any:
+    """A JSON list as the tuples ``annotation`` names, at every level.
+
+    Descends lists and ``Optional[...]``, so a tuple inside ``List[...]`` or
+    ``Optional[List[...]]`` is rebuilt too. A multi-arm union is left alone:
+    ``Union[List[int], Tuple[int, int]]`` would otherwise turn a ``List[int]``
+    default into a tuple. A value with no tuple to rebuild is returned as the
+    same object.
+    """
+    if not isinstance(value, list):
+        return value
+    annotation, _ = unwrap_optional(annotation)
+    if is_union(annotation):
+        return value
+    if get_origin(annotation) is list and get_args(annotation):
+        (element,) = get_args(annotation)
+        items = [_tuple_default(item, element) for item in value]
+        changed = any(new is not old for new, old in zip(items, value))
+        return items if changed else value
+    if not ConfigurationHelper.is_tuple_annotation(annotation):
+        return value
+    args = get_args(annotation)
+    if len(args) == 2 and args[1] is Ellipsis:
+        args = (args[0],) * len(value)
+    elif len(args) != len(value):
+        return tuple(value)
+    return tuple(_tuple_default(item, arg) for item, arg in zip(value, args))
 
 
 def _infer_spec(
@@ -396,8 +421,103 @@ def _wants_inference(field_config: Dict[str, Any], infer_unspecified: bool) -> b
     return infer_unspecified
 
 
+def _decision_default(spec: Any, default: Any, field_path: str) -> Any:
+    """A decision field's default, checked against its question.
+
+    pydantic does not validate a default, so an answer the question does not
+    have would otherwise reach scoring. ``None`` (not asked) is always valid.
+    """
+    if default is None:
+        return None
+    try:
+        spec.index_of_value(default)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid default for decision field '{field_path}': {exc}"
+        ) from exc
+    return default
+
+
 class FieldConverter:
     """Converter for JSON field configurations to Pydantic fields."""
+
+    def _convert_decision_field(
+        self, field_config: Dict[str, Any], field_path: str
+    ) -> Tuple[Type, Any]:
+        """Rebuild a Choice, Score or Noul field from its ``decision`` key.
+
+        Mirrors ``JsonSchemaFieldImporter._decision_field``. Its scoring is
+        fixed (exact match at threshold 1.0), so a comparator or threshold that
+        says otherwise is rejected, not dropped, and so is a ``type`` that is
+        not the question's answer type.
+        """
+        from stickler.decisions.primitives import _decision_field, spec_from_question
+        from stickler.utils.optional_annotation import unwrap_optional
+
+        question = field_config["decision"]
+        if not isinstance(question, Mapping) or "type" not in question:
+            raise ValueError(
+                f"'decision' on field '{field_path}' must be an object with a "
+                f"'type' (choice, score or noul), got {question!r}"
+            )
+        comparator = field_config.get("comparator", "ExactComparator")
+        threshold = field_config.get("threshold", 1.0)
+        if comparator != "ExactComparator" or threshold != 1.0:
+            raise ValueError(
+                f"Field '{field_path}' is a {question['type']} decision field, "
+                "which is scored by exact match at threshold 1.0; remove its "
+                "'comparator' and 'threshold'"
+            )
+        try:
+            spec = spec_from_question(question["type"], question.get("criteria"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Invalid 'decision' on field '{field_path}': {exc}"
+            ) from exc
+        python_type = {"choice": str, "score": int, "noul": bool}[spec.kind]
+        type_string = field_config["type"]
+        try:
+            declared, _ = unwrap_optional(resolve_type_string(type_string))
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid type for field '{field_path}': {exc}"
+            ) from exc
+        if declared is not python_type:
+            raise ValueError(
+                f"Field '{field_path}' is a {spec.kind} decision field, so its "
+                f"type is {python_type.__name__!r}, got {type_string!r}"
+            )
+        if field_config.get("alias") is not None:
+            raise ValueError(
+                f"Field '{field_path}' is a {spec.kind} decision field, which "
+                "does not support 'alias'; name the field after the question id"
+            )
+        # `required` and `default` read as on the plain field path: `required`
+        # wins over a default, and a field with neither defaults to None.
+        default = field_config.get("default", ...)
+        if field_config.get("required", False):
+            default = ...
+        elif default is ...:
+            default = None
+        kwargs: Dict[str, Any] = {
+            "default": default
+            if default is ...
+            else _decision_default(spec, default, field_path)
+        }
+        if field_config.get("description"):
+            kwargs["description"] = field_config["description"]
+        try:
+            field = _decision_field(
+                spec,
+                field_config.get("weight", 1.0),
+                kwargs,
+                question.get("on_invalid", "raise"),
+            )
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid 'decision' on field '{field_path}': {exc}"
+            ) from exc
+        return Optional[python_type], field
 
     def convert_field_config(
         self,
@@ -458,30 +578,16 @@ class FieldConverter:
         # `threshold`/`match_threshold` confusion the union set cannot catch. The
         # JSON Schema path already refuses the same misplacement
         # ("x-aws-stickler-match-threshold is not read on field 'amount'. It
-        # belongs on the object").
-        #
-        # 1.0.1 warns and ignores the key, as 1.0.0 ignored it, because 1.0.1
-        # ships no breaking change. 1.1.0 turns this into a `ValueError`, which
-        # is what makes the two front doors agree.
+        # belongs on the object"), so refusing here makes the two front doors
+        # agree.
         if "match_threshold" in field_config:
-            # Names the model: Python's default filter shows a message once per
-            # text and line, so two models built on one line with the same
-            # field name would otherwise show one warning between them.
             of_model = f" of model {model_id!r}" if model_id else ""
-            warn_once(
-                "field-config-match-threshold-on-primitive",
-                # Keyed on (root model, dotted path), as the unknown-key warning
-                # is, so a second model with the same misplacement still warns.
-                f"{model_id}|{field_path}",
+            raise ValueError(
                 f"'match_threshold' is not read on primitive field "
-                f"'{field_path}'{of_model}; "
-                f"it is the object-level threshold, so it is "
-                f"ignored and the field scores at its 'threshold'. Use "
-                f"'threshold' for this field, or set 'match_threshold' on the "
-                f"model or on a 'structured_model' field. This becomes a "
-                f"ValueError in 1.1.0.",
-                category=UserWarning,
-                stacklevel=_MATCH_THRESHOLD_STACKLEVEL,
+                f"'{field_path}'{of_model}; it is the object-level threshold. "
+                f"Use 'threshold' for this field, or set 'match_threshold' on "
+                f"the model or on a 'structured_model', 'list_structured_model' "
+                f"or 'optional_structured_model' field."
             )
 
         # `infer_unspecified_fields` scopes a SUBTREE, so it is meaningful only on
@@ -500,6 +606,12 @@ class FieldConverter:
                 f"'structured_model' field to scope that subtree. To infer this "
                 f'one field, set "comparator": "auto" on it.'
             )
+
+        # A Choice, Score or Noul field records its question under `decision`,
+        # as `x-aws-stickler-decision` does in a schema, so it rebuilds as a
+        # decision field rather than a plain exact-match one.
+        if "decision" in field_config:
+            return self._convert_decision_field(field_config, field_path)
 
         # Handle primitive fields (existing logic)
         # Resolve the type
@@ -631,6 +743,12 @@ class FieldConverter:
         # broken model.
         if default is None:
             field_type = Optional[field_type]
+        # JSON has no tuple, so a tuple default arrives as a list. pydantic
+        # does not validate a default, so it stayed a list and scored 0.0
+        # against the equal tuple the original model scored 1.0 (#636). A
+        # tuple inside a list default arrives the same way (#695).
+        else:
+            default = _tuple_default(default, field_type)
 
         # Create ComparableField
         comparable_field = ComparableField(
@@ -1179,7 +1297,13 @@ class FieldConverter:
 
             # Primitive fields must have comparators, unless inference was asked
             # for -- at which point omission is the point, not an oversight.
-            if "comparator" not in field_config and not infer_unspecified:
+            # A decision field's comparator is fixed (exact match), so its
+            # `decision` key stands in for one.
+            if (
+                "comparator" not in field_config
+                and "decision" not in field_config
+                and not infer_unspecified
+            ):
                 raise ValueError(
                     f"Field '{field_name}' with primitive type '{field_type}' requires a 'comparator'. "
                     "Primitive fields need comparators to define how they should be compared. "
