@@ -325,10 +325,18 @@ class TestExactComparatorSets:
     @pytest.mark.parametrize(
         "left, right",
         [
-            pytest.param(lambda: np.float32("nan"), lambda: float("nan"), id="np32-float"),
-            pytest.param(lambda: np.float32("nan"), lambda: np.float64("nan"), id="np32-np64"),
-            pytest.param(lambda: float("nan"), lambda: Decimal("NaN"), id="float-Decimal"),
-            pytest.param(lambda: np.float32("nan"), lambda: Decimal("NaN"), id="np32-Decimal"),
+            pytest.param(
+                lambda: np.float32("nan"), lambda: float("nan"), id="np32-float"
+            ),
+            pytest.param(
+                lambda: np.float32("nan"), lambda: np.float64("nan"), id="np32-np64"
+            ),
+            pytest.param(
+                lambda: float("nan"), lambda: Decimal("NaN"), id="float-Decimal"
+            ),
+            pytest.param(
+                lambda: np.float32("nan"), lambda: Decimal("NaN"), id="np32-Decimal"
+            ),
         ],
     )
     def test_nan_members_of_different_types_stay_apart(self, left, right):
@@ -338,7 +346,9 @@ class TestExactComparatorSets:
         assert self.comparator.compare(a, b) == 0.0
         assert self.comparator.compare({a}, {b}) == 0.0
 
-    @pytest.mark.parametrize("left, right", _FLOAT_SUBCLASS_NAN_PAIRS, ids=["np64-float", "float-np64"])
+    @pytest.mark.parametrize(
+        "left, right", _FLOAT_SUBCLASS_NAN_PAIRS, ids=["np64-float", "float-np64"]
+    )
     def test_an_np_float64_nan_member_matches_a_float_nan_member(self, left, right):
         """``np.float64`` is a ``float`` subclass, so both are absent values under
         the shared policy and score 1.0 as scalars. A numpy float array yields
