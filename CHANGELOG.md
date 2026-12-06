@@ -14,6 +14,9 @@ Each release links to full notes on the
 
 ### Fixed
 
+- Top-level and nested-model `field_comparisons` rows now report
+  `match: False` and `not comparable` for pairs the dispatcher cannot score,
+  including at threshold zero ([#509](https://github.com/awslabs/stickler/issues/509)).
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
