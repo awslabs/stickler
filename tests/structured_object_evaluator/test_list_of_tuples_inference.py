@@ -8,8 +8,8 @@ pair kept most of the credit and the list looked almost right (#659):
     [(1, 2), (3, 4)]  against  [(2, 1), (3, 4)]   ->  0.8333
 
 A tuple is positional. ``(1, 2)`` and ``(2, 1)`` are different values, so the
-inferred comparator for a list of tuples is now ``ExactComparator``, which is the
-rule #391 proposes for a tuple: one value, compared with equality.
+inferred comparator for a list of tuples is now ``ExactComparator``, the same
+rule a tuple field follows (#391): one value, compared exactly.
 
 Two boundaries are pinned here so the fix cannot widen:
 
@@ -159,11 +159,11 @@ class TestNothingElseMoved:
             (List[int], "LevenshteinComparator"),
             (List[float], "LevenshteinComparator"),
             (List[List[int]], "LevenshteinComparator"),
-            (Tuple[int, int], "LevenshteinComparator"),
+            (Tuple[int, int], "ExactComparator"),
         ],
     )
     def test_other_shapes_keep_their_comparator(self, annotation, expected):
-        """A tuple FIELD is #391's to settle, and a nested list is out of scope."""
+        """A tuple FIELD is one value too (#391); a nested list is out of scope."""
         assert _inferred_comparator(annotation) == expected
 
     def test_a_list_of_mappings_is_still_object_grade(self):
