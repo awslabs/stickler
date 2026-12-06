@@ -239,7 +239,53 @@ class TestAcceptOrEscalate:
     def test_a_target_accuracy_at_the_ends_is_kept(self):
         """0 and 1 are reachable accuracies and stay allowed."""
         for target in (0.0, 1.0):
-            assert accept_or_escalate(run(), target_accuracy=target).target_accuracy == target
+            assert (
+                accept_or_escalate(run(), target_accuracy=target).target_accuracy
+                == target
+            )
+
+    @pytest.mark.parametrize("tau", [0.0, 1.0])
+    def test_a_tau_at_the_ends_is_kept(self, tau):
+        """The interval is closed: 0.0 and 1.0 are usable thresholds."""
+        rows = accept_or_escalate(run(), taus=[tau]).fields["queue"]["rows"]
+        assert len(rows) == 1
+        assert rows[0]["tau"] == tau
+
+    @pytest.mark.parametrize("tau", [0.0, 1.0])
+    def test_a_tau_at_the_ends_is_kept_for_per_field_taus(self, tau):
+        rows = accept_or_escalate(run(), taus={"queue": [tau]}).fields["queue"]["rows"]
+        assert len(rows) == 1
+        assert rows[0]["tau"] == tau
+
+    @pytest.mark.parametrize("tau", [float("nan"), -0.1, 1.5, float("inf")])
+    def test_a_tau_outside_0_1_raises_when_it_comes_first(self, tau):
+        """Every tau is checked, not only those after a good one."""
+        with pytest.raises(ValueError, match="taus must all be in \\[0, 1\\]"):
+            accept_or_escalate(run(), taus=[tau, 0.6])
+
+    @pytest.mark.parametrize("pool", [False, True])
+    def test_a_generator_of_taus_gives_the_same_rows_as_a_list(self, pool):
+        """The check reads ``taus`` once and the rows read it again, so a generator
+        must not be left used up by the check."""
+        as_list = accept_or_escalate(run(), taus=[0.5, 0.7], pool=pool).fields
+        as_gen = accept_or_escalate(
+            run(), taus=(t for t in [0.5, 0.7]), pool=pool
+        ).fields
+        assert [f["rows"] for f in as_gen.values()] == [
+            f["rows"] for f in as_list.values()
+        ]
+        assert all(len(f["rows"]) == 2 for f in as_gen.values())
+
+    def test_a_generator_of_per_field_taus_gives_the_same_rows_as_a_list(self):
+        as_list = accept_or_escalate(run(), taus={"queue": [0.5, 0.7]}).fields
+        as_gen = accept_or_escalate(
+            run(), taus={"queue": (t for t in [0.5, 0.7])}
+        ).fields
+        assert [f["rows"] for f in as_gen.values()] == [
+            f["rows"] for f in as_list.values()
+        ]
+        # The field given the generator gets its two rows, not none.
+        assert [r["tau"] for r in as_gen["queue"]["rows"]] == [0.5, 0.7]
 
 
 class TestConfidenceIntervals:

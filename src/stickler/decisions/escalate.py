@@ -227,6 +227,14 @@ def accept_or_escalate(
         unknown = sorted(set(taus) - set(arrays))
         if unknown:
             raise ValueError(f"taus names unknown decision fields: {unknown}; known: {sorted(arrays)}")
+    # Read once into tuples: the check below walks taus, and so does every
+    # field's rows, so a generator would be used up by the check.
+    taus = (
+        {f: tuple(t) for f, t in taus.items()}
+        if isinstance(taus, Mapping)
+        else tuple(taus)
+    )
+    if isinstance(taus, Mapping):
         for field_taus in taus.values():
             _check_unit_interval(field_taus, "taus")
     else:

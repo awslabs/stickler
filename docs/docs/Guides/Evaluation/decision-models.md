@@ -185,7 +185,7 @@ urgent  (n=4, AURC=0.062)
 - `aurc` runs over every asked decision, with missing answers accepted last as errors, so a model cannot improve it by not answering;
 - `aurc_answered` is the standard selective-prediction AURC over answered decisions only. The two are equal when nothing is missing.
 
-`ops.fields[name]` holds the same numbers (`rows`, `aurc`, `aurc_answered`, `coverage_at_target`, `tau_at_target`); `ops.to_dict()` is JSON-serialisable. `taus` may be a dict of field to thresholds. `pool=True` pools all fields into one entry, and `fields=[...]` selects some.
+`ops.fields[name]` holds the same numbers (`rows`, `aurc`, `aurc_answered`, `coverage_at_target`, `tau_at_target`); `ops.to_dict()` is JSON-serialisable. `taus` may be a dict of field to thresholds. Each threshold, and `target_accuracy`, must be in [0, 1]; NaN or a value outside raises `ValueError`. `pool=True` pools all fields into one entry, and `fields=[...]` selects some.
 
 Stickler measures at the thresholds you give it; it does not choose one. A `tau_at_target` read off the run it is reported on is optimistic, so pick it on a dev run and report it on a held-out test run:
 
