@@ -490,7 +490,21 @@ def test_score_levels_without_a_name_never_clash():
     """A level with no name is named by its position, which is unique by construction."""
     spec = spec_from_question("score", [0, 1, 2])
     assert spec.labels == ("0", "1", "2")
-    Score([None, None, None])
+    assert spec_from_question("score", [None, None, None]).labels == ("0", "1", "2")
+
+
+@pytest.mark.parametrize(
+    "levels",
+    [
+        pytest.param(["1", "1"], id="named-levels"),
+        pytest.param([{"p": 0}, {"p": 1}, "1"], id="two-named-by-position"),
+    ],
+)
+def test_a_repeated_digit_name_is_reported_by_the_digit_rule(levels):
+    """A repeated name made of digits always names a level after another number.
+    That rule's message says which level and how to rename it, so it is kept."""
+    with pytest.raises(ValueError, match=r"Score level \d+ is named '1'.*Rename it"):
+        spec_from_question("score", levels)
 
 
 def test_choice_options_must_be_unique_is_still_enforced():
