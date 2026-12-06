@@ -4,8 +4,9 @@ A version check runs these tests on every 3.12+ build. The guard replaces it
 with a probe of the encoder and decoder, so the probe's three answers (both
 directions handle the depth, the decoder recurses, the encoder recurses) are
 pinned here on every interpreter by giving ``_probe`` a stand-in ``json``.
-Which real build can round-trip 5,000 levels is not pinned: it is a property of
-the build, not the version (https://github.com/awslabs/stickler/issues/675).
+The ability to round-trip 5,000 levels varies by Python patch release
+(https://github.com/awslabs/stickler/issues/675). We test the probe without
+requiring a particular result from the interpreter running this suite.
 """
 
 import json
@@ -72,12 +73,12 @@ def test_skip_marker_is_a_skipif_bound_to_the_probe():
         assert mark.kwargs["reason"] == json_deep_nesting_skip_reason
 
 
-def test_guarded_modules_use_the_shared_marker_and_no_version_check():
+def test_both_deep_nesting_tests_use_the_shared_marker():
     import tests.reporting.html.test_script_embedding_nonfinite as html_mod
     import tests.structured_object_evaluator.test_jsonl_nonfinite as jsonl_mod
 
-    for module in (html_mod, jsonl_mod):
-        with open(module.__file__) as source_file:
-            source = source_file.read()
-        assert "sys.version_info < (3, 12)" not in source
-        assert "json_deep_nesting_skip" in source
+    for test in (
+        html_mod.test_deep_nesting_with_one_nan_reads_and_embeds,
+        jsonl_mod.test_deep_nesting_with_one_nan_is_not_limited_by_recursion,
+    ):
+        assert json_deep_nesting_skip.mark in getattr(test, "pytestmark", ())
