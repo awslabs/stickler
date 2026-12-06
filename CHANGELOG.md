@@ -24,6 +24,10 @@ Each release links to full notes on the
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
 
+### Documentation
+
+- Correct the README clipping default for arrays of models to `false`.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
