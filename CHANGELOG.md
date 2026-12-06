@@ -14,6 +14,12 @@ Each release links to full notes on the
 
 ### Fixed
 
+- List matching and ANLS* now reject invalid scores before the solver can
+  hang ([#684](https://github.com/awslabs/stickler/issues/684)).
+  Upgrade note: the Custom Comparators guide requires `_compare` to return
+  a float between 0.0 and 1.0. Scores such as 1.5 now raise `ValueError`
+  beyond a rounding allowance of `1e-6`. Semantic and BERT comparators
+  now clip scores to this interval, including negative cosine similarities.
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
@@ -368,16 +374,6 @@ Each release links to full notes on the
 
 ### Fixed
 
-- **A comparator score outside `0.0` to `1.0` no longer hangs a list
-  comparison.** Munkres does not terminate on an `inf` or `nan` cost, and
-  stalls on a finite one far outside the range, so a comparator that returned
-  one for a mismatch, with `clip_under_threshold=False`, left `compare_with()`
-  on a two-item `List[StructuredModel]` running forever, and the ANLS* list
-  solver hung the same way. Both now check the matrix before solving and raise
-  `ValueError` naming the comparator and the offending pair. A smaller
-  out-of-range score such as `1.5`, which used to be scored as is, raises too,
-  and `SemanticComparator` clips a negative cosine similarity to `0.0`
-  ([#684](https://github.com/awslabs/stickler/issues/684)).
 - **A tuple held in a list is scored as one value, not by its repr.**
   Upgrade note: scores move for a list of tuples with no comparator named.
   `List[Tuple[int, int]]` with no comparator named scored each element by the

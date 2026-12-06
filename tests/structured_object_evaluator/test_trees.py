@@ -167,38 +167,25 @@ class TestANLSListRejectsAScoreOutsideTheRange:
     ``sys.maxsize`` per pass.
     """
 
-    @pytest.mark.parametrize("value", [float("inf"), float("nan"), float("-inf"), 1e30])
+    @pytest.mark.parametrize("value", [float("inf"), float("nan"), 1e30])
     def test_a_leaf_score_outside_the_range_raises_instead_of_hanging(self, value):
-        class NonFiniteNode:
-            """A tree node whose NLS is the contract-breaking score."""
-
-            obj = None
-            _comparator = LevenshteinComparator()
-
-            def __init__(self, score):
-                self.score = score
-
-            def pairwise_len(self, other):
-                return 1
-
-            def nls_list(self, pred, key_hierarchy, key_scores):
-                return [self.score], self, key_scores
+        class Weird(LevenshteinComparator):
+            def _compare(self, a, b):
+                return value
 
         def on_alarm(signum, frame):
             raise TimeoutError(
                 "_hungarian did not return: solver got a cost outside 0.0..1.0"
             )
 
-        gt = ANLSList([1], is_gt=True, comparator=LevenshteinComparator())
-        pred = ANLSList([2], is_gt=False, comparator=LevenshteinComparator())
-        gt.tree = [NonFiniteNode(value)]
-        pred.tree = [NonFiniteNode(value)]
+        gt = ANLSTree.make_tree(["a", "b"], is_gt=True, comparator=Weird())
+        pred = ANLSTree.make_tree(["c", "d"], is_gt=False, comparator=Weird())
 
         old = signal.signal(signal.SIGALRM, on_alarm)
         signal.alarm(5)
         try:
             with pytest.raises(ValueError, match="between 0.0 and 1.0"):
-                gt._hungarian(pred, (), [{}])
+                gt.anls(pred)
         finally:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, old)

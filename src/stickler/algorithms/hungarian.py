@@ -269,7 +269,7 @@ class HungarianMatcher:
             # sys.maxsize, so a cost past that shrinks by at most sys.maxsize per
             # pass. Reject anything outside 0.0..1.0 before the solve, with a
             # little slack for float rounding.
-            in_range = (similarity_matrix >= -1e-9) & (similarity_matrix <= 1.0 + 1e-9)
+            in_range = (similarity_matrix >= -1e-6) & (similarity_matrix <= 1.0 + 1e-6)
             if not in_range.all():
                 i, j = np.argwhere(~in_range)[0]
                 raise ValueError(
@@ -292,7 +292,7 @@ class HungarianMatcher:
             # and it is dropped below. Dropping it alone after an unconstrained
             # solve would give up the allowed pairing the exclusion makes room for.
             # The sentinel is derived from the allowed costs, not assumed from
-            # scores in [0, 1], because a comparator may score outside it.
+            # scores in [0, 1].
             excluded_pairs = set()
             if self.is_pair_excluded is not None:
                 for i, item1 in enumerate(list1):

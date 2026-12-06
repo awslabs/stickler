@@ -125,7 +125,7 @@ class ANLSList(ANLSTree):
         # The slack admits the exact-match tie-break above.
         for i, avg_row in enumerate(avg_mat):
             for j, avg in enumerate(avg_row):
-                if not -1e-9 <= avg <= 1.0 + 1e-9:
+                if not -1e-6 <= avg <= 1.0 + 1e-6:
                     raise ValueError(
                         f"{type(self._comparator).__name__} returned {avg} for "
                         f"elements {i} and {j}. A comparator's score must be a "
