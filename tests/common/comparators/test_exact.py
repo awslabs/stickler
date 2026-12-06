@@ -1,6 +1,21 @@
 """Tests for ExactComparator."""
 
+from decimal import Decimal
+from enum import Enum, StrEnum
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
 from stickler.comparators import ExactComparator
+
+# np.float64 subclasses float, so the two are one family for the missing-value
+# policy. Both orders are pinned, because a marker keyed on type() breaks them
+# independently.
+_FLOAT_SUBCLASS_NAN_PAIRS = [
+    (lambda: np.float64("nan"), lambda: float("nan")),
+    (lambda: float("nan"), lambda: np.float64("nan")),
+]
 
 
 class TestExactComparator:
@@ -243,6 +258,85 @@ class TestExactComparatorSets:
         assert self.comparator.compare({1}, {1}) == 1.0
         assert self.comparator.compare({1.0}, {1.0}) == 1.0
 
+    # The same rule, for the pairs `==` merges and the scalar path still keeps
+    # apart, because it compares their text.
+
+    @pytest.mark.parametrize(
+        "left, right",
+        [
+            pytest.param(0.0, -0.0, id="0.0--0.0"),
+            pytest.param(Decimal("1"), Decimal("1.0"), id="Decimal-1-1.0"),
+        ],
+    )
+    def test_members_that_compare_equal_but_are_written_differently_stay_apart(
+        self, left, right
+    ):
+        assert left == right  # the set's `==` would merge them
+        assert self.comparator.compare(left, right) == 0.0
+        assert self.comparator.compare({left}, {right}) == 0.0
+        assert self.comparator.compare({left}, {left}) == 1.0
+
+    def test_a_str_enum_member_is_not_its_plain_string(self):
+        """A str-mixin enum member is a str, so `==` and the fold both merge it with
+        its plain value. The scalar path compares its str(), which is "SE.A", not
+        "A", so it stays apart there, and so it does as a member."""
+
+        class SE(str, Enum):
+            A = "A"
+
+        for comparator in (self.comparator, self.case_insensitive):
+            assert comparator.compare(SE.A, "A") == 0.0
+            assert comparator.compare({SE.A}, {"A"}) == 0.0
+            assert comparator.compare({SE.A}, {SE.A}) == 1.0
+
+    @pytest.mark.parametrize(
+        "member",
+        [
+            pytest.param(StrEnum("SE", {"A": "A"}).A, id="StrEnum"),
+            pytest.param(np.str_("A"), id="np.str_"),
+        ],
+    )
+    def test_a_str_subclass_member_is_its_plain_string(self, member):
+        """A str subclass whose `str()` is its text is that text as a scalar, in
+        both case modes, because the scalar path compares only `str()`. So it is
+        as a member. The str-mixin enum above differs: its `str()` is "SE.A".
+        """
+        for comparator in (self.comparator, self.case_insensitive):
+            assert str(member) == "A"
+            assert comparator.compare(member, "A") == 1.0
+            assert comparator.compare({member}, {"A"}) == 1.0
+            assert comparator.compare({member}, {member}) == 1.0
+
+    def test_case_insensitive_folds_a_str_subclass_member(self):
+        """The fold reaches the text of a str subclass, as it reaches a plain str."""
+        member = np.str_("A")
+        assert self.case_insensitive.compare(member, "a") == 1.0
+        assert self.case_insensitive.compare({member}, {"a"}) == 1.0
+        assert self.comparator.compare({member}, {"a"}) == 0.0
+
+    @pytest.mark.parametrize(
+        "left, right",
+        [
+            pytest.param(1, Fraction(1), id="int-Fraction"),
+            pytest.param(1, np.int64(1), id="int-np.int64"),
+        ],
+    )
+    def test_members_with_the_same_text_and_different_types_stay_apart(
+        self, left, right
+    ):
+        """`1` and `Fraction(1)` have the same text, so the scalar path, which
+        compares text only, scores them 1.0. As members they score 0.0, because
+        the key keeps the type. Both are non-strings, so both take the same
+        line of `_normalize_member`, and only the type in the key separates
+        them. The pairs `1`, `1.0` and `True` do not pin this: their text
+        already differs. `{1}` against `{"1"}` does not either: `"1"` leaves
+        by an earlier line, as a tuple.
+        """
+        assert not isinstance(left, str) and not isinstance(right, str)
+        assert str(left) == str(right)
+        assert self.comparator.compare(left, right) == 1.0
+        assert self.comparator.compare({left}, {right}) == 0.0
+
     def test_case_insensitive_folds_nested_sets(self):
         """Case folding reaches a set inside the set, whatever the inner order."""
         assert (
@@ -283,3 +377,78 @@ class TestExactComparatorSets:
     def test_a_none_member_is_not_the_nan_marker(self):
         assert self.comparator.compare({None}, {float("nan")}) == 0.0
         assert self.comparator.compare({None}, {None}) == 1.0
+
+    # A NaN of any real-number type gets the marker, not only a Python float. The
+    # scalar path scores two NaNs of one type 1.0 and two of different types 0.0,
+    # and a member is scored the same way.
+
+    @pytest.mark.parametrize(
+        "nan_of",
+        [
+            pytest.param(float, id="float"),
+            pytest.param(lambda: np.float32("nan"), id="np.float32"),
+            pytest.param(lambda: np.float64("nan"), id="np.float64"),
+            pytest.param(lambda: Decimal("NaN"), id="Decimal"),
+        ],
+    )
+    def test_two_nan_members_of_one_type_compare_equal(self, nan_of):
+        nan = nan_of()
+        assert self.comparator.compare(nan, nan_of()) == 1.0
+        assert self.comparator.compare({nan}, {nan_of()}) == 1.0
+        assert self.comparator.compare({("a", nan)}, {("a", nan_of())}) == 1.0
+
+    def test_a_numpy_or_decimal_nan_member_is_still_not_a_number(self):
+        nan = np.float32("nan")
+        assert self.comparator.compare({nan}, {1.0}) == 0.0
+        assert self.comparator.compare({nan, 1.0}, {1.0}) == 0.0
+        assert self.comparator.compare({Decimal("NaN")}, {1.0}) == 0.0
+
+    @pytest.mark.parametrize(
+        "left, right",
+        [
+            pytest.param(
+                lambda: np.float32("nan"), lambda: float("nan"), id="np32-float"
+            ),
+            pytest.param(
+                lambda: np.float32("nan"), lambda: np.float64("nan"), id="np32-np64"
+            ),
+            pytest.param(
+                lambda: float("nan"), lambda: Decimal("NaN"), id="float-Decimal"
+            ),
+            pytest.param(
+                lambda: np.float32("nan"), lambda: Decimal("NaN"), id="np32-Decimal"
+            ),
+        ],
+    )
+    def test_nan_members_of_different_types_stay_apart(self, left, right):
+        """As the scalar path keeps them apart. It reads two NaNs by their text
+        (``str()``), which differs for these pairs and their types."""
+        a, b = left(), right()
+        assert self.comparator.compare(a, b) == 0.0
+        assert self.comparator.compare({a}, {b}) == 0.0
+
+    @pytest.mark.parametrize(
+        "left, right", _FLOAT_SUBCLASS_NAN_PAIRS, ids=["np64-float", "float-np64"]
+    )
+    def test_an_np_float64_nan_member_matches_a_float_nan_member(self, left, right):
+        """``np.float64`` is a ``float`` subclass, so both are absent values under
+        the shared policy and score 1.0 as scalars. A numpy float array yields
+        ``np.float64``, so this pair is the common one, and on 1.1.0 it scored
+        1.0 as members."""
+        a, b = left(), right()
+        assert self.comparator.compare(a, b) == 1.0
+        assert self.comparator.compare({a}, {b}) == 1.0
+        assert self.comparator.compare({("a", a)}, {("a", b)}) == 1.0
+
+    @pytest.mark.parametrize(
+        "other",
+        [
+            pytest.param(lambda: Decimal("-NaN"), id="negative"),
+            pytest.param(lambda: Decimal("NaN123"), id="payload"),
+        ],
+    )
+    def test_decimal_nan_members_that_differ_in_sign_or_payload_stay_apart(self, other):
+        """The scalar path keeps these apart, and so did 1.1.0 for members."""
+        a, b = Decimal("NaN"), other()
+        assert self.comparator.compare(a, b) == 0.0
+        assert self.comparator.compare({a}, {b}) == 0.0
