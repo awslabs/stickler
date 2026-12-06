@@ -14,9 +14,12 @@ consistent, whether its responses are synthetic or recorded.
 """
 
 import json
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
 import pytest
 from pydantic import BaseModel
 
@@ -444,6 +447,63 @@ class TestPublishedShapes:
             "probabilities": {"0": 0.2, "1": 0.3, "2": 0.4, "3": 0.1},
         }
         with pytest.raises(AnswerError, match="outside 0..2"):
+            normalize_answer(spec, answer)
+
+    # --- probability value types ------------------------------------------------
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param(np.float32(0.7), id="np.float32"),
+            pytest.param(np.float64(0.7), id="np.float64"),
+            pytest.param(Fraction(7, 10), id="Fraction"),
+            pytest.param(Decimal("0.7"), id="Decimal"),
+            pytest.param(np.array(0.7), id="0-d-array"),
+        ],
+    )
+    def test_a_real_number_is_a_probability(self, value):
+        """Any real number is read, as the threshold importers read one (#701)."""
+        spec = spec_from_question("choice", {"billing": None, "sales": None})
+        answer = {"type": "choice", "probabilities": {"billing": value, "sales": 0.3}}
+        assert normalize_answer(spec, answer).p_top == pytest.approx(0.7)
+
+    def test_a_numpy_integer_is_a_probability(self):
+        """``np.int64`` is not an ``int`` subclass, so the old check refused it too."""
+        spec = spec_from_question("choice", {"billing": None, "sales": None})
+        answer = {
+            "type": "choice",
+            "probabilities": {"billing": np.int64(1), "sales": 0},
+        }
+        assert normalize_answer(spec, answer).p_top == pytest.approx(1.0)
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param(True, id="bool"),
+            pytest.param(np.bool_(True), id="np.bool_"),
+            pytest.param("0.7", id="str"),
+            pytest.param(None, id="None"),
+            # Registered as Real, but float() cannot convert them. They must
+            # be refused as an answer error, not escape from it.
+            pytest.param(np.timedelta64(1, "s"), id="np.timedelta64"),
+            pytest.param(Decimal("sNaN"), id="Decimal-sNaN"),
+            pytest.param(Fraction(10**400), id="Fraction-overflow"),
+            pytest.param(np.array([0.7]), id="1-d-array"),
+        ],
+    )
+    def test_a_non_number_is_not_a_probability(self, value):
+        spec = spec_from_question("choice", {"billing": None, "sales": None})
+        answer = {"type": "choice", "probabilities": {"billing": value, "sales": 0.3}}
+        with pytest.raises(AnswerError, match="probability must be a number"):
+            normalize_answer(spec, answer)
+
+    def test_a_non_finite_real_number_is_not_a_probability(self):
+        spec = spec_from_question("choice", {"billing": None, "sales": None})
+        answer = {
+            "type": "choice",
+            "probabilities": {"billing": np.float32("nan"), "sales": 0.3},
+        }
+        with pytest.raises(AnswerError, match="between 0 and 1"):
             normalize_answer(spec, answer)
 
 

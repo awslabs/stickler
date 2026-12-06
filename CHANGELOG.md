@@ -23,6 +23,15 @@ Each release links to full notes on the
   the threshold (`0.7996 < 0.8`, not `0.800 < 0.8`). Every row with the same
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
+- A decision answer's probability is now read from any real number, not only an
+  `int` or a `float`: `np.float32`, `np.float16`, `np.int64`, `np.uint8`,
+  `np.longdouble`, `Fraction`, `Decimal` and a 0-d numpy array all count. On
+  1.1.0 a softmax's `np.float32` probability raised `AnswerError` ("probability
+  must be a number"). A number `float()` cannot convert, such as
+  `np.timedelta64`, `Decimal("sNaN")` or a `Fraction` too large for a float, is
+  still refused as that same `AnswerError`, so with `on_invalid="missing"` it is
+  counted as a rejected answer
+  ([#701](https://github.com/awslabs/stickler/issues/701)).
 
 ## [1.1.0] - 2026-12-04
 
