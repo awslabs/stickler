@@ -15,6 +15,7 @@ from stickler.structured_object_evaluator.models import (
     optional_annotation as model_optional_annotation,
 )
 from stickler.structured_object_evaluator.models.optional_annotation import (
+    annotation_is_nullable,
     is_optional_union,
     is_union,
     union_args,
@@ -143,6 +144,23 @@ class TestUnwrapOptional:
         assert unwrap_optional(Optional[List[_A]])[1] == unwrap_optional(list[_A] | None)[1]
 
 
+class TestAnnotationIsNullable:
+    def test_every_union_with_a_none_arm_is_nullable(self):
+        assert annotation_is_nullable(Optional[str]) is True
+        assert annotation_is_nullable(str | None) is True
+        assert annotation_is_nullable(Union[_A, _B, None]) is True
+        assert annotation_is_nullable(_A | _B | None) is True
+
+    def test_sees_through_annotated(self):
+        assert annotation_is_nullable(Annotated[Union[_A, _B, None], "m"]) is True
+        assert annotation_is_nullable(Annotated[str, "m"]) is False
+
+    def test_a_union_without_none_or_a_bare_type_is_not_nullable(self):
+        assert annotation_is_nullable(Union[_A, _B]) is False
+        assert annotation_is_nullable(str) is False
+        assert annotation_is_nullable(List[Optional[str]]) is False
+
+
 class TestUnwrapAnnotated:
     def test_strips_the_wrapper_down_to_the_wrapped_type(self):
         assert unwrap_annotated(Annotated[str, "m"]) is str
@@ -189,6 +207,7 @@ class TestSharedOptionalAnnotationModule:
 
     def test_models_module_reexports_shared_functions(self):
         for name in (
+            "annotation_is_nullable",
             "is_union",
             "union_args",
             "is_optional_union",

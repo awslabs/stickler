@@ -300,10 +300,11 @@ heuristic, which is why the warning fires only for `0.0`.
 What is genuinely invariant at `0.0` is that **no compared pair can be a
 false discovery**, since FD means "compared and scored below threshold" and
 nothing scores below `0.0`. One kind of pair is still an FD at `0.0`, as at
-every threshold: a pair that cannot be compared, because its types do not
-match or the field cannot score two objects as one. It was never compared, so
-the threshold does not reach it, and the confusion matrix counts it as one FD.
-Its `field_comparisons` row says `match: False` with reason `not comparable`.
+every threshold: a pair the field cannot compare, such as a scalar against
+a list or a dict, or two objects the field cannot score as one. The confusion
+matrix counts one FD without applying the threshold. For a top-level or
+nested-model field, the `field_comparisons` row reports `match: False` with
+reason `not comparable`.
 Perfect precision and recall are *not* invariant either, and it is worth
 knowing why, because it is easy to over-claim here. Unmatched items are not
 subject to any threshold, so:

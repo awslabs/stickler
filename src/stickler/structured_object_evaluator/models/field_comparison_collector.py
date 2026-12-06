@@ -4,7 +4,6 @@ This module provides the FieldComparisonCollector class that handles the collect
 and documentation of ALL field comparisons (both matches and non-matches) during 
 structured object comparison.
 """
-import math
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from .comparison_helper import list_pair_is_one_value
@@ -169,14 +168,9 @@ class FieldComparisonCollector:
                             ThresholdHelper.is_above_threshold(raw_score, info.threshold)
                         )
 
-                        # Determine reason
-                        if is_match:
-                            if math.isclose(raw_score, 1.0):
-                                reason = "exact match"
-                            else:
-                                reason = f"above threshold ({raw_score:.3f} >= {info.threshold})"
-                        else:
-                            reason = f"below threshold ({raw_score:.3f} < {info.threshold})"
+                        reason = ThresholdHelper.match_reason(
+                            is_match, raw_score, info.threshold
+                        )
                     
                     # Use scoring's float-NaN-as-missing rule without changing the displayed values.
                     missing_reason = _missing_side_reason(gt_val, pred_val)
