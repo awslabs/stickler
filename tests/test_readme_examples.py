@@ -399,11 +399,11 @@ def test_readme_extension_defaults_match_schema(readme, undeclared):
         float(defaults["x-aws-stickler-weight"].strip("`"))
     }
     assert defaults["x-aws-stickler-clip-under-threshold"] == (
-        '`true`, except `false` for a free-form `{"type": "object"}` or an array of them'
+        '`true`, except `false` for a free-form `{"type": "object"}`, an array of them, or an array of models'
     )
-    free_form = {"mapping", "mappings"}
+    unclipped = {"mapping", "mappings", "models"}
     assert all(
-        info.clip_under_threshold is (name not in free_form)
+        info.clip_under_threshold is (name not in unclipped)
         for name, info in zip(UNDECLARED_PROPERTIES, infos)
     )
     assert undeclared.__name__ == json.loads(
