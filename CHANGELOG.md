@@ -23,6 +23,12 @@ Each release links to full notes on the
   the threshold (`0.7996 < 0.8`, not `0.800 < 0.8`). Every row with the same
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
+- **The HTML report's static non-matches table renders a missing, `None`,
+  NaN or infinite value as an empty cell.** It printed `None`, `nan` or
+  `inf`, while the per-document view showed the same value as an empty cell,
+  so the text changed when you picked a document and changed back on return.
+  Other values are unchanged and still cut at 100 characters
+  ([#578](https://github.com/awslabs/stickler/issues/578)).
 
 ## [1.1.0] - 2026-12-04
 
