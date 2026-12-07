@@ -1844,6 +1844,7 @@ class StructuredModel(BaseModel):
             field_definitions=field_definitions,
             match_threshold=match_threshold,
             base_class=cls,
+            _scoreable_numbers=True,
         )
 
     @classmethod
@@ -1946,8 +1947,9 @@ class StructuredModel(BaseModel):
 
         Returns:
             Dictionary with confusion matrix metrics including:
-            - tp: True positives (matches >= threshold)
-            - fd: False discoveries (matches < threshold)
+            - tp: True positives (matches that meet the threshold,
+              per ``ThresholdHelper.is_above_threshold``)
+            - fd: False discoveries (matches that do not meet it)
             - fa: False alarms (unmatched prediction items)
             - fn: False negatives (unmatched ground truth items)
             - fp: Total false positives (fd + fa)

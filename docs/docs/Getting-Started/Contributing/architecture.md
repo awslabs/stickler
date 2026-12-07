@@ -214,14 +214,19 @@ The source header documents preserved behavioral bugs:
 
 #### Threshold-Gated Recursion Internals
 
-Field-level detail is only generated for object pairs with `similarity >= match_threshold` (see [Meeting a Threshold](../thresholds-and-metrics.md#meeting-a-threshold)). Poor matches are treated as atomic failures without recursive field analysis. This is both a correctness decision (poor matches don't have meaningful field-level breakdowns) and a performance optimization.
+Field-level detail is only generated for object pairs whose similarity meets `match_threshold` (see [Meeting a Threshold](../thresholds-and-metrics.md#meeting-a-threshold)). Poor matches are treated as atomic failures without recursive field analysis. This is both a correctness decision (poor matches don't have meaningful field-level breakdowns) and a performance optimization.
+
+The verdicts come from `StructuredListComparator._calculate_object_level_metrics`, which tests each assigned pair with `ThresholdHelper.is_above_threshold`. `_calculate_nested_field_metrics` then recurses only into the pairs that passed:
 
 ```python
-# See: structured_list_comparator.py:245-249
+# See: StructuredListComparator._calculate_nested_field_metrics
 good_matched_pairs = [
     (gt_idx, pred_idx, similarity)
-    for gt_idx, pred_idx, similarity in matched_pairs
-    if ThresholdHelper.is_above_threshold(similarity, match_threshold)
+    for (gt_idx, pred_idx, similarity), is_match in zip(matched_pairs, verdicts)
+    if is_match
+    and gt_idx < len(gt_list)
+    and pred_idx < len(pred_list)
+    and isinstance(gt_list[gt_idx], StructuredModel)
 ]
 ```
 
