@@ -271,7 +271,7 @@ describe a number and the comparator is chosen as for any number field; its
 
 What a field accepts as a number depends on its type. An `integer` field keeps `"1e3"`,
 `"1.50"` and `"inf"` as strings, because none of them is an integer, and `NumericComparator`
-does not read an exponent, so `"1e3"` scores 0.0 against `1000` there. A `number` field reads
+reads `"1e3"` as 1000, so it scores 1.0 against `1000` there. A `number` field reads
 `"1e3"` as `1000.0` before the comparator runs. An `integer` field still raises on a number that
 is not an integer, such as `12.5`, while the string `"12.5"` is kept.
 
