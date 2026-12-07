@@ -70,7 +70,8 @@ class MetricsHelper:
         Returns:
             Dictionary with TP, FP, FN, TN counts converted to metrics
         """
-        # For single field comparison: if score >= threshold, it's TP, otherwise FP/FN
+        # For single field comparison: a score that meets the threshold
+        # (ThresholdHelper.is_above_threshold) is TP, otherwise FP/FN
         if ThresholdHelper.is_above_threshold(score, threshold):
             tp = score  # Proportional TP credit
             fp = 1 - score if score < 1.0 else 0  # Small FP for imperfect matches
