@@ -58,6 +58,7 @@ class StructuredListComparator:
 
         # A None element is absent: it is not matched, counted or scored (#386).
         # Counts and scores use compact lists; reports read the original lists.
+        orig_gt_list, orig_pred_list = gt_list, pred_list
         if self.report_context is not None:
             gt_indices = NullHelper.present_indices(gt_list)
             pred_indices = NullHelper.present_indices(pred_list)
@@ -126,6 +127,14 @@ class StructuredListComparator:
             verdicts,
         )
 
+        from .comparison_engine import _record_active_list_matches
+
+        _record_active_list_matches(
+            orig_gt_list,
+            orig_pred_list,
+            [(gt_list[i], pred_list[j]) for i, j, _ in matched_pairs],
+        )
+
         # Build final result structure
         final_result = {
             "overall": object_level_metrics,  # Count OBJECTS, not fields
@@ -135,11 +144,6 @@ class StructuredListComparator:
             "similarity_score": list_score,
             "threshold_applied_score": list_score,
             "weight": weight,
-            "_matched_items": [
-                (gt_list[i], pred_list[j])
-                for i, j, _ in matched_pairs
-                if i < len(gt_list) and j < len(pred_list)
-            ],
         }
 
         return final_result

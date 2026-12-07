@@ -279,3 +279,111 @@ class TestHallucinatedFieldsFA:
         )
         assert result["overall_score"] == 1.0
         assert result["confusion_matrix"]["overall"]["fa"] == 0
+
+    def test_nested_model_list_uses_matched_pairing_with_unpaired_first(self):
+        """Lists inside a nested StructuredModel must use Hungarian pairs, not position."""
+
+        class Item(StructuredModel):
+            a: str = ComparableField(comparator=ExactComparator())
+            b: str = ComparableField(comparator=ExactComparator())
+
+        class Child(StructuredModel):
+            name: str = ComparableField(comparator=ExactComparator(), weight=3.0)
+            items: List[Item] = ComparableField()
+
+        class Parent(StructuredModel):
+            child: Child = ComparableField()
+
+        gt = Parent(child=Child(name="c", items=[Item(a="1", b="2")]))
+
+        # Unpaired element first, extra field on the paired element -> 1 FA
+        pred_paired_extra = Parent(
+            child=Child(
+                name="c",
+                items=[Item(a="p", b="q"), Item(a="1", b="2", z="h")],
+            )
+        )
+        res_paired = gt.compare_with(pred_paired_extra, include_confusion_matrix=True)
+        assert res_paired["confusion_matrix"]["overall"]["fa"] == 1
+
+        # Unpaired element first, extra field on the unpaired element -> 0 extra FA
+        pred_unpaired_extra = Parent(
+            child=Child(
+                name="c",
+                items=[Item(a="p", b="q", z="h"), Item(a="1", b="2")],
+            )
+        )
+        res_unpaired = gt.compare_with(
+            pred_unpaired_extra, include_confusion_matrix=True
+        )
+        assert res_unpaired["confusion_matrix"]["overall"]["fa"] == 0
+
+    def test_nested_list_in_list_element_uses_matched_pairing_with_unpaired_first(self):
+        """Lists inside a list element must use Hungarian pairs, not position."""
+
+        class Item(StructuredModel):
+            a: str = ComparableField(comparator=ExactComparator())
+            b: str = ComparableField(comparator=ExactComparator())
+
+        class Child(StructuredModel):
+            name: str = ComparableField(comparator=ExactComparator(), weight=3.0)
+            items: List[Item] = ComparableField()
+
+        class Batch(StructuredModel):
+            children: List[Child] = ComparableField()
+
+        gt = Batch(children=[Child(name="c", items=[Item(a="1", b="2")])])
+
+        # Unpaired element first, extra field on the paired element -> 1 FA
+        pred_paired_extra = Batch(
+            children=[
+                Child(
+                    name="c",
+                    items=[Item(a="p", b="q"), Item(a="1", b="2", z="h")],
+                )
+            ]
+        )
+        res_paired = gt.compare_with(pred_paired_extra, include_confusion_matrix=True)
+        assert res_paired["confusion_matrix"]["overall"]["fa"] == 1
+
+        # Unpaired element first, extra field on the unpaired element -> 0 extra FA
+        pred_unpaired_extra = Batch(
+            children=[
+                Child(
+                    name="c",
+                    items=[Item(a="p", b="q", z="h"), Item(a="1", b="2")],
+                )
+            ]
+        )
+        res_unpaired = gt.compare_with(
+            pred_unpaired_extra, include_confusion_matrix=True
+        )
+        assert res_unpaired["confusion_matrix"]["overall"]["fa"] == 0
+
+    def test_below_threshold_paired_element_counts_extra_fields(self):
+        """An FD list element paired below match_threshold counts extra fields like a single nested model."""
+
+        class Item(StructuredModel):
+            match_threshold: ClassVar[float] = 0.8
+            a: str = ComparableField(comparator=ExactComparator())
+
+        class ListHolder(StructuredModel):
+            items: List[Item] = ComparableField()
+
+        class SingleHolder(StructuredModel):
+            items: Item = ComparableField(threshold=0.8)
+
+        gt_item = Item(a="expected")
+        pred_item = Item(a="wrong", extra_1="x", extra_2="y")
+
+        list_cm = ListHolder(items=[gt_item]).compare_with(
+            ListHolder(items=[pred_item]), include_confusion_matrix=True
+        )["confusion_matrix"]
+        single_cm = SingleHolder(items=gt_item).compare_with(
+            SingleHolder(items=pred_item), include_confusion_matrix=True
+        )["confusion_matrix"]
+
+        for cm in (list_cm, single_cm):
+            assert cm["overall"]["fd"] == 1
+            assert cm["overall"]["fa"] == 2
+            assert cm["overall"]["fp"] == 3
