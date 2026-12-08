@@ -27,10 +27,12 @@ The names below are exported from `stickler`. Follow each link for the detailed 
 
 - [`BaseComparator`](comparators.md)
 - [`ANLSStarComparator`](comparators.md)
+- [`AngleComparator`](comparators.md)
 - [`ExactComparator`](comparators.md)
 - [`PhoneComparator`](comparators.md)
 - [`DateComparator`](comparators.md)
 - [`BBoxIoUComparator`](comparators.md)
+- [`PointDistanceComparator`](comparators.md)
 - [`FuzzyComparator`](comparators.md)
 - [`LevenshteinComparator`](comparators.md)
 - [`NormalizedComparator`](comparators.md)

@@ -28,7 +28,15 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   adapts nested models to `StructuredModel`. Evaluation annotations stay
   permissive so malformed predictions reach the comparator instead of raising
   during model construction. The converter retains the public compatibility
-  entry point and the inverse field-export helpers.
+  entry point and the inverse field-export helpers. A field type those helpers
+  cannot map is written as a string, with a `UserWarning` naming the model,
+  field and type when a string field rejects some of its values
+  (`string_accepts_every_value`).
+- `scoreable_number.py`: the validator that keeps a non-numeric string in a
+  numeric field of a schema- or config-built class, so `"N/A"` is scored rather
+  than rejected, and the serializer that dumps it as a string.
+  `FieldInfo.annotation` stays `float` or `int`, or `Optional` of one; the
+  serializer sits in `FieldInfo.metadata`.
 - `optional_annotation.py` — the single source for destructuring a type
   annotation: union arms in every spelling (`Optional[T]`, `Union[T, None]`,
   `T | None`) and `Annotated` unwrapping. Ask through it rather than rebuilding
@@ -65,10 +73,9 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   `field_comparisons` rows (each carries a GT-side `expected_key` and a
   prediction-side `actual_key`, which diverge for reordered list items).
 - `non_match_collector.py`, `null_helper.py`, `result_helper.py`,
-  `evaluator_format_helper.py` — result shaping. Without
-  `document_non_matches=True`, evaluator-format `non_matches` is `[]` (as in
-  1.0.0) although no records were collected, so it reads as "none found" until
-  1.1.0 omits the key.
+  `evaluator_format_helper.py` — result shaping. Evaluator-format output
+  carries `non_matches` only with `document_non_matches=True`, as the default
+  dict does, so a missing key means "not collected" and `[]` "none found".
 
 **Metrics**
 - `derived_metrics_calculator.py`, `aggregate_metrics_calculator.py`,

@@ -14,7 +14,7 @@ import logging
 import math
 import time
 from collections import Counter, defaultdict
-from typing import IO, Any, Dict, List, Optional, Tuple, Type, Union
+from typing import IO, Any, Callable, Dict, List, Optional, Tuple, Type, Union
 
 from stickler.structured_object_evaluator.models.confidence import (
     ConfidenceMetric,
@@ -23,6 +23,7 @@ from stickler.structured_object_evaluator.models.confidence.accumulator import (
     ConfidenceAccumulator,
 )
 from stickler.structured_object_evaluator.models.post_comparison_accumulator import (
+    DocumentRejected,
     PostComparisonAccumulator,
 )
 from stickler.structured_object_evaluator.models.rich_value_helper import (
@@ -92,7 +93,7 @@ def _replace_non_finite(value: Any) -> Any:
     return result
 
 
-def _jsonl_line(record: Dict[str, Any]) -> str:
+def _jsonl_line(record: Dict[str, Any], default: Callable[[Any], Any] = str) -> str:
     """Serialize ``record`` as one strict-JSON line; see ``_replace_non_finite``.
 
     ``json.dumps`` writes NaN and infinities as bare ``NaN``/``Infinity``, which
@@ -100,16 +101,17 @@ def _jsonl_line(record: Dict[str, Any]) -> str:
     blank pandas cell is NaN. Finite records take the single dump.
     ``allow_nan=False`` raises ``ValueError`` only for a non-finite float or a
     cycle, and a cycle raises again from the second dump, so no message check
-    is needed. ``default=str`` keeps numpy scalars and similar values from
-    crashing the writer, for parity with ``save_metrics()``.
+    is needed. ``default`` (``str`` unless the caller passes its own) keeps
+    numpy scalars and similar values from crashing the writer, for parity with
+    ``save_metrics()``.
     """
     try:
-        return json.dumps(record, default=str, allow_nan=False)
+        return json.dumps(record, default=default, allow_nan=False)
     except ValueError:
         # After the copy, a non-finite float can only be a dict key, which
         # json.dumps writes as a quoted string, so the default allow_nan is
         # still strict JSON.
-        return json.dumps(_replace_non_finite(record), default=str)
+        return json.dumps(_replace_non_finite(record), default=default)
 
 
 def _join_path(prefix: str, name: str) -> str:
@@ -216,9 +218,26 @@ class BulkStructuredModelEvaluator:
 
         # Build accumulators list
         if accumulators is not None:
-            self._accumulators = accumulators
+            self._accumulators = list(accumulators)
         else:
             self._accumulators = [ConfidenceAccumulator(metrics=confidence_metrics)]
+
+        # A schema with Choice, Score or Noul fields gets the decision metrics
+        # without being asked, unless the caller already supplied them.
+        # Recognised by type, not name, so a user accumulator that happens to
+        # be called "decision_metrics" is never read as these.
+        from stickler.decisions.accumulator import DecisionAccumulator
+        from stickler.decisions.primitives import has_decision_fields
+
+        self._has_decisions = has_decision_fields(target_schema)
+        if self._has_decisions and not any(
+            isinstance(acc, DecisionAccumulator) for acc in self._accumulators
+        ):
+            self._accumulators.append(DecisionAccumulator(target_schema))
+        self._decision_accumulator = next(
+            (acc for acc in self._accumulators if isinstance(acc, DecisionAccumulator)),
+            None,
+        )
 
         # Names key accumulator_metrics; duplicates would silently overwrite.
         name_counts = Counter(acc.name for acc in self._accumulators)
@@ -237,6 +256,20 @@ class BulkStructuredModelEvaluator:
                 print(
                     f"Individual results will be appended to: {self.individual_results_jsonl}"
                 )
+
+    def _jsonl_default(self, value: Any) -> Any:
+        """Serialise non-JSON values in a JSONL record.
+
+        ``str`` everywhere, for parity with ``save_metrics()``, except that a
+        schema with decision fields writes model instances as dicts: the
+        decision metrics read gold values out of whole-object rows when the
+        JSONL is replayed through ``update_from_comparison_result()``.
+        """
+        if self._has_decisions:
+            dump = getattr(value, "model_dump", None)
+            if callable(dump):
+                return dump()
+        return str(value)
 
     def reset(self) -> None:
         """
@@ -270,6 +303,7 @@ class BulkStructuredModelEvaluator:
 
         # Processing statistics
         self._processed_count = 0
+        self._rejected_count = 0  # documents an accumulator rejected, counted nowhere
         self._start_time = time.time()
 
         # Reset all post-comparison accumulators
@@ -300,6 +334,7 @@ class BulkStructuredModelEvaluator:
             pred_model: Predicted StructuredModel instance
             doc_id: Optional document identifier for error tracking
         """
+        given_doc_id = doc_id
         if doc_id is None:
             doc_id = f"doc_{self._processed_count}"
 
@@ -311,15 +346,15 @@ class BulkStructuredModelEvaluator:
                 document_field_comparisons=True,
             )
 
-            # Delegate to update_from_comparison_result which handles both
+            # Delegate to _accumulate_result, which handles both
             # confusion matrix accumulation and confidence extraction
             # (via prediction_raw in the comparison result).
-            self.update_from_comparison_result(comparison_result, doc_id)
+            accepted = self._accumulate_result(comparison_result, given_doc_id)
 
             # JSONL append of raw comparison result after accumulation
             # succeeds, so the file reflects "successfully accumulated"
             # rather than "attempted".
-            if self.individual_results_jsonl:
+            if self.individual_results_jsonl and accepted:
                 if self._jsonl_handle is None:
                     self._jsonl_handle = open(
                         self.individual_results_jsonl, "a", encoding="utf-8"
@@ -333,7 +368,7 @@ class BulkStructuredModelEvaluator:
                     else doc_id
                 )
                 record = {"doc_id": jsonl_id, "comparison_result": comparison_result}
-                self._jsonl_handle.write(_jsonl_line(record) + "\n")
+                self._jsonl_handle.write(_jsonl_line(record, default=self._jsonl_default) + "\n")
                 # Flush per line preserves crash-resilience: a process
                 # killed mid-run still leaves a complete-line JSONL.
                 self._jsonl_handle.flush()
@@ -357,8 +392,20 @@ class BulkStructuredModelEvaluator:
             comparison_result: Dict from ``compare_with(include_confusion_matrix=True)``.
                 Must contain ``confusion_matrix``; ``prediction_raw`` and
                 ``field_comparisons`` are optional (used for confidence).
-            doc_id: Optional document identifier for error tracking.
+            doc_id: Optional document identifier for error tracking. An id
+                given here is also the document's identity for accumulators
+                that group by document; a generated one is not. A document an
+                accumulator rejects in ``start_document`` (such as a repeated
+                ``doc_id``) is recorded as that accumulator's error and counted
+                nowhere else.
         """
+        self._accumulate_result(comparison_result, doc_id)
+
+    def _accumulate_result(
+        self, comparison_result: Dict[str, Any], doc_id: Optional[str]
+    ) -> bool:
+        """Accumulate one result; return False if an accumulator rejected it."""
+        given_doc_id = doc_id
         if doc_id is None:
             doc_id = f"doc_{self._processed_count}"
 
@@ -366,6 +413,26 @@ class BulkStructuredModelEvaluator:
         # input surfaces directly instead of silently bumping fn.
         if "confusion_matrix" not in comparison_result:
             raise ValueError("comparison_result missing 'confusion_matrix' key")
+
+        # Every accumulator starts the document before anything is counted, so
+        # a document one of them rejects (a repeated doc_id) counts nowhere.
+        # Any other hook failure skips only that accumulator.
+        failed = set()
+        for i, acc in enumerate(self._accumulators):
+            # getattr: an accumulator written against the interface
+            # without subclassing it may not define the hook.
+            start = getattr(acc, "start_document", None)
+            if start is None:
+                continue
+            try:
+                start(given_doc_id)
+            except DocumentRejected as rejected:
+                self._record_accumulator_failure(doc_id, acc.name, rejected)
+                self._rejected_count += 1
+                return False
+            except Exception as acc_err:
+                self._record_accumulator_failure(doc_id, acc.name, acc_err)
+                failed.add(i)
 
         try:
             # Collect non-matches if enabled and present
@@ -383,21 +450,13 @@ class BulkStructuredModelEvaluator:
 
             # Isolate per-accumulator failures so one bad accumulator can't tank the cm.
             prediction_raw = comparison_result.get("prediction_raw")
-            for acc in self._accumulators:
+            for i, acc in enumerate(self._accumulators):
+                if i in failed:
+                    continue
                 try:
                     acc.accumulate(comparison_result, prediction_raw)
                 except Exception as acc_err:
-                    self._accumulator_errors[acc.name] += 1
-                    acc_error_record = _error_record(
-                        doc_id, acc_err, accumulator=acc.name
-                    )
-                    if not self.elide_errors:
-                        self._errors.append(acc_error_record)
-                    if self.verbose:
-                        print(
-                            f"Accumulator {acc.name!r} failed on {doc_id}: "
-                            f"{acc_err}"
-                        )
+                    self._record_accumulator_failure(doc_id, acc.name, acc_err)
 
             self._processed_count += 1
 
@@ -407,6 +466,19 @@ class BulkStructuredModelEvaluator:
 
         except Exception as e:
             self._record_document_failure(doc_id, e)
+        return True
+
+    @property
+    def _attempted_count(self) -> int:
+        """Documents counted plus documents rejected: the base of the error rate."""
+        return self._processed_count + self._rejected_count
+
+    def _record_accumulator_failure(self, doc_id: str, name: str, exc: Exception) -> None:
+        self._accumulator_errors[name] += 1
+        if not self.elide_errors:
+            self._errors.append(_error_record(doc_id, exc, accumulator=name))
+        if self.verbose:
+            print(f"Accumulator {name!r} failed on {doc_id}: {exc}")
 
     def _record_document_failure(self, doc_id: str, exc: Exception) -> None:
         error_record = _error_record(doc_id, exc)
@@ -718,6 +790,11 @@ class BulkStructuredModelEvaluator:
             total_time=total_time,
             non_matches=list(self._non_matches) if self.document_non_matches else None,
             confidence_metrics=confidence_metrics,
+            decision_metrics=(
+                accumulator_metrics.get(self._decision_accumulator.name)
+                if self._decision_accumulator is not None
+                else None
+            ),
             accumulator_metrics=accumulator_metrics or None,
             accumulator_errors=accumulator_errors,
         )
@@ -749,8 +826,8 @@ class BulkStructuredModelEvaluator:
                 if process_eval.total_time > 0
                 else 0,
                 "error_count": len(process_eval.errors),
-                "error_rate": len(process_eval.errors) / self._processed_count
-                if self._processed_count > 0
+                "error_rate": len(process_eval.errors) / self._attempted_count
+                if self._attempted_count > 0
                 else 0,
                 "target_schema": self._schema_name,
             },
@@ -861,8 +938,8 @@ class BulkStructuredModelEvaluator:
             print("-" * 40)
             print(f"Total Errors: {len(process_eval.errors):,}")
             print(
-                f"Error Rate: {len(process_eval.errors) / self._processed_count * 100:.2f}%"
-                if self._processed_count > 0
+                f"Error Rate: {len(process_eval.errors) / self._attempted_count * 100:.2f}%"
+                if self._attempted_count > 0
                 else "Error Rate: N/A"
             )
 
@@ -924,6 +1001,7 @@ class BulkStructuredModelEvaluator:
             },
             "errors": list(self._errors),
             "processed_count": self._processed_count,
+            "rejected_count": self._rejected_count,
             "start_time": self._start_time,
             "accumulator_errors": dict(self._accumulator_errors),
             # Post-comparison accumulator states
@@ -970,6 +1048,7 @@ class BulkStructuredModelEvaluator:
         # Restore other state
         self._errors = list(state["errors"])
         self._processed_count = state["processed_count"]
+        self._rejected_count = int(state.get("rejected_count", 0))
         self._start_time = state["start_time"]
         # .get() keeps older state dicts (no key) loadable.
         self._accumulator_errors = defaultdict(
@@ -1020,6 +1099,7 @@ class BulkStructuredModelEvaluator:
         # Merge errors and counts
         self._errors.extend(other_state["errors"])
         self._processed_count += other_state["processed_count"]
+        self._rejected_count += int(other_state.get("rejected_count", 0))
         for name, count in other_state.get("accumulator_errors", {}).items():
             self._accumulator_errors[name] += int(count)
 

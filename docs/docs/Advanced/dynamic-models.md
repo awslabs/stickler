@@ -106,7 +106,7 @@ The `x-aws-stickler-*` extensions control comparison behavior on each property:
 | `x-aws-stickler-comparator-config` | Keyword arguments for the comparator. On an object with `properties` only its `threshold` is read; on an array of models nothing is. Every key not read warns. A `threshold` the field adopts must be a number from 0.0 to 1.0, or the import raises | `{"threshold": 0.9}` |
 | `x-aws-stickler-threshold` | Match threshold (0.0--1.0). Read on a scalar, an object, and an array of scalars; **ignored on an array of models** -- an array whose `items` declare `properties` -- where the element class's `x-aws-stickler-match-threshold` is the gate. Read, not ignored, on an array of free-form `{"type": "object"}` items, which become `List[dict]` | `0.8` |
 | `x-aws-stickler-weight` | Field importance weight | `2.0` |
-| `x-aws-stickler-clip-under-threshold` | Zero out scores below threshold. Defaults to `false` on a free-form object or an array of them, so a comparator such as `ANLSStarComparator` keeps its partial credit; the default `ExactComparator` scores each object `0.0` or `1.0`, so clipping does not change them | `true` |
+| `x-aws-stickler-clip-under-threshold` | Zero out scores below threshold. Defaults to `false` on a free-form object or an array of them, so a comparator such as `ANLSStarComparator` keeps its partial credit; the default `ExactComparator` scores each object `0.0` or `1.0`, so clipping does not change them. Also defaults to `false` on an array of models, where `true` scores an item below the element class's `x-aws-stickler-match-threshold` `0.0` | `true` |
 | `x-aws-stickler-model-name` | Class name (object-level) | `"Invoice"` |
 | `x-aws-stickler-match-threshold` | Hungarian match threshold (object-level) | `0.75` |
 | `x-aws-stickler-infer-unspecified` | Infer comparators for properties that name none (object-level). See [Inferring unspecified fields](#inferring-unspecified-fields) | `true` |
@@ -161,10 +161,9 @@ Object-level keys also raise at three positions where no class reads them. Besid
 `allOf` arm (inline or `$ref`) is merged into one class that nothing configures, and a root
 `$ref` builds the root class, which reads the keys beside that `$ref`; these two raise only
 if no other position builds the same object (a `$ref` under `not`, `additionalProperties`
-or `if` builds nothing). On an object-typed property at these positions, such as
-`{"type": "object", "$ref": "#/$defs/Row", "x-aws-stickler-match-threshold": 0.93}` or a
-property that only a root `"$ref": "#/$defs/Wrap/properties/inner"` reaches, they are
-ignored with a `UserWarning` instead; it becomes a `ValueError` in 1.1.0. The same
+or `if` builds nothing). This includes an object-typed property at these positions, such
+as `{"type": "object", "$ref": "#/$defs/Row", "x-aws-stickler-match-threshold": 0.93}` or a
+property that only a root `"$ref": "#/$defs/Wrap/properties/inner"` reaches. The same
 holds inside any `$ref` target that a position building a class references, wherever it
 sits, for example under `#/components/schemas/...`, or under `not`, `then`,
 `additionalProperties` or an `x-*` key in a `$defs` entry.
@@ -240,6 +239,69 @@ Two consequences are worth noting:
   may be `None`, and the exported schema now says so out loud instead of leaving it
   implicit. The round trip is idempotent — re-importing the exported schema and
   exporting again yields the same document, and accepts the same values.
+
+### A string a numeric field cannot read
+
+A prediction often writes `"N/A"`, `""` or `"see attached"` where a number belongs. On a
+`number` or `integer` property, such a string is kept as written instead of failing model
+construction, and the field scores it like any other value: `NumericComparator` scores
+`"N/A"` against `1234.5` as `0.0`, and reads `"١٢٥٠"` as 1250. The same holds for a `float` or
+`int` field built by [`model_from_json()`](#method-2-custom-stickler-configuration), and for
+numeric fields of nested objects and of objects in an array.
+
+```python
+Invoice = StructuredModel.from_json_schema({
+    "type": "object",
+    "properties": {"amount": {"type": "number"}},
+    "required": ["amount"],
+})
+
+prediction = Invoice(amount="N/A")        # builds; amount == "N/A"
+Invoice(amount=1234.5).compare_with(prediction)["field_scores"]["amount"]   # 0.0
+```
+
+A value the numeric type accepts is stored as that number, so `"1234.50"` becomes `1234.5`.
+`model_dump()`, `model_dump(mode="json")` and `model_dump_json()` return a kept string as the
+string, and validating the dump again builds the same instance. A numeric string that only
+strict validation keeps, such as `"1234.5"`, needs strict validation again, since lax
+validation reads it as a number. The field's `FieldInfo.annotation` is `float` or `int`, or
+`Optional` of one, even when it holds a string, so `to_json_schema()` and `model_json_schema()`
+describe a number and the comparator is chosen as for any number field; its
+`FieldInfo.metadata` holds the serializer that dumps a kept string as a string.
+
+What a field accepts as a number depends on its type. An `integer` field keeps `"1e3"`,
+`"1.50"` and `"inf"` as strings, because none of them is an integer, and `NumericComparator`
+does not read an exponent, so `"1e3"` scores 0.0 against `1000` there. A `number` field reads
+`"1e3"` as `1000.0` before the comparator runs. An `integer` field still raises on a number that
+is not an integer, such as `12.5`, while the string `"12.5"` is kept.
+
+Strict validation, including `model_validate_json(..., strict=True)`, rejects a numeric
+string, so there `"1234.5"` is kept as the string `"1234.5"` rather than raising.
+
+The same applies to a ground truth: one holding `"N/A"` builds and keeps the string. A ground
+truth the comparator cannot read, such as `"N/A"`, scores 0.0 against every
+prediction, `"N/A"` included. One it can read still matches: `"$1,250"` or `"١٢٥٠"` against
+`1250` scores 1.0. An empty string is read as absent on either side, as in any field, so `""`
+against `""` or `None` matches.
+
+Only strings are kept, and only in a field whose type is a number or an optional number. A list
+or a dict there still raises `ValidationError`. So does `"N/A"` as an element of a numeric array
+(`{"type": "array", "items": {"type": "number"}}`), or in a union of a number with another
+non-string type: two numeric types (`{"type": ["number", "integer"]}`), a numeric enum mixing
+integers and decimals (`{"type": "number", "enum": [1, 2.5]}`), or a number and a boolean
+(`{"oneOf": [{"type": "integer"}, {"type": "boolean"}]}`).
+
+A decision field keeps its own validation: a `Score` field imports as an optional integer, but a
+rebuilt class still raises `ValidationError` for a value that is not one of the question's level
+numbers, `"N/A"` included, as the original does.
+
+A class you write yourself, a class built by `ModelFactory.create_model_from_fields()` on a
+base of your own, and a class built by `from_pydantic()` keep pydantic's validation. So does
+`stickler.evaluate()` on instances of your own pydantic class, since that class validates the
+value before Stickler sees it. A subclass that redeclares a numeric field (`amount: float`)
+inherits the validator but not the serializer, so it keeps `"N/A"` but `model_dump()` warns. A
+subclass that redeclares it as any other type, such as a list or a `Score`, keeps that type's
+validation.
 
 ---
 

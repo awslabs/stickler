@@ -22,6 +22,10 @@ For guidance on when to use it, see the
     options:
       heading_level: 2
 
+::: stickler.comparators.AngleComparator
+    options:
+      heading_level: 2
+
 ::: stickler.comparators.DateComparator
     options:
       heading_level: 2
@@ -59,5 +63,9 @@ For guidance on when to use it, see the
       heading_level: 2
 
 ::: stickler.comparators.bert.BERTComparator
+    options:
+      heading_level: 2
+
+::: stickler.comparators.PointDistanceComparator
     options:
       heading_level: 2
