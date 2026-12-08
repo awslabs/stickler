@@ -160,6 +160,23 @@ MATRIX_CASES: Dict[str, Tuple[Dict[str, int], str, str]] = {
             "1000 (99.60%)", "1 (0.10%)", "1 (0.10%)", "1 (0.10%)", "1 (0.10%)"
         ),
     ),
+    # A negative total: fp's share truncates to -10, not 0, so it is not
+    # raised to 1, and the 50 spare columns go to tp's width of 0.
+    "negative_total": (
+        {"tp": -5, "fp": 1},
+        f"{PLAIN_HEADER}\n\n"
+        + "T" * 50
+        + "\n"
+        + plain_legend(
+            "-5 (125.00%)", "0 (-0.00%)", "1 (-25.00%)", "0 (-0.00%)", "0 (-0.00%)"
+        ),
+        f"{COLOR_HEADER}\n\n"
+        + color_cell(BG_TP, 50)
+        + "\n"
+        + color_legend(
+            "-5 (125.00%)", "0 (-0.00%)", "1 (-25.00%)", "0 (-0.00%)", "0 (-0.00%)"
+        ),
+    ),
 }
 
 
