@@ -170,6 +170,42 @@ def _holds_a_plain_model(items: List[Any]) -> bool:
     return any(_is_plain_model(item) for item in items)
 
 
+class _CollectionElementComparator(BaseComparator):
+    """Scores tuple/set list elements as one value under an inferred comparator (#717).
+
+    Reuses ``_same_kind_of_collection`` and ``_ONE_VALUE`` from
+    :func:`scalar_pair_comparator`, so tuples and sets inside ``List[Any]``
+    obey the same value rule as standalone fields (#688).
+    """
+
+    def __init__(self, inner: BaseComparator):
+        super().__init__(getattr(inner, "threshold", 0.5))
+        self._inner = inner
+
+    def _compare(self, str1: Any, str2: Any) -> float:
+        if isinstance(str1, _COLLECTIONS) or isinstance(str2, _COLLECTIONS):
+            if _same_kind_of_collection(str1, str2):
+                return _ONE_VALUE.compare(str1, str2)
+            return 0.0
+        return self._inner.compare(str1, str2)
+
+
+def _holds_a_collection(items: List[Any]) -> bool:
+    """Whether any element is a tuple, set, or frozenset."""
+    return any(isinstance(item, _COLLECTIONS) for item in items)
+
+
+def _is_comparator_inferred(model_cls: Any, field_name: str) -> bool:
+    """Whether the field's comparator was inferred rather than declared."""
+    if model_cls is None or not field_name:
+        return False
+    from .configuration_helper import ConfigurationHelper
+
+    return not ConfigurationHelper.get_comparison_info(
+        model_cls, field_name
+    ).comparator_explicit
+
+
 def _match_non_structured_lists(
     gt_list: List[Any],
     pred_list: List[Any],
@@ -187,9 +223,13 @@ def _match_non_structured_lists(
     gt_list = [gt_list[i] for i in gt_indices]
     pred_list = [pred_list[i] for i in pred_indices]
     element_comparator = comparator
+    if _is_comparator_inferred(model_cls, field_name) and (
+        _holds_a_collection(gt_list) or _holds_a_collection(pred_list)
+    ):
+        element_comparator = _CollectionElementComparator(element_comparator)
     if _holds_a_plain_model(gt_list) or _holds_a_plain_model(pred_list):
         element_comparator = _ClassGatedComparator(
-            comparator, model_cls=model_cls, field_name=field_name
+            element_comparator, model_cls=model_cls, field_name=field_name
         )
     matcher = HungarianMatcher(
         element_comparator, match_threshold=0.0, normalize_values=False

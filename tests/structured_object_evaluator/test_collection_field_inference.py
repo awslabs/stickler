@@ -589,3 +589,48 @@ class TestTheExportNamesTheComparatorThatScores:
                 for m in (model, reimported)
             ]
             assert scores[0] == scores[1], (gt, pred)
+
+
+class TestCollectionsInsideListOfAny:
+    """Tuples and sets inside List[Any] score as one value under an inferred comparator (#717)."""
+
+    @pytest.mark.parametrize("field", [ComparableField(), None], ids=["field", "bare"])
+    @pytest.mark.parametrize(
+        "gt, pred, expected_score",
+        [
+            ([(1, 2)], [(1, 2)], 1.0),
+            ([(1, 2)], [(2, 1)], 0.0),
+            ([{"a", "b"}], [{"b", "a"}], 1.0),
+            ([{"a", "b"}], [{"a", "c"}], 0.0),
+            ([frozenset({"a", "b"})], [{"b", "a"}], 1.0),
+            ([(1, 2)], [{1, 2}], 0.0),
+            ([(1, 2)], ["(1, 2)"], 0.0),
+            ([(1, 2), {"a", "b"}], [{"b", "a"}, (1, 2)], 1.0),
+            ([(1, 2), "hello"], [(2, 1), "hello"], 0.5),
+        ],
+    )
+    def test_both_readers_agree(self, field, gt, pred, expected_score):
+        model = _holder(List[Any], field)
+        left, right = model(f=gt), model(f=pred)
+        assert left.compare_with(right)["overall_score"] == expected_score
+        assert left.compare(right) == expected_score
+
+    @pytest.mark.parametrize("seed", ["1", "2", "42", "999"])
+    def test_equal_sets_score_one_under_any_hash_seed(self, seed):
+        script = (
+            "from typing import Any, List\n"
+            "from stickler import ComparableField, StructuredModel\n"
+            "class L(StructuredModel):\n"
+            "    f: List[Any] = ComparableField()\n"
+            "a, b = L(f=[{'a', 'b'}]), L(f=[{'b', 'a'}])\n"
+            "assert a.compare_with(b)['overall_score'] == 1.0\n"
+            "assert a.compare(b) == 1.0\n"
+        )
+        env = dict(os.environ, PYTHONHASHSEED=seed)
+        subprocess.run([sys.executable, "-c", script], env=env, check=True)
+
+    def test_explicit_comparator_is_not_overridden(self):
+        model = _holder(List[Any], ComparableField(comparator=LevenshteinComparator()))
+        left, right = model(f=[(1, 2)]), model(f=[(2, 1)])
+        assert left.compare_with(right)["overall_score"] > 0.0
+        assert left.compare(right) > 0.0
