@@ -38,6 +38,40 @@ Each release links to full notes on the
   raised, both say how many could not be compared
   ([#425](https://github.com/awslabs/stickler/issues/425)).
 
+- **The HTML report's static non-matches table renders a missing, `None`,
+  NaN or infinite value as an empty cell.** It printed `None`, `nan` or
+  `inf`, while the per-document view showed the same value as an empty cell,
+  so the text changed when you picked a document and changed back on return.
+  Other values are unchanged and still cut at 100 characters
+  ([#578](https://github.com/awslabs/stickler/issues/578)).
+
+- **A non-numeric string in a numeric field is scored instead of aborting the
+  run.** Upgrade note: under strict validation, including
+  `model_validate_json(..., strict=True)`, a numeric string such as `"1234.5"`
+  is now kept as a string rather than raising. A prediction holding `"N/A"`,
+  `""` or `"see attached"` in a `number` or `integer` property of
+  `from_json_schema()`, or a `float` or `int` field of `model_from_json()`,
+  raised `ValidationError` when the model was built, so a bulk run stopped at
+  that document. Such a string is now kept as written and scored by the field's
+  comparator: `NumericComparator` scores `"N/A"` as 0.0 and reads `"١٢٥٠"` as
+  1250. A value the numeric type accepts is stored as before (`"1234.50"` still
+  becomes `1234.5`); `FieldInfo.annotation`, `to_json_schema()`,
+  `to_stickler_config()` and `model_json_schema()` in both modes are unchanged;
+  and `model_dump()` returns the kept string. The field's `FieldInfo.metadata`
+  now holds the serializer that does that. A ground truth holding such a string
+  now builds too; one the comparator cannot read, such as `"N/A"`, scores 0.0
+  against every prediction (`""` is absent, so `""` against `""` or `None`
+  scores 1.0). Only strings in a numeric or optional numeric field are kept; a
+  list or a dict there, an element of a numeric array, a union of two numeric
+  types or a mixed numeric enum, and a string in a class written by hand, built
+  by `from_pydantic()`, or built by `ModelFactory.create_model_from_fields()` on
+  a base that is not itself schema- or config-built, still raise. A decision
+  field, such as a `Score`, keeps its own validation, and so does a field a
+  subclass redeclares as anything other than a number. `model_dump(mode="json")`
+  now writes a `Decimal`, `Fraction` or numpy value set on such a field without
+  validation as `model_dump_json()` does
+  ([#310](https://github.com/awslabs/stickler/issues/310)).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
