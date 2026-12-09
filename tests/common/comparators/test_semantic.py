@@ -187,6 +187,23 @@ def test_zero_vector_similarity_is_nan_through_the_comparator():
     assert math.isnan(score)
 
 
+def test_a_negative_cosine_similarity_is_clipped_to_zero():
+    """A comparator's score is documented as 0.0 to 1.0, and the list solvers
+    reject anything outside it, so opposite vectors score 0.0 rather than -1.0.
+    """
+    vectors = {"a": [1.0, -2.0, 3.0], "b": [-1.0, 2.0, -3.0], "c": [1.0, 1.0, 3.0]}
+    comparator = SemanticComparator(embedding_function=lambda s: vectors[s])
+
+    assert comparator.compare("a", "b") == 0.0
+    # A similarity inside the range is left alone: identical, and partly aligned
+    # (a and c: cosine 8 / sqrt(14 * 11), about 0.64).
+    assert comparator.compare("a", "a") == pytest.approx(1.0)
+    assert comparator.compare("a", "c") == pytest.approx(
+        1 - _cosine_distance(vectors["a"], vectors["c"])
+    )
+    assert 0.0 < comparator.compare("a", "c") < 1.0
+
+
 def test_known_values_without_scipy():
     """Hand-computed values, so the formula is checked even where scipy is absent."""
     assert _cosine_distance([1, 0, 0], [0, 1, 0]) == 1.0

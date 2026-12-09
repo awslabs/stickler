@@ -4,7 +4,11 @@ This module tests the functionality of the Hungarian algorithm implementation
 to ensure it works correctly and maintains compatibility with existing code.
 """
 
+import signal
+from typing import Any, List
+
 import pytest
+from pydantic import BaseModel
 
 from stickler.algorithms import HungarianMatcher
 from stickler.comparators import LevenshteinComparator, NumericComparator
@@ -191,3 +195,252 @@ class TestHungarianMatcher:
         assert metrics["tp"] == 3
         assert metrics["fp"] == 0
         assert metrics["fn"] == 0
+
+
+# ── A score outside 0.0 to 1.0 must reach the solver as an error, never as a hang (#684) ──
+# munkres does not terminate on an inf or nan cost (nor on a very large one), so a comparator that breaks
+# the 0.0..1.0 contract used to leave compare_with() running forever. The guard
+# is checked before the solve, so the tests run under an alarm: a regression
+# shows up as a TimeoutError, not as a suite that never finishes.
+
+NON_FINITE = {
+    "inf": float("inf"),
+    "nan": float("nan"),
+    "-inf": float("-inf"),
+}
+
+
+def _timeout_handler(signum, frame):
+    raise TimeoutError(
+        "match() did not return: the solver was handed a score outside 0.0 to 1.0"
+    )
+
+
+def _with_timeout(seconds):
+    def decorator(func):
+        def wrapper(*args, **kwargs):
+            old = signal.signal(signal.SIGALRM, _timeout_handler)
+            signal.alarm(seconds)
+            try:
+                return func(*args, **kwargs)
+            finally:
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, old)
+
+        return wrapper
+
+    return decorator
+
+
+class OutOfRangeComparator:
+    """A comparator that breaks the 0.0..1.0 contract, as the one in #684 does."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def compare(self, a, b):
+        return self.value if a != b else 1.0
+
+
+class TestOutOfRangeScoreNeverReachesTheSolver:
+    """#684: reject a score outside 0.0 to 1.0 before Munkres sees it."""
+
+    @pytest.mark.parametrize("name", sorted(NON_FINITE))
+    def test_each_non_finite_value_raises_instead_of_hanging(self, name):
+        @_with_timeout(5)
+        def run():
+            matcher = HungarianMatcher(
+                comparator=OutOfRangeComparator(NON_FINITE[name])
+            )
+            with pytest.raises(ValueError) as excinfo:
+                matcher.match(["a", "b"], ["b", "c"])
+            return excinfo.value
+
+        error = run()
+        # The message names the comparator and the offending value, so the
+        # user knows which class to fix without reading a traceback.
+        assert "OutOfRangeComparator" in str(error)
+        assert name in str(error)
+
+    @pytest.mark.parametrize("name", sorted(NON_FINITE))
+    def test_calculate_metrics_path_is_guarded_too(self, name):
+        @_with_timeout(5)
+        def run():
+            matcher = HungarianMatcher(
+                comparator=OutOfRangeComparator(NON_FINITE[name])
+            )
+            with pytest.raises(ValueError, match="OutOfRangeComparator"):
+                matcher.calculate_metrics(["a", "b"], ["b", "c"])
+
+        run()
+
+    def test_the_issue_repro_raises_promptly_through_compare_with(self):
+        @_with_timeout(5)
+        def run():
+            from stickler import ComparableField, StructuredModel
+            from stickler.comparators.base import BaseComparator
+
+            class Weird(BaseComparator):
+                def _compare(self, a, b):
+                    return NON_FINITE["inf"] if a != b else 1.0
+
+            class Item(StructuredModel):
+                name: str = ComparableField(
+                    comparator=Weird(), threshold=0.5, clip_under_threshold=False
+                )
+
+            class Doc(StructuredModel):
+                items: List[Item] = ComparableField()
+
+            with pytest.raises(ValueError) as excinfo:
+                Doc(items=[Item(name="a"), Item(name="b")]).compare_with(
+                    Doc(items=[Item(name="b"), Item(name="c")])
+                )
+            return excinfo.value
+
+        # The matcher holds the object-level comparator, so that is the one it
+        # can name. The non-finite value came from ``Weird`` on the ``name``
+        # field, two layers down, and the message says where to look.
+        error = run()
+        assert "StructuredModelComparator" in str(error)
+        assert "field comparator on the model" in str(error)
+
+    @pytest.mark.parametrize("value", [1.5, -0.25, 1e30])
+    def test_a_finite_score_outside_the_range_raises_too(self, value):
+        # A large finite score hangs munkres too, so the guard checks the
+        # documented range rather than finiteness alone.
+        @_with_timeout(5)
+        def run():
+            matcher = HungarianMatcher(comparator=OutOfRangeComparator(value))
+            with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+                matcher.match(["a", "b"], ["b", "c"])
+
+        run()
+
+    def test_a_large_finite_score_through_compare_with_names_the_users_comparator(self):
+        # For a List[Any] of plain models the matcher holds the private
+        # _ClassGatedComparator, so the message used to name that class rather
+        # than the user's comparator. It now unwraps it and says which model and
+        # field the comparator sits on. Both callers drop None before matching,
+        # so with a None first the indices count non-null items.
+        @_with_timeout(5)
+        def run():
+            from stickler import ComparableField, StructuredModel
+            from stickler.comparators.base import BaseComparator
+
+            class Weird(BaseComparator):
+                def _compare(self, a, b):
+                    return 1e30 if a != b else 1.0
+
+            class Plain(BaseModel):
+                name: str
+
+            class Doc(StructuredModel):
+                items: List[Any] = ComparableField(comparator=Weird())
+
+            with pytest.raises(ValueError) as excinfo:
+                Doc(items=[None, Plain(name="a"), Plain(name="b")]).compare_with(
+                    Doc(items=[Plain(name="x"), Plain(name="y")])
+                )
+            return str(excinfo.value)
+
+        message = run()
+        assert "Weird" in message
+        assert "_ClassGatedComparator" not in message
+        assert "Doc.items" in message
+        assert "returned 1e+30" in message
+        assert "ground truth item 0 and prediction item 0" in message
+        assert "counting non-null items" in message
+
+    @pytest.mark.parametrize("value", [1e30, 1e40, 1e300])
+    def test_the_issue_repro_with_a_large_finite_score_raises_promptly(self, value):
+        # The issue's models with Weird returning a large finite value for a
+        # mismatch: on the previous head this was still running after 60 s,
+        # since Munkres shrinks the cost by at most sys.maxsize per pass.
+        @_with_timeout(5)
+        def run():
+            from stickler import ComparableField, StructuredModel
+            from stickler.comparators.base import BaseComparator
+
+            class Weird(BaseComparator):
+                def _compare(self, a, b):
+                    return value if a != b else 1.0
+
+            class Item(StructuredModel):
+                name: str = ComparableField(
+                    comparator=Weird(), threshold=0.5, clip_under_threshold=False
+                )
+
+            class Doc(StructuredModel):
+                items: List[Item] = ComparableField()
+
+            with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+                Doc(items=[Item(name="a"), Item(name="b")]).compare_with(
+                    Doc(items=[Item(name="b"), Item(name="c")])
+                )
+
+        run()
+
+
+class TestOneItemListsAreRangeCheckedToo:
+    """A one item list takes a fast path in calculate_metrics, which has to
+    classify exactly like a longer list, so it checks the score as well."""
+
+    @pytest.mark.parametrize("value", [1.5, -0.25, 1e30, float("inf"), float("nan")])
+    def test_calculate_metrics_raises_for_a_one_item_pair(self, value):
+        @_with_timeout(5)
+        def run():
+            matcher = HungarianMatcher(comparator=OutOfRangeComparator(value))
+            with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+                matcher.calculate_metrics(["a"], ["b"])
+
+        run()
+
+    def test_the_issue_repro_with_one_item_per_side_raises_through_compare_with(self):
+        @_with_timeout(5)
+        def run():
+            from stickler import ComparableField, StructuredModel
+            from stickler.comparators.base import BaseComparator
+
+            class Weird(BaseComparator):
+                def _compare(self, a, b):
+                    return 1.5 if a != b else 1.0
+
+            class Item(StructuredModel):
+                name: str = ComparableField(
+                    comparator=Weird(), threshold=0.5, clip_under_threshold=False
+                )
+
+            class Doc(StructuredModel):
+                items: List[Item] = ComparableField()
+
+            with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+                Doc(items=[Item(name="a")]).compare_with(Doc(items=[Item(name="b")]))
+
+        run()
+
+    def test_a_list_of_str_with_one_item_per_side_raises_through_compare_with(self):
+        @_with_timeout(5)
+        def run():
+            from stickler import ComparableField, StructuredModel
+            from stickler.comparators.base import BaseComparator
+
+            class Weird(BaseComparator):
+                def _compare(self, a, b):
+                    return 1.5 if a != b else 1.0
+
+            class Doc(StructuredModel):
+                tags: List[str] = ComparableField(comparator=Weird())
+
+            with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+                Doc(tags=["a"]).compare_with(Doc(tags=["b"]))
+
+        run()
+
+    def test_the_error_is_not_printed_before_it_is_raised(self, capsys):
+        matcher = HungarianMatcher(comparator=OutOfRangeComparator(1.5))
+        with pytest.raises(ValueError):
+            matcher.match(["a", "b"], ["b", "c"])
+        captured = capsys.readouterr()
+        assert "Error in Hungarian matching" not in captured.out
+        assert "Traceback" not in captured.out + captured.err
