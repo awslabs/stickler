@@ -2,6 +2,7 @@
 
 import contextlib
 import contextvars
+import math
 from typing import Any, Iterator, Optional
 
 from stickler.utils.deprecation import warn_once
@@ -203,61 +204,38 @@ class ThresholdHelper:
         return score < threshold and abs(score - threshold) >= 1e-10
 
     @staticmethod
-    def classify_match(score: float, threshold: float) -> str:
-        """Classify a match based on threshold.
+    def match_reason(is_match: bool, score: float, threshold: float) -> str:
+        """Explain a threshold verdict for a ``field_comparisons`` row.
+
+        Every row with the same verdict gets the same reason, whether it is a
+        top-level field, a nested-model field or a list item. A score that
+        meets the threshold only through the ``is_above_threshold`` allowance
+        is shown with ``repr``, so the gap stays visible: ``0.7 + 0.1`` reads
+        ``0.7999999999999999``, not ``0.8``. Other scores are shown to three
+        decimals unless that would round them across the threshold, in which
+        case they are shown with ``repr`` too (``0.7996 < 0.8``, not
+        ``0.800 < 0.8``).
 
         Args:
-            score: The similarity score
-            threshold: The threshold value
+            is_match: The verdict from ``is_above_threshold``
+            score: The similarity score the verdict was made on
+            threshold: The threshold the score was tested against
 
         Returns:
-            "TP" if above threshold, "FD" if below threshold
+            Reason string
         """
-        if ThresholdHelper.is_above_threshold(score, threshold):
-            return "TP"
-        else:
-            return "FD"
-
-    @staticmethod
-    def get_match_threshold(obj: Any, default: float = 0.7) -> float:
-        """Get the match threshold from an object or return default.
-
-        Args:
-            obj: Object to get threshold from (should have match_threshold attribute)
-            default: Default threshold if object doesn't have match_threshold
-
-        Returns:
-            The match threshold value
-        """
-        if (
-            obj
-            and hasattr(obj, "__class__")
-            and hasattr(obj.__class__, "match_threshold")
-        ):
-            return obj.__class__.match_threshold
-        return default
-
-    @staticmethod
-    def apply_threshold_logic(matched_pairs, threshold: float) -> tuple[int, int]:
-        """Apply threshold logic to matched pairs to get TP and FD counts.
-
-        Args:
-            matched_pairs: List of (gt_idx, pred_idx, similarity_score) tuples
-            threshold: The threshold value
-
-        Returns:
-            Tuple of (tp_count, fd_count)
-        """
-        tp = 0
-        fd = 0
-
-        for i, j, score in matched_pairs:
-            if ThresholdHelper.is_above_threshold(score, threshold):
-                tp += 1
-            else:
-                fd += 1
-
-        return tp, fd
+        if is_match:
+            if score < threshold:
+                return f"within threshold tolerance ({float(score)!r} vs {threshold})"
+            if math.isclose(score, 1.0):
+                return "exact match"
+        shown = f"{score:.3f}"
+        # Never round a score across the threshold it was tested against.
+        if (float(shown) >= threshold) != is_match:
+            shown = repr(float(score))
+        if is_match:
+            return f"above threshold ({shown} >= {threshold})"
+        return f"below threshold ({shown} < {threshold})"
 
     @staticmethod
     def format_threshold_reason(score: float, threshold: float) -> str:
