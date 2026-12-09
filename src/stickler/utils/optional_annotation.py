@@ -46,6 +46,7 @@ __all__ = [
     "annotation_is_nullable",
     "unwrap_optional",
     "unwrap_annotated",
+    "unwrap_aliases_and_annotated",
 ]
 
 # Both origins a union annotation can report. `types.UnionType` is what the
@@ -137,7 +138,7 @@ def is_optional_union(annotation: Any) -> bool:
     return len(non_none) == 1 and type(None) in args
 
 
-def _unwrap_aliases_and_annotated(annotation: Any) -> Any:
+def unwrap_aliases_and_annotated(annotation: Any) -> Any:
     """Strip ``Annotated``, ``NewType``, and PEP 695 ``TypeAliasType`` wrappers."""
     seen: Set[int] = set()
     while id(annotation) not in seen:
@@ -172,7 +173,7 @@ def annotation_is_nullable(
     Returns:
         True if values accepted by ``annotation`` include ``None``.
     """
-    annotation = _unwrap_aliases_and_annotated(annotation)
+    annotation = unwrap_aliases_and_annotated(annotation)
     if annotation is type(None):
         return True
     if get_origin(annotation) is Literal:

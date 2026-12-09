@@ -2900,7 +2900,7 @@ class StructuredModel(BaseModel):
                 field_config = {
                     "type": (
                         "optional_structured_model"
-                        if needs_optional_config_type(field_info)
+                        if annotation_is_nullable(field_info.annotation)
                         else "structured_model"
                     ),
                     "fields": nested_config["fields"],
@@ -2952,6 +2952,14 @@ class StructuredModel(BaseModel):
                     # model_from_json() reads a missing one as False, so a
                     # required List[Model] rebuilt as optional.
                     field_config["required"] = field_info.is_required()
+                    if needs_optional_config_type(field_info):
+                        warn_unmapped_export(
+                            field_info.annotation,
+                            f"to_stickler_config() field "
+                            f"'{cls.__name__}.{field_name}'",
+                            '"list_structured_model"',
+                            effect="which rejects None when rebuilt",
+                        )
                     # A literal `[]` is written, as field_to_stickler_config
                     # writes one: omitted, model_from_json() reads the missing
                     # default as None and widens the field to Optional, so a
@@ -3043,7 +3051,11 @@ class StructuredModel(BaseModel):
                                 else str(element_type)
                             )
                         )
-                        field_config["type"] = f"List[{element_name}]"
+                        field_config["type"] = (
+                            f"List[Optional[{element_name}]]"
+                            if element_is_nullable
+                            else f"List[{element_name}]"
+                        )
                     if needs_optional_config_type(field_info):
                         field_config["type"] = f"Optional[{field_config['type']}]"
                     # An element written by its class name, such as

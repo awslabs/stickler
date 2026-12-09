@@ -14,6 +14,18 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Required and non-`None`-default nullable fields preserve nullability across
+  `to_json_schema()` and `to_stickler_config()`.** Upgrade note: a model rebuilt
+  from an older export rejected `None` on these fields, whereas one rebuilt from
+  a new export accepts `None`, so predictions holding `null` there now build and
+  score instead of raising (moving counts). Required nullable fields now export
+  as `Optional[...]` (and nullable nested models as `optional_structured_model`)
+  in `to_stickler_config()`, `List[Optional[...]]` preserves element
+  nullability, a required `StructuredModel` field now exports `"required": true`
+  so the rebuilt field remains required, and a required `Optional[List[Model]]`
+  warns that `"list_structured_model"` rejects `None` when rebuilt
+  ([#727](https://github.com/awslabs/stickler/issues/727)).
+
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or

@@ -5,9 +5,13 @@ enabling configuration-based type specification in model_from_json().
 """
 
 import re
-from typing import Any, Dict, List, Tuple, Type, Union, get_args, get_origin
+from typing import Any, Dict, List, Literal, Tuple, Type, Union, get_args, get_origin
 
-from .optional_annotation import annotation_is_nullable, union_args
+from .optional_annotation import (
+    annotation_is_nullable,
+    union_args,
+    unwrap_aliases_and_annotated,
+)
 
 
 class TypeResolver:
@@ -223,9 +227,14 @@ class TypeResolver:
         if not self.is_optional_type(type_obj):
             raise ValueError(f"Type {type_obj} is not Optional")
 
-        args = union_args(type_obj)
+        unwrapped = unwrap_aliases_and_annotated(type_obj)
+        args = union_args(unwrapped)
         if args:
             return args[0]
+        if get_origin(unwrapped) is Literal:
+            non_none = tuple(arg for arg in get_args(unwrapped) if arg is not None)
+            if non_none:
+                return Literal[non_none]
 
         raise ValueError(f"Could not find non-None type in {type_obj}")
 

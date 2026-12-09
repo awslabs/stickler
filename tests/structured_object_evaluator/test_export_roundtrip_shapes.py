@@ -817,3 +817,39 @@ def test_warning_nullable_scalar_shapes_still_preserve_none(annotation):
         StructuredModel.model_from_json(json.loads(json.dumps(config))),
     ):
         assert rebuilt(value=None).value is None
+
+
+def test_non_optional_structured_model_still_rejects_none_after_round_trip():
+    class Holder(StructuredModel):
+        card: Card = ComparableField(default=...)
+        optional_default_card: Card = ComparableField()
+
+    config = json.loads(json.dumps(Holder.to_stickler_config()))
+    assert config["fields"]["card"]["type"] == "structured_model"
+    assert config["fields"]["card"]["required"] is True
+    assert config["fields"]["optional_default_card"]["type"] == "structured_model"
+    rebuilt = StructuredModel.model_from_json(config)
+    with pytest.raises(Exception):
+        rebuilt(card=None, optional_default_card=Card(pan="1234"))
+    with pytest.raises(Exception):
+        rebuilt(card=Card(pan="1234"), optional_default_card=None)
+
+
+def test_list_of_optional_str_round_trips_none_element():
+    class Holder(StructuredModel):
+        items: List[Optional[str]] = ComparableField(default=...)
+
+    config = json.loads(json.dumps(Holder.to_stickler_config()))
+    assert config["fields"]["items"]["type"] == "List[Optional[str]]"
+    rebuilt = StructuredModel.model_from_json(config)
+    assert rebuilt(items=["a", None]).items == ["a", None]
+
+
+def test_required_optional_list_of_models_warns_that_none_is_rejected():
+    class Holder(StructuredModel):
+        cards: Optional[List[Card]] = ComparableField(default=...)
+
+    config, msg = _unmapped_warnings(Holder.to_stickler_config)
+    assert "rejects None" in msg
+    assert config["fields"]["cards"]["type"] == "list_structured_model"
+    assert config["fields"]["cards"]["required"] is True
