@@ -56,6 +56,14 @@ Each release links to full notes on the
   now writes a `Decimal`, `Fraction` or numpy value set on such a field without
   validation as `model_dump_json()` does
   ([#310](https://github.com/awslabs/stickler/issues/310)).
+- **`SemanticComparator` matches scipy again for `np.longdouble` embeddings.**
+  The numpy cosine similarity from 1.1.0 rounded the cosine distance to a
+  Python float before subtracting it from 1, so on platforms where
+  `np.longdouble` is wider than float64 (Linux x86_64 and arm64) scores could
+  differ from `1 - scipy.spatial.distance.cosine` by a few ulp. The
+  subtraction now happens in the input's precision and the result is rounded
+  once. Scores for float64, float32, float16, integer and list inputs are
+  unchanged ([#700](https://github.com/awslabs/stickler/issues/700)).
 - **`NumericComparator` reads a number in scientific notation.** Upgrade note:
   scores move for values in scientific notation: `"1.5e3"` against `"1500"`
   goes from 0.0 to 1.0, and against `"1.53"` from 1.0 to 0.0. The `E` was
