@@ -11,9 +11,9 @@ returned. Any server with the System One interface works: strands-decider,
 OpenJev or Jev. For a hosted Jev, pass ``--url https://api.typesafe.ai/v1/systemone``
 and ``--model``, with the API key in ``TYPESAFE_API_KEY``. When
 ``TYPESAFE_API_KEY`` is set, the recorder refuses to start unless ``--url``
-uses ``https://`` or a loopback host (``localhost``, ``127.0.0.1``, ``::1``),
-and HTTP redirects are never followed so the bearer token cannot be sent in
-plaintext or forwarded to another host.
+uses ``https://`` or a loopback host (``localhost``, ``127.0.0.1``, ``::1``).
+HTTP redirects are never followed, and ``http`` proxies are ignored, so the
+bearer token cannot be sent in plaintext or forwarded to another host.
 
 A refusal (HTTP 422, the server declining the request) is recorded as a
 ticket with no answers, so the evaluation counts its questions as missing.
@@ -52,7 +52,12 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+def _build_opener():
+    proxies = {k: v for k, v in urllib.request.getproxies().items() if k != "http"}
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler(proxies),
+        _NoRedirectHandler(),
+    )
 
 
 def read_jsonl(path):
@@ -80,9 +85,9 @@ def post(url, body, timeout, api_key):
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(), headers=headers, method="POST"
     )
-    # The scheme/host check runs above and _NO_REDIRECT_OPENER refuses redirects.
+    # The scheme/host check runs above, http proxies are excluded, and _NoRedirectHandler refuses redirects.
     # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-    with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:  # nosec B310
+    with _build_opener().open(req, timeout=timeout) as resp:  # nosec B310
         return json.loads(resp.read().decode())
 
 
@@ -149,6 +154,13 @@ def main(argv=None):
                     "refusal": {"http_status": exc.code, "detail": detail},
                 }))
                 continue
+            if 300 <= exc.code < 400 and not detail:
+                location = exc.headers.get("Location") if exc.headers else None
+                detail = (
+                    f"redirects are not followed (Location: {location})"
+                    if location
+                    else "redirects are not followed"
+                )
             print(
                 f"{ticket['id']}: HTTP {exc.code} from {args.url}: {detail}",
                 file=sys.stderr,

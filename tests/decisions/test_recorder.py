@@ -135,8 +135,19 @@ def test_post_does_not_follow_redirects(recorder, monkeypatch, tmp_path):
 
     class TargetHandler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
-            target_requests.append((self.path, self.headers.get("authorization")))
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            target_requests.append(("POST", self.path, self.headers.get("authorization")))
             self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def do_GET(self):
+            target_requests.append(("GET", self.path, self.headers.get("authorization")))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
             self.end_headers()
             self.wfile.write(b"{}")
 
@@ -148,8 +159,12 @@ def test_post_does_not_follow_redirects(recorder, monkeypatch, tmp_path):
 
     class RedirectHandler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
             self.send_response(302)
             self.send_header("Location", target_url)
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
         def log_message(self, *args):
@@ -174,4 +189,58 @@ def test_post_does_not_follow_redirects(recorder, monkeypatch, tmp_path):
         redirector.shutdown()
         target.shutdown()
         redirector.server_close()
+        target.server_close()
+
+
+def test_post_ignores_http_proxy(recorder, monkeypatch):
+    proxy_requests = []
+    server_requests = []
+
+    class ProxyHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            proxy_requests.append((self.path, self.headers.get("authorization")))
+            self.send_response(200)
+            self.send_header("Content-Length", "14")
+            self.end_headers()
+            self.wfile.write(b'{"answers":{}}')
+
+        def log_message(self, *args):
+            pass
+
+    class TargetHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            server_requests.append((self.path, self.headers.get("authorization")))
+            self.send_response(200)
+            self.send_header("Content-Length", "14")
+            self.end_headers()
+            self.wfile.write(b'{"answers":{}}')
+
+        def log_message(self, *args):
+            pass
+
+    proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ProxyHandler)
+    target = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TargetHandler)
+    t_proxy = threading.Thread(target=proxy.serve_forever, daemon=True)
+    t_target = threading.Thread(target=target.serve_forever, daemon=True)
+    t_proxy.start()
+    t_target.start()
+    try:
+        monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy.server_address[1]}")
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        monkeypatch.delenv("no_proxy", raising=False)
+        target_url = f"http://127.0.0.1:{target.server_address[1]}/v1/systemone"
+        res = recorder.post(target_url, {"state": "x", "questions": {}}, 5.0, "secret-key")
+        assert res == {"answers": {}}
+        assert proxy_requests == []
+        assert server_requests == [("/v1/systemone", "Bearer secret-key")]
+    finally:
+        proxy.shutdown()
+        target.shutdown()
+        proxy.server_close()
         target.server_close()

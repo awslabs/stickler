@@ -65,8 +65,9 @@ lists the extras each device needs. Keep the server on localhost.
 `--url` (default `http://localhost:8000/v1/systemone`). It works with any System One server
 (strands-decider, OpenJev, Jev); for hosted Jev pass `--url` and `--model` and set `TYPESAFE_API_KEY`.
 When `TYPESAFE_API_KEY` is set, `--url` must use `https://` or a loopback host (`localhost`,
-`127.0.0.1`, or `::1`) so the key is not sent in plaintext over the network, and HTTP redirects are
-not followed so the bearer header cannot be forwarded to another host. It writes `responses.jsonl` and `provenance.json` (model name from the responses, timestamp,
+`127.0.0.1`, or `::1`) so the key is not sent in plaintext over the network. HTTP redirects
+are never followed and `http` proxies are ignored, so credentials cannot be forwarded to another
+host. It writes `responses.jsonl` and `provenance.json` (model name from the responses, timestamp,
 `hand_authored: false`, the refusal count) only after every ticket has a response. The provenance
 never records the URL, which can name a private host or carry a token. The strands-decider version
 is read from the local install, or pass `--decider-version` when the server runs elsewhere. A
