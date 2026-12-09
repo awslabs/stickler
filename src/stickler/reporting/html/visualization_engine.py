@@ -66,7 +66,9 @@ class VisualizationEngine:
         for field_name, metrics in field_metrics.items():
             if isinstance(metrics, dict):
                 f1_score = metrics.get('cm_f1', metrics.get('f1', 0))
-                if isinstance(f1_score, (int, float)):
+                if isinstance(f1_score, (int, float)) and not isinstance(
+                    f1_score, bool
+                ):
                     percentage = int(f1_score * 100)
                     
                     color = ColorUtils.get_performance_color(f1_score, config.color_thresholds)
@@ -128,14 +130,25 @@ class VisualizationEngine:
                 fn = metrics.get('fn', 0)
                 
             
-                f1_color = ColorUtils.get_performance_color(f1, config.color_thresholds)
+                f1_is_score = isinstance(f1, (int, float)) and not isinstance(f1, bool)
+                if f1_is_score:
+                    f1_color = ColorUtils.get_performance_color(
+                        f1, config.color_thresholds
+                    )
+                    f1_cell = (
+                        '<td style="background-color: '
+                        f'{f1_color}; color: white; font-weight: bold;">'
+                        f'{html.escape(f"{f1:.3f}")}</td>'
+                    )
+                else:
+                    f1_cell = f'<td>{html.escape(str(f1))}</td>'
                 
                 html_string += f'''
                 <tr>
                     <td>{html.escape(str(field_name))}</td>
                     <td>{html.escape(f"{precision:.3f}")}</td>
                     <td>{html.escape(f"{recall:.3f}")}</td>
-                    <td style="background-color: {f1_color}; color: white; font-weight: bold;">{html.escape(f"{f1:.3f}")}</td>
+                    {f1_cell}
                 '''
 
                 html_string += f'''

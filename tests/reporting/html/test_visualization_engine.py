@@ -99,6 +99,18 @@ class TestVisualizationEngine:
         assert 'width: 75%' in result
         mock_color_utils.assert_called_once_with(0.75, config.color_thresholds)
     
+    def test_generate_field_performance_chart_skips_a_bool_f1(self):
+        """A True f1 draws no bar: bool is an int subclass (#654)."""
+        field_metrics = {"name": {"cm_f1": True}, "price": {"cm_f1": 0.9}}
+
+        result = self.viz_engine.generate_field_performance_chart(
+            field_metrics, ReportConfig()
+        )
+
+        assert '<div class="field-label">name</div>' not in result
+        assert '<div class="field-label">price</div>' in result
+        assert '0.900' in result
+
     def test_generate_field_performance_chart_escapes_field_names(self):
         """The chart escapes field names, so a later edit cannot quietly undo it (#422)."""
         field_metrics = {"<b>vendor</b> & co": {"f1": 1.0}}
@@ -171,6 +183,17 @@ class TestVisualizationEngine:
         
         assert mock_color_utils.call_count == 2
     
+    def test_generate_field_performance_table_does_not_score_a_bool_f1(self):
+        """A True f1 cell is not a coloured 1.000: bool is an int subclass (#654)."""
+        field_metrics = {"name": {"cm_precision": 0.9, "cm_recall": 0.8, "cm_f1": True}}
+
+        result = self.viz_engine.generate_field_performance_table(
+            field_metrics, ReportConfig()
+        )
+
+        assert '<td>True</td>' in result
+        assert 'font-weight: bold;">1.000' not in result
+
     def test_generate_field_performance_table_escapes_field_names(self):
         """A field name is text, not markup, as in the chart (#422)."""
         field_metrics = {"<b>vendor</b> & co": {"precision": 1.0, "recall": 1.0, "f1": 1.0}}
