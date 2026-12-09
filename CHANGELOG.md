@@ -14,11 +14,9 @@ Each release links to full notes on the
 
 ### Fixed
 
-- An HTML report no longer scores a boolean `cm_f1` as a perfect score: the
-  overall gauge and the field bar are not drawn for it, and the field table
-  shows the value (`True`) instead of a coloured `1.000`. `bool` is an `int`
-  subclass, so a hand-built results dict holding `True` was drawn as a green
-  100% gauge and a green `1.000` cell
+- The HTML report no longer scores a bool `cm_f1` or `f1` as `1.000`. It draws
+  no Overall gauge and no field bar for it, and the field table shows `True`
+  uncoloured, as the Executive Summary card already did
   ([#654](https://github.com/awslabs/stickler/issues/654)).
 
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
