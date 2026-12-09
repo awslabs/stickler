@@ -197,8 +197,8 @@ class TestHungarianMatcher:
         assert metrics["fn"] == 0
 
 
-# ── A non-finite score must reach the solver as an error, never as a hang (#684) ──
-# munkres does not terminate on an inf or nan cost, so a comparator that breaks
+# ── A score outside 0.0 to 1.0 must reach the solver as an error, never as a hang (#684) ──
+# munkres does not terminate on an inf or nan cost (nor on a very large one), so a comparator that breaks
 # the 0.0..1.0 contract used to leave compare_with() running forever. The guard
 # is checked before the solve, so the tests run under an alarm: a regression
 # shows up as a TimeoutError, not as a suite that never finishes.
@@ -212,7 +212,7 @@ NON_FINITE = {
 
 def _timeout_handler(signum, frame):
     raise TimeoutError(
-        "match() did not return: the solver was handed a non-finite cost"
+        "match() did not return: the solver was handed a score outside 0.0 to 1.0"
     )
 
 
@@ -232,7 +232,7 @@ def _with_timeout(seconds):
     return decorator
 
 
-class NonFiniteComparator:
+class OutOfRangeComparator:
     """A comparator that breaks the 0.0..1.0 contract, as the one in #684 does."""
 
     def __init__(self, value):
@@ -242,14 +242,16 @@ class NonFiniteComparator:
         return self.value if a != b else 1.0
 
 
-class TestNonFiniteScoreNeverReachesTheSolver:
-    """#684: reject a non-finite score before Munkres sees it."""
+class TestOutOfRangeScoreNeverReachesTheSolver:
+    """#684: reject a score outside 0.0 to 1.0 before Munkres sees it."""
 
     @pytest.mark.parametrize("name", sorted(NON_FINITE))
     def test_each_non_finite_value_raises_instead_of_hanging(self, name):
         @_with_timeout(5)
         def run():
-            matcher = HungarianMatcher(comparator=NonFiniteComparator(NON_FINITE[name]))
+            matcher = HungarianMatcher(
+                comparator=OutOfRangeComparator(NON_FINITE[name])
+            )
             with pytest.raises(ValueError) as excinfo:
                 matcher.match(["a", "b"], ["b", "c"])
             return excinfo.value
@@ -257,15 +259,17 @@ class TestNonFiniteScoreNeverReachesTheSolver:
         error = run()
         # The message names the comparator and the offending value, so the
         # user knows which class to fix without reading a traceback.
-        assert "NonFiniteComparator" in str(error)
+        assert "OutOfRangeComparator" in str(error)
         assert name in str(error)
 
     @pytest.mark.parametrize("name", sorted(NON_FINITE))
     def test_calculate_metrics_path_is_guarded_too(self, name):
         @_with_timeout(5)
         def run():
-            matcher = HungarianMatcher(comparator=NonFiniteComparator(NON_FINITE[name]))
-            with pytest.raises(ValueError, match="NonFiniteComparator"):
+            matcher = HungarianMatcher(
+                comparator=OutOfRangeComparator(NON_FINITE[name])
+            )
+            with pytest.raises(ValueError, match="OutOfRangeComparator"):
                 matcher.calculate_metrics(["a", "b"], ["b", "c"])
 
         run()
@@ -307,7 +311,7 @@ class TestNonFiniteScoreNeverReachesTheSolver:
         # documented range rather than finiteness alone.
         @_with_timeout(5)
         def run():
-            matcher = HungarianMatcher(comparator=NonFiniteComparator(value))
+            matcher = HungarianMatcher(comparator=OutOfRangeComparator(value))
             with pytest.raises(ValueError, match="between 0.0 and 1.0"):
                 matcher.match(["a", "b"], ["b", "c"])
 
@@ -376,3 +380,67 @@ class TestNonFiniteScoreNeverReachesTheSolver:
                 )
 
         run()
+
+
+class TestOneItemListsAreRangeCheckedToo:
+    """A one item list takes a fast path in calculate_metrics, which has to
+    classify exactly like a longer list, so it checks the score as well."""
+
+    @pytest.mark.parametrize("value", [1.5, -0.25, 1e30, float("inf"), float("nan")])
+    def test_calculate_metrics_raises_for_a_one_item_pair(self, value):
+        @_with_timeout(5)
+        def run():
+            matcher = HungarianMatcher(comparator=OutOfRangeComparator(value))
+            with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+                matcher.calculate_metrics(["a"], ["b"])
+
+        run()
+
+    def test_the_issue_repro_with_one_item_per_side_raises_through_compare_with(self):
+        @_with_timeout(5)
+        def run():
+            from stickler import ComparableField, StructuredModel
+            from stickler.comparators.base import BaseComparator
+
+            class Weird(BaseComparator):
+                def _compare(self, a, b):
+                    return 1.5 if a != b else 1.0
+
+            class Item(StructuredModel):
+                name: str = ComparableField(
+                    comparator=Weird(), threshold=0.5, clip_under_threshold=False
+                )
+
+            class Doc(StructuredModel):
+                items: List[Item] = ComparableField()
+
+            with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+                Doc(items=[Item(name="a")]).compare_with(Doc(items=[Item(name="b")]))
+
+        run()
+
+    def test_a_list_of_str_with_one_item_per_side_raises_through_compare_with(self):
+        @_with_timeout(5)
+        def run():
+            from stickler import ComparableField, StructuredModel
+            from stickler.comparators.base import BaseComparator
+
+            class Weird(BaseComparator):
+                def _compare(self, a, b):
+                    return 1.5 if a != b else 1.0
+
+            class Doc(StructuredModel):
+                tags: List[str] = ComparableField(comparator=Weird())
+
+            with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+                Doc(tags=["a"]).compare_with(Doc(tags=["b"]))
+
+        run()
+
+    def test_the_error_is_not_printed_before_it_is_raised(self, capsys):
+        matcher = HungarianMatcher(comparator=OutOfRangeComparator(1.5))
+        with pytest.raises(ValueError):
+            matcher.match(["a", "b"], ["b", "c"])
+        captured = capsys.readouterr()
+        assert "Error in Hungarian matching" not in captured.out
+        assert "Traceback" not in captured.out + captured.err

@@ -359,3 +359,27 @@ class TestANLSTuple:
         assert nls_list3 == [0.0]
         # The closest GT could be either option since both are equally bad matches
         assert closest_gt3 in ("hello", "world")
+
+
+class TestANLSListScoreRange:
+    """The message names the pair's score, not a value the comparator returned."""
+
+    def test_an_out_of_range_pair_score_is_named_as_a_pair_score(self):
+        from stickler.comparators.base import BaseComparator
+
+        class Weird(BaseComparator):
+            def _compare(self, a, b):
+                return 1e30 if a != b else 1.0
+
+        comparator = Weird()
+        gt = ANLSList([{"k": "a", "m": "b"}], is_gt=True, comparator=comparator)
+        pred = ANLSList([{"k": "x", "m": "y"}], is_gt=False, comparator=comparator)
+
+        with pytest.raises(ValueError) as excinfo:
+            gt.nls_list(pred, (), [])
+
+        message = str(excinfo.value)
+        assert "Weird scored" in message
+        assert "ground truth element 0 and prediction element 0" in message
+        assert "average over their keys" in message
+        assert "between 0.0 and 1.0" in message

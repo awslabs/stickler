@@ -127,9 +127,10 @@ class ANLSList(ANLSTree):
             for j, avg in enumerate(avg_row):
                 if not -1e-6 <= avg <= 1.0 + 1e-6:
                     raise ValueError(
-                        f"{type(self._comparator).__name__} returned {avg} for "
-                        f"elements {i} and {j}. A comparator's score must be a "
-                        "finite number between 0.0 and 1.0."
+                        f"{type(self._comparator).__name__} scored {avg} for "
+                        f"ground truth element {i} and prediction element {j} "
+                        "(the average over their keys). A comparator's score "
+                        "must be a finite number between 0.0 and 1.0."
                     )
 
         # Run Hungarian algorithm

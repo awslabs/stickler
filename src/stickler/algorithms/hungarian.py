@@ -22,6 +22,10 @@ HUNGARIAN_SIZE_WARNING_THRESHOLD = 10000  # Matrix size (product of dimensions)
 _MUNKRES = Munkres()
 
 
+class ScoreOutOfRangeError(ValueError):
+    """A comparator returned a score outside 0.0 to 1.0 (#684)."""
+
+
 class HungarianMatcher:
     """Hungarian algorithm matcher for optimal assignment problems.
 
@@ -272,7 +276,7 @@ class HungarianMatcher:
             in_range = (similarity_matrix >= -1e-6) & (similarity_matrix <= 1.0 + 1e-6)
             if not in_range.all():
                 i, j = np.argwhere(~in_range)[0]
-                raise ValueError(
+                raise ScoreOutOfRangeError(
                     self._score_out_of_range_message(similarity_matrix[i, j], i, j)
                 )
 
@@ -326,6 +330,10 @@ class HungarianMatcher:
 
             return matched_indices, similarity_matrix
 
+        except ScoreOutOfRangeError:
+            # A bad score is the caller's to fix and the message says how, so
+            # it goes out alone, without a printed copy and a traceback.
+            raise
         except Exception as e:
             print(f"Error in Hungarian matching: {str(e)}")
             traceback.print_exc()
@@ -395,6 +403,10 @@ class HungarianMatcher:
             # exactly like a longer one, so this branch produces the pair and
             # stops. The counting below is then shared, not repeated.
             score = self._score(prepared_list1[0], prepared_list2[0])
+            if not -1e-6 <= score <= 1.0 + 1e-6:
+                raise ScoreOutOfRangeError(
+                    self._score_out_of_range_message(score, 0, 0)
+                )
             is_excluded = self.is_pair_excluded is not None and self.is_pair_excluded(
                 prepared_list1[0], prepared_list2[0]
             )
