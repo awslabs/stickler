@@ -42,6 +42,7 @@ class Invoice(StructuredModel):
 
 - **TP vs FD classification:** If `similarity >= threshold` (see [Meeting a Threshold](#meeting-a-threshold)), the field is a True Positive. Otherwise, it's a False Discovery.
 - **Score clipping:** When `clip_under_threshold=True` (the default, except on dict and plain-model fields and `List[StructuredModel]`), scores below the threshold are zeroed out in the weighted average. A list field follows the [Score](../Advanced/classification-logic.md#list-contract) rule of the list contract instead.
+- **Object pairing:** When the field sets `required_match=True`, a value that is null on one side only, or a score that does not meet the threshold, vetoes the object pair itself inside a `List[StructuredModel]` field, however well the other fields agree. A vetoed pair is never paired, and the assignment pairs as many of the remaining pairs as it can. See [`required_match`](../Guides/Evaluation/README.md#comparablefield-parameters) and [Hungarian Matching](../Advanced/hungarian-matching.md).
 
 **Default:** `0.5`
 
@@ -183,7 +184,7 @@ A field whose type is defined further down the module is checked when the class 
 
 ## Meeting a Threshold
 
-A score meets its threshold when it is at or above it, or less than `1e-10` under it. The allowance absorbs floating-point rounding: `0.7 + 0.1` is `0.7999999999999999`, which meets `0.8`, while `0.8 - 1e-9` does not. Field, list element and list pair classification, score clipping, recursion into a list pair, `EvalResult.matched` and `binary_compare()` all use this one test, `ThresholdHelper.is_above_threshold`, so wherever these docs write `similarity >= threshold` they mean it. `ANLSStarComparator`'s `leaf_threshold` and the bounding-box `iou_thresholds` are separate metrics and keep their exact comparison.
+A score meets its threshold when it is at or above it, or less than `1e-10` under it. The allowance absorbs floating-point rounding: `0.7 + 0.1` is `0.7999999999999999`, which meets `0.8`, while `0.8 - 1e-9` does not. Field, list element and list pair classification, score clipping, recursion into a list pair, `EvalResult.matched`, `binary_compare()` and the [`required_match`](../Guides/Evaluation/README.md#comparablefield-parameters) veto all use this one test, `ThresholdHelper.is_above_threshold`, so wherever these docs write `similarity >= threshold` they mean it. `ANLSStarComparator`'s `leaf_threshold` and the bounding-box `iou_thresholds` are separate metrics and keep their exact comparison.
 
 ---
 
