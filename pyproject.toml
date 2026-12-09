@@ -201,3 +201,59 @@ markers = [
 # order_models.py, so its "Set at" messages show a stable relative path. There
 # is no such file for the coverage report to read.
 omit = ["order_models.py"]
+
+# Each change adds one file to changelog.d/ instead of editing CHANGELOG.md, so
+# pull requests stop conflicting on it. A release builds the files into a new
+# section with `uvx towncrier build` (RELEASING.md, step 2); there is no runtime
+# or dev dependency. Naming and types: changelog.d/README.md.
+[tool.towncrier]
+directory = "changelog.d"
+filename = "CHANGELOG.md"
+start_string = "<!-- towncrier release notes start -->\n"
+template = "changelog.d/template.md.jinja"
+title_format = "## [{version}] - {project_date}"
+issue_format = "[#{issue}](https://github.com/awslabs/stickler/issues/{issue})"
+underlines = ["", "", ""]
+wrap = false
+orphan_prefix = "+"
+ignore = ["README.md", "template.md.jinja"]
+
+[[tool.towncrier.type]]
+directory = "added"
+name = "Added"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "changed"
+name = "Changed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "deprecated"
+name = "Deprecated"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "removed"
+name = "Removed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "fixed"
+name = "Fixed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "security"
+name = "Security"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "performance"
+name = "Performance"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "documentation"
+name = "Documentation"
+showcontent = true

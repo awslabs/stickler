@@ -1,0 +1,62 @@
+name: Changelog
+
+# Unreleased changelog entries are one file each in changelog.d/ (see its
+# README.md), so pull requests don't conflict on CHANGELOG.md. This checks each
+# file's name in the pull request that adds it, since towncrier refuses to build
+# a release while any name is wrong. On a pull request into main, which is a
+# release, it also checks that every entry was built into CHANGELOG.md
+# (RELEASING.md, step 2).
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  entries:
+    name: Changelog entries
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check changelog.d
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python3 -I - <<'EOF'
+          import os, pathlib, re, sys
+
+          types = ("added", "changed", "deprecated", "removed", "fixed",
+                   "security", "performance", "documentation")
+          name = re.compile(
+              r"^(?:\d+|\+[A-Za-z0-9][A-Za-z0-9_-]*)\.(?:%s)(?:\.\d+)?\.md$" % "|".join(types)
+          )
+          not_entries = {"README.md", "template.md.jinja"}
+          entries = sorted(
+              p.name for p in pathlib.Path("changelog.d").iterdir() if p.name not in not_entries
+          )
+
+          failed = False
+          for entry in entries:
+              if not name.match(entry):
+                  failed = True
+                  print(
+                      f"::error file=changelog.d/{entry}::{entry} is not a changelog entry "
+                      f"name. Use <issue>.<type>.md or +<name>.<type>.md, with <type> one of "
+                      f"{', '.join(types)} (changelog.d/README.md)."
+                  )
+          if os.environ["BASE_REF"] == "main" and entries:
+              failed = True
+              print(
+                  f"::error::{len(entries)} changelog entries are not in CHANGELOG.md yet: "
+                  f"{', '.join(entries)}. Build them with towncrier (RELEASING.md, step 2)."
+              )
+          print(f"{len(entries)} changelog entries checked")
+          sys.exit(1 if failed else 0)
+          EOF

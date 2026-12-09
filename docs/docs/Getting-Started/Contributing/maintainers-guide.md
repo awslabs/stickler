@@ -21,8 +21,9 @@ Hold every PR (including your own) to this:
 1. CI green — lint, tests, security scans. Don't merge on red.
 2. Tests accompany behavior changes. A fix without a regression test will
    regress.
-3. Public API changes need docs (docstrings + MkDocs page) and a
-   `CHANGELOG.md` entry under `[Unreleased]`.
+3. Public API changes need docs (docstrings + MkDocs page) and a changelog
+   entry: one file in `changelog.d/`, as its README describes, not an edit to
+   `CHANGELOG.md`.
 4. Conventional commit titles (`feat:`, `fix:`, `chore:`, ...) — release notes
    are grouped by them.
 5. When in doubt about a design, ask for an issue/RFC first. Design discussion

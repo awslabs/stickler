@@ -133,9 +133,10 @@ To send us a pull request, please:
 2. Create a feature branch from the **dev** branch (not main).
 3. Modify the source; please focus on the specific change you are contributing. If you also reformat all the code, it will be hard for us to focus on your change.
 4. Ensure local tests pass.
-5. Commit to your fork using clear commit messages.
-6. **Submit your pull request to the dev branch** (not main).
-7. Pay attention to any automated CI failures reported in the pull request, and stay involved in the conversation.
+5. If users can see the change, add a changelog entry as one new file in `changelog.d/`, as [its README](changelog.d/README.md) describes. Don't edit `CHANGELOG.md`: only a release writes it.
+6. Commit to your fork using clear commit messages.
+7. **Submit your pull request to the dev branch** (not main).
+8. Pay attention to any automated CI failures reported in the pull request, and stay involved in the conversation.
 
 ### Pull Request Template
 

@@ -101,13 +101,24 @@ git commit -m "chore: bump version to X.Y.Z for release"
 git push origin dev
 ```
 
-Also add a `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md` (move entries
-out of `[Unreleased]`) in the same commit.
+In the same commit, build the `## [X.Y.Z] - YYYY-MM-DD` section of
+`CHANGELOG.md` from the entry files in `changelog.d/`:
+
+```bash
+uvx --exclude-newer "7 days" towncrier==26.9.0 build --draft --version X.Y.Z   # preview
+uvx --exclude-newer "7 days" towncrier==26.9.0 build --yes --version X.Y.Z
+git add CHANGELOG.md changelog.d
+```
 
 Three parts, and the last two are easy to miss:
 
-1. **Move the entries** out of `[Unreleased]` under the new `## [X.Y.Z]` heading.
-2. **Leave an empty `## [Unreleased]` heading above it**, for the next cycle.
+1. **Build the section.** towncrier writes it under the
+   `<!-- towncrier release notes start -->` marker, below `## [Unreleased]`,
+   and deletes the entry files. A pull request opened before `changelog.d/`
+   existed may have written its entry under `## [Unreleased]` instead; move any
+   such entry into the new section by hand.
+2. **Leave `## [Unreleased]` and its pointer to `changelog.d/` in place**, for
+   the next cycle.
 3. **Add the link definition** at the bottom of the file, and retarget
    `[Unreleased]`:
 
@@ -121,11 +132,13 @@ Three parts, and the last two are easy to miss:
    notes that are then permanent. Cutting 1.0 missed this step.
 
 The docs-drift guards in
-`tests/structured_object_evaluator/test_rollup_node_semantics.py` read the
-changelog's newest section, so step 2 matters to them: renaming `[Unreleased]`
-instead of adding a new one failed four of them outright when 1.0 was cut. The
-walker finds the newest section by content rather than by the literal heading, so
-it survives both states.
+`tests/structured_object_evaluator/test_rollup_node_semantics.py` read the entry
+files in `changelog.d/` and the changelog's newest section. The walker finds the
+newest section by content rather than by the literal heading, so it survives a
+release.
+
+The `Changelog` check fails a release pull request while any entry file is left
+in `changelog.d/`, so a skipped build can't ship.
 
 Before opening the release PR, confirm the version really is what you think it
 is, by path and not just by string:
@@ -139,6 +152,10 @@ The path matters because a stale install elsewhere on the machine reports its ow
 version quite happily. See [#342](https://github.com/awslabs/stickler/issues/342).
 
 ### What belongs in the changelog
+
+Each entry is one file in `changelog.d/`, named for its issue and type, as its
+[README](changelog.d/README.md) describes. A pull request adds the file and
+never edits `CHANGELOG.md`, which only a release writes.
 
 Entries are for changes a user can observe. A PR needs one when it changes
 behaviour, an exported format, a public signature, a default, or a dependency,
