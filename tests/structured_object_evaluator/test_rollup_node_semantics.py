@@ -163,12 +163,17 @@ def _authored_prose(repo_root: Path):
     `exempt = {Path("CHANGELOG.md")}` that therefore could not fire -- dead code
     reading as a deliberate exemption.
 
+    Unreleased entries are one file each in `changelog.d/`, so those files are the
+    newest notes until a release builds them into `CHANGELOG.md`, and they are
+    scanned whole.
+
     This file is skipped of necessity: the guards below spell the banned phrases out.
     """
     for path in (
         sorted(repo_root.glob("src/**/*.py"))
         + sorted(repo_root.glob("docs/**/*.md"))
         + sorted(repo_root.glob("tests/**/*.py"))
+        + sorted(repo_root.glob("changelog.d/*.md"))
         + [repo_root / "README.md"]
     ):
         if path == Path(__file__).resolve() or ".venv" in path.parts:
@@ -733,6 +738,22 @@ class TestTheDocsAndTheEngineCannotDrift:
         assert (Path("CHANGELOG.md"), window_end - 1) in scanned
         assert (Path("CHANGELOG.md"), window_end) not in scanned
         assert (Path("CHANGELOG.md"), len(changelog)) not in scanned
+
+    def test_every_changelog_entry_file_is_scanned(self):
+        """Unreleased entries live in `changelog.d/`, one file each, so they are read.
+
+        Before entries moved out of `CHANGELOG.md`, the newest-notes window above
+        was what reached them. Each file is read whole, since none has shipped yet.
+        The directory's README always exists, so this can't pass vacuously.
+        """
+        repo_root = Path(__file__).resolve().parents[2]
+        scanned = {(path, number) for path, number, _ in _authored_prose(repo_root)}
+        files = sorted((repo_root / "changelog.d").glob("*.md"))
+        assert files, "changelog.d/ has no Markdown files, not even its README"
+        for path in files:
+            relative = path.relative_to(repo_root)
+            for number in range(1, len(path.read_text().splitlines()) + 1):
+                assert (relative, number) in scanned, f"{relative}:{number} is not scanned"
 
     def test_no_file_states_the_retired_all_zero_fallback_mechanism(self):
         """`aggregate` does not fall back to summing children's `overall`.

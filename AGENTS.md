@@ -22,6 +22,13 @@
 - `pip install stickler-eval` gives the latest release, which can be weeks behind `dev`. For the exact difference in what gets installed, diff the latest release tag against `dev`: `git diff --stat vX.Y.Z origin/dev -- src/ pyproject.toml`. This repo is also routinely checked out a dozen times at once, so an editable install can point at a different worktree than the one you are reading.
 - A review that cites measured numbers should say which tree produced them. Measuring the wrong build produces internally consistent, confidently wrong conclusions, and it has twice sent a PR author to delete correct work. See [#342](https://github.com/awslabs/stickler/issues/342).
 
+## Changelog
+
+Never edit `CHANGELOG.md` in a pull request. A user-visible change adds one
+file to `changelog.d/`, named and written as
+[changelog.d/README.md](changelog.d/README.md) describes, and the release
+builds the files into `CHANGELOG.md`.
+
 ## Dependencies and `uv.lock`
 - `uv.lock` is committed deliberately. Do not gitignore or delete it: every CI workflow runs `uv sync --frozen`, which fails immediately if the lockfile is absent.
 - It does not constrain consumers of the published package. Installers resolve the `dependencies` ranges in `pyproject.toml`, which is what the wheel metadata carries; the lockfile is uv-specific and governs only this repo's dev and CI environments.

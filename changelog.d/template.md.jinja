@@ -1,0 +1,20 @@
+{#- Renders one release section in CHANGELOG.md's existing style. The section title
+    comes from title_format in pyproject.toml. Each entry is a bullet whose wrapped
+    lines towncrier indents two spaces, with its issue links on their own line
+    before the final period, as in every section written by hand. -#}
+{%- for section, _ in sections.items() -%}
+{%- for category, val in definitions.items() if category in sections[section] -%}
+{%- if not loop.first %}{{ "\n" }}{% endif -%}
+### {{ definitions[category]['name'] }}{{ "\n\n" }}
+{%- for text, values in sections[section][category].items() -%}
+{%- set body = text.rstrip() -%}
+{%- if values -%}
+{%- if body.endswith('.') %}{% set body = body[:-1] %}{% endif -%}
+- {{ body }}{{ "\n" }}  ({{ values | join(', ') }}).{{ "\n" }}
+{%- else -%}
+- {{ body }}{{ "\n" }}
+{%- endif -%}
+{%- endfor -%}
+{%- endfor -%}
+{%- endfor -%}
+{{ "\n" }}
