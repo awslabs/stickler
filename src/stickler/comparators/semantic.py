@@ -14,14 +14,15 @@ from stickler.comparators.utils import generate_bedrock_embedding
 logger = logging.getLogger(__name__)
 
 
-def _cosine_distance(x, y) -> float:
+def _clipped_cosine_distance(x, y):
     """Cosine distance between two embedding vectors, in numpy.
 
     Mirrors ``scipy.spatial.distance.cosine`` operation for operation, so
     results are identical, without making scipy a dependency of the
     ``semantic`` extra (#605). Like scipy, a zero vector
     gives NaN with a numpy ``RuntimeWarning``, and the result is clipped to
-    [0, 2] to absorb rounding error.
+    [0, 2] to absorb rounding error. Returns a numpy scalar in the input's
+    precision; ``_cosine_distance`` and ``_cosine_similarity`` round it.
 
     Raises:
         ValueError: If either input is not 1-D, or the lengths differ.
@@ -37,7 +38,24 @@ def _cosine_distance(x, y) -> float:
     uu = np.dot(u, u)
     vv = np.dot(v, v)
     dist = 1.0 - uv / math.sqrt(uu * vv)
-    return float(np.clip(dist, 0.0, 2.0))
+    return np.clip(dist, 0.0, 2.0)
+
+
+def _cosine_distance(x, y) -> float:
+    """Cosine distance as a Python float. See ``_clipped_cosine_distance``."""
+    return float(_clipped_cosine_distance(x, y))
+
+
+def _cosine_similarity(x, y) -> float:
+    """``1 - cosine distance``, rounded to a Python float once, at the end.
+
+    The subtraction runs in the distance's own dtype, or float64 if that is
+    narrower, so ``np.longdouble`` input keeps its precision until the final
+    ``float()``, as scipy's did (#700). For float64 and narrower input this is
+    the same float64 subtraction as ``1 - _cosine_distance(x, y)``.
+    """
+    dist = _clipped_cosine_distance(x, y)
+    return float(np.subtract(1.0, dist, dtype=np.promote_types(dist.dtype, np.float64)))
 
 
 def _embedding_function_name(embedding_function: Callable) -> str:
@@ -74,9 +92,7 @@ class SemanticComparator(BaseComparator):
         similarity_function: The actual similarity function
     """
 
-    SIMILARITY_FUNCTIONS = {
-        "cosine_similarity": lambda x, y: 1 - _cosine_distance(x, y)
-    }
+    SIMILARITY_FUNCTIONS = {"cosine_similarity": _cosine_similarity}
 
     DEFAULT_THRESHOLD = 0.7
 
