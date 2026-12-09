@@ -14,9 +14,13 @@ Each release links to full notes on the
 
 ### Fixed
 
-- Top-level and nested-model `field_comparisons` rows now report
-  `match: False` and `not comparable` for pairs the dispatcher cannot score,
-  including at threshold zero ([#509](https://github.com/awslabs/stickler/issues/509)).
+- `field_comparisons` reports a top-level or nested-model field whose pair
+  cannot be compared (a scalar against a list or a dict, or two objects the
+  field cannot score as one) as `match: False` with reason `not comparable`,
+  as the confusion matrix counts it (one FD). Upgrade note: at a threshold
+  of `0.0` such a row read `match: True`, so confidence metrics, which score
+  against `match`, move for it. At other thresholds only the reason changes
+  ([#509](https://github.com/awslabs/stickler/issues/509)).
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
