@@ -14,6 +14,16 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`model_from_json()` now rebuilds tuple and set defaults inside `Set`, `Dict`,
+  and `Union` annotations (such as `Set[Tuple[int, int]]`,
+  `Dict[str, Tuple[int, int]]`, and `Union[List[str], List[Tuple[int, int]]]`)
+  via `TypeAdapter`.** Upgrade note: a document that falls back on such a
+  default now scores `1.0` against an identical ground truth where it previously
+  scored `0.0` because the JSON list default stayed a `list`. Nested set defaults
+  (`Dict[str, Set[int]]`, `List[Set[int]]`) also serialize recursively in
+  `to_stickler_config()` and `to_json_schema()`
+  ([#714](https://github.com/awslabs/stickler/issues/714)).
+
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or

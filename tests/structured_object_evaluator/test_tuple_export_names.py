@@ -305,3 +305,61 @@ def test_invalid_default_is_kept_raw_on_validation_error():
         }
     )
     assert Rebuilt().count == "not-an-int"
+
+
+@pytest.mark.parametrize(
+    "type_string, raw_default",
+    [
+        ("int", "5"),
+        ("bool", "false"),
+        ("List[int]", ["1", "2"]),
+        ("Dict[str, int]", {"a": "1"}),
+        ("bytes", "abc"),
+    ],
+    ids=["int-str", "bool-str", "list-int-str", "dict-int-str", "bytes-str"],
+)
+def test_non_tuple_or_set_defaults_are_left_uncoerced(type_string, raw_default):
+    Rebuilt = StructuredModel.model_from_json(
+        {
+            "model_name": "RawDefaults",
+            "fields": {
+                "value": {
+                    "type": type_string,
+                    "default": raw_default,
+                    "comparator": "ExactComparator",
+                }
+            },
+        }
+    )
+    assert Rebuilt().value == raw_default
+    assert type(Rebuilt().value) is type(raw_default)
+
+
+@pytest.mark.parametrize(
+    "type_string, raw_default, expected_default",
+    [
+        ("Dict[str, Set[int]]", {"a": [1]}, {"a": {1}}),
+        ("List[Set[int]]", [[1]], [{1}]),
+    ],
+    ids=["dict-of-set", "list-of-set"],
+)
+def test_nested_set_defaults_rebuild_and_serialize_to_json(
+    type_string, raw_default, expected_default
+):
+    import json
+
+    Rebuilt = StructuredModel.model_from_json(
+        {
+            "model_name": "NestedSetDefaults",
+            "fields": {
+                "value": {
+                    "type": type_string,
+                    "default": raw_default,
+                    "comparator": "auto",
+                }
+            },
+        }
+    )
+    assert Rebuilt().value == expected_default
+    dumped = json.dumps(Rebuilt.to_stickler_config())
+    assert json.loads(dumped)["fields"]["value"]["default"] == raw_default

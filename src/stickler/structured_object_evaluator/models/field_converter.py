@@ -6,7 +6,18 @@ Pydantic Field instances with ComparableField functionality.
 
 import sys
 from collections.abc import Mapping
-from typing import Any, Dict, List, Optional, Tuple, Type, get_args, get_origin
+from typing import (
+    Any,
+    Dict,
+    FrozenSet,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Type,
+    get_args,
+    get_origin,
+)
 
 from pydantic import Field, PydanticSchemaGenerationError, TypeAdapter, ValidationError
 
@@ -18,7 +29,6 @@ from .comparable_field import (
     _named_comparator_threshold,
 )
 from .comparator_registry import create_comparator, normalize_comparator_config
-from .configuration_helper import ConfigurationHelper
 from .threshold_rule import (
     CONFIG,
     ComparatorSource,
@@ -84,17 +94,30 @@ ACCEPTED_FIELD_CONFIG_KEYS = frozenset(
 _UNKNOWN_KEY_STACKLEVEL = 7
 
 
+_TUPLE_OR_SET_TYPES = (tuple, Tuple, set, Set, frozenset, FrozenSet)
+
+
+def _has_tuple_or_set(annotation: Any) -> bool:
+    """Whether ``annotation`` names a tuple or set anywhere in its type tree."""
+    origin = get_origin(annotation)
+    if annotation in _TUPLE_OR_SET_TYPES or origin in _TUPLE_OR_SET_TYPES:
+        return True
+    return any(
+        _has_tuple_or_set(arg) for arg in get_args(annotation) if arg is not Ellipsis
+    )
+
+
 def _coerce_default(value: Any, annotation: Any) -> Any:
-    """Validate a config default against its resolved field type (#714).
+    """Validate a config default against its resolved field type when it names a tuple or set (#714).
 
     JSON has no tuple or set, so container defaults arrive as lists and stay
     that way because pydantic does not validate a field's default. Running
     ``TypeAdapter(annotation).validate_python(value)`` rebuilds tuples and sets
     at any nesting depth (``Tuple``, ``Set``, ``FrozenSet``, ``List``, ``Dict``,
-    ``Optional``, multi-arm ``Union``) while keeping the raw value on
-    validation failure.
+    ``Optional``, multi-arm ``Union``) while leaving all other annotations'
+    defaults untouched and keeping the raw value on validation failure.
     """
-    if value is None or value is ...:
+    if value is None or value is ... or not _has_tuple_or_set(annotation):
         return value
     try:
         return TypeAdapter(annotation).validate_python(value)
