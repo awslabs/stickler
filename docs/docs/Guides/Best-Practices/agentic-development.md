@@ -79,10 +79,12 @@ Below is an example of what instructions for an AI agent working with Stickler m
 
 ```
 When evaluating structured outputs:
-1. Get a baseline with stickler.evaluate(gt, pred).explain(): it shows the
-   comparator, threshold and score chosen for each field
-2. Change only the fields whose choice is wrong for the data, using a
-   StructuredModel or a JSON Schema config
+1. If the output has a Pydantic model, get a baseline with
+   stickler.evaluate(gt, pred).explain(): it shows the comparator,
+   threshold and score chosen for each field
+2. To change a field, configure only that field in a JSON Schema with
+   "x-aws-stickler-infer-unspecified": true, so the other fields keep
+   their inferred choice (a hand-written StructuredModel infers nothing)
 3. Set weights based on business impact (2.5-3.0 critical, 1.0 normal, 0.1-0.3 minimal)
 4. Use compare_with() for individual comparisons
 5. Use BulkStructuredModelEvaluator for batch processing

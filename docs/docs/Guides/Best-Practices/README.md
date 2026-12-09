@@ -25,7 +25,7 @@ The threshold determines the minimum similarity score required for a field compa
 - **Monetary amounts**: use `NumericComparator(absolute_tolerance=0.01)` (or `relative_tolerance`). It scores 1.0 or 0.0, so the tolerance decides a match, not the threshold.
 - **Names and addresses** work well at `threshold=0.8` with `LevenshteinComparator`. This tolerates minor typos while catching significant errors.
 - **Free-form text** can use `threshold=0.5-0.7` with `FuzzyComparator`. Variations in phrasing are expected and acceptable.
-- **Dates**: see [DateComparator](../Comparators/date-comparator.md); its partial credit is 0.7.
+- **Dates**: see [DateComparator](../Comparators/date-comparator.md); By default a date inside a range scores 0.5, and a year-less match scores 0.7 only with `allow_partial_year=True`, so a threshold of 0.8 removes both.
 
 Clipping is on by default, so a field under its threshold scores 0.0. Turn it off to keep partial credit in `overall_score`; the TP/FD verdict is unchanged:
 
@@ -179,7 +179,7 @@ result = ground_truth.compare_with(
 1. **Check overall score first.** If it is unexpectedly low, proceed to field-level analysis.
 2. **Inspect `field_scores`** to find which fields have low scores.
 3. **Enable `document_field_comparisons`** to see the raw similarity values for problem fields.
-4. **For list fields**, enable `document_non_matches` to see which items were not paired.
+4. **Enable `document_non_matches`** to list every field that did not match: scalars, nested leaves and list items.
 5. **Check comparator and threshold** for the problem field. A common mistake is using `ExactComparator` where `LevenshteinComparator` would be appropriate, or setting a threshold too high for the natural variation in your data.
 
 ### Common mistakes

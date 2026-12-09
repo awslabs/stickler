@@ -22,7 +22,7 @@ Before contributing, set up your development environment:
 
 ## Working with AI coding assistants
 
-The root [AGENTS.md](https://github.com/awslabs/stickler/blob/main/AGENTS.md) is the one agents file in the repository; read it first. It points to the `README.md` files that document most directories under `src/`. Not every directory has one, so when a directory has no `README.md`, read its code and tests directly.
+The root [AGENTS.md](https://github.com/awslabs/stickler/blob/main/AGENTS.md) is the one agents file in the repository; read it first. It points to the `README.md` files that document most directories under `src/`. Not every directory has one, so when a directory has none, `AGENTS.md` asks you to add one.
 
 When an AI agent changes Stickler:
 
