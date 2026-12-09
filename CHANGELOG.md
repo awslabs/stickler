@@ -56,6 +56,27 @@ Each release links to full notes on the
   now writes a `Decimal`, `Fraction` or numpy value set on such a field without
   validation as `model_dump_json()` does
   ([#310](https://github.com/awslabs/stickler/issues/310)).
+- **A field rebuilt from an `x-comparison` dict now gets the comparator that
+  dict names.** Upgrade note: scores move for affected rebuilt models: two
+  disjoint dicts in a `List[Dict]` go from 0.80 to 0.0, and the same date in
+  two formats from 0.0 to 1.0, as on the original. For a field with no
+  `ComparableField` runtime data, such as
+  `Field(json_schema_extra={"x-comparison": ...})`, the comparator was rebuilt
+  from a private list of six names, and every other one, including ANLS*,
+  Date, Fuzzy, BBoxIoU and Semantic, became `LevenshteinComparator` with no
+  warning. It is now resolved through the comparator registry with its
+  `comparator_config`. A name the registry does
+  not know, or a comparator that fails to build (`LLMComparator` with no
+  model, a BERT model that cannot download, a bad `comparator_config`), still
+  scores with Levenshtein but emits a `UserWarning` naming the field and the
+  reason.
+  `x-comparison` now records `comparator_explicit`, so an inferred comparator
+  no longer comes back marked as declared, and the rebuilt field gets the
+  same read-time comparator swap as the original: a forward-referenced
+  `List["Line"]` of plain models scores identical lists 1.0 with ANLS* rather
+  than 0.0 with Levenshtein. Its `clip_under_threshold` is kept as exported,
+  so it may still zero a partial score the original keeps
+  ([#432](https://github.com/awslabs/stickler/issues/432)).
 
 ## [1.1.0] - 2026-12-04
 

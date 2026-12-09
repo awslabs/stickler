@@ -16,11 +16,13 @@ from typing import TYPE_CHECKING, Any, Dict, List, get_args, get_origin
 from pydantic import BaseModel
 
 from stickler.comparators.anls import ANLSStarComparator
+from stickler.comparators.base import BaseComparator
 from stickler.comparators.exact import ExactComparator
 from stickler.comparators.levenshtein import LevenshteinComparator
 from stickler.utils.deprecation import warn_once
 
 from .comparable_field import _LEGACY_DEFAULT_THRESHOLD
+from .comparator_registry import get_global_registry
 from .hungarian_helper import deferring_pair_warnings
 from .optional_annotation import (
     is_union,
@@ -28,6 +30,8 @@ from .optional_annotation import (
     unwrap_annotated,
     unwrap_optional,
 )
+from .threshold_helper import model_identity
+from .threshold_rule import stacklevel_outside
 
 if TYPE_CHECKING:
     from stickler.structured_object_evaluator.models.comparison_info import (
@@ -422,6 +426,54 @@ class ConfigurationHelper:
         if getattr(extra, "_clip_explicit", False):
             return bool(getattr(extra, "_clip_under_threshold", True))
         return False
+
+    @staticmethod
+    def _read_time_inferred_comparator(
+        cls, field_name: str, field_info, comparator: BaseComparator, extra
+    ):
+        """The comparator, clip and explicit flag for an inferred comparator.
+
+        A LAST-RESORT copy of the substitutions
+        `StructuredModel._install_object_grade_comparators` makes at class
+        definition, which also rewrite the exported metadata and so are the ones
+        that matter: `to_json_schema()`, `explain()`, the HTML reports and the
+        engine then all read one answer. This runs for a field that path could
+        not reach -- one whose annotation was not yet resolvable when the class
+        was defined -- and must agree with it exactly, which is why the clip
+        comes from the shared `object_grade_clip`. Both read paths call it: the
+        `ComparableField` closure and a bare `x-comparison` dict (#432).
+
+        - An object-grade annotation gets ANLS*: `ComparableField()` resolves to
+          LevenshteinComparator before the annotation is visible, and
+          Levenshtein REJECTS a mapping.
+        - A tuple, set or frozenset, or a list of one, gets ExactComparator
+          (#659), clip left as it is: it is not an object-grade shape. Swapping
+          only here, without the export, was the first version of #659's fix,
+          and a model re-imported from that export scored 0.8333 as before. It
+          is then effectively explicit, as the install path marks it: an
+          inferred comparator never sees a tuple or set pair, which would
+          mismatch instead of being scored.
+
+        Callers check the field named no comparator: an explicit choice is never
+        overridden, so declaring Levenshtein on a dict warns once and scores 0.0
+        rather than raising, which would end a corpus run on document N.
+
+        ``extra`` is the ``ComparableField`` closure, which carries
+        ``_clip_explicit`` and ``_clip_under_threshold``; the ``x-comparison``
+        path passes None and uses only the comparator.
+        """
+        clip_under_threshold = getattr(extra, "_clip_under_threshold", True)
+        if ConfigurationHelper._wants_object_grade_comparison(
+            cls, field_name, field_info
+        ):
+            return (
+                ANLSStarComparator(),
+                ConfigurationHelper.object_grade_clip(extra),
+                False,
+            )
+        if ConfigurationHelper._is_exact_collection_field(field_info):
+            return ExactComparator(), clip_under_threshold, True
+        return comparator, clip_under_threshold, False
 
     @staticmethod
     def _wants_object_grade_comparison(cls, field_name: str, field_info) -> bool:
@@ -907,6 +959,59 @@ class ConfigurationHelper:
         return False
 
     @staticmethod
+    def _comparator_from_x_comparison(
+        cls, field_name: str, comparison_config: Dict[str, Any]
+    ) -> BaseComparator:
+        """Rebuild the comparator an ``x-comparison`` dict names.
+
+        Resolved through the global ``ComparatorRegistry``, the same lookup
+        ``model_from_json()`` and ``from_json_schema()`` use, so every
+        registered comparator comes back with its ``comparator_config``. A name
+        the registry does not know, or one it cannot build from config alone
+        (``LLMComparator`` needs a model), falls back to
+        ``LevenshteinComparator`` with a ``UserWarning`` naming the field:
+        that score is not the one the named comparator would give.
+        """
+        name = comparison_config.get("comparator_type", "LevenshteinComparator")
+        config = comparison_config.get("comparator_config") or {}
+        registry = get_global_registry()
+        # `model_identity`, not the bare name: every dynamic model is named
+        # `DynamicModel`, so keyed (or worded) on that only the first would warn.
+        where = f"{model_identity(cls.__name__, cls.__annotations__)}.{field_name}"
+        # Look the class up first, so a constructor's own KeyError is not
+        # reported as an unknown name. `get()`, not `is_registered()`: a
+        # built-in whose extra is installed but fails to import is still
+        # registered, and `get()` raises KeyError for it.
+        try:
+            registry.get(name)
+        except KeyError:
+            reason = (
+                "is not a registered comparator (or its optional extra is not "
+                f"installed). Registered: {', '.join(registry.list_available())}"
+            )
+        else:
+            # Anything the build raises takes the warned fallback: a model
+            # download failing (ImportError), a non-mapping config
+            # (AttributeError), a bad option value (KeyError, ValueError).
+            try:
+                return registry.create_instance(name, config)
+            except Exception as error:
+                reason = (
+                    f"could not be built from comparator_config {config!r}: {error}"
+                )
+        warn_once(
+            "x-comparison-comparator-fallback",
+            f"{where}:{name}",
+            f"x-comparison on {where} names comparator {name!r}, which {reason}. "
+            f"Scoring the field with LevenshteinComparator instead, so its scores "
+            f"are not the ones {name!r} would give. Register the comparator, or "
+            f"declare it with ComparableField(comparator=...).",
+            category=UserWarning,
+            stacklevel=stacklevel_outside(through_warn_once=True),
+        )
+        return LevenshteinComparator()
+
+    @staticmethod
     def get_comparison_info(cls, field_name: str) -> "ComparableFieldConfig":
         """Extract comparison info from a field.
 
@@ -943,60 +1048,13 @@ class ConfigurationHelper:
                 weight = getattr(json_func, "_weight", 1.0)
                 clip_under_threshold = getattr(json_func, "_clip_under_threshold", True)
 
-                # A LAST-RESORT copy of the object-grade substitution, kept
-                # because a read-time answer is better than a wrong one.
-                #
-                # `StructuredModel._install_object_grade_comparators` performs
-                # this substitution at class-definition time for every field it
-                # can see, and that is the path that matters: the metadata it
-                # amends is the same object `json_schema_extra` writes as
-                # `x-comparison`, so `to_json_schema()`, `explain()`, the HTML
-                # reports and the engine all read one answer. Substituting only
-                # here made `to_json_schema()` report LevenshteinComparator with
-                # clipping ON for a field the engine scored with ANLS* and
-                # clipping off.
-                #
-                # It still runs for a field that path could not reach -- a field
-                # whose annotation was not yet resolvable when the class was
-                # defined -- and it must agree with it exactly, which is why the
-                # clip value comes from the shared `object_grade_clip` rather
-                # than being spelled again here.
-                #
-                # `ComparableField()` with no comparator resolves to
-                # LevenshteinComparator before the annotation is visible, and
-                # Levenshtein REJECTS a mapping. Substitute the structural
-                # comparator, but only when the caller named nothing: an
-                # explicit choice is never overridden, so declaring Levenshtein
-                # on a dict warns once and scores 0.0 rather than raising: raising
-                # would end a corpus run on document N after succeeding on N-1.
                 explicit = getattr(json_func, "_comparator_explicit", True)
-                if not explicit and ConfigurationHelper._wants_object_grade_comparison(
-                    cls, field_name, field_info
-                ):
-                    comparator = ANLSStarComparator()
-                    clip_under_threshold = ConfigurationHelper.object_grade_clip(
-                        json_func
+                if not explicit:
+                    comparator, clip_under_threshold, explicit = (
+                        ConfigurationHelper._read_time_inferred_comparator(
+                            cls, field_name, field_info, comparator, json_func
+                        )
                     )
-                elif not explicit and ConfigurationHelper._is_exact_collection_field(
-                    field_info
-                ):
-                    # The last-resort copy for a list of tuples, on the same
-                    # terms as the object-grade one above. The substitution that
-                    # matters is the one `_install_object_grade_comparators`
-                    # makes at class-definition time, which also rewrites the
-                    # exported metadata. Swapping the comparator here ALONE was
-                    # the first version of #659's fix: the engine scored 0.5
-                    # while `to_stickler_config()` still named Levenshtein, and
-                    # a model re-imported from that export installed Levenshtein
-                    # explicitly and scored 0.8333 as before. Same consent rule
-                    # too: only when the caller named no comparator. The clip
-                    # default is left as it is, as it is on that path: this is a
-                    # list like any other, not an object-grade shape.
-                    comparator = ExactComparator()
-                    # Effectively explicit, as the install path marks it. An
-                    # inferred comparator never sees a tuple or set pair, which
-                    # would mismatch instead of being scored.
-                    explicit = True
 
                 from .comparison_info import ComparableFieldConfig
 
@@ -1022,15 +1080,8 @@ class ConfigurationHelper:
                 comparison_config = field_info.json_schema_extra.get("x-comparison")
 
             if comparison_config:
-                # Reconstruct from type name and config
-                from .comparable_field import _reconstruct_comparator_from_type
-
-                comparator_type = comparison_config.get(
-                    "comparator_type", "LevenshteinComparator"
-                )
-                comparator_config_dict = comparison_config.get("comparator_config", {})
-                comparator = _reconstruct_comparator_from_type(
-                    comparator_type, comparator_config_dict
+                comparator = ConfigurationHelper._comparator_from_x_comparison(
+                    cls, field_name, comparison_config
                 )
 
                 # Extract all configuration parameters
@@ -1039,6 +1090,25 @@ class ConfigurationHelper:
                 clip_under_threshold = comparison_config.get(
                     "clip_under_threshold", True
                 )
+                # Every x-comparison stickler writes records the bit, so a
+                # comparator it inferred does not come back as declared. A
+                # hand-written dict without it declared whatever it names.
+                comparator_explicit = comparison_config.get(
+                    "comparator_explicit", "comparator_type" in comparison_config
+                )
+                if not comparator_explicit:
+                    # The read-time comparator swap the callable path makes,
+                    # for a field the class-definition one could not reach (a
+                    # forward-referenced annotation). Only the comparator: the
+                    # dict does not record whether clip was declared, so its
+                    # clip_under_threshold is kept as written, and an
+                    # object-grade field may still clip where the original
+                    # does not.
+                    comparator, _, comparator_explicit = (
+                        ConfigurationHelper._read_time_inferred_comparator(
+                            cls, field_name, field_info, comparator, None
+                        )
+                    )
 
                 from .comparison_info import ComparableFieldConfig
 
@@ -1047,7 +1117,7 @@ class ConfigurationHelper:
                     threshold=threshold,
                     weight=weight,
                     clip_under_threshold=clip_under_threshold,
-                    comparator_explicit="comparator_type" in comparison_config,
+                    comparator_explicit=comparator_explicit,
                 )
 
         # Check if this is a structured field type that needs special handling
