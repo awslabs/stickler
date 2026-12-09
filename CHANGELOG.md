@@ -14,6 +14,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- An HTML report no longer scores a boolean `cm_f1` as a perfect score: the
+  overall gauge and the field bar are not drawn for it, and the field table
+  shows the value (`True`) instead of a coloured `1.000`. `bool` is an `int`
+  subclass, so a hand-built results dict holding `True` was drawn as a green
+  100% gauge and a green `1.000` cell
+  ([#654](https://github.com/awslabs/stickler/issues/654)).
+
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
