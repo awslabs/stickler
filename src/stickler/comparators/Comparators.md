@@ -157,10 +157,12 @@ comparator = PointDistanceComparator(max_distance=10.0, threshold=0.5)
 - Accepts lists, tuples and 1D NumPy arrays of `numbers.Real` coordinates
 - Wrong length, mismatched dimensions, and non-numeric (including `Decimal`)
   or non-finite coordinates score 0.0
-- Annotate a single point field as a `Tuple`: a `List[float]` point field
-  always scores 0.0, even against an identical point
-- A `Tuple` field exports as a string type, so a single point field does not
-  round-trip through `to_json_schema()` or `to_stickler_config()`
+- Annotate a single point field as a `Tuple` or `List[float]` (or bare `list`):
+  `PointDistanceComparator` implements `scores_as_one_value`, so a list-typed
+  single point is scored whole rather than coordinate by coordinate
+- A `Tuple` field exports as `"type": "string"` in `to_json_schema()`, while
+  `List[float]` exports as an array of numbers and round-trips through
+  `to_json_schema()` and `to_stickler_config()`
 
 ## Best Practices
 

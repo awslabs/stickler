@@ -220,6 +220,20 @@ class TestImport:
             "field_scores"
         ]["pos"] == 0.5
 
+        class TypedDetection(StructuredModel):
+            pos: List[float] = ComparableField(
+                comparator=PointDistanceComparator(max_distance=10.0),
+                threshold=0.5,
+            )
+
+        reimported = StructuredModel.model_from_json(TypedDetection.to_stickler_config())
+        assert reimported(pos=[1, 2, 3]).compare_with(
+            reimported(pos=[1, 2, 3])
+        )["field_scores"]["pos"] == 1.0
+        assert reimported(pos=[0, 0]).compare_with(
+            reimported(pos=[3, 4])
+        )["field_scores"]["pos"] == 0.5
+
     def test_stickler_config_import(self):
         config = {
             "model_name": "Scene",
