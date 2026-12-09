@@ -222,21 +222,21 @@ def _match_non_structured_lists(
     pred_indices = NullHelper.present_indices(pred_list)
     gt_list = [gt_list[i] for i in gt_indices]
     pred_list = [pred_list[i] for i in pred_indices]
-    element_comparator = comparator
-    if _is_comparator_inferred(model_cls, field_name) and (
-        _holds_a_collection(gt_list) or _holds_a_collection(pred_list)
-    ):
-        element_comparator = _CollectionElementComparator(element_comparator)
+    element_comparator = gate = comparator
     if _holds_a_plain_model(gt_list) or _holds_a_plain_model(pred_list):
-        element_comparator = _ClassGatedComparator(
-            element_comparator, model_cls=model_cls, field_name=field_name
+        element_comparator = gate = _ClassGatedComparator(
+            comparator, model_cls=model_cls, field_name=field_name
         )
+    if (
+        _holds_a_collection(gt_list) or _holds_a_collection(pred_list)
+    ) and _is_comparator_inferred(model_cls, field_name):
+        element_comparator = _CollectionElementComparator(element_comparator)
     matcher = HungarianMatcher(
         element_comparator, match_threshold=0.0, normalize_values=False
     )
     pairs = matcher.calculate_metrics(gt_list, pred_list)["matched_pairs"]
-    if warn_selected and isinstance(element_comparator, _ClassGatedComparator):
-        element_comparator.warn_for_selected(gt_list, pred_list, pairs)
+    if warn_selected and isinstance(gate, _ClassGatedComparator):
+        gate.warn_for_selected(gt_list, pred_list, pairs)
     return [(gt_indices[i], pred_indices[j], score) for i, j, score in pairs]
 
 

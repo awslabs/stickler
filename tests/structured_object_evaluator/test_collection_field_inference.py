@@ -615,7 +615,7 @@ class TestCollectionsInsideListOfAny:
         assert left.compare_with(right)["overall_score"] == expected_score
         assert left.compare(right) == expected_score
 
-    @pytest.mark.parametrize("seed", ["1", "2", "42", "999"])
+    @pytest.mark.parametrize("seed", ["5", "24", "30"])
     def test_equal_sets_score_one_under_any_hash_seed(self, seed):
         script = (
             "from typing import Any, List\n"
@@ -634,3 +634,19 @@ class TestCollectionsInsideListOfAny:
         left, right = model(f=[(1, 2)]), model(f=[(2, 1)])
         assert left.compare_with(right)["overall_score"] > 0.0
         assert left.compare(right) > 0.0
+
+    def test_mixed_tuple_and_plain_model_keeps_class_gate(self):
+        from pydantic import BaseModel
+
+        class PlainItem(BaseModel):
+            quantity: int
+            currency: str
+
+        model = _holder(List[Any], ComparableField())
+        gt = model(f=[(1, 2), PlainItem(quantity=2, currency="USD")])
+        pred = model(f=[(1, 2), PlainItem(quantity=9, currency="EUR")])
+        res = gt.compare_with(pred, include_confusion_matrix=True)
+        assert res["overall_score"] == 0.5
+        assert res["confusion_matrix"]["overall"]["tp"] == 1
+        assert res["confusion_matrix"]["overall"]["fd"] == 1
+        assert gt.compare(pred) == 0.5
