@@ -485,8 +485,9 @@ class ComparisonHelper:
 
         Returns:
             Dictionary with confusion matrix metrics including:
-            - tp: True positives (matches >= threshold)
-            - fd: False discoveries (matches < threshold)
+            - tp: True positives (matches that meet the threshold,
+              per ``ThresholdHelper.is_above_threshold``)
+            - fd: False discoveries (matches that do not meet it)
             - fa: False alarms (unmatched prediction items)
             - fn: False negatives (unmatched ground truth items)
             - fp: Total false positives (fd + fa)
@@ -611,8 +612,9 @@ class ComparisonHelper:
             list1: First list
         Returns:
                 Dictionary with confusion matrix metrics including:
-                - tp: True positives (matches >= threshold)
-                - fd: False discoveries (matches < threshold)
+                - tp: True positives (matches that meet the threshold,
+                  per ``ThresholdHelper.is_above_threshold``)
+                - fd: False discoveries (matches that do not meet it)
                 - fa: False alarms (unmatched prediction items)
                 - fn: False negatives (unmatched ground truth items)
                 - fp: Total false positives (fd + fa)
@@ -621,8 +623,8 @@ class ComparisonHelper:
                   element clipped, so ``sum(pair scores) / max(len)``. Only
                   ``raw_similarity_score`` reads it; no score or count does.
         """
-        tp = 0  # True positives (score >= threshold)
-        fd = 0  # False discoveries (score < threshold, including 0)
+        tp = 0  # True positives (score meets the threshold)
+        fd = 0  # False discoveries (score does not meet it, including 0)
 
         verdicts = [
             ThresholdHelper.is_above_threshold(score, classification_threshold)
