@@ -89,7 +89,7 @@ class TestSingleTraversalOptimization:
         assert "cm_recall" in confusion_matrix["overall"]["derived"]
         assert "cm_f1" in confusion_matrix["overall"]["derived"]
 
-    def test_performance_comparison_demo(self, monkeypatch):
+    def test_confusion_matrix_adds_no_comparator_calls(self, monkeypatch):
         """Demonstrate that we're getting everything in a single pass."""
 
         class ComplexProduct(StructuredModel):
@@ -187,6 +187,11 @@ class TestSingleTraversalOptimization:
         # The confusion matrix and derived metrics come from the same
         # traversal: no comparator call beyond what plain scoring makes.
         assert plain_calls > 0, "the comparator patch saw no calls"
+        # A double pass on both paths would keep them equal, so also bound
+        # the count (30 for this fixture, as in test_compare_with_call_count).
+        assert plain_calls <= 30, (
+            f"plain scoring made {plain_calls} comparator calls"
+        )
         assert comparison_calls == plain_calls, (
             f"Single traversal made {comparison_calls} comparator calls, "
             f"plain scoring made {plain_calls}"
