@@ -23,13 +23,14 @@ Each release links to full notes on the
   the threshold (`0.7996 < 0.8`, not `0.800 < 0.8`). Every row with the same
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
-- `compare()` scores a tuple or set against a list 0.0 on a field that names
-  its comparator, as `compare_with()` already did. It called the comparator, so
-  with `PointDistanceComparator` the pair `(1.0, 2.0)` and `[1.0, 2.0]` scored
-  1.0 from `compare()` and 0.0 from `compare_with()`, and a
-  `List[StructuredModel]` paired two such items as a true positive whose field
-  score was 0.0. That item is now a false discovery. A tuple against a set is
-  unchanged ([#719](https://github.com/awslabs/stickler/issues/719)).
+- `compare()` scores a tuple or set against a list, dict or model as 0.0 on a
+  field that names its comparator, as `compare_with()` already did. **Upgrade
+  note:** scores and counts can move. With `PointDistanceComparator`, the pair
+  `(1.0, 2.0)` and `[1.0, 2.0]` scored 1.0 from `compare()` and 0.0 from
+  `compare_with()`, and a `List[StructuredModel]` paired two such items as a
+  true positive whose field score was 0.0. That item is now a false discovery.
+  The same mismatch applies to a tuple or set against a dict or model. A tuple
+  against a set is unchanged ([#719](https://github.com/awslabs/stickler/issues/719)).
 
 - **The HTML report's static non-matches table renders a missing, `None`,
   NaN or infinite value as an empty cell.** It printed `None`, `nan` or

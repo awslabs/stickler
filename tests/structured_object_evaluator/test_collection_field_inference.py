@@ -52,6 +52,10 @@ class Coord(NamedTuple):
     y: float
 
 
+class _NestedPayload(StructuredModel):
+    value: int
+
+
 def _holder(annotation, field=None):
     attrs = {"__annotations__": {"f": annotation}}
     if field is not None:
@@ -432,8 +436,9 @@ class _FixedScore(BaseComparator):
 class TestADeclaredComparatorFollowsOneGateInCompare:
     """compare() calls a declared comparator on a tuple against a set, as
     compare_with() does, and an inferred one on neither. A tuple or set against
-    a list is a mismatch in both readers (#719): compare() used to call the
-    declared comparator there, while compare_with() reported a false discovery.
+    a structured value (list, dict, or model) is a mismatch in both readers
+    (#719): compare() used to call the declared comparator there, while
+    compare_with() reported a false discovery.
     """
 
     @pytest.mark.parametrize(
@@ -468,10 +473,12 @@ class TestADeclaredComparatorFollowsOneGateInCompare:
             (Any, _FixedScore(), (1.0, 2.0), [1.0, 2.0]),
             (Any, _FixedScore(), [1.0, 2.0], (1.0, 2.0)),
             (Any, _FixedScore(), {1, 2}, [1, 2]),
+            (Any, _FixedScore(), (1, 2), {"a": 1}),
+            (Any, _FixedScore(), {1, 2}, _NestedPayload(value=1)),
             (Sequence[float], BBoxIoUComparator(), (0, 0, 10, 10), [0, 0, 10, 10]),
         ],
     )
-    def test_a_list_against_a_tuple_or_set_mismatches_in_both_readers(
+    def test_a_structured_value_against_a_tuple_or_set_mismatches_in_both_readers(
         self, annotation, comparator, gt, pred
     ):
         model = _holder(annotation, ComparableField(comparator=comparator))
