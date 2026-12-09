@@ -131,6 +131,15 @@ class TestSectionGenerator:
         assert '>True</div>' in result
         assert f'color: {excellent};">True' not in result
 
+    def test_executive_summary_gauge_does_not_score_a_bool_metric(self):
+        """A True score draws no gauge: bool is an int subclass (#654)."""
+        generator = SectionGenerator({'overall': {'cm_f1': True}}, self.mock_viz_engine)
+
+        result = generator.generate_executive_summary(ReportConfig())
+
+        assert '<div class="performance-section">' not in result
+        self.mock_viz_engine.generate_performance_gauge.assert_not_called()
+
     def test_executive_summary_escapes_the_document_count(self):
         """A document_count assigned after construction is not validated, so it is escaped."""
         results = ProcessEvaluation(document_count=3, metrics={})
