@@ -1,5 +1,6 @@
 import html
-from typing import Dict, Union
+import math
+from typing import Any, Dict, Union
 
 from stickler.reporting.html.report_config import ReportConfig
 from stickler.reporting.html.utils import ColorUtils, DataExtractor
@@ -10,6 +11,22 @@ from stickler.reporting.html.visualization_engine import (
     _fmt,
 )
 from stickler.utils.process_evaluation import ProcessEvaluation
+
+# Values longer than this are cut in the static non-matches table.
+_MAX_CELL_VALUE_LENGTH = 100
+
+
+def _non_match_cell_value(value: Any) -> str:
+    """Render a non-match value for the static non-matches table.
+
+    A missing value, None, NaN and infinity render as an empty cell, as the
+    per-document view does: its payload carries non-finite numbers as null,
+    and the browser renders null as an empty cell (#578). The text is cut at
+    ``_MAX_CELL_VALUE_LENGTH`` characters, then escaped.
+    """
+    if value is None or (isinstance(value, float) and not math.isfinite(value)):
+        return ""
+    return html.escape(str(value)[:_MAX_CELL_VALUE_LENGTH])
 
 
 class SectionGenerator:
@@ -146,8 +163,8 @@ class SectionGenerator:
             doc_id = html.escape(str(nm.get('doc_id', 'N/A')))
             field_path = html.escape(str(nm.get('field_path', 'N/A')))
             non_match_type = html.escape(str(nm.get('non_match_type', 'N/A')).replace('NonMatchType.',''))
-            ground_truth_value = html.escape(str(nm.get('ground_truth_value', 'None'))[:100])  # Truncate long values
-            prediction_value = html.escape(str(nm.get('prediction_value', 'None'))[:100])
+            ground_truth_value = _non_match_cell_value(nm.get('ground_truth_value'))
+            prediction_value = _non_match_cell_value(nm.get('prediction_value'))
             
             html_string += f'''
             <tr>
