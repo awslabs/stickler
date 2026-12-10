@@ -93,10 +93,13 @@ def create_composite_group_ids(
             raise KeyError(f"Strict clustering requires columns: {missing}")
 
         group_id_predicted_eval = data["group_id_predicted"].copy()
-        # Compare positionally: a repeated index label makes label-based
-        # comparison ambiguous, and the mask is applied by position below.
+        # Both operands come from the same frame, so the comparison is already
+        # label aligned; the mask only has to be a plain bool array because it
+        # is applied by position below.
         misclassified = (
-            data["class_label"].to_numpy() != data["class_label_predicted"].to_numpy()
+            (data["class_label"] != data["class_label_predicted"])
+            .fillna(False)
+            .to_numpy(dtype=bool)
         )
 
         if misclassified.any():

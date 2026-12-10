@@ -344,6 +344,38 @@ class TestStrictClusteringErrorIds:
         score, v, ri = calculate_clustering_score(df, strict_clustering=True)
         assert score == pytest.approx(0.0, abs=1e-4)
 
+    def test_missing_class_labels_on_both_sides_are_misclassified(self):
+        # A blank label is not a correct classification, just like a NaN one.
+        df = pd.DataFrame(
+            [
+                _page(None, "inv-01", 1, None, "inv-01", 1),
+                _page(None, "inv-01", 2, None, "inv-01", 2),
+                _page("invoice", "inv-01", 3, "invoice", "inv-01", 3),
+            ]
+        )
+
+        _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
+
+        assert list(pred_ids) == ["ERROR_ROW_0", "ERROR_ROW_1", "inv-01"]
+
+    def test_pd_na_class_labels_do_not_raise(self):
+        # "string" columns carry pd.NA, which has no truth value.
+        df = pd.DataFrame(
+            [
+                _page(None, "inv-01", 1, None, "inv-01", 1),
+                _page("invoice", "inv-01", 2, "form", "inv-01", 2),
+                _page("invoice", "inv-01", 3, "invoice", "inv-01", 3),
+            ]
+        )
+        df["class_label"] = pd.array(df["class_label"], dtype="string")
+        df["class_label_predicted"] = pd.array(
+            df["class_label_predicted"], dtype="string"
+        )
+
+        _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
+
+        assert list(pred_ids) == ["inv-01", "ERROR_ROW_1", "inv-01"]
+
 
 class TestCalculateOrderingScore:
     def test_perfect_ordering(self):
