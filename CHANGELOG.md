@@ -24,6 +24,13 @@ Each release links to full notes on the
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
 
+### Documentation
+
+- Confidence Metrics no longer calls an AUROC of 0.7 or more well calibrated.
+  AUROC measures whether confidence ranks right answers above wrong ones, and
+  the page now points to `ECEMetric`'s bins to check calibration
+  ([#491](https://github.com/awslabs/stickler/issues/491)).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
@@ -547,11 +554,6 @@ Each release links to full notes on the
   [#510](https://github.com/awslabs/stickler/issues/510)
 
 ### Documentation
-
-- Confidence Metrics no longer calls an AUROC of 0.7 or more well calibrated.
-  AUROC measures whether confidence ranks right answers above wrong ones, and
-  the page now points to `ECEMetric`'s bins to check calibration
-  ([#491](https://github.com/awslabs/stickler/issues/491)).
 
 - The bounding box mAP page says boxes have no page: the same coordinates on
   another page score IoU `1.0`, and `_page` is ignored. For a multi-page
