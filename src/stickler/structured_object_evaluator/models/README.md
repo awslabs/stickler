@@ -24,7 +24,7 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   An unset `clip_under_threshold` on a list of models is resolved when the
   field is read (`model_list_clip`), not stored on the class. That covers a
   forward reference once pydantic has resolved it, and `List[Union[A, B]]`,
-  `Sequence[A]`, `List[Any]`, `List[Optional[A]]` and `List[Annotated[A, ...]]`.
+  `Sequence[A]`, `List[Optional[A]]` and `List[Annotated[A, ...]]`.
   `explain()`, `to_json_schema()`, `to_stickler_config()` and the list scorer
   all ask that function.
 - `json_schema_importer.py`, `json_schema_field_converter.py` — two-stage JSON

@@ -2615,8 +2615,9 @@ class StructuredModel(BaseModel):
         defaults (#348).
         """
         if not cls._is_mapping_element(element_type):
-            # ``List[Any]`` is exported as a primitive list. Its clip is the
-            # one the list of models scores with, not the raw ``True``.
+            # A list of models spelled as ``List[Union[A, B]]`` or
+            # ``Sequence[A]`` exports the clip it scores with, not the raw
+            # ``True``.
             return ConfigurationHelper.apply_model_list_clip(
                 field_info, converter._extract_field_metadata(field_info)
             )

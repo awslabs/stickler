@@ -144,18 +144,15 @@ class StructuredListComparator:
 
         Only a ``clip_under_threshold`` the author stated turns it on (#415).
         A value reaches this comparator by what it holds, not by its
-        annotation (``List[Any]``, a union of models). The decision is
-        :meth:`ConfigurationHelper.model_list_clip`, the same read ``explain()``
-        and the exporters use, so an unset clip stays off on every spelling
-        (#691). A field that function does not call a list of models keeps the
-        previous answer: off unless the field stated otherwise.
+        annotation (``List[Any]``, a union of models), so the decision reads
+        the field's own setting rather than the annotation: one left unstated
+        keeps partial credit on every spelling, as it did before the flag was
+        honoured. ``object_grade_clip`` is the rule the class-definition and
+        read-time paths apply to a ``List[StructuredModel]`` too.
         """
         from .configuration_helper import ConfigurationHelper
 
         field_info = type(self.parent_model).model_fields.get(field_name)
-        resolved = ConfigurationHelper.model_list_clip(field_info)
-        if resolved is not None:
-            return resolved
         extra = getattr(field_info, "json_schema_extra", None)
         if not callable(extra):
             return False

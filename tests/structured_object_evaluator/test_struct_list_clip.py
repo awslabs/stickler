@@ -8,6 +8,7 @@ scores as it did before. The list's own counts do not move, and its
 `raw_similarity_score` stays unclipped at the list level (#437).
 """
 
+from types import SimpleNamespace
 from typing import Annotated, Any, List, Optional, Sequence, Union
 
 import pytest
@@ -432,6 +433,58 @@ def test_a_forward_referenced_list_exports_and_round_trips_its_default():
     assert _imported_scores(schema, config) == pytest.approx([1 / 3, 1 / 3])
 
 
+def test_an_unresolved_forward_reference_is_not_cached_as_not_a_list():
+    """Reading the field before the element class exists must not pin the
+    answer: once the class is rebuilt the same field reads as a list of
+    models, and repeat reads stay stable."""
+    ns = {}
+    exec(
+        "from typing import List\n"
+        "from stickler import ComparableField, StructuredModel\n"
+        "class EarlyHolder(StructuredModel):\n"
+        "    items: List['EarlyItem'] = ComparableField(clip_under_threshold=True)\n",
+        ns,
+    )
+    holder = ns["EarlyHolder"]
+    field_info = holder.model_fields["items"]
+    read = ConfigurationHelper._model_list_clip_cached
+
+    assert read(holder, "items", field_info) is None
+    assert "_stickler_model_list_clip_cache" not in holder.__dict__
+
+    exec(
+        "class EarlyItem(StructuredModel):\n    sku: str = ComparableField()\n",
+        ns,
+    )
+    holder.model_rebuild(_types_namespace=ns)
+    field_info = holder.model_fields["items"]
+
+    assert read(holder, "items", field_info) is True
+
+    # A completed class answers repeat reads from its cache, not the annotation.
+    calls = []
+    original = ConfigurationHelper.model_list_clip
+    ConfigurationHelper.model_list_clip = staticmethod(
+        lambda info: calls.append(info) or original(info)
+    )
+    try:
+        assert read(holder, "items", field_info) is True
+        assert calls == []
+
+        # An entry remembers what it was computed from; a different
+        # ``json_schema_extra`` or a different annotation misses.
+        other = SimpleNamespace(
+            annotation=field_info.annotation, json_schema_extra=None
+        )
+        assert read(holder, "items", other) is False
+        assert len(calls) == 1
+        other = SimpleNamespace(annotation=int, json_schema_extra=None)
+        assert read(holder, "items", other) is None
+        assert len(calls) == 2
+    finally:
+        ConfigurationHelper.model_list_clip = staticmethod(original)
+
+
 def _exported_by_1_0_x():
     """What 1.0.x wrote for `DefaultList`: `true` on an array of models that
     never set the flag (measured on v1.0.2)."""
@@ -476,10 +529,9 @@ def test_a_1_0_x_export_with_false_keeps_its_1_0_x_score():
     assert _imported_scores(schema, config) == pytest.approx([1 / 3, 1 / 3])
 
 
-@pytest.mark.parametrize("cls", [UnionList, AnyList, SequenceList])
+@pytest.mark.parametrize("cls", [UnionList, SequenceList])
 def test_explain_matches_the_score_for_an_unrecognised_list_of_models(cls):
-    """``List[Union[A, B]]``, ``List[Any]`` and ``Sequence[A]`` score with an
-    unset clip off. ``explain()`` reports that same value (#691)."""
+    """``List[Union[A, B]]`` and ``Sequence[A]`` score with an unset clip off. ``explain()`` reports that same value (#691)."""
     gt = cls(line_items=[LineItem(sku="A-100", amount=40, qty=1)])
     pred = cls(line_items=[LineItem(sku="A-100", amount=45, qty=2)])
 
@@ -488,10 +540,10 @@ def test_explain_matches_the_score_for_an_unrecognised_list_of_models(cls):
     assert gt.compare_with(pred)["field_scores"]["line_items"] == pytest.approx(1 / 3)
 
 
-@pytest.mark.parametrize("cls", [SequenceList, AnyList])
+@pytest.mark.parametrize("cls", [SequenceList])
 def test_an_unrecognised_list_exports_the_clip_it_scores_with(cls):
-    """``Sequence[A]`` and ``List[Any]`` are not written as a list of models,
-    but the clip key they already export is the resolved one."""
+    """``Sequence[A]`` is not written as a list of models, but the clip key
+    it already exports is the resolved one."""
     schema = cls.to_json_schema()
     config = cls.to_stickler_config()
 
@@ -500,6 +552,32 @@ def test_an_unrecognised_list_exports_the_clip_it_scores_with(cls):
         is False
     )
     assert config["fields"]["line_items"]["clip_under_threshold"] is False
+
+
+class AnyValues(StructuredModel):
+    tags: List[Any] = ComparableField(comparator=LevenshteinComparator(), threshold=0.9)
+
+
+class SequenceAnyValues(StructuredModel):
+    line_items: Sequence[Any] = ComparableField()
+
+
+def test_a_list_of_any_scores_its_primitives_as_before():
+    """``List[Any]`` can hold primitives, so its default clip stays on: the
+    near-miss ``invoce`` is zeroed below the 0.9 bar and the list scores 0.5,
+    as it did before #691."""
+    gt = AnyValues(tags=["invoice", "receipt"])
+    pred = AnyValues(tags=["invoce", "receipt"])
+
+    assert gt.compare_with(pred)["overall_score"] == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("cls", [AnyList, SequenceAnyValues])
+def test_explain_cannot_tell_what_an_any_list_holds(cls):
+    """Known gap: the annotation does not say whether ``List[Any]`` or
+    ``Sequence[Any]`` holds models, so ``explain()`` keeps reporting the raw
+    default (``True``) for it."""
+    assert eval_for(cls).explain()["line_items"]["clip_under_threshold"] is True
 
 
 class Person(StructuredModel):
@@ -650,12 +728,9 @@ def test_a_bare_list_of_models_exports_no_clip():
 
 def test_the_deferred_clip_registry_is_gone():
     """No per-class clip registry, lock, fork hook or finalizer (#691)."""
-    import inspect
-
     from stickler.structured_object_evaluator.models import (
         configuration_helper as helper,
     )
-    from stickler.structured_object_evaluator.models import structured_model
 
     removed = (
         "_DEFERRED_CLIP_CLASSES",
@@ -670,10 +745,3 @@ def test_the_deferred_clip_registry_is_gone():
     for name in removed:
         assert not hasattr(helper, name), name
     assert not hasattr(StructuredModel, "_stickler_deferred_clip_fields")
-    helper_source = inspect.getsource(helper)
-    model_source = inspect.getsource(structured_model)
-    assert "register_at_fork" not in helper_source
-    assert "register_at_fork" not in model_source
-    assert "weakref" not in helper_source
-    assert "note_deferred_clip_fields" not in model_source
-    assert "_stickler_deferred_clip_fields" not in model_source

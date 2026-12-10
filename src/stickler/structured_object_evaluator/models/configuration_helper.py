@@ -285,7 +285,7 @@ class ConfigurationHelper:
         comparator substitution: its items are paired by the element class's
         own matcher and ``match_threshold`` (#415).
 
-        Other spellings (``List[Union[A, B]]``, ``List[Any]``, ``Sequence[A]``)
+        Other spellings (``List[Union[A, B]]``, ``Sequence[A]``)
         are left out here. :meth:`model_list_clip` recognises them when the
         clip is read, so ``explain()`` and the exporters agree with the score.
         """
@@ -311,18 +311,15 @@ class ConfigurationHelper:
         ``List[A]`` and a list element wrapped in ``Optional`` or
         ``Annotated``, plus the spellings :meth:`is_list_of_structured_models`
         leaves out: ``List[Union[A, B]]`` (every non-``None`` arm a
-        ``StructuredModel``), ``Sequence[A]`` and ``List[Any]``. A forward
-        reference that has not resolved yet is not one.
+        ``StructuredModel``) and ``Sequence[A]``. ``List[Any]`` is not one: the
+        annotation cannot say whether it will hold models or primitives, and a
+        list of primitives keeps its default clip. A forward reference that has
+        not resolved yet is not one.
         """
-        import typing_extensions
-
         from .structured_model import StructuredModel
 
         def is_model(arg) -> bool:
             return inspect.isclass(arg) and issubclass(arg, StructuredModel)
-
-        def is_any(arg) -> bool:
-            return arg is Any or arg is typing_extensions.Any
 
         strip = ConfigurationHelper.strip_annotation_wrappers
         try:
@@ -334,8 +331,6 @@ class ConfigurationHelper:
             if not args:
                 return False
             element = strip(args[0])
-            if origin is list and is_any(element):
-                return True
             if is_model(element):
                 return True
             arms = union_args(element)
@@ -361,6 +356,37 @@ class ConfigurationHelper:
         if callable(extra):
             return ConfigurationHelper.object_grade_clip(extra)
         return False
+
+    @staticmethod
+    def _model_list_clip_cached(cls, field_name: str, field_info) -> Optional[bool]:
+        """:meth:`model_list_clip`, memoised per (class, field).
+
+        ``get_comparison_info`` runs once per field per pairwise comparison, so
+        taking the annotation apart on every call, for every field, doubled its
+        cost. The cache lives in ``cls.__dict__`` like the one
+        ``_wants_object_grade_comparison`` keeps, and each entry remembers the
+        annotation and ``json_schema_extra`` it was computed from. Nothing is
+        stored until pydantic has completed the class, so a forward reference
+        that has not resolved yet is never remembered as \"not a list\".
+        """
+        if not cls.__dict__.get("__pydantic_complete__", False):
+            return ConfigurationHelper.model_list_clip(field_info)
+        cache = cls.__dict__.get("_stickler_model_list_clip_cache")
+        if cache is None:
+            cache = {}
+            setattr(cls, "_stickler_model_list_clip_cache", cache)
+        annotation = getattr(field_info, "annotation", None)
+        extra = getattr(field_info, "json_schema_extra", None)
+        remembered = cache.get(field_name)
+        if (
+            remembered is not None
+            and remembered[0] is annotation
+            and remembered[1] is extra
+        ):
+            return remembered[2]
+        answer = ConfigurationHelper.model_list_clip(field_info)
+        cache[field_name] = (annotation, extra, answer)
+        return answer
 
     @staticmethod
     def apply_model_list_clip(field_info, metadata: Dict[str, Any]) -> Dict[str, Any]:
@@ -968,7 +994,9 @@ class ConfigurationHelper:
                 # rewrite: a forward reference that has since resolved, or a
                 # spelling it does not recognise. The score already reads this
                 # value; the report has to as well (#691).
-                resolved_clip = ConfigurationHelper.model_list_clip(field_info)
+                resolved_clip = ConfigurationHelper._model_list_clip_cached(
+                    cls, field_name, field_info
+                )
                 if resolved_clip is not None:
                     clip_under_threshold = resolved_clip
 
@@ -1091,7 +1119,9 @@ class ConfigurationHelper:
         # A bare ``List[Optional[A]]`` or ``List[Annotated[A, ...]]`` is not a
         # structured field to the branch above, so it lands here. Its unset
         # clip is still off (#691).
-        resolved_clip = ConfigurationHelper.model_list_clip(field_info)
+        resolved_clip = ConfigurationHelper._model_list_clip_cached(
+            cls, field_name, field_info
+        )
         return ComparableFieldConfig(
             comparator=LevenshteinComparator(),
             threshold=default_threshold,
