@@ -791,6 +791,13 @@ the partial credit its strings would get as separate `str` fields: `("Acme Corp"
 model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
 scores 0.0. A tuple or set inside a `List[Any]` still uses the list's comparator.
 
+Where the comparator is reported, an inferred one says so. `EvalSpec.explain()` adds a
+`value:tuple|set -> ExactComparator per value` line to that field's `why` trail, and the field's
+comparison info reports its comparator as `LevenshteinComparator (tuples and sets compared exactly)`
+rather than the bare name, which would claim a score the field never produces for such a pair. A
+comparator the field declared is reported by its name alone: it is called for every non-structured
+pair, tuples and sets included.
+
 ### Nested models: `StructuredModel` versus plain `BaseModel`
 
 The `object` row above applies to a nested **`StructuredModel`**. A nested plain
