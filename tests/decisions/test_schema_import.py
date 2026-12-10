@@ -2,7 +2,7 @@
 decision kind is rejected, not dropped, and `required` imports as on any
 field (#707)."""
 
-from typing import List, Optional
+from typing import List, Optional, Union
 
 import pytest
 
@@ -82,7 +82,8 @@ def test_nested_field_is_named_by_its_path():
         ({"type": "array", "items": {"type": "string"}}, "List[str]"),
         ({"type": "object"}, "dict"),
         ({"type": "null"}, "NoneType"),
-        ({"type": ["string", "integer"]}, "Union[str, int]"),
+        # Python 3.14 prints this union as "str | int".
+        ({"type": ["string", "integer"]}, str(Union[str, int]).replace("typing.", "")),
     ],
     ids=[
         "enum",
