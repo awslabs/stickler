@@ -605,7 +605,9 @@ class TestTheReportSaysTuplesAndSetsAreExact:
     all, so neither carries the line or the suffix.
     """
 
-    @pytest.mark.parametrize("annotation", [Any, Sequence[int], Optional[Any]])
+    @pytest.mark.parametrize(
+        "annotation", [Any, object, Sequence[int], Optional[Any]]
+    )
     def test_the_comparison_info_says_it(self, annotation):
         info = _holder(annotation, ComparableField())._get_comparison_info("f")
         assert info.comparator_explicit is False
@@ -630,7 +632,7 @@ class TestTheReportSaysTuplesAndSetsAreExact:
         assert info.per_value_exact is False
         assert info.comparator_description == "LevenshteinComparator"
 
-    @pytest.mark.parametrize("annotation", [Any, Sequence[int]])
+    @pytest.mark.parametrize("annotation", [Any, object, Sequence[int]])
     def test_explain_carries_the_line(self, annotation):
         from stickler.auto import eval_for
 
@@ -665,6 +667,23 @@ class TestTheReportSaysTuplesAndSetsAreExact:
         assert "compared exactly" not in info.comparator_description
         why = eval_for(model).explain()["f"]["why"]
         assert not [w for w in why if w.startswith("value:tuple|set")]
+
+    def test_the_annotation_is_read_once_per_field(self):
+        # `get_comparison_info` runs for every field of every pairwise
+        # comparison, so the annotation is unwrapped once per (class, field) and
+        # remembered with the annotation it came from (#718 review, M2).
+        model = _holder(Any, ComparableField())
+        model._get_comparison_info("f")
+        cache = model.__dict__.get("_stickler_per_value_exact_cache")
+        assert cache is not None and cache["f"][0] is Any and cache["f"][1] is True
+        assert model._get_comparison_info("f").per_value_exact is True
+        # A subclass reads its own dict, so it does not inherit the entry.
+        class Child(model):
+            pass
+
+        assert "_stickler_per_value_exact_cache" not in Child.__dict__
+        Child._get_comparison_info("f")
+        assert "f" in Child.__dict__["_stickler_per_value_exact_cache"]
 
     def test_a_declared_comparator_carries_no_line(self):
         # A declared comparator is called for a tuple pair too, so the inferred
