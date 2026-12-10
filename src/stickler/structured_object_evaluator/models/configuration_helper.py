@@ -10,6 +10,7 @@ import threading
 import weakref
 from collections.abc import Mapping as abc_Mapping
 from collections.abc import MutableSet
+from collections.abc import Sequence as abc_Sequence
 from collections.abc import Set as abc_Set
 from typing import TYPE_CHECKING, Any, Dict, List, get_args, get_origin
 
@@ -916,7 +917,44 @@ class ConfigurationHelper:
 
         Returns:
             ComparableFieldConfig object with comparison configuration
+
+        The one rule the comparator's name does not carry is added here, once, so
+        every surface that reads the info agrees: a whole value that is two
+        tuples, or two sets, is scored by ``ExactComparator`` rather than by the
+        inferred comparator (#391, #718). Only for an inferred comparator, and
+        only for an annotation whose whole value can be one -- a ``List[...]``
+        field's elements keep the list's comparator, and a ``str`` or ``int``
+        field cannot hold a tuple at all.
         """
+        config = ConfigurationHelper._comparison_info_for_field(cls, field_name)
+        config.per_value_exact = (
+            not config.comparator_explicit
+            and ConfigurationHelper.whole_value_may_be_a_tuple_or_set(
+                cls.model_fields[field_name].annotation
+            )
+        )
+        return config
+
+    @staticmethod
+    def whole_value_may_be_a_tuple_or_set(annotation: Any) -> bool:
+        """Whether a field of this annotation can hold a tuple or set as its value.
+
+        ``Any`` and ``object`` can hold anything. A ``Sequence[...]`` can hold a
+        tuple, which is the shape #391 measured and the one that scores 0.0
+        against its reverse. Everything else pins a value type that is not a
+        tuple or set: ``str``, ``int``, ``float``, a date, a ``Union`` of those,
+        or a ``List[...]``, whose elements are scored by the list's own
+        comparator rather than as one value.
+        """
+        annotation, _ = unwrap_optional(annotation)
+        annotation = unwrap_annotated(annotation)
+        if annotation is Any or annotation is object:
+            return True
+        return get_origin(annotation) is abc_Sequence
+
+    @staticmethod
+    def _comparison_info_for_field(cls, field_name: str) -> "ComparableFieldConfig":
+        """The comparator, threshold and weight a field resolves to."""
         # The read-time half of the list-of-models clip default, for a field
         # whose forward reference `_install_object_grade_comparators` could not
         # see (#415). Settled once, when the class is complete; this runs for
