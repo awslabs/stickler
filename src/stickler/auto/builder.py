@@ -234,14 +234,30 @@ def _collect_specs(
                 # which is the surface half of #210: a model that looks configured
                 # and is not.
                 inferred_trail = _inferred_provenance(cls, name)
+                provenance = (
+                    list(inferred_trail)
+                    if inferred_trail
+                    else ["explicit: configured on the StructuredModel class"]
+                )
+                # A comparator the field never named scores scalars, but a pair
+                # of two tuples, or of two sets, is compared exactly (#391), so
+                # the bare name alone claims a score the field does not produce.
+                # Say it here, where the comparator is reported (#718). A model
+                # or list-of-models field never sees such a pair, so the line
+                # would describe a rule it cannot apply.
+                if kind in ("primitive", "primitive_list") and not getattr(
+                    info, "comparator_explicit", True
+                ):
+                    provenance.append(
+                        "value:tuple|set -> ExactComparator per value "
+                        "(two tuples, or two sets, are compared exactly)"
+                    )
                 result[path] = InferredSpec(
                     comparator_name=comp_name,
                     threshold=info.threshold,
                     weight=info.weight,
                     clip_under_threshold=info.clip_under_threshold,
-                    provenance=list(inferred_trail)
-                    if inferred_trail
-                    else ["explicit: configured on the StructuredModel class"],
+                    provenance=provenance,
                 )
                 if kind == "model":
                     _collect_specs(
