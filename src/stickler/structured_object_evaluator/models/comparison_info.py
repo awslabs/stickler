@@ -100,6 +100,7 @@ class ComparableFieldConfig:
         weight: float = 1.0,
         clip_under_threshold: bool = True,
         comparator_explicit: bool = False,
+        per_value_exact: bool = False,
     ):
         """Initialize comparison configuration.
 
@@ -111,32 +112,43 @@ class ComparableFieldConfig:
             comparator_explicit: Whether the field declared ``comparator``, rather
                 than it being inferred. A declared comparator is called for any
                 pair of non-structured values (#383).
+            per_value_exact: Whether a whole value of this field that is two
+                tuples, or two sets, is scored by ``ExactComparator`` rather than
+                by ``comparator`` (#391). Set by
+                ``ConfigurationHelper.get_comparison_info`` from the annotation,
+                and only for an inferred comparator, so it says nothing about a
+                field that cannot hold such a value or whose list elements are
+                scored by the list's comparator (#718).
         """
         self.comparator = comparator or LevenshteinComparator()
         self.comparator_explicit = comparator_explicit
+        self.per_value_exact = per_value_exact
         self.threshold = threshold
         self.weight = weight
         self.clip_under_threshold = clip_under_threshold
 
     @property
     def comparator_description(self) -> str:
-        """The comparator as reported, with the one rule an inferred one adds.
+        """The comparator to report, with the one rule an inferred one adds.
 
         A comparator the field **declared** is called for every non-structured
         pair, so its name is the whole answer.
 
-        An **inferred** one scores scalars, but a pair of two tuples, or of two
-        sets, is compared by ``ExactComparator`` instead: the value decides, not
-        the annotation, so a field typed ``Any`` or ``Sequence[int]`` scores a
-        swapped pair the way a ``Tuple`` field does (#391). The field's
-        comparator stays the inferred one, so reporting its bare name claims a
-        Levenshtein score that field never produces for those values (#718).
+        An **inferred** one scores scalars, but a whole value that is two tuples,
+        or two sets, is compared by ``ExactComparator`` instead: the value
+        decides, not the annotation, so a field typed ``Any`` or
+        ``Sequence[int]`` scores a swapped pair the way a ``Tuple`` field does
+        (#391). Reporting the bare name would claim a Levenshtein score the field
+        never produces for those values (#718).
 
-        Read by :meth:`EvalSpec.explain`, whose ``why`` trail carries the same
-        line, and by anything else that reports a field's comparator.
+        ``per_value_exact`` carries that, already restricted to the fields the
+        rule reaches: a ``List[...]`` field's elements keep the list's
+        comparator, and a ``str`` or ``int`` field cannot hold a tuple at all.
+        Read it wherever a field's comparator is reported, such as a report, a
+        debugging session or ``EvalSpec.explain()``'s ``why`` trail.
         """
         name = type(self.comparator).__name__
-        if self.comparator_explicit:
+        if self.comparator_explicit or not self.per_value_exact:
             return name
         return f"{name} (tuples and sets compared exactly)"
 
