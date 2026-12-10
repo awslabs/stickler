@@ -14,6 +14,15 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **An inferred comparator now says it compares two tuples, or two sets,
+  exactly.** A field typed `Any` or `Sequence[int]` with no `comparator=`
+  reports `LevenshteinComparator`, while a pair of two tuples or two sets is
+  scored by `ExactComparator`, so the reported name claimed a score the field
+  never produces for those values. The field's comparison info now reports
+  `LevenshteinComparator (tuples and sets compared exactly)`, and `explain()`
+  adds a `value:tuple|set -> ExactComparator per value` line to that field's
+  `why` trail. A comparator the field declared is reported by its name alone
+  ([#718](https://github.com/awslabs/stickler/issues/718)).
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
