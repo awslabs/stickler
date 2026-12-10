@@ -10,6 +10,7 @@ import threading
 import weakref
 from collections.abc import Mapping as abc_Mapping
 from collections.abc import MutableSet
+from collections.abc import Sequence as abc_Sequence
 from collections.abc import Set as abc_Set
 from typing import TYPE_CHECKING, Any, Dict, List, get_args, get_origin
 
@@ -916,7 +917,78 @@ class ConfigurationHelper:
 
         Returns:
             ComparableFieldConfig object with comparison configuration
+
+        The one rule the comparator's name does not carry is added here, once, so
+        every surface that reads the info agrees: a whole value that is two
+        tuples, or two sets, is scored by ``ExactComparator`` rather than by the
+        inferred comparator (#391, #718). Only for an inferred comparator, and
+        only for an annotation whose whole value can be one -- a ``List[...]``
+        field's elements keep the list's comparator, and a ``str`` or ``int``
+        field cannot hold a tuple at all.
         """
+        config = ConfigurationHelper._comparison_info_for_field(cls, field_name)
+        config.per_value_exact = (
+            not config.comparator_explicit
+            and ConfigurationHelper._whole_value_may_be_a_tuple_or_set(
+                cls, field_name, cls.model_fields[field_name]
+            )
+        )
+        return config
+
+    @staticmethod
+    def _whole_value_may_be_a_tuple_or_set(cls, field_name: str, field_info) -> bool:
+        """:meth:`whole_value_may_be_a_tuple_or_set`, memoised per (class, field).
+
+        `get_comparison_info` runs once per field per pairwise comparison -- every
+        cell of a Hungarian cost matrix -- and this answer depends only on the
+        annotation, which the class fixes. Unwrapping it per call measured 20-44%
+        slower `compare_with` (#718 review, M2), the same shape
+        `_wants_object_grade_comparison` above memoises.
+
+        The entry remembers the ANNOTATION it was computed from, so a forward
+        reference pydantic resolves on `model_rebuild()` invalidates it: the
+        resolved annotation is a new object. The cache lives in `cls.__dict__`,
+        read with `.get`, for the reasons given on `_wants_object_grade_comparison`.
+        """
+        cache = cls.__dict__.get("_stickler_per_value_exact_cache")
+        if cache is None:
+            cache = {}
+            setattr(cls, "_stickler_per_value_exact_cache", cache)
+        annotation = field_info.annotation
+        remembered = cache.get(field_name)
+        if remembered is not None and remembered[0] is annotation:
+            return remembered[1]
+        answer = ConfigurationHelper.whole_value_may_be_a_tuple_or_set(annotation)
+        cache[field_name] = (annotation, answer)
+        return answer
+
+    @staticmethod
+    def whole_value_may_be_a_tuple_or_set(annotation: Any) -> bool:
+        """Whether a field of this annotation can hold a tuple or set as its value.
+
+        ``Any`` and ``object`` can hold anything. A ``Sequence[...]`` can hold a
+        tuple, which is the shape #391 measured and the one that scores 0.0
+        against its reverse. Everything else is read as pinning a value type that
+        is not a tuple or set: ``str``, ``int``, ``float``, a date, a ``Union`` of
+        those, or a ``List[...]``, whose elements are scored by the list's own
+        comparator rather than as one value.
+
+        The test reads the annotation alone, so a union that mixes one of the
+        three shapes with another type -- ``Union[str, Tuple[int, int]]``,
+        ``Union[Any, int]`` -- answers False even though a tuple or set pair in
+        that field is still scored exactly. Covering it would mean walking the
+        union arm by arm; the report under-claims there instead, and never claims
+        a rule the field cannot use (#718 review, L5).
+        """
+        annotation, _ = unwrap_optional(annotation)
+        annotation = unwrap_annotated(annotation)
+        if annotation is Any or annotation is object:
+            return True
+        return get_origin(annotation) is abc_Sequence
+
+    @staticmethod
+    def _comparison_info_for_field(cls, field_name: str) -> "ComparableFieldConfig":
+        """The comparator, threshold and weight a field resolves to."""
         # The read-time half of the list-of-models clip default, for a field
         # whose forward reference `_install_object_grade_comparators` could not
         # see (#415). Settled once, when the class is complete; this runs for

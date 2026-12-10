@@ -234,14 +234,31 @@ def _collect_specs(
                 # which is the surface half of #210: a model that looks configured
                 # and is not.
                 inferred_trail = _inferred_provenance(cls, name)
+                provenance = (
+                    list(inferred_trail)
+                    if inferred_trail
+                    else ["explicit: configured on the StructuredModel class"]
+                )
+                # A comparator the field never named scores scalars, but a whole
+                # value that is two tuples, or two sets, is compared exactly
+                # (#391), so the bare name alone claims a score the field does
+                # not produce. Say it here, where the comparator is reported
+                # (#718). `per_value_exact` already holds the rule's limits: it
+                # is set only for an inferred comparator on an annotation that
+                # can hold such a value, so a `List[Any]` field, whose elements
+                # keep the list's comparator, and a `str` field, which cannot
+                # hold a tuple, carry no line.
+                if getattr(info, "per_value_exact", False):
+                    provenance.append(
+                        "value:tuple|set -> ExactComparator per value "
+                        "(two tuples, or two sets, are compared exactly)"
+                    )
                 result[path] = InferredSpec(
                     comparator_name=comp_name,
                     threshold=info.threshold,
                     weight=info.weight,
                     clip_under_threshold=info.clip_under_threshold,
-                    provenance=list(inferred_trail)
-                    if inferred_trail
-                    else ["explicit: configured on the StructuredModel class"],
+                    provenance=provenance,
                 )
                 if kind == "model":
                     _collect_specs(
