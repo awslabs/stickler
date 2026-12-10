@@ -9,7 +9,7 @@ The Structured Object Evaluator is designed to compare complex, nested data stru
 Key components:
 - **StructuredModel**: Base class for defining structured data models
 - **ComparableField**: Field descriptor for configuring comparison behavior
-- **ANLSTree** (in `trees/`): an alternate, parallel evaluation path — see [#135](https://github.com/awslabs/stickler/issues/135)
+- **ANLSTree** (in `trees/`): an alternate, parallel evaluation path: see [#135](https://github.com/awslabs/stickler/issues/135)
 - **Utility functions**: For calculating ANLS scores and handling key scores
 
 ## Installation

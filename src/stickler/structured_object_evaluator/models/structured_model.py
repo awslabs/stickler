@@ -857,9 +857,11 @@ class StructuredModel(BaseModel):
             # built, and caching a False computed from an annotation that has not
             # resolved yet would outlive the annotation becoming readable.
             #
-            # All four object-grade shapes take this one path (#319): installing
-            # the comparator at definition time, not read time, is what keeps
-            # `to_json_schema()` in agreement with the engine for each of them.
+            # Substituting at definition time, not read time, keeps
+            # `to_json_schema()` in agreement with the engine (#319). The four
+            # object-grade shapes get ANLS* below; `List[StructuredModel]`
+            # takes only the clip default, and a tuple, set or frozenset, or a
+            # list of one, gets ExactComparator.
             if ConfigurationHelper.is_list_of_structured_models(field_info):
                 # `List[StructuredModel]` takes the object-grade clip default
                 # but keeps its own matcher, so only the clip is amended. Written

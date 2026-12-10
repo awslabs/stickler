@@ -38,7 +38,7 @@ class _ClassGatedComparator(BaseComparator):
     then judges only a pair with a plain model on at least one side. A pair
     with neither (dict against dict, `StructuredModel` against
     `StructuredModel`) is delegated untouched, so #327's open cross-class
-    rule is not applied to it. See #321 for whether a refused element should
+    rule is not applied to it. See #327 for whether a refused element should
     pair at all.
 
     Warnings are replayed against the matcher's chosen pairs rather than raised from

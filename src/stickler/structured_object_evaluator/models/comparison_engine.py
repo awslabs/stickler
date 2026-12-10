@@ -356,7 +356,7 @@ class ComparisonEngine:
             # add_confidence_metrics implies field_comparisons: compute it here if the
             # caller didn't already request it via document_field_comparisons. The
             # lower-level ConfidenceCalculator still raises ValueError on its own if
-            # field_comparisons is missing; that guard is deliberate, not duplicated here. 
+            # field_comparisons is missing; that guard is deliberate, not duplicated here.
             if "field_comparisons" not in result:
                 field_comparisons = self._collect_field_comparisons(
                     recursive_result, other, report_context
