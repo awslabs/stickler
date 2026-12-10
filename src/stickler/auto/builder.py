@@ -239,15 +239,16 @@ def _collect_specs(
                     if inferred_trail
                     else ["explicit: configured on the StructuredModel class"]
                 )
-                # A comparator the field never named scores scalars, but a pair
-                # of two tuples, or of two sets, is compared exactly (#391), so
-                # the bare name alone claims a score the field does not produce.
-                # Say it here, where the comparator is reported (#718). A model
-                # or list-of-models field never sees such a pair, so the line
-                # would describe a rule it cannot apply.
-                if kind in ("primitive", "primitive_list") and not getattr(
-                    info, "comparator_explicit", True
-                ):
+                # A comparator the field never named scores scalars, but a whole
+                # value that is two tuples, or two sets, is compared exactly
+                # (#391), so the bare name alone claims a score the field does
+                # not produce. Say it here, where the comparator is reported
+                # (#718). `per_value_exact` already holds the rule's limits: it
+                # is set only for an inferred comparator on an annotation that
+                # can hold such a value, so a `List[Any]` field, whose elements
+                # keep the list's comparator, and a `str` field, which cannot
+                # hold a tuple, carry no line.
+                if getattr(info, "per_value_exact", False):
                     provenance.append(
                         "value:tuple|set -> ExactComparator per value "
                         "(two tuples, or two sets, are compared exactly)"
