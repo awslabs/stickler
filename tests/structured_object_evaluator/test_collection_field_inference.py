@@ -589,3 +589,58 @@ class TestTheExportNamesTheComparatorThatScores:
                 for m in (model, reimported)
             ]
             assert scores[0] == scores[1], (gt, pred)
+
+
+class TestTheReportSaysTuplesAndSetsAreExact:
+    """The reported comparator names the one rule an inferred one adds (#718).
+
+    A field typed ``Any`` or ``Sequence[int]`` names no comparator, so the
+    inferred one is what the report shows: Levenshtein. The bare name claims a
+    score the field never produces for a pair of two tuples or two sets, which
+    is scored exactly, so the report says that too.
+    """
+
+    @pytest.mark.parametrize("annotation", [Any, Sequence[int]])
+    def test_the_comparison_info_says_it(self, annotation):
+        model = _holder(annotation, ComparableField())
+        info = model._get_comparison_info("f")
+        assert info.comparator_explicit is False
+        assert info.comparator_description == (
+            "LevenshteinComparator (tuples and sets compared exactly)"
+        )
+
+    @pytest.mark.parametrize("annotation", [Tuple[int, int], Set[str]])
+    def test_a_tuple_or_set_field_is_reported_by_name_alone(self, annotation):
+        # The install path names ExactComparator and marks it explicit, so its
+        # name is the whole answer.
+        info = _holder(annotation, ComparableField())._get_comparison_info("f")
+        assert info.comparator_explicit is True
+        assert info.comparator_description == "ExactComparator"
+
+    def test_a_declared_comparator_is_reported_by_name_alone(self):
+        model = _holder(Any, ComparableField(comparator=LevenshteinComparator()))
+        info = model._get_comparison_info("f")
+        assert info.comparator_explicit is True
+        assert info.comparator_description == "LevenshteinComparator"
+
+    @pytest.mark.parametrize("annotation", [Any, Sequence[int]])
+    def test_explain_carries_the_line(self, annotation):
+        from stickler.auto import eval_for
+
+        why = eval_for(_holder(annotation, ComparableField())).explain()["f"]["why"]
+        assert why[-1] == (
+            "value:tuple|set -> ExactComparator per value "
+            "(two tuples, or two sets, are compared exactly)"
+        )
+
+    def test_a_nested_model_field_does_not_carry_the_line(self):
+        from stickler.auto import eval_for
+
+        class Inner(StructuredModel):
+            x: int = ComparableField()
+
+        class Outer(StructuredModel):
+            inner: Inner = ComparableField()
+
+        why = eval_for(Outer).explain()["inner"]["why"]
+        assert not [w for w in why if w.startswith("value:tuple|set")]
