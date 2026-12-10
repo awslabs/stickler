@@ -118,6 +118,28 @@ class ComparableFieldConfig:
         self.weight = weight
         self.clip_under_threshold = clip_under_threshold
 
+    @property
+    def comparator_description(self) -> str:
+        """The comparator as reported, with the one rule an inferred one adds.
+
+        A comparator the field **declared** is called for every non-structured
+        pair, so its name is the whole answer.
+
+        An **inferred** one scores scalars, but a pair of two tuples, or of two
+        sets, is compared by ``ExactComparator`` instead: the value decides, not
+        the annotation, so a field typed ``Any`` or ``Sequence[int]`` scores a
+        swapped pair the way a ``Tuple`` field does (#391). The field's
+        comparator stays the inferred one, so reporting its bare name claims a
+        Levenshtein score that field never produces for those values (#718).
+
+        Read by :meth:`EvalSpec.explain`, whose ``why`` trail carries the same
+        line, and by anything else that reports a field's comparator.
+        """
+        name = type(self.comparator).__name__
+        if self.comparator_explicit:
+            return name
+        return f"{name} (tuples and sets compared exactly)"
+
     def compare(self, value1: Any, value2: Any) -> float:
         """Compare two values and return a similarity score between 0 and 1.
 
