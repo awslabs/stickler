@@ -1,7 +1,9 @@
 # Comparators
 
 The following comparators are exported from `stickler`. BERT and LLM
-comparators require their respective optional dependencies.
+comparators require their respective optional dependencies. For guidance
+on when to use each comparator, see the
+[comparator guide](../Guides/Comparators/README.md).
 
 ::: stickler.comparators.BaseComparator
     options:
