@@ -753,13 +753,15 @@ class JsonSchemaImporter:
         imported_type = unwrap_optional(field_info.annotation)[0]
         if imported_type is not python_type:
             json_type = {"choice": "string", "score": "integer", "noul": "boolean"}[spec.kind]
-            msg = (
-                f"Field '{field_path}' is a {spec.kind} decision field, so its type must import as "
-                f"'{json_type}' or ['{json_type}', 'null']"
+            imported_name = (
+                imported_type.__name__
+                if isinstance(imported_type, type)
+                else str(imported_type).replace("typing.", "")
             )
-            if imported_type not in (str, int, float, bool):
-                msg += "; an enum, a const or a format such as date-time imports as another type"
-            raise ValueError(msg)
+            raise ValueError(
+                f"Field '{field_path}' is a {spec.kind} decision field, so its type must import as "
+                f"'{json_type}' or ['{json_type}', 'null'], but it imports as {imported_name}"
+            )
         from .field_converter import _decision_default
 
         default = None if field_info.is_required() else field_info.default

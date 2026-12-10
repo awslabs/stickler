@@ -72,24 +72,36 @@ def test_nested_field_is_named_by_its_path():
 
 
 @pytest.mark.parametrize(
-    "extra",
-    [{"enum": ["a", "b"]}, {"const": "a"}, {"format": "date"}, {"format": "date-time"}],
-    ids=["enum", "const", "format-date", "format-date-time"],
+    "extra, imported",
+    [
+        ({"enum": ["a", "b"]}, "Literal['a', 'b']"),
+        ({"const": "a"}, "Literal['a']"),
+        ({"format": "date"}, "date"),
+        ({"format": "date-time"}, "datetime"),
+        ({"type": "integer"}, "int"),
+        ({"type": "array", "items": {"type": "string"}}, "List[str]"),
+        ({"type": "object"}, "dict"),
+        ({"type": "null"}, "NoneType"),
+        ({"type": ["string", "integer"]}, "Union[str, int]"),
+    ],
+    ids=[
+        "enum",
+        "const",
+        "format-date",
+        "format-date-time",
+        "integer",
+        "array",
+        "object",
+        "null",
+        "string-or-integer",
+    ],
 )
-def test_property_that_imports_as_another_type_is_rejected(extra):
+def test_error_names_what_the_property_imports_as(extra, imported):
     s = schema(QUESTIONS["choice"][0], "string")
     s["properties"]["q"].update(extra)
-    with pytest.raises(
-        ValueError,
-        match="an enum, a const or a format such as date-time imports as another type",
-    ):
-        StructuredModel.from_json_schema(s)
-
-
-def test_plain_wrong_type_error_leaves_out_enum_const_and_format():
     with pytest.raises(ValueError) as exc_info:
-        StructuredModel.from_json_schema(schema(QUESTIONS["choice"][0], "integer"))
-    assert "enum" not in str(exc_info.value)
+        StructuredModel.from_json_schema(s)
+    assert str(exc_info.value).endswith(f"but it imports as {imported}")
 
 
 def test_format_that_imports_as_a_string_is_accepted():
