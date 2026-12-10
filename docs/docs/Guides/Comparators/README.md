@@ -794,9 +794,9 @@ scores 0.0. A tuple or set inside a `List[Any]` still uses the list's comparator
 Where the comparator is reported, an inferred one says so. `EvalSpec.explain()` adds a
 `value:tuple|set -> ExactComparator per value` line to that field's `why` trail, and the field's
 comparison info reports its comparator as `LevenshteinComparator (tuples and sets compared exactly)`
-rather than the bare name, which would claim a score the field never produces for such a pair. A
-comparator the field declared is reported by its name alone: it is called for every non-structured
-pair, tuples and sets included.
+rather than the bare name, which would claim a score the field never produces for such a pair. Both
+appear only where the rule can apply: a comparator the field declared is reported by its name alone,
+and a `List[...]` field's elements keep the list's comparator, so it carries no line.
 
 ### Nested models: `StructuredModel` versus plain `BaseModel`
 
