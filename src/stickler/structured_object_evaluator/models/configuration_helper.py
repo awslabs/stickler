@@ -929,11 +929,38 @@ class ConfigurationHelper:
         config = ConfigurationHelper._comparison_info_for_field(cls, field_name)
         config.per_value_exact = (
             not config.comparator_explicit
-            and ConfigurationHelper.whole_value_may_be_a_tuple_or_set(
-                cls.model_fields[field_name].annotation
+            and ConfigurationHelper._whole_value_may_be_a_tuple_or_set(
+                cls, field_name, cls.model_fields[field_name]
             )
         )
         return config
+
+    @staticmethod
+    def _whole_value_may_be_a_tuple_or_set(cls, field_name: str, field_info) -> bool:
+        """:meth:`whole_value_may_be_a_tuple_or_set`, memoised per (class, field).
+
+        `get_comparison_info` runs once per field per pairwise comparison -- every
+        cell of a Hungarian cost matrix -- and this answer depends only on the
+        annotation, which the class fixes. Unwrapping it per call measured 20-44%
+        slower `compare_with` (#718 review, M2), the same shape
+        `_wants_object_grade_comparison` above memoises.
+
+        The entry remembers the ANNOTATION it was computed from, so a forward
+        reference pydantic resolves on `model_rebuild()` invalidates it: the
+        resolved annotation is a new object. The cache lives in `cls.__dict__`,
+        read with `.get`, for the reasons given on `_wants_object_grade_comparison`.
+        """
+        cache = cls.__dict__.get("_stickler_per_value_exact_cache")
+        if cache is None:
+            cache = {}
+            setattr(cls, "_stickler_per_value_exact_cache", cache)
+        annotation = field_info.annotation
+        remembered = cache.get(field_name)
+        if remembered is not None and remembered[0] is annotation:
+            return remembered[1]
+        answer = ConfigurationHelper.whole_value_may_be_a_tuple_or_set(annotation)
+        cache[field_name] = (annotation, answer)
+        return answer
 
     @staticmethod
     def whole_value_may_be_a_tuple_or_set(annotation: Any) -> bool:
@@ -941,10 +968,17 @@ class ConfigurationHelper:
 
         ``Any`` and ``object`` can hold anything. A ``Sequence[...]`` can hold a
         tuple, which is the shape #391 measured and the one that scores 0.0
-        against its reverse. Everything else pins a value type that is not a
-        tuple or set: ``str``, ``int``, ``float``, a date, a ``Union`` of those,
-        or a ``List[...]``, whose elements are scored by the list's own
+        against its reverse. Everything else is read as pinning a value type that
+        is not a tuple or set: ``str``, ``int``, ``float``, a date, a ``Union`` of
+        those, or a ``List[...]``, whose elements are scored by the list's own
         comparator rather than as one value.
+
+        The test reads the annotation alone, so a union that mixes one of the
+        three shapes with another type -- ``Union[str, Tuple[int, int]]``,
+        ``Union[Any, int]`` -- answers False even though a tuple or set pair in
+        that field is still scored exactly. Covering it would mean walking the
+        union arm by arm; the report under-claims there instead, and never claims
+        a rule the field cannot use (#718 review, L5).
         """
         annotation, _ = unwrap_optional(annotation)
         annotation = unwrap_annotated(annotation)
