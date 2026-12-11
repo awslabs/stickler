@@ -173,13 +173,13 @@ See [Bulk Evaluation: Map/Reduce](../Guides/Evaluation/bulk-evaluation.md#mapred
 
 The pattern is designed for extensibility. Two metadata types are supported today:
 
-- `_confidence` — consumed by the [Confidence Metrics](confidence-metrics.md) module for calibration scoring.
+- `_confidence` — consumed by the [Confidence Metrics](confidence-metrics.md) module for confidence scoring.
 - `_bbox` — consumed by the [Bounding Box mAP Metrics](bbox-map-metrics.md) module for localization scoring.
 
 Known metadata keys are extracted into typed accessors (`_confidence` via `get_field_confidence()` / `get_all_confidences()`), while any other underscore-prefixed keys — including `_bbox` — are preserved in extras and read via `get_field_extras()` / `get_all_extras()`. The bbox metric reads boxes directly from `get_all_extras()`, so no dedicated `get_field_bbox()` accessor is needed. Future metadata types (e.g. source spans for provenance tracking) follow the same path: store them in a rich value and the relevant metric picks them up from extras.
 
 ## See Also
 
-- [Confidence Metrics](confidence-metrics.md): evaluating confidence calibration quality
+- [Confidence Metrics](confidence-metrics.md): evaluating confidence quality
 - [Confidence Evaluation Guide](../Guides/Evaluation/confidence-evaluation.md): practical guide for using confidence metrics
 - [Bounding Box mAP Metrics](bbox-map-metrics.md): evaluating bounding-box localization with mean Average Precision
