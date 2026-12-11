@@ -121,7 +121,7 @@ class EvaluatorFormatHelper:
 
         # Flatten confusion matrix fields for evaluator compatibility
         # The evaluator expects direct access like cm["fields"]["name"]["tp"]
-        # but my hierarchical structure has cm["fields"]["name"]["overall"]["tp"]
+        # but this structure is hierarchical: cm["fields"]["name"]["overall"]["tp"]
         flattened_confusion_matrix = (
             EvaluatorFormatHelper._flatten_confusion_matrix_for_evaluator(
                 confusion_matrix
@@ -258,7 +258,7 @@ class EvaluatorFormatHelper:
             # Use HungarianHelper for Hungarian matching operations
             hungarian_helper = HungarianHelper()
 
-            # Use HungarianHelper to get optimal assignments - OPTIMIZED: Single call gets all info
+            # Use HungarianHelper to get optimal assignments: a single call returns matched pairs and scores
             hungarian_info = hungarian_helper.get_complete_matching_info(
                 gt_list, pred_list
             )

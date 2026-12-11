@@ -250,8 +250,8 @@ def ComparableField(
     def json_schema_extra_func(schema: Dict[str, Any]) -> None:
         schema["x-comparison"] = serializable_metadata
 
-    # HYBRID APPROACH: Store runtime instances as function attributes
-    # This works around FieldInfo's __slots__ restriction
+    # Store runtime instances as function attributes: FieldInfo's __slots__
+    # cannot hold them directly.
     json_schema_extra_func._comparator_instance = actual_comparator
     json_schema_extra_func._comparator_explicit = comparator_was_explicit
     json_schema_extra_func._clip_explicit = clip_was_explicit

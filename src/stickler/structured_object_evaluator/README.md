@@ -9,7 +9,7 @@ The Structured Object Evaluator is designed to compare complex, nested data stru
 Key components:
 - **StructuredModel**: Base class for defining structured data models
 - **ComparableField**: Field descriptor for configuring comparison behavior
-- **ANLSTree**: Tree-based representation for structured objects
+- **ANLSTree** (in `trees/`): an alternate, parallel evaluation path: see [#135](https://github.com/awslabs/stickler/issues/135)
 - **Utility functions**: For calculating ANLS scores and handling key scores
 
 ## Installation
@@ -388,123 +388,12 @@ Available comparators:
 
 ## API Reference
 
-### StructuredModel
-
-```python
-class StructuredModel(BaseModel):
-    """Base class for structured data models with comparison capabilities."""
-    
-    def compare_with(self, other: 'StructuredModel') -> Dict[str, Any]:
-        """
-        Compare this model with another model.
-        
-        Args:
-            other: Another StructuredModel to compare with
-            
-        Returns:
-            Dictionary with comparison results
-        """
-    
-    @classmethod
-    def from_json(cls, json_obj: Dict[str, Any]) -> 'StructuredModel':
-        """
-        Create a model instance from a JSON object.
-        
-        Args:
-            json_obj: JSON object to convert
-            
-        Returns:
-            StructuredModel instance
-        """
-    
-    @classmethod
-    def from_json_schema(cls, schema: Dict[str, Any]) -> Type['StructuredModel']:
-        """
-        Create a StructuredModel subclass from a JSON Schema document.
-        
-        Args:
-            schema: JSON Schema document (Draft 7 compatible)
-            
-        Returns:
-            New StructuredModel subclass
-            
-        Example:
-            >>> schema = {
-            ...     "type": "object",
-            ...     "title": "Product",
-            ...     "properties": {
-            ...         "name": {"type": "string"},
-            ...         "price": {"type": "number"}
-            ...     },
-            ...     "required": ["name", "price"]
-            ... }
-            >>> Product = StructuredModel.from_json_schema(schema)
-            >>> product = Product(name="Widget", price=9.99)
-        """
-```
-
-### Utility Functions
-
-```python
-def anls_score(
-    gt: Any,
-    pred: Any,
-    return_gt: bool = False,
-    return_key_scores: bool = False
-) -> Union[float, Tuple[float, Any], Tuple[float, Any, Dict[str, Any]]]:
-    """
-    Calculate ANLS score between two objects.
-    
-    Args:
-        gt: Ground truth object
-        pred: Prediction object
-        return_gt: Whether to return the closest ground truth
-        return_key_scores: Whether to return detailed key scores
-        
-    Returns:
-        Either just the overall score (float), or a tuple with the score and
-        closest ground truth, or a tuple with the score, closest ground truth,
-        and key scores.
-    """
-
-def compare_json(
-    gt_json: Dict[str, Any],
-    pred_json: Dict[str, Any],
-    model_cls: Type[StructuredModel]
-) -> Dict[str, Any]:
-    """
-    Compare JSON objects using a StructuredModel.
-    
-    Args:
-        gt_json: Ground truth JSON
-        pred_json: Prediction JSON
-        model_cls: StructuredModel class to use for comparison
-        
-    Returns:
-        Dictionary with comparison results
-    """
-```
+See the generated API reference for full signatures and options:
+[Models](https://awslabs.github.io/stickler/API-Reference/models/) for `StructuredModel`
+(including `compare_with`), and [API](https://awslabs.github.io/stickler/API-Reference/api/)
+for `anls_score` and `compare_json`.
 
 ## Performance Optimizations
-
-### Hungarian Matching Optimization (2025)
-
-The Structured Object Evaluator has been optimized to eliminate redundant Hungarian matching operations for list comparisons. Previously, the system performed 4-5 separate Hungarian matching calculations per list field, leading to O(n²) complexity for list-heavy comparisons.
-
-**Optimization Details:**
-- **Problem**: Multiple calls to `get_matched_pairs_with_scores()`, `get_assignments()`, and `get_unmatched_indices()` for the same list pairs
-- **Solution**: Consolidated to single `get_complete_matching_info()` call that returns all required information
-- **Performance Impact**: 60-75% improvement for comparisons with multiple list fields
-- **Backward Compatibility**: All existing APIs maintained, optimization is transparent to users
-
-**Files Modified:**
-- `hungarian_helper.py`: Added unified `get_complete_matching_info()` method
-- `structured_model.py`: Updated to use single Hungarian matching call
-- `structured_list_comparator.py`: Optimized list comparison logic
-- `comparison_helper.py`: Updated helper methods
-- `evaluator_format_helper.py`: Updated evaluator formatting
-
-**Testing**: All 374 existing tests pass, ensuring no regression in functionality.
 
 ### Post-Processing Architecture
 
@@ -512,7 +401,7 @@ The comparison pipeline uses a constructive building approach in `compare_recurs
 
 1. **Primary Traversal**: `compare_recursive()` builds the comparison tree structure efficiently
 2. **Aggregate Metrics**: `AggregateMetricsCalculator.calculate_aggregate_metrics()` adds Universal Aggregate Field data
-3. **Derived Metrics**: `_add_derived_metrics_to_result()` adds precision, recall, F1 scores
+3. **Derived Metrics**: `DerivedMetricsCalculator.add_derived_metrics_to_result` adds precision, recall, F1 scores
 
 This architecture prioritizes correctness of the core comparison logic while keeping post-processing transformations simple and maintainable. The post-processing steps operate on already-computed confusion matrix data and represent a small fraction of total computation time.
 
@@ -523,13 +412,16 @@ See the [examples](../../../examples/key_information_evaluation/structured_objec
 ## Known Limitations
 
 ### Dictionary Fields
-Dictionary fields (`Dict[str, Any]`) with text-based comparators like `LevenshteinComparator` are not supported as they would produce unpredictable results.
+A `Dict[str, Any]` field given a text comparator like `LevenshteinComparator` warns once and
+scores 0.0 rather than comparing meaningfully (see [#297](https://github.com/awslabs/stickler/issues/297)).
+A dict field with no comparator named gets `ANLSStarComparator` instead.
 
-**Solution**: Create proper StructuredModel subclasses instead of using raw dictionaries.
+**Recommended**: define a `StructuredModel` subclass instead of a raw dict, so each key gets
+its own configured comparator.
 
 **Example**:
 ```python
-# ❌ Not supported - will raise an error
+# ⚠️ Warns once and scores 0.0 -- not a meaningful comparison
 attributes: Dict[str, Any] = ComparableField(
     comparator=LevenshteinComparator(),
     threshold=0.7
@@ -543,5 +435,3 @@ class CustomerAttributes(StructuredModel):
 class Customer(StructuredModel):
     attributes: CustomerAttributes = ComparableField(...)
 ```
-
-This limitation ensures reliable, predictable comparison results.
