@@ -9,7 +9,11 @@ For each ticket it POSTs ``{"state", "questions"}`` to ``--url``, sending only
 the questions in that ticket's ``asked`` list, and stores the response as
 returned. Any server with the System One interface works: strands-decider,
 OpenJev or Jev. For a hosted Jev, pass ``--url https://api.typesafe.ai/v1/systemone``
-and ``--model``, with the API key in ``TYPESAFE_API_KEY``.
+and ``--model``, with the API key in ``TYPESAFE_API_KEY``. When
+``TYPESAFE_API_KEY`` is set, the recorder refuses to start unless ``--url``
+uses ``https://`` or a loopback host (``localhost``, ``127.0.0.1``, ``::1``).
+HTTP redirects are never followed, and ``http`` proxies are ignored, so the
+bearer token cannot be sent in plaintext or forwarded to another host.
 
 A refusal (HTTP 422, the server declining the request) is recorded as a
 ticket with no answers, so the evaluation counts its questions as missing.
@@ -38,24 +42,52 @@ import urllib.request
 HERE = pathlib.Path(__file__).resolve().parent
 DEFAULT_URL = "http://localhost:8000/v1/systemone"
 REFUSED = 422  # the server declined the request; its questions count as missing
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every HTTP redirect so bearer credentials are never forwarded."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _build_opener():
+    proxies = {k: v for k, v in urllib.request.getproxies().items() if k != "http"}
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler(proxies),
+        _NoRedirectHandler(),
+    )
 
 
 def read_jsonl(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+def validate_url(url, api_key=None):
+    """Validate endpoint URL scheme and block plaintext non-loopback keys."""
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"--url must be an http:// or https:// URL, got {url!r}")
+    if api_key and scheme != "https" and parsed.hostname not in LOOPBACK_HOSTS:
+        raise ValueError(
+            "refusing to send TYPESAFE_API_KEY over http:// to a non-loopback host "
+            f"({parsed.hostname!r}); use https:// or localhost/127.0.0.1/::1"
+        )
+
+
 def post(url, body, timeout, api_key):
+    validate_url(url, api_key)
     headers = {"content-type": "application/json"}
     if api_key:
         headers["authorization"] = f"Bearer {api_key}"
-    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
-        raise ValueError(f"--url must be an http:// or https:// URL, got {url!r}")
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(), headers=headers, method="POST"
     )
-    # The scheme is checked above, so B310's file:// risk does not apply.
+    # The scheme/host check runs above, http proxies are excluded, and _NoRedirectHandler refuses redirects.
     # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+    with _build_opener().open(req, timeout=timeout) as resp:  # nosec B310
         return json.loads(resp.read().decode())
 
 
@@ -91,9 +123,15 @@ def main(argv=None):
     )
     args = ap.parse_args(argv)
 
+    api_key = os.environ.get("TYPESAFE_API_KEY")
+    try:
+        validate_url(args.url, api_key)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
     questions = json.loads((HERE / "questions.json").read_text())
     tickets = read_jsonl(HERE / "tickets.jsonl")
-    api_key = os.environ.get("TYPESAFE_API_KEY")
 
     lines, models, refused, answered = [], [], 0, 0
     for n, ticket in enumerate(tickets, 1):
@@ -116,6 +154,13 @@ def main(argv=None):
                     "refusal": {"http_status": exc.code, "detail": detail},
                 }))
                 continue
+            if 300 <= exc.code < 400 and not detail:
+                location = exc.headers.get("Location") if exc.headers else None
+                detail = (
+                    f"redirects are not followed (Location: {location})"
+                    if location
+                    else "redirects are not followed"
+                )
             print(
                 f"{ticket['id']}: HTTP {exc.code} from {args.url}: {detail}",
                 file=sys.stderr,

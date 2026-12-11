@@ -12,6 +12,15 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Security
+
+- **`examples/notebooks/fixtures/systemone/record_systemone.py` refuses
+  non-loopback `http://` URLs when `TYPESAFE_API_KEY` is set, ignores `http`
+  proxies, and never follows HTTP redirects.** A run with `TYPESAFE_API_KEY`
+  against a remote `http://` `--url` now exits `1` before sending a request,
+  preventing bearer credentials from being sent in plaintext or forwarded to
+  another host ([#733](https://github.com/awslabs/stickler/issues/733)).
+
 ### Fixed
 
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
