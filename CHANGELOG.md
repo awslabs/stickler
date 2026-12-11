@@ -65,6 +65,17 @@ Each release links to full notes on the
   once. Scores for float64, float32, float16, integer and list inputs are
   unchanged ([#700](https://github.com/awslabs/stickler/issues/700)).
 
+- **A Score question with a repeated level name raises `ValueError` when it is
+  defined.** Upgrade note: a question, a config or a JSON Schema with two levels
+  of one name loaded on 1.1.0 now raises, including `model_from_questions` and
+  `from_json_schema()`, naming the field. On 1.1.0 such a Score built, and
+  scored answers keyed by level number. A probability key is a level name, so
+  the decision-models guide's rule that "A key of ASCII digits is always a level
+  number" (a level may be named after a number only if it is its own position)
+  already refuses the name that makes a key ambiguous; a repeated name makes it
+  ambiguous the same way. Level names must be unique, as Choice options must be
+  ([#705](https://github.com/awslabs/stickler/issues/705)).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added

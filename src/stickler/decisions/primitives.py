@@ -139,6 +139,11 @@ def _score_spec(criteria: Sequence[Any]) -> DecisionSpec:
             "level name, so a level named after a different number is ambiguous. Rename it "
             f"(for example {n + ' points'!r}), or order the levels so each number names its position."
         )
+    # A probability key is a level name, so two levels of one name make it ambiguous.
+    # Checked after the digit rule: a repeated name made of digits always names
+    # a level after another number, and that message says how to rename it.
+    if len(set(names)) != len(names):
+        raise ValueError(f"Score level names must be unique, got {list(names)}")
     return DecisionSpec("score", names, tuple(range(len(criteria))), list(criteria))
 
 
