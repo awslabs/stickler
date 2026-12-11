@@ -449,13 +449,13 @@ def test_an_integer_field_keeps_a_non_integer_string(value):
     assert Number(amount=value).amount == float(value)
 
 
-def test_an_exponent_scores_only_in_a_number_field():
+def test_an_exponent_scores_in_an_integer_field_as_in_a_number_field():
     Integer, Number = schema_model("integer"), schema_model("number")
     assert (
         Integer(amount=1000).compare_with(Integer(amount="1e3"))["field_scores"][
             "amount"
         ]
-        == 0.0
+        == 1.0
     )
     assert (
         Number(amount=1000).compare_with(Number(amount="1e3"))["field_scores"]["amount"]

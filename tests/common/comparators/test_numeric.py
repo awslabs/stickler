@@ -166,6 +166,55 @@ def _reading_before_559(value):
     return -number if is_negative else number
 
 
+@pytest.mark.parametrize(
+    "value, reading",
+    [
+        # str() writes these Decimal values in scientific notation.
+        (Decimal("0.00000012"), "0.00000012"),
+        (Decimal("0.00000000"), "0"),
+        (Decimal("1500.00").normalize(), "1500"),
+        (Decimal("-1E+3"), "-1000"),
+        # The same notation in a string, as JSON and str() of a float write it.
+        ("1.2E-7", "0.00000012"),
+        ("1.5e3", "1500"),
+        (" -2.5E-3 ", "-0.0025"),
+        ("1e-07", "0.0000001"),
+    ],
+)
+def test_scientific_notation_reads_as_the_number(value, reading):
+    """A number in scientific notation is read whole, exponent included."""
+    comparator = NumericComparator()
+    assert comparator._extract_number(value) == Decimal(reading)
+    assert comparator.compare(value, reading) == 1.0
+    assert comparator.compare(reading, value) == 1.0
+
+
+def test_scientific_notation_does_not_match_its_digits():
+    """``1.5E+3`` is 1500, not the 1.53 its digits spell."""
+    comparator = NumericComparator()
+    assert comparator.compare(Decimal("1.5E+3"), Decimal("1.53")) == 0.0
+    assert comparator.compare("1e5", "15") == 0.0
+
+
+def test_scientific_notation_with_tolerance():
+    """The widest exponents read stay inside the decimal context's range."""
+    comparator = NumericComparator(relative_tolerance=0.1)
+    assert comparator._extract_number("1E+99999") == Decimal("1E+99999")
+    assert comparator.compare(Decimal("1E+3"), "1050") == 1.0
+    assert comparator.compare("1E-99999", "1E+99999") == 0.0
+    assert comparator.compare("1E+99999", "1E-99999") == 0.0
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["$1.5e3", "1.5e3 USD", "(1.5e3)", "1.e3", "1,5e3", "3E", "E5", "1E+100000", "١e٣"],
+)
+def test_other_values_with_an_e_read_as_before(value):
+    """Only a bare number with ASCII digits and an exponent of at most five
+    digits is read whole."""
+    assert NumericComparator()._extract_number(value) == _reading_before_559(value)
+
+
 class TestNumericComparatorNonAsciiDigits:
     """Decimal digits outside ASCII (#559). A value whose digits are all outside
     ASCII is read when it holds one unambiguous number, and otherwise reads as no
