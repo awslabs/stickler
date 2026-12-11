@@ -1,6 +1,19 @@
 """Tests for ExactComparator."""
 
+from decimal import Decimal
+
+import numpy as np
+import pytest
+
 from stickler.comparators import ExactComparator
+
+# np.float64 subclasses float, so the two are one family for the missing-value
+# policy. Both orders are pinned, because a marker keyed on type() breaks them
+# independently.
+_FLOAT_SUBCLASS_NAN_PAIRS = [
+    (lambda: np.float64("nan"), lambda: float("nan")),
+    (lambda: float("nan"), lambda: np.float64("nan")),
+]
 
 
 class TestExactComparator:
@@ -283,3 +296,78 @@ class TestExactComparatorSets:
     def test_a_none_member_is_not_the_nan_marker(self):
         assert self.comparator.compare({None}, {float("nan")}) == 0.0
         assert self.comparator.compare({None}, {None}) == 1.0
+
+    # A NaN of any real-number type gets the marker, not only a Python float. The
+    # scalar path scores two NaNs of one type 1.0 and two of different types 0.0,
+    # and a member is scored the same way.
+
+    @pytest.mark.parametrize(
+        "nan_of",
+        [
+            pytest.param(float, id="float"),
+            pytest.param(lambda: np.float32("nan"), id="np.float32"),
+            pytest.param(lambda: np.float64("nan"), id="np.float64"),
+            pytest.param(lambda: Decimal("NaN"), id="Decimal"),
+        ],
+    )
+    def test_two_nan_members_of_one_type_compare_equal(self, nan_of):
+        nan = nan_of()
+        assert self.comparator.compare(nan, nan_of()) == 1.0
+        assert self.comparator.compare({nan}, {nan_of()}) == 1.0
+        assert self.comparator.compare({("a", nan)}, {("a", nan_of())}) == 1.0
+
+    def test_a_numpy_or_decimal_nan_member_is_still_not_a_number(self):
+        nan = np.float32("nan")
+        assert self.comparator.compare({nan}, {1.0}) == 0.0
+        assert self.comparator.compare({nan, 1.0}, {1.0}) == 0.0
+        assert self.comparator.compare({Decimal("NaN")}, {1.0}) == 0.0
+
+    @pytest.mark.parametrize(
+        "left, right",
+        [
+            pytest.param(
+                lambda: np.float32("nan"), lambda: float("nan"), id="np32-float"
+            ),
+            pytest.param(
+                lambda: np.float32("nan"), lambda: np.float64("nan"), id="np32-np64"
+            ),
+            pytest.param(
+                lambda: float("nan"), lambda: Decimal("NaN"), id="float-Decimal"
+            ),
+            pytest.param(
+                lambda: np.float32("nan"), lambda: Decimal("NaN"), id="np32-Decimal"
+            ),
+        ],
+    )
+    def test_nan_members_of_different_types_stay_apart(self, left, right):
+        """As the scalar path keeps them apart. It reads two NaNs by their text
+        (``str()``), which differs for these pairs and their types."""
+        a, b = left(), right()
+        assert self.comparator.compare(a, b) == 0.0
+        assert self.comparator.compare({a}, {b}) == 0.0
+
+    @pytest.mark.parametrize(
+        "left, right", _FLOAT_SUBCLASS_NAN_PAIRS, ids=["np64-float", "float-np64"]
+    )
+    def test_an_np_float64_nan_member_matches_a_float_nan_member(self, left, right):
+        """``np.float64`` is a ``float`` subclass, so both are absent values under
+        the shared policy and score 1.0 as scalars. A numpy float array yields
+        ``np.float64``, so this pair is the common one, and on 1.1.0 it scored
+        1.0 as members."""
+        a, b = left(), right()
+        assert self.comparator.compare(a, b) == 1.0
+        assert self.comparator.compare({a}, {b}) == 1.0
+        assert self.comparator.compare({("a", a)}, {("a", b)}) == 1.0
+
+    @pytest.mark.parametrize(
+        "other",
+        [
+            pytest.param(lambda: Decimal("-NaN"), id="negative"),
+            pytest.param(lambda: Decimal("NaN123"), id="payload"),
+        ],
+    )
+    def test_decimal_nan_members_that_differ_in_sign_or_payload_stay_apart(self, other):
+        """The scalar path keeps these apart, and so did 1.1.0 for members."""
+        a, b = Decimal("NaN"), other()
+        assert self.comparator.compare(a, b) == 0.0
+        assert self.comparator.compare({a}, {b}) == 0.0
