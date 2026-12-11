@@ -14,6 +14,16 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Tuples and sets inside `List[Any]` (when no comparator is declared) now
+  score with `ExactComparator` instead of the list's inferred text comparator.**
+  Upgrade note: scores and counts move for tuple or set elements inside a
+  `List[Any]` (or other unconfigured list) field. Previously, `[(1, 2)]` against
+  `[(2, 1)]` scored `0.667` (a TP) via `LevenshteinComparator(str(...))`, and
+  equal sets could score below `1.0` depending on `PYTHONHASHSEED`; now
+  `[(1, 2)]` vs `[(2, 1)]` scores `0.0` (an FD), equal sets score `1.0`, and a
+  tuple scores `0.0` against a set or a string element
+  ([#717](https://github.com/awslabs/stickler/issues/717)).
+
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
