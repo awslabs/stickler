@@ -6,12 +6,22 @@ Pydantic Field instances with ComparableField functionality.
 
 import sys
 from collections.abc import Mapping
-from typing import Any, Dict, List, Optional, Tuple, Type, get_args, get_origin
+from typing import (
+    Any,
+    Dict,
+    FrozenSet,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Type,
+    get_args,
+    get_origin,
+)
 
-from pydantic import Field
+from pydantic import Field, PydanticSchemaGenerationError, TypeAdapter, ValidationError
 
 from stickler.utils.deprecation import warn_once
-from stickler.utils.optional_annotation import is_union, unwrap_optional
 
 from .comparable_field import (
     ComparableField,
@@ -19,7 +29,6 @@ from .comparable_field import (
     _named_comparator_threshold,
 )
 from .comparator_registry import create_comparator, normalize_comparator_config
-from .configuration_helper import ConfigurationHelper
 from .threshold_rule import (
     CONFIG,
     ComparatorSource,
@@ -85,33 +94,35 @@ ACCEPTED_FIELD_CONFIG_KEYS = frozenset(
 _UNKNOWN_KEY_STACKLEVEL = 7
 
 
-def _tuple_default(value: Any, annotation: Any) -> Any:
-    """A JSON list as the tuples ``annotation`` names, at every level.
+_TUPLE_OR_SET_TYPES = (tuple, Tuple, set, Set, frozenset, FrozenSet)
 
-    Descends lists and ``Optional[...]``, so a tuple inside ``List[...]`` or
-    ``Optional[List[...]]`` is rebuilt too. A multi-arm union is left alone:
-    ``Union[List[int], Tuple[int, int]]`` would otherwise turn a ``List[int]``
-    default into a tuple. A value with no tuple to rebuild is returned as the
-    same object.
+
+def _has_tuple_or_set(annotation: Any) -> bool:
+    """Whether ``annotation`` names a tuple or set anywhere in its type tree."""
+    origin = get_origin(annotation)
+    if annotation in _TUPLE_OR_SET_TYPES or origin in _TUPLE_OR_SET_TYPES:
+        return True
+    return any(
+        _has_tuple_or_set(arg) for arg in get_args(annotation) if arg is not Ellipsis
+    )
+
+
+def _coerce_default(value: Any, annotation: Any) -> Any:
+    """Validate a config default against its resolved field type when it names a tuple or set (#714).
+
+    JSON has no tuple or set, so container defaults arrive as lists and stay
+    that way because pydantic does not validate a field's default. Running
+    ``TypeAdapter(annotation).validate_python(value)`` rebuilds tuples and sets
+    at any nesting depth (``Tuple``, ``Set``, ``FrozenSet``, ``List``, ``Dict``,
+    ``Optional``, multi-arm ``Union``) while leaving all other annotations'
+    defaults untouched and keeping the raw value on validation failure.
     """
-    if not isinstance(value, list):
+    if value is None or value is ... or not _has_tuple_or_set(annotation):
         return value
-    annotation, _ = unwrap_optional(annotation)
-    if is_union(annotation):
+    try:
+        return TypeAdapter(annotation).validate_python(value)
+    except (ValidationError, PydanticSchemaGenerationError):
         return value
-    if get_origin(annotation) is list and get_args(annotation):
-        (element,) = get_args(annotation)
-        items = [_tuple_default(item, element) for item in value]
-        changed = any(new is not old for new, old in zip(items, value))
-        return items if changed else value
-    if not ConfigurationHelper.is_tuple_annotation(annotation):
-        return value
-    args = get_args(annotation)
-    if len(args) == 2 and args[1] is Ellipsis:
-        args = (args[0],) * len(value)
-    elif len(args) != len(value):
-        return tuple(value)
-    return tuple(_tuple_default(item, arg) for item, arg in zip(value, args))
 
 
 def _infer_spec(
@@ -743,12 +754,11 @@ class FieldConverter:
         # broken model.
         if default is None:
             field_type = Optional[field_type]
-        # JSON has no tuple, so a tuple default arrives as a list. pydantic
-        # does not validate a default, so it stayed a list and scored 0.0
-        # against the equal tuple the original model scored 1.0 (#636). A
-        # tuple inside a list default arrives the same way (#695).
-        else:
-            default = _tuple_default(default, field_type)
+        # JSON has no tuple or set, so container defaults arrive as lists.
+        # pydantic does not validate a default, so they stayed lists and scored
+        # 0.0 against the equal value the original model scored 1.0 (#636, #695, #714).
+        elif default is not ...:
+            default = _coerce_default(default, field_type)
 
         # Create ComparableField
         comparable_field = ComparableField(
