@@ -93,11 +93,28 @@ def create_composite_group_ids(
             raise KeyError(f"Strict clustering requires columns: {missing}")
 
         group_id_predicted_eval = data["group_id_predicted"].copy()
-        misclassified = data["class_label"] != data["class_label_predicted"]
+        # Both operands come from the same frame, so the comparison is already
+        # label aligned; the mask only has to be a plain bool array because it
+        # is applied by position below.
+        misclassified = (
+            (data["class_label"] != data["class_label_predicted"])
+            .fillna(False)
+            .to_numpy(dtype=bool)
+        )
 
         if misclassified.any():
-            error_ids = "ERROR_ROW_" + data.index[misclassified].astype(str)
-            group_id_predicted_eval.loc[misclassified] = error_ids
+            # The id has to be unique per row, so it comes from the row position
+            # rather than the index label. Labels repeat when a caller builds the
+            # frame by concatenating per-document page frames, and distinct labels
+            # can collide once stringified (1 and "1" both become "1"). Either
+            # way two misclassified pages would share one error id, land in the
+            # same predicted cluster, and earn clustering credit they must not get.
+            values = list(group_id_predicted_eval)
+            for position in np.flatnonzero(misclassified):
+                values[int(position)] = f"ERROR_ROW_{int(position)}"
+            group_id_predicted_eval = pd.Series(
+                values, index=data.index, name=group_id_predicted_eval.name
+            )
 
         return data["group_id"], group_id_predicted_eval
 
