@@ -41,7 +41,6 @@ from typing import (
     Literal,
     Optional,
     Tuple,
-    get_args,
     get_origin,
 )
 
@@ -52,7 +51,7 @@ from ..structured_object_evaluator.models.comparator_registry import (
     ComparatorRegistry,
     get_global_registry,
 )
-from ..utils.optional_annotation import is_union as _is_union
+from ..utils.optional_annotation import annotation_is_nullable as _is_nullable
 from ..utils.optional_annotation import unwrap_optional as _unwrap_optional
 
 # Comparators we will never auto-select: they need models/embeddings/creds and
@@ -132,7 +131,7 @@ def unwrap_optional(annotation: Any) -> Tuple[Any, bool]:
     inner, was_optional = _unwrap_optional(annotation)
     if was_optional:
         return inner, True
-    if _is_union(annotation) and type(None) in get_args(annotation):
+    if _is_nullable(annotation):
         return annotation, True
     return annotation, False
 

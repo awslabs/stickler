@@ -2360,6 +2360,11 @@ class StructuredModel(BaseModel):
             # Check if nested StructuredModel - recursively export to maintain full configuration
             if cls._is_structured_model_type(field_type):
                 property_schema = field_type.to_json_schema()
+                if (
+                    annotation_is_nullable(field_info.annotation)
+                    and field_info.is_required()
+                ):
+                    property_schema["type"] = ["object", "null"]
                 metadata = converter._extract_field_metadata(field_info)
                 metadata.pop("comparator", None)
                 extensions = converter._build_comparison_extensions(
@@ -2488,6 +2493,13 @@ class StructuredModel(BaseModel):
             schema["properties"][field_name] = property_schema
 
             # Add to required if field is required (Pydantic uses is_required())
+            if (
+                get_origin(field_type) is list
+                and isinstance(property_schema, dict)
+                and annotation_is_nullable(field_info.annotation)
+                and field_info.is_required()
+            ):
+                property_schema["type"] = ["array", "null"]
             if field_info.is_required():
                 schema["required"].append(field_name)
 
@@ -2684,8 +2696,8 @@ class StructuredModel(BaseModel):
         """
         from .json_schema_field_converter import PYTHON_TYPE_TO_JSON_TYPE
 
-        inner, nullable = unwrap_optional(unwrap_annotated(element_type))
-        inner = unwrap_annotated(inner)
+        nullable = annotation_is_nullable(element_type)
+        inner = ConfigurationHelper.strip_annotation_wrappers(element_type)
         if get_origin(inner) is list and get_args(inner):
             schema = {
                 "type": "array",
@@ -2754,6 +2766,7 @@ class StructuredModel(BaseModel):
         from .json_schema_field_converter import (
             JsonSchemaFieldConverter,
             add_exportable_default,
+            needs_optional_config_type,
             warn_unmapped_export,
         )
         from .type_resolver import resolve_type_string
@@ -2795,9 +2808,15 @@ class StructuredModel(BaseModel):
             if cls._is_structured_model_type(field_type):
                 nested_config = field_type.to_stickler_config()
                 field_config = {
-                    "type": "structured_model",
+                    "type": (
+                        "optional_structured_model"
+                        if annotation_is_nullable(field_info.annotation)
+                        else "structured_model"
+                    ),
                     "fields": nested_config["fields"],
                 }
+                if field_info.is_required():
+                    field_config["required"] = True
                 if nested_config.get("model_name"):
                     field_config["model_name"] = nested_config["model_name"]
                 if nested_config.get("match_threshold") is not None:
@@ -2824,7 +2843,7 @@ class StructuredModel(BaseModel):
                 # `element_type.__name__`, which a union does not have. Annotated
                 # is stripped too, so `List[Annotated[Card, "m"]]` is a list of
                 # models.
-                _, element_is_nullable = cls._unwrap_optional(unwrap_annotated(args[0]))
+                element_is_nullable = annotation_is_nullable(args[0])
                 element_type = ConfigurationHelper.strip_annotation_wrappers(args[0])
 
                 if cls._is_structured_model_type(element_type):
@@ -2843,6 +2862,14 @@ class StructuredModel(BaseModel):
                     # model_from_json() reads a missing one as False, so a
                     # required List[Model] rebuilt as optional.
                     field_config["required"] = field_info.is_required()
+                    if needs_optional_config_type(field_info):
+                        warn_unmapped_export(
+                            field_info.annotation,
+                            f"to_stickler_config() field "
+                            f"'{cls.__name__}.{field_name}'",
+                            '"list_structured_model"',
+                            effect="which rejects None when rebuilt",
+                        )
                     # A literal `[]` is written, as field_to_stickler_config
                     # writes one: omitted, model_from_json() reads the missing
                     # default as None and widens the field to Optional, so a
@@ -2934,7 +2961,13 @@ class StructuredModel(BaseModel):
                                 else str(element_type)
                             )
                         )
-                        field_config["type"] = f"List[{element_name}]"
+                        field_config["type"] = (
+                            f"List[Optional[{element_name}]]"
+                            if element_is_nullable
+                            else f"List[{element_name}]"
+                        )
+                    if needs_optional_config_type(field_info):
+                        field_config["type"] = f"Optional[{field_config['type']}]"
                     # An element written by its class name, such as
                     # `List[Decimal]`, is a type model_from_json() cannot read
                     # (#636).

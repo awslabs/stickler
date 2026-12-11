@@ -63,15 +63,19 @@ original and `1.0` rebuilt.
 `List[Union]` ([#636](https://github.com/awslabs/stickler/issues/636)).
 
 A Stickler config has no nullable flag: `model_from_json()` makes a field `Optional` only when its
-default is `None`. So on an `Optional` field `to_stickler_config()` writes no empty `[]` or `{}`
-default, from a factory or written literally. The field re-imports nullable with a `None` default,
+type is `Optional[...]` (or `optional_structured_model` for a nested model) or when its default is
+`None`. So on an `Optional` field `to_stickler_config()` writes `Optional[...]` when the field is
+required or has a non-`None` literal default (including `Optional[List[int]] = [1]` and
+`Optional[str] = ""`), and writes `optional_structured_model` for any nullable nested model. On an
+`Optional` field with an empty `[]` or `{}` default (from a factory or written literally),
+`to_stickler_config()` still omits the default so it re-imports nullable with a `None` default,
 which scores the same as the original's `[]` or `{}`, though the rebuilt instance holds `None`
-(`model_dump()` shows `null`). This covers an empty list or mapping default only. Any other default
-on an `Optional` field, such as `Optional[List[int]] = [1]` or `Optional[str] = ""`, is written and
-re-imports non-nullable, rejecting `None`. A `List[Model]` field is the exception: a non-empty
-literal (`[Sub(...)]`), a tuple, or a factory other than `list`, `dict` or `set` is not written, so
-the field re-imports as `Optional` with a `None` default and accepts `None`, which scores the same
-as `[]`. That holds whether or not the original was `Optional`.
+(`model_dump()` shows `null`). A `List[Model]` field is the exception: a non-empty literal
+(`[Sub(...)]`), a tuple, or a factory other than `list`, `dict` or `set` is not written, so the
+field re-imports as `Optional` with a `None` default and accepts `None`, which scores the same as
+`[]`. That holds whether or not the original was `Optional`; a required `Optional[List[Model]]`
+exports as `list_structured_model` with `"required": true` and emits a `UserWarning` that the
+rebuilt field rejects `None`.
 
 Both round-trip methods are also reachable from a plain Pydantic `BaseModel` that was never written
 as a `StructuredModel`, by converting first:
@@ -266,9 +270,9 @@ field does not coerce its values.
 A model built with `from_pydantic()` exports the same way, with two differences. Its element accepts
 any value, so a malformed prediction is scored rather than rejected; `to_stickler_config()` keeps
 that by writing `List[Any]`, but the `to_json_schema()` re-import validates each element as a dict,
-so a prediction element that is not a mapping raises instead of scoring `0.0`. An `Optional` written
-inside `Annotated` (`List[Annotated[Optional[Dict], ...]]`) loses its `null`; write
-`Optional[Annotated[...]]` instead.
+so a prediction element that is not a mapping raises instead of scoring `0.0`. Both
+`List[Annotated[Optional[Dict], ...]]` and `Optional[Annotated[...]]` preserve their `null`
+(`["object", "null"]` in JSON Schema and `List[Optional[Dict]]` in Stickler config).
 
 A mapping field that is not in a list still exports as a string. A list whose element is a union
 of built-in scalars, such as `List[Union[int, str]]`, including an `Optional` element, round-trips
