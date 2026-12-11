@@ -175,6 +175,18 @@ def _fmt(x: Optional[float], digits: int = 2) -> str:
     return "-" if x is None else f"{x:.{digits}f}"
 
 
+def _check_unit_interval(values: Sequence[float], name: str) -> None:
+    """Refuse a threshold that is NaN or outside [0, 1].
+
+    A confidence threshold and a target accuracy are probabilities. One outside the
+    interval, or NaN, is silently kept otherwise and yields rows that read as a
+    coverage of 0. ``confidence_intervals`` checks its ``alpha`` the same way.
+    """
+    for value in values:
+        if not 0.0 <= value <= 1.0:
+            raise ValueError(f"{name} must all be in [0, 1], got {value}")
+
+
 def accept_or_escalate(
     res: Any,
     taus: Union[Sequence[float], Mapping[str, Sequence[float]]] = DEFAULT_TAUS,
@@ -204,8 +216,9 @@ def accept_or_escalate(
         missing answers enter each.
 
     Raises:
-        ValueError: If ``taus`` is a dict with ``pool=True``, or names a field
-            that is not in the result.
+        ValueError: If ``taus`` is a dict with ``pool=True``, names a field
+            that is not in the result, or holds a threshold that is NaN or
+            outside [0, 1]; or if ``target_accuracy`` is NaN or outside [0, 1].
     """
     arrays = arrays_from_result(res, fields)
     if isinstance(taus, Mapping):
@@ -214,6 +227,23 @@ def accept_or_escalate(
         unknown = sorted(set(taus) - set(arrays))
         if unknown:
             raise ValueError(f"taus names unknown decision fields: {unknown}; known: {sorted(arrays)}")
+    # Read once into tuples: the check below walks taus, and so does every
+    # field's rows, so a generator would be used up by the check.
+    taus = (
+        {f: tuple(t) for f, t in taus.items()}
+        if isinstance(taus, Mapping)
+        else tuple(taus)
+    )
+    if isinstance(taus, Mapping):
+        for field_taus in taus.values():
+            _check_unit_interval(field_taus, "taus")
+    else:
+        _check_unit_interval(taus, "taus")
+    if target_accuracy is not None:
+        if not 0.0 <= target_accuracy <= 1.0:
+            raise ValueError(
+                f"target_accuracy must be in [0, 1], got {target_accuracy}"
+            )
     groups = {"all": list(arrays.values())} if pool else {f: [a] for f, a in arrays.items()}
     report = EscalationReport(target_accuracy=target_accuracy)
     for name, parts in groups.items():
