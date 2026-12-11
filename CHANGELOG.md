@@ -65,6 +65,10 @@ Each release links to full notes on the
   once. Scores for float64, float32, float16, integer and list inputs are
   unchanged ([#700](https://github.com/awslabs/stickler/issues/700)).
 
+### Documentation
+
+- Correct the README clipping default for arrays of models to `false`.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
