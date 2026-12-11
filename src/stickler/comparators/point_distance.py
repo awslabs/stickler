@@ -33,10 +33,10 @@ class PointDistanceComparator(BaseComparator):
     ``BBoxIoUComparator`` (``bool`` is a subclass of ``int``: ``True`` == 1,
     ``False`` == 0), so guard upstream if that is not intended.
 
-    On a ``StructuredModel``, annotate a single point as a ``Tuple`` such as
-    ``Tuple[float, float, float]``. A ``list`` or ``List[float]`` point field
-    always scores 0.0, even against an identical point, because the
-    comparator never sees the whole point. A list of points is
+    On a ``StructuredModel``, a single point can be annotated as a ``Tuple``
+    such as ``Tuple[float, float, float]`` or as ``List[float]`` (or bare
+    ``list``); ``scores_as_one_value`` passes a list-typed single point through
+    whole instead of element-by-element. A list of points is
     ``List[List[float]]`` or ``List[Tuple[float, float, float]]``.
 
     Args:
@@ -111,6 +111,10 @@ class PointDistanceComparator(BaseComparator):
 
         distance = math.dist(coords1, coords2)
         return max(0.0, 1.0 - distance / self.max_distance)
+
+    def scores_as_one_value(self, value: Any) -> bool:
+        """A list that parses as one point is one point, not separate coordinates."""
+        return self._normalize_point(value) is not None
 
     @staticmethod
     def _normalize_point(point: Any) -> Optional[Tuple[float, ...]]:
