@@ -394,7 +394,7 @@ Each entry contains:
 | `expected_value` | any | The ground truth value. |
 | `actual_key` | string | Field path in prediction (may differ for list items due to Hungarian matching). |
 | `actual_value` | any | The predicted value. |
-| `match` | bool | Whether the row's own classification is TP or TN: a value or object row met its threshold; a list row had every element paired as a TP ([Reports](../../Advanced/classification-logic.md#list-contract)). |
+| `match` | bool | Whether the row's own classification is TP or TN: a value or object row met its threshold, except a top-level or nested-model pair that cannot be compared, which is `false` whatever the threshold; a list row had every element paired as a TP ([Reports](../../Advanced/classification-logic.md#list-contract)). |
 | `score` | float | Raw similarity score. Inside a list item it is the clipped score, a [known gap](../../Advanced/classification-logic.md#list-contract). |
 | `weighted_score` | float | For a value row, the clipped score multiplied by the field's weight. A list element row ignores the list field's weight: a primitive element row carries its raw, unclipped similarity, an object row carries its score, and a leaf of a TP item uses the leaf's own weight. |
 | `reason` | string | Human-readable explanation. |
