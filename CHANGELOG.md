@@ -64,6 +64,19 @@ Each release links to full notes on the
   subtraction now happens in the input's precision and the result is rounded
   once. Scores for float64, float32, float16, integer and list inputs are
   unchanged ([#700](https://github.com/awslabs/stickler/issues/700)).
+- **`from_json_schema()` raises for a decision property whose type is not its
+  kind's answer type.** Upgrade note: a schema with such a property now fails
+  to load. 1.1.0 ignored the property's `type` and rebuilt it as its kind's type
+  anyway, so an `integer` Choice came back as `Optional[str]` with no warning.
+  It now raises `ValueError` naming the field and what it imported as, unless
+  the property imports as `string` for Choice, `integer` for Score or `boolean`
+  for Noul, alone or with `null`, so an `enum`, a `const` or a `format` such as
+  `date-time` raises too. The decision-models guide already required this: "the
+  field's `type` must be its answer type (`str` for Choice, `int` for Score,
+  `bool` for Noul)". That line is written for a hand-written config; the guide
+  now says the same for a JSON Schema property. `required` on a decision
+  property is unchanged, and schemas written by `to_json_schema()` are not
+  affected ([#707](https://github.com/awslabs/stickler/issues/707)).
 
 ## [1.1.0] - 2026-12-04
 

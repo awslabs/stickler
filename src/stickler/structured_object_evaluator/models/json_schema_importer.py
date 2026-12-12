@@ -722,8 +722,9 @@ class JsonSchemaImporter:
     def _decision_field(field_info: FieldInfo, field_path: str) -> Optional[Tuple[Type, Any]]:
         """Rebuild a Choice, Score or Noul field from ``x-aws-stickler-decision``.
 
-        Its scoring is fixed (exact match at threshold 1.0), so a comparator or
-        threshold beside it that says otherwise is rejected, not dropped.
+        Its scoring is fixed (exact match at threshold 1.0) and its type is its
+        kind's answer type, so a comparator, threshold or ``type`` beside it that
+        says otherwise is rejected, not dropped.
         """
         extra = field_info.json_schema_extra
         if not isinstance(extra, dict) or "x-aws-stickler-decision" not in extra:
@@ -748,6 +749,19 @@ class JsonSchemaImporter:
             spec = spec_from_question(question["type"], question.get("criteria"))
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid x-aws-stickler-decision on field '{field_path}': {exc}") from exc
+        python_type = {"choice": str, "score": int, "noul": bool}[spec.kind]
+        imported_type = unwrap_optional(field_info.annotation)[0]
+        if imported_type is not python_type:
+            json_type = {"choice": "string", "score": "integer", "noul": "boolean"}[spec.kind]
+            imported_name = (
+                imported_type.__name__
+                if isinstance(imported_type, type)
+                else str(imported_type).replace("typing.", "")
+            )
+            raise ValueError(
+                f"Field '{field_path}' is a {spec.kind} decision field, so its type must import as "
+                f"'{json_type}' or ['{json_type}', 'null'], but it imports as {imported_name}"
+            )
         from .field_converter import _decision_default
 
         default = None if field_info.is_required() else field_info.default
@@ -760,7 +774,6 @@ class JsonSchemaImporter:
             )
         except ValueError as exc:
             raise ValueError(f"Invalid x-aws-stickler-decision on field '{field_path}': {exc}") from exc
-        python_type = {"choice": str, "score": int, "noul": bool}[spec.kind]
         return Optional[python_type], field
 
     def _convert_field(
