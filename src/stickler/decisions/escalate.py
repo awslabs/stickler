@@ -178,9 +178,8 @@ def _fmt(x: Optional[float], digits: int = 2) -> str:
 def _check_unit_interval(values: Sequence[float], name: str) -> None:
     """Refuse a threshold that is NaN or outside [0, 1].
 
-    A confidence threshold and a target accuracy are probabilities. One outside the
-    interval, or NaN, is silently kept otherwise and yields rows that read as a
-    coverage of 0. ``confidence_intervals`` checks its ``alpha`` the same way.
+    Confidence thresholds and target accuracies are probabilities, including
+    both endpoints. This differs from the open interval required for alpha.
     """
     for value in values:
         if not 0.0 <= value <= 1.0:

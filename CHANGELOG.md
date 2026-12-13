@@ -59,13 +59,13 @@ Each release links to full notes on the
 
 - **`accept_or_escalate` raises `ValueError` for a `taus` entry or a
   `target_accuracy` that is NaN or outside [0, 1].** Upgrade note: a call that
-  passed one of these on 1.1.0 now raises instead of reporting. A NaN or an
-  out-of-range threshold was silently kept, and read as a coverage of 0. A
-  threshold is a confidence, and "Confidence is the probability of the predicted
+  passed one of these on 1.1.0 now raises instead of reporting. A NaN or a
+  value above 1 gave zero coverage. A value below 0 accepted every answered
+  decision. A threshold is a confidence, and "Confidence is the probability of the predicted
   answer" (decision-models guide), so `accept_or_escalate` "measures accepting
   each decision whose confidence is at least `tau`" only for a `tau` in [0, 1].
-  A generator of `taus` is also read once now, so it gives the same rows as a
-  list instead of none
+  A generator of `taus` shared by several fields now gives each field its
+  rows. On 1.1.0 only the first field got rows
   ([#708](https://github.com/awslabs/stickler/issues/708)).
 
 ## [1.1.0] - 2026-12-04
