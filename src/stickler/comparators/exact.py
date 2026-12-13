@@ -143,11 +143,11 @@ def _normalize_member(value: Any, fold: bool) -> tuple:
     are written differently, such as ``1``, ``1.0`` and ``True``, stay distinct.
     A string is case-folded when ``fold`` is set. A nested set becomes a
     frozenset of normalised members, so it is both order-independent and folded.
-    A NaN becomes one marker for its family, so two NaN members compare equal
-    where the scalar path scores two NaNs 1.0, and stay apart where it scores
-    them 0.0. The scalar path reads two NaNs by their text (``str()``), which
-    differs across numpy float types and across Decimal NaN signs and payloads,
-    and by the missing-value policy, under which every ``float`` NaN is absent.
+    A NaN becomes one marker per family. NumPy NaNs outside the float family keep their
+    concrete type even when their scalar text matches: np.float16 and
+    np.float32 NaNs compare equal as scalars and differ as set members.
+    Python float NaNs and their subclasses share the missing-value marker.
+    Decimal NaNs keep their sign and payload.
     """
     if isinstance(value, abc_Set):
         return (frozenset, frozenset(_normalize_member(item, fold) for item in value))
@@ -159,9 +159,7 @@ def _normalize_member(value: Any, fold: bool) -> tuple:
         # A float NaN is absent under the shared policy (BaseComparator.compare),
         # and two absent values score 1.0. A set tests membership with ==, and
         # NaN != NaN, so give every NaN one marker to make that hold for members.
-        # The marker keeps the type where the scalar path does: it compares the
-        # text of two NaNs, which differs across numpy float types, so a member
-        # is scored the same way. Two exceptions follow from that path too.
+        # Keep numpy families distinct even when their printed text is "nan".
         if isinstance(value, float):
             # np.float64 subclasses float, so the two read as one absent value.
             return (float, "nan")

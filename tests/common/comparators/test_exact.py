@@ -298,13 +298,12 @@ class TestExactComparatorSets:
         assert self.comparator.compare({None}, {None}) == 1.0
 
     # A NaN of any real-number type gets the marker, not only a Python float. The
-    # scalar path scores two NaNs of one type 1.0 and two of different types 0.0,
-    # and a member is scored the same way.
+    # marker lets two NaNs of one type match even though NaN != NaN.
 
     @pytest.mark.parametrize(
         "nan_of",
         [
-            pytest.param(float, id="float"),
+            pytest.param(lambda: float("nan"), id="float"),
             pytest.param(lambda: np.float32("nan"), id="np.float32"),
             pytest.param(lambda: np.float64("nan"), id="np.float64"),
             pytest.param(lambda: Decimal("NaN"), id="Decimal"),
@@ -315,6 +314,11 @@ class TestExactComparatorSets:
         assert self.comparator.compare(nan, nan_of()) == 1.0
         assert self.comparator.compare({nan}, {nan_of()}) == 1.0
         assert self.comparator.compare({("a", nan)}, {("a", nan_of())}) == 1.0
+
+    def test_numpy_nan_members_keep_their_type_when_the_scalar_text_matches(self):
+        a, b = np.float16("nan"), np.float32("nan")
+        assert self.comparator.compare(a, b) == 1.0
+        assert self.comparator.compare({a}, {b}) == 0.0
 
     def test_a_numpy_or_decimal_nan_member_is_still_not_a_number(self):
         nan = np.float32("nan")
@@ -340,8 +344,7 @@ class TestExactComparatorSets:
         ],
     )
     def test_nan_members_of_different_types_stay_apart(self, left, right):
-        """As the scalar path keeps them apart. It reads two NaNs by their text
-        (``str()``), which differs for these pairs and their types."""
+        """The scalar distinguishes these pairs by missingness or Decimal text."""
         a, b = left(), right()
         assert self.comparator.compare(a, b) == 0.0
         assert self.comparator.compare({a}, {b}) == 0.0
