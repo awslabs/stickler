@@ -24,6 +24,20 @@ Each release links to full notes on the
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
 
+- Exact comparison now gives NumPy and Decimal NaNs stable keys in sets.
+  Upgrade note: two sets containing matching `numpy.float16`, `numpy.float32`,
+  `numpy.longdouble` or `Decimal` NaNs now score 1.0 where 1.1.0 scored 0.0.
+  Distinct NumPy NaN families retain distinct keys
+  ([#698](https://github.com/awslabs/stickler/issues/698)).
+
+- Exact comparison uses each set member's text and preserves the type of non-strings.
+  Upgrade note: on 1.1.0, sets containing `0.0` and `-0.0`, or `Decimal("1")` and
+  `Decimal("1.0")`, scored 1.0; they now score 0.0. A string-mixin enum whose text
+  differs from its value also stays distinct in case-insensitive mode. A string
+  subclass with the same text as a plain string now matches it in case-sensitive
+  mode. Text of non-string members is also folded in case-insensitive comparisons
+  ([#699](https://github.com/awslabs/stickler/issues/699)).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added

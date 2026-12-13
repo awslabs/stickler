@@ -108,9 +108,8 @@ class ExactComparator(BaseComparator):
         # iteration order, which depends on PYTHONHASHSEED and on how the set was
         # built, so two equal sets scored 0.0 or 1.0 from one run to the next.
         # BOTH sides, for the same reason as the mapping branch above.
-        # Each member keeps its type, so `1`, `1.0` and `True` stay as far apart
-        # as they are when compared as scalars; plain set equality would merge
-        # them, because it uses `==`.
+        # Compare members by their text and retain the type for non-strings.
+        # Plain set equality merges members such as 1, 1.0 and True.
         if isinstance(str1, abc_Set) and isinstance(str2, abc_Set):
             fold = not self.case_sensitive
             left = {_normalize_member(value, fold) for value in str1}
@@ -139,29 +138,25 @@ class ExactComparator(BaseComparator):
 def _normalize_member(value: Any, fold: bool) -> tuple:
     """Make one set member comparable without depending on iteration order.
 
-    A member is told apart as it is when compared as a scalar
-    (``ExactComparator._compare``), with one exception below. The scalar
-    path compares two values by their text, and by nothing else. So the
-    key holds the text: members Python treats as equal but that are
-    written differently, such as ``0.0`` and ``-0.0``, or ``Decimal("1")``
-    and ``Decimal("1.0")``, stay distinct, where the ``==`` of a set merges
-    them. A string, a str subclass included, is keyed by its text alone.
-    A string is case-folded when ``fold`` is set. A nested set becomes a
-    frozenset of normalised members, so it is both order-independent and folded.
-    The exception is the type in the key of a non-string member. Two values
-    of different types with the same text, such as ``1`` and ``Fraction(1)``,
-    score 1.0 as scalars and 0.0 as members. The type keeps ``1``, ``1.0``
-    and ``True`` apart, which the text alone would not.
-    A NaN becomes one marker for its family, so two NaN members compare equal
-    where the scalar path scores two NaNs 1.0, and stay apart where it scores
-    them 0.0. The scalar path reads two NaNs by their text (``str()``), which
-    differs across numpy float types and across Decimal NaN signs and payloads,
-    and by the missing-value policy, under which every ``float`` NaN is absent.
+    String members use their text, and non-strings also retain their type:
+    1 and Fraction(1) have the same text but distinct keys. String items
+    inside tuples use the representation that appears in the printed tuple.
+    Nested sets remain order-independent. Text keys are folded on request.
+    NumPy NaNs outside the float family retain their concrete type even when
+    their scalar text matches. Python float NaNs and their subclasses share
+    a marker. Decimal NaNs keep their sign and payload.
     """
     if isinstance(value, abc_Set):
         return (frozenset, frozenset(_normalize_member(item, fold) for item in value))
     if isinstance(value, tuple):
-        return (type(value), tuple(_normalize_member(item, fold) for item in value))
+
+        def tuple_item_key(item):
+            if isinstance(item, str):
+                text = repr(item)
+                return (str, text.casefold() if fold else text)
+            return _normalize_member(item, fold)
+
+        return (type(value), tuple(tuple_item_key(item) for item in value))
     if isinstance(value, str):
         # Every str is keyed by its text, a str subclass too. The scalar path
         # runs str() and compares the result, so a StrEnum member and an
@@ -173,9 +168,7 @@ def _normalize_member(value: Any, fold: bool) -> tuple:
         # A float NaN is absent under the shared policy (BaseComparator.compare),
         # and two absent values score 1.0. A set tests membership with ==, and
         # NaN != NaN, so give every NaN one marker to make that hold for members.
-        # The marker keeps the type where the scalar path does: it compares the
-        # text of two NaNs, which differs across numpy float types, so a member
-        # is scored the same way. Two exceptions follow from that path too.
+        # Keep numpy families distinct even when their printed text is "nan".
         if isinstance(value, float):
             # np.float64 subclasses float, so the two read as one absent value.
             return (float, "nan")
@@ -183,7 +176,8 @@ def _normalize_member(value: Any, fold: bool) -> tuple:
             # The text keeps -NaN and NaN123 apart from NaN, as the scalar does.
             return (Decimal, str(value))
         return (type(value), "nan")
-    return (type(value), str(value))
+    text = str(value)
+    return (type(value), text.casefold() if fold else text)
 
 
 def _is_nan(value: Any) -> bool:
