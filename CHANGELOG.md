@@ -62,8 +62,9 @@ Each release links to full notes on the
   names now raise in `model_from_questions`, `model_from_json()` and
   `from_json_schema()`, naming the field. `accept_or_escalate` and
   `confidence_intervals` also raise for `decision_metrics` saved from one.
-  Probability keys may be level numbers (`"0"`) or level names (`"low"`).
-  A repeated name cannot identify one level
+  The [decision-models guide](docs/docs/Guides/Evaluation/decision-models.md#answers)
+  says "Score keys may be level numbers (`"0"`) or level names (`"low"`)",
+  and a repeated name does not pick one level
   ([#705](https://github.com/awslabs/stickler/issues/705)).
 
 ## [1.1.0] - 2026-12-04
