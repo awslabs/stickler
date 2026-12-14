@@ -35,7 +35,9 @@ Each release links to full notes on the
   `Decimal("1.0")`, scored 1.0; they now score 0.0. A string-mixin enum whose text
   differs from its value also stays distinct in case-insensitive mode. A string
   subclass with the same text as a plain string now matches it in case-sensitive
-  mode. Text of non-string members is also folded in case-insensitive comparisons
+  mode. A string subclass inside a tuple member can now score 0.0 against its
+  plain string in case-insensitive mode, where 1.1.0 scored 1.0. Text of
+  non-string members is also folded in case-insensitive comparisons
   ([#699](https://github.com/awslabs/stickler/issues/699)).
 
 ## [1.1.0] - 2026-12-04
