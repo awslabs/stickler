@@ -350,6 +350,21 @@ class TestExactComparatorSets:
                 left, right
             )
 
+    @pytest.mark.parametrize("member", [StringLevel.A, np.str_("A")])
+    @pytest.mark.parametrize("case_sensitive", [True, False])
+    @pytest.mark.parametrize("depth", [1, 2, 3])
+    def test_tuple_representation_reaches_strings_in_nested_sets(
+        self, member, case_sensitive, depth
+    ):
+        comparator = ExactComparator(case_sensitive=case_sensitive)
+        left, right = member, "A"
+        for _ in range(depth):
+            left, right = frozenset({left}), frozenset({right})
+        left, right = (left,), (right,)
+        assert comparator.compare(left, right) == 0.0
+        assert comparator.compare({left}, {right}) == 0.0
+        assert comparator.compare({left}, {left}) == 1.0
+
     def test_case_insensitive_folds_non_string_member_text(self):
         assert self.case_insensitive.compare({b"ABC"}, {b"abc"}) == 1.0
         assert self.comparator.compare({b"ABC"}, {b"abc"}) == 0.0

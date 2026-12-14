@@ -779,7 +779,7 @@ set by membership in any order. A set or numpy array inside a tuple is printed t
 can follow `PYTHONHASHSEED`; declare a comparator if a tuple holds one. Two empty values match; an
 empty value against `None` is a false negative. Set members compare by their text, keeping the type for non-strings. A string
 subclass with the same text as a plain string can match it. Inside a tuple the printed
-representation of each string is used. In an untyped tuple or set, `1`, `1.0` and
+representation of each string is used, including strings in nested sets. In an untyped tuple or set, `1`, `1.0` and
 `True` have different text. A typed field such as `Tuple[float, float]` converts its
 members first, so `(1, 2)` matches `(1.0, 2.0)`.
 

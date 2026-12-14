@@ -135,34 +135,38 @@ class ExactComparator(BaseComparator):
         return f"ExactComparator({', '.join(parts)})"
 
 
-def _normalize_member(value: Any, fold: bool) -> tuple:
+def _normalize_member(value: Any, fold: bool, *, tuple_context: bool = False) -> tuple:
     """Make one set member comparable without depending on iteration order.
 
     String members use their text, and non-strings also retain their type:
     1 and Fraction(1) have the same text but distinct keys. String items
-    inside tuples use the representation that appears in the printed tuple.
+    inside tuples, including nested sets, use their printed representation.
     Nested sets remain order-independent. Text keys are folded on request.
     NumPy NaNs outside the float family retain their concrete type even when
     their scalar text matches. Python float NaNs and their subclasses share
     a marker. Decimal NaNs keep their sign and payload.
     """
     if isinstance(value, abc_Set):
-        return (frozenset, frozenset(_normalize_member(item, fold) for item in value))
+        return (
+            frozenset,
+            frozenset(
+                _normalize_member(item, fold, tuple_context=tuple_context)
+                for item in value
+            ),
+        )
     if isinstance(value, tuple):
-
-        def tuple_item_key(item):
-            if isinstance(item, str):
-                text = repr(item)
-                return (str, text.casefold() if fold else text)
-            return _normalize_member(item, fold)
-
-        return (type(value), tuple(tuple_item_key(item) for item in value))
+        return (
+            type(value),
+            tuple(_normalize_member(item, fold, tuple_context=True) for item in value),
+        )
     if isinstance(value, str):
         # Every str is keyed by its text, a str subclass too. The scalar path
         # runs str() and compares the result, so a StrEnum member and an
         # np.str_ equal their plain string there. The str-mixin enum does not:
         # its str() is "SE.A", so its text already keeps it apart.
-        text = str(value)
+        # A tuple prints the repr of its contents, including strings inside
+        # nested sets. Preserve that context through each container.
+        text = repr(value) if tuple_context else str(value)
         return (str, text.casefold() if fold else text)
     if _is_nan(value):
         # A float NaN is absent under the shared policy (BaseComparator.compare),
