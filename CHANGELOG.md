@@ -24,7 +24,7 @@ Each release links to full notes on the
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
 
-- Exact comparison now gives NumPy and Decimal NaNs stable keys in sets.
+- Matching NumPy and Decimal NaN set members now score 1.0.
   Upgrade note: two sets containing matching `numpy.float16`, `numpy.float32`,
   `numpy.longdouble` or `Decimal` NaNs now score 1.0 where 1.1.0 scored 0.0.
   Distinct NumPy NaN families retain distinct keys
