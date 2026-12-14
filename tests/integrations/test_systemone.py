@@ -488,6 +488,7 @@ class TestPublishedShapes:
             pytest.param(np.timedelta64(1, "s"), id="np.timedelta64"),
             pytest.param(Decimal("sNaN"), id="Decimal-sNaN"),
             pytest.param(Fraction(10**400), id="Fraction-overflow"),
+            pytest.param(10**400, id="int-overflow"),
             pytest.param(np.array([0.7]), id="1-d-array"),
         ],
     )
