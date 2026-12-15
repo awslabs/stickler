@@ -219,8 +219,8 @@ class TestAcceptOrEscalate:
 
     @pytest.mark.parametrize("tau", [float("nan"), -0.1, 1.5, float("inf")])
     def test_a_tau_outside_0_1_raises(self, tau):
-        """A confidence threshold is a probability; ``confidence_intervals`` checks its
-        ``alpha`` the same way."""
+        """Confidence thresholds allow [0, 1], whereas ``confidence_intervals``
+        requires ``alpha`` in (0, 1)."""
         with pytest.raises(ValueError, match="taus must all be in \\[0, 1\\]"):
             accept_or_escalate(run(), taus=[0.6, tau])
 
