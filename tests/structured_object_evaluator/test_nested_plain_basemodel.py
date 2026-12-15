@@ -1677,7 +1677,7 @@ class TestTheRuleIsNotYetEnforcedForStructuredModels:
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[2]
-        disclosure = "older behaviour rather than a deliberate exception"
+        disclosure = "current gap rather than a deliberate exception"
         pages = (
             root / "docs" / "docs" / "Advanced" / "classification-logic.md",
             root / "docs" / "docs" / "Guides" / "Comparators" / "README.md",

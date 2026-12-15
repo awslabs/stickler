@@ -233,7 +233,7 @@ overall     tp=1  fp=0  fn=0  fa=0  fd=0
 aggregate   tp=5  fp=1  fn=0  fa=1  fd=0
 ```
 
-The `overall` name predates the aggregate rollup and reads as "the whole document" when it means "a classification of this node's direct children". Renaming is breaking, so it is under consideration for 1.0 in [#288](https://github.com/awslabs/stickler/issues/288).
+The `overall` key means "a classification of this node's direct children" rather than "the whole document".
 
 ## Calculation Logic
 
