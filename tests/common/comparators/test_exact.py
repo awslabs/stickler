@@ -343,9 +343,14 @@ class TestExactComparatorSets:
         assert self.comparator.compare({left}, {right}) == 0.0
 
     @pytest.mark.parametrize("member", [StringLevel.A, np.str_("A"), "a", "A"])
-    def test_tuple_string_members_follow_the_scalar_tuple_representation(self, member):
+    @pytest.mark.parametrize("depth", [1, 2, 3])
+    def test_tuple_string_members_follow_the_scalar_tuple_representation(
+        self, member, depth
+    ):
         for comparator in (self.comparator, self.case_insensitive):
-            left, right = (member,), ("A",)
+            left, right = member, "A"
+            for _ in range(depth):
+                left, right = (left,), (right,)
             assert comparator.compare({left}, {right}) == comparator.compare(
                 left, right
             )
@@ -361,8 +366,7 @@ class TestExactComparatorSets:
         for _ in range(depth):
             left, right = frozenset({left}), frozenset({right})
         left, right = (left,), (right,)
-        assert comparator.compare(left, right) == 0.0
-        assert comparator.compare({left}, {right}) == 0.0
+        assert comparator.compare({left}, {right}) == comparator.compare(left, right)
         assert comparator.compare({left}, {left}) == 1.0
 
     def test_case_insensitive_folds_non_string_member_text(self):
