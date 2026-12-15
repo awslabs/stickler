@@ -17,9 +17,6 @@ on when to use each comparator, see the
     options:
       heading_level: 2
 
-For guidance on when to use it, see the
-[comparator guide](../Guides/Comparators/README.md).
-
 ::: stickler.comparators.phone.PhoneComparator
     options:
       heading_level: 2

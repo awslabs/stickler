@@ -14,9 +14,9 @@ Reference for users who already compare models. Each page answers one question a
 
 - **[Hungarian Matching](hungarian-matching.md)**: How Stickler pairs list elements before classifying their comparison results.
 
-- **[How Below-Threshold Pairs Are Classified](threshold-gated-evaluation.md)**: What happens when a matched pair falls below its similarity threshold, why it does not receive field-by-field breakdowns, and how `match_threshold` controls nested evaluation.
+- **[How Below-Threshold Pairs Are Classified](threshold-gated-evaluation.md)**: What happens when a matched pair falls below its similarity threshold, why it does not receive field-by-field breakdowns, and how `match_threshold` controls nested evaluation of list items.
 
-- **[Dynamic Model Creation](dynamic-models.md)**: How to create `StructuredModel` classes at runtime from JSON Schema or Stickler configuration.
+- **[Dynamic Model Creation](dynamic-models.md)**: How to create `StructuredModel` classes at runtime from JSON Schema, Stickler configuration, or a Pydantic model.
 
 - **[Confidence Metrics](confidence-metrics.md)**: How to measure whether prediction confidence scores correlate with actual accuracy using metrics such as AUROC.
 

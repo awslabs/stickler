@@ -21,9 +21,9 @@ Practical, task-oriented guides for evaluating model outputs, choosing compariso
 
 ## Browse by topic
 
-- [Comparators](Comparators/README.md) — Choose comparison algorithms for different field types.
-- [Evaluation](Evaluation/README.md) — Configure and run evaluations, and understand their results.
-- [Use Cases](Use-Cases/README.md) — Apply Stickler to practical workflows, including document extraction and agent evaluation.
-- [Document Packet Splitting](Document_Packet_Splitting.md) — Evaluate document packet splitting workflows.
-- [Integrations](Integrations/strands-evals.md) — Evaluate agents using the Strands Evals integration.
-- [Best Practices](Best-Practices/README.md) — Improve evaluation quality and optimize Stickler usage.
+- [Comparators](Comparators/README.md): Choose comparison algorithms for different field types.
+- [Evaluation](Evaluation/README.md): Configure and run evaluations, and understand their results.
+- [Use Cases](Use-Cases/README.md): Apply Stickler to practical workflows, including document extraction and agent evaluation.
+- [Document Packet Splitting](Document_Packet_Splitting.md): Evaluate document packet splitting workflows.
+- [Integrations](Integrations/strands-evals.md): Evaluate agents using the Strands Evals integration.
+- [Best Practices](Best-Practices/README.md): Improve evaluation quality and optimize Stickler usage.
