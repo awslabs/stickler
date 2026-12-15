@@ -39,7 +39,7 @@ Each release links to full notes on the
   plain string in case-insensitive mode, where 1.1.0 scored 1.0. Text of
   non-string members is also folded in case-insensitive comparisons. String
   subclasses inside nested sets within tuple members retain their printed
-  representation, so they stay distinct from plain strings
+  representation, as the scalar path compares them
   ([#699](https://github.com/awslabs/stickler/issues/699)).
 
 ## [1.1.0] - 2026-12-04
