@@ -211,7 +211,7 @@ def test_unscored_matched_item_with_missed_gold_item_scores_coverage():
 
     assert result["overall_score"] == pytest.approx(0.0)
     assert result["field_scores"] == {"items": pytest.approx(0.0)}
-    assert (items_cm["tp"], items_cm["fn"]) == (1, 1)
+    assert (items_cm["tp"], items_cm["fd"], items_cm["fn"]) == (0, 1, 1)
 
     ev = BulkStructuredModelEvaluator(target_schema=DecisionItems)
     ev.update(
@@ -236,6 +236,39 @@ def test_unscored_matched_item_with_extra_pred_item_scores_coverage():
     assert result["overall_score"] == pytest.approx(0.0)
     assert result["field_scores"] == {"items": pytest.approx(0.0)}
     assert (items_cm["tp"], items_cm["fa"]) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "gt_items",
+    [
+        [DecisionItem(), DecisionItem(urgent=True, intent="ask")],
+        [DecisionItem(urgent=True, intent="ask"), DecisionItem()],
+    ],
+    ids=["unasked-first", "asked-first"],
+)
+def test_list_score_is_independent_of_unasked_gold_item_order(gt_items):
+    """Asked gold items are matched first and unmatched unasked gold items are excluded."""
+    gt = DecisionItems(items=gt_items)
+    pred = DecisionItems(items=[DecisionItem(urgent=True, intent="ask")])
+
+    result = gt.compare_with(pred)
+    assert result["overall_score"] == pytest.approx(1.0)
+    assert result["field_scores"] == {"items": pytest.approx(1.0)}
+
+    empty_pred = DecisionItems.from_json({"items": [{}]})
+    empty_result = gt.compare_with(empty_pred)
+    assert empty_result["overall_score"] == pytest.approx(0.0)
+    assert empty_result["field_scores"] == {"items": pytest.approx(0.0)}
+
+
+def test_all_unasked_list_with_fewer_predicted_items_scores_none():
+    """An all-unasked list with fewer predicted items still has no scorable content."""
+    gt = DecisionItems(items=[DecisionItem(), DecisionItem()])
+    pred = DecisionItems.from_json({"items": [{}]})
+
+    result = gt.compare_with(pred, include_confusion_matrix=True)
+    assert result["overall_score"] is None
+    assert result["field_scores"] == {}
 
 
 def test_explain_list_verdict_does_not_read_raw_as_one_score():

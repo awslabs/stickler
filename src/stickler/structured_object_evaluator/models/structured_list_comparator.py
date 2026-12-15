@@ -22,6 +22,15 @@ if TYPE_CHECKING:
     from .structured_model import StructuredModel
 
 
+def _is_unscored_gt_item(item: "StructuredModel") -> bool:
+    """Return True when a GT StructuredModel has no scorable fields."""
+    from stickler.decisions.primitives import has_decision_fields
+
+    if not has_decision_fields(type(item)):
+        return False
+    return item.compare_with(item)["overall_score"] is None
+
+
 class StructuredListComparator:
     """Handles comparison of List[StructuredModel] fields using Hungarian matching."""
 
@@ -175,10 +184,45 @@ class StructuredListComparator:
         Returns:
             Object metrics, pairs, matched GT/prediction indices, and pair verdicts.
         """
-        # Use Hungarian matching for OBJECT-LEVEL counts
+        # Use Hungarian matching for OBJECT-LEVEL counts.
+        # Pair scorable GT items before unasked-only GT items so an unasked
+        # GT item (which scores 1.0 under compare()) never steals a prediction
+        # from an asked GT item (#706).
         hungarian_helper = HungarianHelper()
-        hungarian_info = hungarian_helper.get_complete_matching_info(gt_list, pred_list)
-        matched_pairs = hungarian_info["matched_pairs"]
+        scorable_gt_indices = [
+            idx for idx, item in enumerate(gt_list) if not _is_unscored_gt_item(item)
+        ]
+        unscored_gt_indices = [
+            idx for idx, item in enumerate(gt_list) if _is_unscored_gt_item(item)
+        ]
+
+        if not unscored_gt_indices or not scorable_gt_indices:
+            hungarian_info = hungarian_helper.get_complete_matching_info(
+                gt_list, pred_list
+            )
+            matched_pairs = hungarian_info["matched_pairs"]
+        else:
+            scorable_info = hungarian_helper.get_complete_matching_info(
+                [gt_list[i] for i in scorable_gt_indices], pred_list
+            )
+            matched_pairs = [
+                (scorable_gt_indices[i], j, score)
+                for i, j, score in scorable_info["matched_pairs"]
+            ]
+            matched_pred_1 = {j for _, j, _ in matched_pairs}
+            remaining_pred_indices = [
+                j for j in range(len(pred_list)) if j not in matched_pred_1
+            ]
+            if remaining_pred_indices:
+                unscored_info = hungarian_helper.get_complete_matching_info(
+                    [gt_list[i] for i in unscored_gt_indices],
+                    [pred_list[j] for j in remaining_pred_indices],
+                )
+                matched_pairs.extend(
+                    (unscored_gt_indices[i], remaining_pred_indices[j], score)
+                    for i, j, score in unscored_info["matched_pairs"]
+                )
+            matched_pairs.sort(key=lambda pair: (pair[0], pair[1]))
 
         # Count OBJECTS, not individual fields
         tp_objects = 0  # Objects whose similarity meets match_threshold
@@ -294,6 +338,12 @@ class StructuredListComparator:
                 unscored_pred_indices.add(pred_idx)
             else:
                 scoring_pairs.append((gt_idx, pred_idx, score))
+
+        # Unmatched GT items with nothing asked also have nothing to score.
+        matched_gt_indices = {gt_idx for gt_idx, _, _ in threshold_corrected_pairs}
+        for idx, item in enumerate(gt_list):
+            if idx not in matched_gt_indices and _is_unscored_gt_item(item):
+                unscored_gt_indices.add(idx)
 
         # Remove only unscored matched objects from the scoring population.
         # Unmatched objects remain and therefore continue to reduce coverage.
