@@ -1,4 +1,4 @@
-# LLM-as-a-Judge Comparators
+# Semantic and LLM Comparators
 
 When standard string or numeric comparison is not enough, Stickler provides three AI-powered comparators that bring semantic understanding to field evaluation. These comparators can determine that "123 Main Street" and "123 Main St" are equivalent, or that "The package was left at the front door" and "Delivered to entrance" mean the same thing -- something no edit-distance algorithm can do reliably.
 
@@ -35,12 +35,7 @@ export AWS_DEFAULT_REGION=us-east-1
 
 ### Configuration
 
-| Parameter | Default | Description |
-|---|---|---|
-| `model_id` | `"amazon.titan-embed-text-v2:0"` | Bedrock embedding model to use |
-| `sim_function` | `"cosine_similarity"` | Similarity function (currently only cosine is supported) |
-| `embedding_function` | `None` | Custom embedding function to bypass Bedrock entirely |
-| `threshold` | `0.7` | Similarity threshold for binary classification |
+See [SemanticComparator](README.md#semanticcomparator) in the comparators catalog for parameters.
 
 ### Example
 
@@ -50,10 +45,8 @@ from stickler import SemanticComparator
 
 class DeliveryNote(StructuredModel):
     description: str = ComparableField(
-        comparator=SemanticComparator(
-            model_id="amazon.titan-embed-text-v2:0",
-            threshold=0.8
-        ),
+        comparator=SemanticComparator(model_id="amazon.titan-embed-text-v2:0"),
+        clip_under_threshold=False,
         weight=1.0
     )
 
@@ -109,11 +102,7 @@ No AWS credentials or API keys are needed.
 
 ### Configuration
 
-| Parameter | Default | Description |
-|---|---|---|
-| `threshold` | `0.7` | Similarity threshold for binary classification |
-
-The model is loaded globally as `distilbert-base-uncased` via the `evaluate` library. The first comparison will take longer as the model is downloaded and loaded.
+See [BERTComparator](README.md#bertcomparator) in the comparators catalog for parameters. The model is loaded globally as `distilbert-base-uncased` via the `evaluate` library. The first comparison will take longer as the model is downloaded and loaded.
 
 ### Example
 
@@ -123,7 +112,8 @@ from stickler import BERTComparator
 
 class Article(StructuredModel):
     headline: str = ComparableField(
-        comparator=BERTComparator(threshold=0.85),
+        comparator=BERTComparator(),
+        clip_under_threshold=False,
         weight=1.0
     )
 
@@ -169,10 +159,7 @@ aws configure
 
 ### Configuration
 
-| Parameter | Default | Description |
-|---|---|---|
-| `model` | *Required* | Bedrock model ID string (e.g., `"us.amazon.nova-lite-v1:0"`) or a `strands.models.Model` instance |
-| `eval_guidelines` | `None` | Custom natural-language guidelines for the LLM to follow |
+See [LLMComparator](README.md#llmcomparator) in the comparators catalog for parameters.
 
 ### Custom Evaluation Guidelines
 
@@ -253,16 +240,7 @@ print(details["comparison_result"])   # Score of that same reply (1.0 or 0.0)
 
 ## Comparison Table
 
-| | SemanticComparator | BERTComparator | LLMComparator |
-|---|---|---|---|
-| **Approach** | Embedding cosine similarity | BERTScore (contextual token matching) | LLM binary judgment |
-| **Score type** | Continuous (0.0--1.0) | Continuous (0.0--1.0) | Binary (0.0 or 1.0) |
-| **Speed** | Moderate (API call) | Moderate (local inference) | Slow (LLM inference) |
-| **Cost** | Low (embedding API) | Free (local) | Highest (LLM API) |
-| **AWS required?** | Yes (Bedrock) | No | Yes (Bedrock) |
-| **Custom logic** | No | No | Yes (eval_guidelines) |
-| **Best for** | General semantic similarity | Contextual similarity without cloud | Domain-specific rules, abbreviations, reasoning |
-| **Install** | `pip install "stickler-eval[semantic]"` | `pip install "stickler-eval[bert]"` | `pip install "stickler-eval[llm]"` |
+See [Which Comparator Should I Use?](README.md#which-comparator-should-i-use) in the comparators catalog for speed, AWS requirements, and score types across all comparators.
 
 ---
 

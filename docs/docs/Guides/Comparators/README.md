@@ -47,6 +47,7 @@ See [Thresholds and Metrics](../../Getting-Started/thresholds-and-metrics.md) fo
 | [**NumericComparator**](#numericcomparator) | Prices, quantities, measurements | Instant | No | Binary (0.0 or 1.0) |
 | [**AngleComparator**](#anglecomparator) | Heading, yaw, orientation | Instant | No | Binary (0.0 or 1.0) |
 | [**DateComparator**](date-comparator.md) | Date fields with mixed formats, partial dates, ranges | Instant | No | Continuous (0.0--1.0) |
+| [**PhoneComparator**](#phonecomparator) | Phone numbers in any format | Instant | No | Binary (0.0 or 1.0) |
 | [**FuzzyComparator**](#fuzzycomparator) | Flexible text, descriptions, reordered tokens | Fast | No | Continuous (0.0--1.0) |
 | [**BBoxIoUComparator**](#bboxioucomparator) | Bounding boxes, spatial localization | Instant | No | Continuous (0.0--1.0) |
 | [**PointDistanceComparator**](#pointdistancecomparator) | 2D or 3D positions, keypoints | Instant | No | Continuous (0.0--1.0) |
@@ -81,7 +82,7 @@ class Order(StructuredModel):
 
 | Parameter | Default | Description |
 |---|---|---|
-| `threshold` | `1.0` | Similarity threshold for binary classification |
+| `threshold` | `None` | The field's cutoff when the field sets none. The class default is used only by `binary_compare()`. |
 | `case_sensitive` | `True` | Whether comparison is case-sensitive |
 
 ### NormalizedComparator
@@ -107,7 +108,7 @@ class Contact(StructuredModel):
 
 | Parameter | Default | Description |
 |---|---|---|
-| `threshold` | `1.0` | Similarity threshold for binary classification |
+| `threshold` | `None` | The field's cutoff when the field sets none. The class default is used only by `binary_compare()`. |
 | `case_sensitive` | `False` | Preserve case differences when `True` |
 | `ignore_whitespace` | `True` | Remove Unicode whitespace |
 | `ignore_punctuation` | `True` | Remove Unicode `P*` punctuation; symbols remain |
@@ -135,7 +136,7 @@ class Contact(StructuredModel):
 
 | Parameter | Default | Description |
 |---|---|---|
-| `threshold` | `0.7` | Similarity threshold for binary classification |
+| `threshold` | `None` | The field's cutoff when the field sets none. The class default is used only by `binary_compare()`. |
 | `normalize` | `True` | Strip whitespace and lowercase before comparison |
 
 ---
@@ -163,7 +164,7 @@ class Invoice(StructuredModel):
 
 | Parameter | Default | Description |
 |---|---|---|
-| `threshold` | `1.0` | Similarity threshold for binary classification |
+| `threshold` | `None` | The field's cutoff when the field sets none. The class default is used only by `binary_compare()`. |
 | `relative_tolerance` | `0.0` | Relative tolerance (e.g., `0.1` = 10%) |
 | `absolute_tolerance` | `0.0` | Absolute tolerance (e.g., `0.01` for cents) |
 | `tolerance` | `None` | Alias for `absolute_tolerance` (backward compatibility) |
@@ -190,7 +191,7 @@ class Pose(StructuredModel):
 
 | Parameter | Default | Description |
 |---|---|---|
-| `threshold` | `1.0` | Similarity threshold for binary classification |
+| `threshold` | `None` | The field's cutoff when the field sets none. The class default is used only by `binary_compare()`. |
 | `max_angular_difference` | `0.0` | Largest difference that matches, in `angle_unit`; must be less than half a turn |
 | `angle_unit` | `"degrees"` | `"degrees"` or `"radians"`, for inputs and tolerance |
 
@@ -198,32 +199,18 @@ class Pose(StructuredModel):
 
 ### DateComparator
 
-Parses both sides as dates (or date ranges) using `python-dateutil`, then scores the comparison on a tier system: same calendar day after surface-form normalization is `1.0`, partial information (year-less, range-vs-single) is configurable, anything else is `0.0`. Handles ISO/named-month/slash formats, two-digit years, day-of-week prefixes, and timezone-aware datetimes.
+Parses both sides as dates (or date ranges) using `python-dateutil` and scores surface-form differences as `1.0`, with configurable options for year-less dates, reduced precision, range comparisons, ambiguous numeric dates, and day tolerance. For parameters, examples, and corner cases, see the [DateComparator page](date-comparator.md).
 
-**When to use:** Any date field where surface form varies (different separators, formats, locales, two- vs four-digit years), or where ground truth and predictions may disagree on year-presence or use ranges.
+---
 
-```python
-from stickler import StructuredModel, ComparableField
-from stickler.comparators import DateComparator
+### PhoneComparator
 
-class Invoice(StructuredModel):
-    invoice_date: str = ComparableField(
-        comparator=DateComparator(allow_partial_year=True),
-        threshold=0.7
-    )
-```
-
-**Key parameters:**
+Parses both sides with libphonenumber and compares the number, so `"206-555-0100"`, `"(206) 555-0100"` and `"+1-206-555-0100"` are equal and a one-digit change is not. Numbers without a country code are read in `region` (default `"US"`). A number that is not valid for its region, such as one with a 555 area code (`"555-123-4567"`), falls back to exact string comparison.
 
 | Parameter | Default | Description |
 |---|---|---|
-| `tolerance` | `timedelta(0)` | Allowed difference for same-day comparisons (single dates only) |
-| `dayfirst` | `None` | Interpretation hint for ambiguous numeric dates |
-| `allow_partial_year` | `False` | If `True`, year-less ↔ year-bearing pairs with matching m/d score `0.7` |
-| `range_mode` | `"graded"` | How range comparisons are scored: `"strict"`, `"reject"`, `"contains"`, or `"graded"` |
-| `precision_mode` | `"exact"` | How month/day resolution mismatches score (`Jan 2024` vs `Jan 1, 2024`): `"exact"`, `"gt_loose"`, or `"overlap"` |
-
-For the full behavior reference, configuration matrix, and corner cases, see the [DateComparator page](date-comparator.md).
+| `threshold` | `None` | As for every comparator |
+| `region` | `"US"` | ISO country for numbers with no `+` prefix |
 
 ---
 
@@ -248,7 +235,7 @@ class Product(StructuredModel):
 
 | Parameter | Default | Description |
 |---|---|---|
-| `threshold` | `0.7` | Similarity threshold for binary classification |
+| `threshold` | `None` | The field's cutoff when the field sets none. The class default is used only by `binary_compare()`. |
 | `method` | `"ratio"` | Matching method: `"ratio"`, `"partial_ratio"`, `"token_sort_ratio"`, or `"token_set_ratio"` |
 | `normalize` | `True` | Strip whitespace and lowercase before comparison |
 
@@ -263,175 +250,7 @@ class Product(StructuredModel):
 
 ### ANLSStarComparator
 
-Scores a dict whose keys you did not declare, giving partial credit instead of a
-simple pass or fail.
-
-**When to use:** a field like `metadata: Dict[str, Any]` holding whatever the
-extractor returned. Comparing such a field for equality tells you only "identical"
-or "not", so a prediction that got two keys of three right is indistinguishable
-from one that got nothing right. This comparator scores the difference.
-
-**When not to use:** if you know the keys, declare a nested [`StructuredModel`](../../API-Reference/models.md#stickler.structured_object_evaluator.models.structured_model.StructuredModel){:target="_blank"} instead. You get
-the same partial credit *plus* a score per key, and each key can have its own
-comparator and threshold. Use `ANLSStarComparator` for the case where you could
-not have declared the shape.
-
-#### A worked example
-
-```python
-from typing import Any, Dict
-
-from pydantic import BaseModel
-
-import stickler
-
-
-class Invoice(BaseModel):
-    invoice_id: str
-    metadata: Dict[str, Any] = {}
-
-
-truth = Invoice(
-    invoice_id="INV-1042",
-    metadata={"vendor": "Acme Corporation", "terms": "Net 30", "po": "PO-88231"},
-)
-prediction = Invoice(
-    invoice_id="INV-1042",
-    metadata={"vendor": "Acme Corp", "terms": "Net 30", "po": "PO-88231"},
-)
-
-result = stickler.evaluate(truth, prediction)
-print(result.field_scores["metadata"])   # 0.8542
-print(result.overall_score)              # 0.9271
-```
-
-`stickler.evaluate` picks this comparator for a `dict` field automatically, so
-there is nothing to configure.
-
-Running the same ground truth against a range of predictions shows what the score
-is actually measuring:
-
-| prediction's `metadata` | score |
-|---|---|
-| identical, in any key order | 1.0000 |
-| `vendor` abbreviated to `"Acme Corp"` | 0.8542 |
-| an extra `currency` key | 0.7500 |
-| `po` missing | 0.6667 |
-| `vendor` renamed to `vendor_name` | 0.5000 |
-| every value wrong, or empty | 0.0000 |
-
-Two things to read out of that table:
-
-- **A missing key and an extra key both cost**, because the score is averaged over
-  the union of both key sets. That is why a *renamed* key (0.5000) scores worse
-  than a simply missing one (0.6667): a rename is charged twice, once as absent
-  from the prediction and once as unexpected in it.
-- **Nesting works.** Dicts inside dicts, and lists of dicts, are walked
-  recursively, and list elements are paired by best fit rather than by position,
-  so reordering a list of items does not penalise you.
-
-#### Declaring it explicitly
-
-To set a parameter, name the comparator on the field:
-
-```python
-from stickler import ANLSStarComparator, ComparableField, StructuredModel
-
-
-class Invoice(StructuredModel):
-    metadata: dict = ComparableField(
-        comparator=ANLSStarComparator(leaf_threshold=0.85)
-    )
-```
-
-**Key parameters:**
-
-| Parameter | Default | Description |
-|---|---|---|
-| `threshold` | `0.7` | Score at or above which the whole mapping counts as a match |
-| `leaf_threshold` | `0.5` | Cutoff below which a single value's similarity is treated as noise |
-
-`leaf_threshold` is applied to each value as the structure is walked, so it changes
-the score itself rather than only the verdict. On the abbreviated-vendor example
-above:
-
-| `leaf_threshold` | score |
-|---|---|
-| `0.5` (default) | 0.8542 |
-| `0.85` | 0.6667 |
-
-At `0.85` the abbreviation stops counting at all, so that key contributes nothing.
-
-**When to raise it.** Character similarity scales with length, so the same cutoff
-is lenient for a short value and strict for a long one. At the default, a wholly
-wrong short code still earns half credit:
-
-| kind | ground truth | prediction | `0.5` | `0.7` | `0.85` |
-|---|---|---|---|---|---|
-| state code | `CA` | `CO` | 0.5000 | 0.0000 | 0.0000 |
-| status | `PAID` | `PEND` | 0.5000 | 0.0000 | 0.0000 |
-| vendor name | `Acme Corporation` | `Acme Corp` | 0.5625 | 0.0000 | 0.0000 |
-| description | `blue widget, 3 inch` | `blue widget 3in` | 0.7895 | 0.7895 | 0.0000 |
-
-Raise it toward `0.7` if the dict holds **short codes**, where one wrong character
-means wrong rather than close. Keep the default if it holds **names or free text**,
-where a genuine abbreviation should still count. Note the two columns disagree:
-`0.7` correctly rejects the wrong status but also discards the correct vendor
-abbreviation, so if one dict holds both kinds, no single value is right for both.
-Declare the fields you care about instead.
-
-Do not set it to `0.0`: with no cutoff, an unrelated value earns credit for
-incidental character overlap.
-
-!!! warning "Every value is compared as text, whatever its type"
-    Numbers, dates and identifiers are compared character by character. Incidental
-    overlap in a long value therefore scores high, and scores *higher* than a
-    genuine near-miss in ordinary text:
-
-    | key | ground truth | prediction | score |
-    |---|---|---|---|
-    | `account` | `DE00000000000000000000` | `DE0000000000000000000`**`1`** | 0.9545 |
-    | `invoice_date` | `2024-01-15` | `2024-01-1`**`6`** | 0.9000 |
-    | `amount` | `1000000` | **`2`**`000000` | 0.8571 |
-    | `total` | `1234.56` | `1234.5`**`7`** | 0.8571 |
-    | `vendor` | `Acme Corporation` | `Acme Corp` (truncated) | 0.5625 |
-
-    A wrong account number, a date off by a day and a **2x-wrong amount** all score
-    above the one row that is a genuine near-miss.
-
-    It fails in the other direction too. Values that are *numerically equal* score
-    below 1.0, or not at all, because their text differs:
-
-    | ground truth | prediction | score |
-    |---|---|---|
-    | `5` | `5.0` | 0.0000 |
-    | `1000` | `1000.0` | 0.6667 |
-    | `Decimal("10.50")` | `Decimal("10.5")` | 0.8000 |
-
-    This is easy to hit by accident: a ground truth loaded from a database as an
-    integer, against a prediction parsed from JSON as a float, is a perfect
-    extraction scored as a miss. Declaring the field with
-    [`NumericComparator`](#numericcomparator) compares the numbers instead of their
-    spelling.
-
-    Lowering `leaf_threshold` will not separate these: a cutoff high enough to
-    reject the account number also removes the partial credit you wanted. **If a
-    value's correctness matters, declare that field** so it gets a comparator
-    chosen for its type, such as [`NumericComparator`](#numericcomparator) or
-    [`DateComparator`](date-comparator.md). If you know *some* of the keys, declare
-    those in a nested `StructuredModel` and leave the rest to this comparator.
-
-**Values with no JSON form score 0.0.** Anything with a JSON representation is
-compared normally, including `date`, `datetime`, `time`, `Decimal`, `UUID`, `Enum`,
-`set`, `tuple`, `bytes` and `Path`. An arbitrary Python object has none, so it
-cannot be compared: it scores `0.0` whether or not the two sides are equal, warns
-once per type, and leaves the other keys' credit intact. Convert it to a JSON type
-before evaluating, or declare a nested [`StructuredModel`](../../API-Reference/models.md#stickler.structured_object_evaluator.models.structured_model.StructuredModel){:target="_blank"} if you know its shape.
-
-**Performance:** walking a structure costs noticeably more than comparing two
-strings, and the cost multiplies inside a list, where every candidate pair is
-scored. If a large corpus feels slow, declare a nested [`StructuredModel`](../../API-Reference/models.md#stickler.structured_object_evaluator.models.structured_model.StructuredModel){:target="_blank"} for the keys you
-actually score.
+Scores a dict or nested structure whose keys you did not declare, giving partial credit instead of whole-object equality (`0.0` or `1.0`). Keys are aligned by name and normalized over the union of both key sets, and list elements are paired by best fit. Every leaf is compared as text, so declare a nested [`StructuredModel`](../../API-Reference/models.md#stickler.structured_object_evaluator.models.structured_model.StructuredModel){:target="_blank"} when you know the keys and want per-field comparators or type-aware scoring. See the `ANLSStarComparator` docstring in [`src/stickler/comparators/anls.py`](https://github.com/awslabs/stickler/blob/main/src/stickler/comparators/anls.py) for `leaf_threshold` length-scaling examples and performance notes.
 
 ---
 
@@ -460,7 +279,7 @@ class DocumentField(StructuredModel):
 
 | Parameter | Default | Description |
 |---|---|---|
-| `threshold` | `0.5` | IoU threshold for binary match classification |
+| `threshold` | `None` | The field's cutoff when the field sets none. The class default is used only by `binary_compare()`. |
 
 !!! tip "Rich Value Pattern"
     For end-to-end mAP evaluation with per-field breakdown, use the [Bounding Box mAP Metrics](../../Advanced/bbox-map-metrics.md) feature instead of using BBoxIoUComparator directly.
@@ -496,7 +315,7 @@ Lists, tuples and 1D NumPy arrays of `numbers.Real` coordinates are accepted. A 
 | Parameter | Default | Description |
 |---|---|---|
 | `max_distance` | required | Distance at which the score reaches 0.0, in coordinate units. Must be a finite number greater than 0 |
-| `threshold` | `0.5` | Score threshold for binary match classification, a match within half of `max_distance` |
+| `threshold` | `None` | The field's cutoff when the field sets none. The class default is used only by `binary_compare()`. |
 
 ---
 
@@ -504,7 +323,7 @@ Lists, tuples and 1D NumPy arrays of `numbers.Real` coordinates are accepted. A 
 
 Uses AWS Bedrock Titan embeddings to generate vector representations of text, then computes cosine similarity. Captures meaning rather than surface-level string similarity.
 
-**When to use:** Text fields where meaning matters more than exact wording. See [LLM-as-a-Judge Comparators](llm-as-a-judge.md) for a detailed guide.
+**When to use:** Text fields where meaning matters more than exact wording. See [Semantic and LLM Comparators](llm-as-a-judge.md) for a detailed guide.
 
 ```python
 from stickler import StructuredModel, ComparableField
@@ -521,7 +340,7 @@ class Review(StructuredModel):
 
 | Parameter | Default | Description |
 |---|---|---|
-| `threshold` | `0.7` | Similarity threshold for binary classification |
+| `threshold` | `None` | The field's cutoff when the field sets none. The class default is used only by `binary_compare()`. |
 | `model_id` | `"amazon.titan-embed-text-v2:0"` | Bedrock embedding model ID |
 | `sim_function` | `"cosine_similarity"` | Similarity function to use |
 | `embedding_function` | `None` | Optional custom embedding function (bypasses Bedrock) |
@@ -535,7 +354,7 @@ class Review(StructuredModel):
 
 Uses the BERTScore metric (via the `evaluate` library) to calculate contextual semantic similarity. Returns the F1 score component of BERTScore as the similarity measure. Runs entirely locally -- no API calls required.
 
-**When to use:** Text fields where you need semantic understanding without cloud dependencies. See [LLM-as-a-Judge Comparators](llm-as-a-judge.md) for a detailed guide.
+**When to use:** Text fields where you need semantic understanding without cloud dependencies. See [Semantic and LLM Comparators](llm-as-a-judge.md) for a detailed guide.
 
 ```python
 from stickler import StructuredModel, ComparableField
@@ -552,7 +371,7 @@ class Document(StructuredModel):
 
 | Parameter | Default | Description |
 |---|---|---|
-| `threshold` | `0.7` | Similarity threshold for binary classification |
+| `threshold` | `None` | The field's cutoff when the field sets none. The class default is used only by `binary_compare()`. |
 
 The default model is `distilbert-base-uncased`, loaded globally via the `evaluate` library.
 
@@ -565,7 +384,7 @@ The default model is `distilbert-base-uncased`, loaded globally via the `evaluat
 
 Uses a Large Language Model (via AWS Bedrock and the `strands-agents` library) to perform intelligent semantic comparisons. The LLM receives both values and optional evaluation guidelines, then returns a binary equivalence judgment: 1.0 only when the normalized reply is exactly `true`, otherwise 0.0 (with a `UserWarning` when the reply is neither `true` nor `false`). See [LLM-as-a-Judge](llm-as-a-judge.md#llmcomparator) for the exact rule. This is the most flexible comparator but also the most expensive.
 
-**When to use:** Complex comparisons that require reasoning, domain-specific logic, or understanding of abbreviations and conventions. See [LLM-as-a-Judge Comparators](llm-as-a-judge.md) for a detailed guide.
+**When to use:** Complex comparisons that require reasoning, domain-specific logic, or understanding of abbreviations and conventions. See [Semantic and LLM Comparators](llm-as-a-judge.md) for a detailed guide.
 
 ```python
 from stickler import StructuredModel, ComparableField
@@ -655,7 +474,7 @@ Levenshtein and `0.0` with ANLS\*.
 |---|---|---|
 | [`NumericComparator`](#numericcomparator) | Decimal digits in other scripts: `"١٬٢٥٠٫٥٠"` against `"1,250.50"`, `"۱۲۵۰"`, `"१२५०"` or `"১২৫০"` against `"1250"`, and `"１，２５０．５０"` against `"1250.50"`, score `1.0`. Persian digits read with the Arabic separators `٬` and `٫` (`"۱٬۲۵۰٫۵"` against `"1250.5"`) | The cases listed below the table |
 | [`DateComparator`](date-comparator.md) | Decimal digits in other scripts: `"١٤/٠٥/٢٠٢٤"`, `"۱۴/۰۵/۲۰۲۴"`, `"१४/०५/२०२४"`, `"১৪/০৫/২০২৪"`, `"๑๔/๐๕/๒๐๒๔"` (with a Gregorian year) and `"２０２４-０５-１４"` all score `1.0` against `"2024-05-14"`. A year-first date such as `"٢٠٢٤-٠٣-٠٤"` is read as year, month, day | A month name that is not English: `"14 مايو 2024"` and `"14 मई 2024"` score `0.0` against `"2024-05-14"`, where `"14 May 2024"` scores `1.0`. CLDR's short date for ar-EG, ar-SA and ar-AE, which puts a right-to-left mark after the day and the month: `"١٤\u200f/٥\u200f/٢٠٢٤"`, or `"14\u200f/5\u200f/2024"` in ar-AE. Without the marks, both score `1.0`. A date in another calendar: `"۱۴۰۳/۲/۲۵"` (CLDR's Solar Hijri short date for 14 May 2024), `"٦\u200f/١١\u200f/١٤٤٥ هـ"` (the same day in ar-SA's Umm al-Qura calendar, also `0.0` without the marks) and the Thai Buddhist-era year in `"๑๔/๐๕/๒๕๖๗"`. A date with `年`, `月` and `日`, such as `"2024年5月14日"` |
-| `PhoneComparator` | Decimal digits in other scripts: `"+٩٧١ ٥٠ ١٢٣ ٤٥٦٧"`, `"+۹۷۱ ۵۰ ۱۲۳ ۴۵۶۷"`, `"+९७१ ५० १२३ ४५६७"`, `"+৯৭১ ৫০ ১২৩ ৪৫৬৭"` and `"＋９７１ ５０ １２３ ４５６７"` all score `1.0` against `"+971 50 123 4567"` | A different number, such as `"+٩٧١ ٥٠ ١٢٣ ٤٥٦٨"`. A direction mark inside the number, such as U+200F in `"+٩٧١\u200f ٥٠ ١٢٣ ٤٥٦٧"`; a mark at the start or end scores `1.0`. A plus sign that right-to-left extraction moved to the end, as in `"٩٧١ ٥٠ ١٢٣ ٤٥٦٧+"` |
+| [`PhoneComparator`](#phonecomparator) | Decimal digits in other scripts: `"+٩٧١ ٥٠ ١٢٣ ٤٥٦٧"`, `"+۹۷۱ ۵۰ ۱۲۳ ۴۵۶۷"`, `"+९७१ ५० १२३ ४५६७"`, `"+৯৭১ ৫০ ১২৩ ৪৫৬৭"` and `"＋９７１ ５０ １２３ ４５６７"` all score `1.0` against `"+971 50 123 4567"` | A different number, such as `"+٩٧١ ٥٠ ١٢٣ ٤٥٦٨"`. A direction mark inside the number, such as U+200F in `"+٩٧١\u200f ٥٠ ١٢٣ ٤٥٦٧"`; a mark at the start or end scores `1.0`. A plus sign that right-to-left extraction moved to the end, as in `"٩٧١ ٥٠ ١٢٣ ٤٥٦٧+"` |
 
 Dates and phone numbers read the same way in every other decimal-digit script
 tried, including Gujarati, Tamil, Khmer, Lao, Myanmar and Tibetan; scripts not
@@ -791,151 +610,7 @@ the partial credit its strings would get as separate `str` fields: `("Acme Corp"
 model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
 scores 0.0. A tuple or set inside a `List[Any]` still uses the list's comparator.
 
-### Nested models: `StructuredModel` versus plain `BaseModel`
-
-The `object` row above applies to a nested **`StructuredModel`**. A nested plain
-`pydantic.BaseModel` is a different case, and the difference is worth knowing
-because a plain model is what you already have if you are bringing a schema from
-elsewhere.
-
-| Nested annotation | How it is compared | Default comparator | Per-field detail |
-|---|---|---|---|
-| `StructuredModel` | recursively, field by field | each field's own | yes, one row per field |
-| plain `BaseModel` | as one object, key by key | `ANLSStarComparator` | no |
-
-A plain `BaseModel` carries no per-field comparison configuration, so there is
-nothing to score per field and nothing to report per field. It gets the same
-treatment a `Dict[...]` field gets, and for the same reason: the whole thing is
-one object, judged key by key, with partial credit and no score clipping. The
-elements of a `List[plain BaseModel]` get it too, so the two shapes agree.
-
-Declaring a comparator overrides that default, exactly as it does for a `dict`.
-
-### A different class is a false discovery
-
-**The rule:** two objects of different classes are a false discovery, whatever
-their attributes say. Identical field names and identical values do not make them
-a match, because the class is part of a value's identity rather than metadata
-about it. See
-[Classification Logic](../../Advanced/classification-logic.md#objects-of-different-classes)
-for the full statement.
-
-**What this release enforces**, for a plain `pydantic.BaseModel` and for the
-elements of a list of them:
-
-```python
-Cat(name="rex")             vs  Dog(name="rex")         ->  0.0, fd=1   (not 1.0)
-Base(a="x")                 vs  Sub(a="x")              ->  0.0, fd=1
-StructuredShape(name="rex") vs  PlainShape(name="rex")  ->  0.0, fd=1
-```
-
-The last row is the mixed case: a `StructuredModel` on one side and a plain
-`BaseModel` on the other are still two different classes, and one is not even the
-same kind of model. Two `StructuredModel` instances of the **same** class are
-unaffected and keep their per-field breakdown.
-
-!!! warning "Two `StructuredModel` classes are not covered yet"
-
-    `Pet` against `Cat` scores `0.0` with `fd=1` when both are plain
-    `BaseModel`s, and `1.0` with `tp=1` when both are `StructuredModel`s. The
-    second is the older behaviour rather than a deliberate exception; the rule is
-    the same for both and the code has caught up on one half so far. Tracked in
-    [#327](https://github.com/awslabs/stickler/issues/327). Annotate the field with
-    a single model type if you need the guarantee today.
-
-The class is part of the value's identity, not incidental to it. A correctly
-annotated field never sees this, because pydantic refuses a `Dog` for an
-`Optional[Cat]` field when the model is constructed. It applies where you
-declared that more than one class is allowed (`Union[Cat, Dog]`, `Any`,
-`object`), or where a subclass arrived for its base, which `Optional[Base]`
-accepts.
-
-Stickler warns once per field rather than raising, because which class arrives is
-a property of the prediction, and raising would end a bulk run partway through.
-
-!!! note "Rejected list elements are included in reports"
-
-    A rejected pair contributes one `fd` in the confusion matrix and an indexed
-    entry in `non_matches`. With `document_field_comparisons=True`, its row has
-    `match=False` and `score=0.0`:
-
-    ```
-    [Plain(sku='a')]  vs  [Cat(sku='a')]     ->  fd=1,  non_matches: f[0]
-    ```
-
-    Both reports use the field's comparator and threshold for plain-model and
-    primitive lists. Structured-model lists retain recursive matching and the
-    element model's `match_threshold`.
-
-### The annotation has to name the model
-
-The object-grade default is read from the annotation, so a field that declares no
-model type keeps the scalar default and is **refused** rather than scored:
-
-| Annotation | Result |
-|---|---|
-| `Optional[LineItem]` | scored, key by key |
-| `List[LineItem]` | scored, key by key |
-| `Optional[Annotated[LineItem, Field(...)]]` | scored, key by key |
-| `Optional[Any]`, `Optional[object]` | refused: `0.0`, `fd=1`, warning |
-| `Union[LineItem, str]` | refused: `0.0`, `fd=1`, warning |
-| `List[Any]` | refused: `0.0`, `fd=1`, warning |
-
-`Annotated` does not change the answer, in any nesting or spelling. That is worth
-stating because it is easy to reach by accident: `Field(description=...)` on an
-optional field produces `Annotated[T, FieldInfo] | None`, and pydantic keeps the
-wrapper on a union arm.
-
-A nested `StructuredModel` is never refused by this rule, only by the class rule
-above. It is scored by recursion, so the field's comparator is not what judges
-it. In a mixed list, the plain elements are refused and the `StructuredModel`
-elements are scored:
-
-```python
-items: Optional[List[Union[Cat, Note]]] = ComparableField()   # Note is a StructuredModel
-
-[Cat("rex"), Note("a"), Note("b")]  vs  an identical copy  ->  tp=2, fd=1
-```
-
-Refusing looks harsh next to a number, but the number was worse. The scalar
-default is edit distance over the model's rendered form, and the field names are
-identical on both sides, so it cannot score low:
-
-```
-LineItem(quantity=2, unit_price=10.5, currency='USD')
-  vs LineItem(quantity=9, unit_price=99.9, currency='EUR')   ->  0.8293
-```
-
-`0.8293` clears the default threshold, so every value being wrong was reported as
-a **true positive**. A mapping in the same position has always been refused for
-exactly this reason, and plain models now agree with mappings.
-
-The warning names both remedies. Either name the model in the annotation:
-
-```python
-address: Optional[PlainAddress] = None          # scored
-```
-
-or declare the comparator, if the annotation genuinely has to stay open:
-
-```python
-payload: Optional[Any] = ComparableField(comparator=ANLSStarComparator())
-```
-
-To get field-by-field detail, declare the nested model as a `StructuredModel`:
-
-```python
-class Address(StructuredModel):                    # per-field detail
-    city: str = ComparableField(threshold=0.9)
-    postcode: str = ComparableField(comparator=ExactComparator())
-
-class Invoice(StructuredModel):
-    address: Address = ComparableField()
-```
-
-`stickler.evaluate()` does this for you: it wraps a plain `BaseModel` in a
-generated `StructuredModel` with inferred comparators, so the zero-config path
-scores nested models field by field without you declaring anything.
+Nested `BaseModel` fields and dicts default to ANLS\*; nested `StructuredModel` fields are scored field by field. See [Classification Logic](../../Advanced/classification-logic.md).
 
 ---
 
@@ -947,47 +622,20 @@ You can create your own comparator by extending `BaseComparator`. The only requi
 
 `compare` is a template method: it applies the shared `None` policy, then delegates to `_compare`. You implement `_compare`; callers call `compare`.
 
-Declare `threshold` as `Optional[float] = None` and put your default in
-`DEFAULT_THRESHOLD`. That is what lets a threshold the caller named be told apart
-from your class default, so `ComparableField(comparator=YourComparator(threshold=0.9))`
-is honoured while a bare `YourComparator()` leaves the field on its own default.
+Subclass `BaseComparator`, set `DEFAULT_THRESHOLD`, accept `threshold: Optional[float] = None` in `__init__`, and pass `threshold` unchanged to `super().__init__`:
 
-A comparator that declares a concrete default instead (`threshold: float = 1.0`)
-still works, and warns once. Stickler cannot then tell your default from a caller's
-value, so it treats a threshold equal to your default as unset -- the pre-0.8
-behaviour -- rather than silently making the field stricter than either of you asked
-for.
-
-!!! warning "Pass `threshold` straight through; do not resolve your default first"
-
-    Changing the signature but keeping the old resolution is worse than not
-    migrating at all:
-
-    ```python
-    # WRONG -- every bare construction now looks caller-named
-    def __init__(self, threshold: Optional[float] = None):
-        super().__init__(threshold if threshold is not None else 0.9)
-    ```
-
-    `BaseComparator` decides explicitness from what it receives, so this hands it
-    `0.9` for a bare `YourComparator()`. The field adopts `0.9` as its verdict
-    threshold with clipping on, and nothing warns, because from the inside it is
-    indistinguishable from a caller who asked for `0.9`. Forward the parameter
-    unchanged and put the default in `DEFAULT_THRESHOLD`:
-
-    ```python
+```python
+class YourComparator(BaseComparator):
     DEFAULT_THRESHOLD = 0.9
 
     def __init__(self, threshold: Optional[float] = None):
         super().__init__(threshold=threshold)
-    ```
 
-Subclass `BaseComparator`, set `DEFAULT_THRESHOLD`, and accept
-`threshold: Optional[float] = None` in your constructor. Pass `threshold`
-unchanged to `super().__init__`. Implement `_compare(a, b) -> float` to return a
-similarity score between `0.0` and `1.0`; neither argument is ever `None`.
-See the [BaseComparator API reference](../../API-Reference/comparators.md#stickler.comparators.BaseComparator)
-for the full interface.
+    def _compare(self, a: Any, b: Any) -> float:
+        ...
+```
+
+Pass `threshold` straight through without resolving `DEFAULT_THRESHOLD` first, or `BaseComparator` cannot tell a caller-supplied threshold from your class default. Implement `_compare(a, b) -> float` to return a similarity score between `0.0` and `1.0`; neither argument is ever `None`. See the [BaseComparator API reference](../../API-Reference/comparators.md#stickler.comparators.BaseComparator) for the full interface.
 
 `BaseComparator` also provides:
 
@@ -1003,7 +651,7 @@ The policy lives in `BaseComparator.compare` and nowhere else. You don't write a
 !!! warning "Implement `_compare`, not `compare`"
     Overriding `compare` directly bypasses the `None` policy and reintroduces exactly the divergence this design prevents. Implement `_compare`.
 
-    A subclass of `BaseComparator` that does not implement `_compare` raises `TypeError` at construction. A subclass of a *concrete* comparator that supplies `compare` inherits `_compare` through the MRO, so it constructs — and emits a `UserWarning` at class definition, because its `compare` shadows the template method and can skip the `None` policy. If you are overriding `compare` deliberately, define `_compare` as well and the warning goes quiet ([#215](https://github.com/awslabs/stickler/issues/215)).
+    A subclass of `BaseComparator` that does not implement `_compare` raises `TypeError` at construction. A subclass of a *concrete* comparator that supplies `compare` inherits `_compare` through the MRO, so it constructs — and emits a `UserWarning` at class definition, because its `compare` shadows the template method and can skip the `None` policy. If you are overriding `compare` deliberately, define `_compare` as well and the warning goes quiet.
 
 ### Example: Custom RegexComparator
 
@@ -1044,4 +692,4 @@ class PhoneRecord(StructuredModel):
 
 ## Next Steps
 
-For a deep dive into the three AI-powered comparators (SemanticComparator, BERTComparator, and LLMComparator), see [LLM-as-a-Judge Comparators](llm-as-a-judge.md).
+For a deep dive into the three AI-powered comparators (SemanticComparator, BERTComparator, and LLMComparator), see [Semantic and LLM Comparators](llm-as-a-judge.md).
