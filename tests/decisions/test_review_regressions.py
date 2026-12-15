@@ -209,3 +209,44 @@ def test_bulk_evaluator_excludes_unasked_document_from_weighted_overall_score():
     )
     metrics = ev.compute().metrics
     assert metrics["weighted_overall_score"] == pytest.approx(0.0)
+
+
+def test_nested_unasked_decision_model_does_not_raise_in_compare_or_list():
+    class Outer(StructuredModel):
+        name: Optional[str] = ComparableField(default=None)
+        inner: Optional[Flat] = ComparableField(default=None)
+
+    class ListOfOuters(StructuredModel):
+        items: Optional[List[Outer]] = ComparableField(default=None)
+
+    outer_gt = Outer(name="a", inner=Flat())
+    outer_pred = Outer.from_json({"name": "a", "inner": {}})
+    assert outer_gt.compare(outer_pred) == pytest.approx(1.0)
+
+    outer_cmp = outer_gt.compare_with(outer_pred)
+    assert outer_cmp["overall_score"] == pytest.approx(1.0)
+    assert outer_cmp["field_scores"] == {"name": pytest.approx(1.0)}
+
+    list_gt = ListOfOuters(items=[Outer(name="a", inner=Flat())])
+    list_pred = ListOfOuters.from_json({"items": [{"name": "a", "inner": {}}]})
+    list_cmp = list_gt.compare_with(list_pred)
+    assert list_cmp["overall_score"] == pytest.approx(1.0)
+    assert list_cmp["field_scores"] == {"items": pytest.approx(1.0)}
+
+
+def test_document_with_only_nested_unasked_decisions_scores_none():
+    class OnlyInner(StructuredModel):
+        inner: Optional[Flat] = ComparableField(default=None)
+
+    gt = OnlyInner(inner=Flat())
+    pred = OnlyInner.from_json({"inner": {}})
+
+    cmp_result = gt.compare_with(pred)
+    assert cmp_result["overall_score"] is None
+    assert cmp_result["field_scores"] == {}
+    assert gt.compare(pred) == pytest.approx(1.0)
+
+    eval_result = stickler.evaluate(gt, pred)
+    assert eval_result.overall_score is None
+    assert eval_result.field_scores == {}
+    assert eval_result.matched is False

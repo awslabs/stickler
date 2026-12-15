@@ -192,6 +192,52 @@ def test_unscored_matched_items_do_not_hide_unmatched_objects():
     assert node["raw_similarity_score"] == pytest.approx(0.25)
 
 
+def test_unscored_matched_item_with_missed_gold_item_scores_coverage():
+    """Unmatched gold items are scored against coverage even when matched items are unscored."""
+    from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
+        BulkStructuredModelEvaluator,
+    )
+
+    gt = DecisionItems(
+        items=[
+            DecisionItem(),
+            DecisionItem(urgent=True, intent="ask"),
+        ]
+    )
+    pred = DecisionItems.from_json({"items": [{}]})
+
+    result = gt.compare_with(pred, include_confusion_matrix=True)
+    items_cm = result["confusion_matrix"]["fields"]["items"]["overall"]
+
+    assert result["overall_score"] == pytest.approx(0.0)
+    assert result["field_scores"] == {"items": pytest.approx(0.0)}
+    assert (items_cm["tp"], items_cm["fn"]) == (1, 1)
+
+    ev = BulkStructuredModelEvaluator(target_schema=DecisionItems)
+    ev.update(
+        DecisionItems(items=[DecisionItem(urgent=True, intent="ask")]),
+        DecisionItems(items=[DecisionItem(urgent=True, intent="ask")]),
+        doc_id="perfect",
+    )
+    ev.update(gt, pred, doc_id="missed")
+    assert ev.compute().metrics["weighted_overall_score"] == pytest.approx(0.5)
+
+
+def test_unscored_matched_item_with_extra_pred_item_scores_coverage():
+    """Extra predicted items are scored against coverage even when matched items are unscored."""
+    gt = DecisionItems(items=[DecisionItem()])
+    pred = DecisionItems.from_json(
+        {"items": [{}, {"urgent": {"type": "noul", "noul": 0.9}}]}
+    )
+
+    result = gt.compare_with(pred, include_confusion_matrix=True)
+    items_cm = result["confusion_matrix"]["fields"]["items"]["overall"]
+
+    assert result["overall_score"] == pytest.approx(0.0)
+    assert result["field_scores"] == {"items": pytest.approx(0.0)}
+    assert (items_cm["tp"], items_cm["fa"]) == (1, 1)
+
+
 def test_explain_list_verdict_does_not_read_raw_as_one_score():
     """A list's raw is a coverage-scaled mean, so the verdict does not compare
     it to the per-element threshold: 'banxxx' scored 0.5, not the 0.25 shown."""

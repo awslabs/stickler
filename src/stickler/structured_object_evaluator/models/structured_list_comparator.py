@@ -295,14 +295,6 @@ class StructuredListComparator:
             else:
                 scoring_pairs.append((gt_idx, pred_idx, score))
 
-        # Preserve the existing empty-list semantics. If matched objects
-        # exist but none can be evaluated, the list has no numeric score.
-        if not scoring_pairs:
-            if not matched_pairs and not gt_list and not pred_list:
-                return 1.0, 1.0
-            if unscored_gt_indices:
-                return None, None
-
         # Remove only unscored matched objects from the scoring population.
         # Unmatched objects remain and therefore continue to reduce coverage.
         scoring_gt_list = [
@@ -313,6 +305,15 @@ class StructuredListComparator:
             for idx, item in enumerate(pred_list)
             if idx not in unscored_pred_indices
         ]
+
+        # Preserve the existing empty-list semantics. Return (None, None) only
+        # when matched objects exist and no unmatched objects remain on either
+        # side; otherwise score the remaining unmatched objects against coverage.
+        if not scoring_pairs:
+            if not matched_pairs and not gt_list and not pred_list:
+                return 1.0, 1.0
+            if unscored_gt_indices and not scoring_gt_list and not scoring_pred_list:
+                return None, None
 
         scoring_verdicts = (
             [

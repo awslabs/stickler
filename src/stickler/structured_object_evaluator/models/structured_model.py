@@ -2097,6 +2097,12 @@ class StructuredModel(BaseModel):
                 # Compare field values WITHOUT applying thresholds
                 field_score = self.compare_field_raw(field_name, other_value)
 
+                # A nested model with only unasked decisions returns None from
+                # compare_with(); treat it as unscored and leave it out of
+                # total_weight, just like an unasked decision field (#706).
+                if field_score is None:
+                    continue
+
                 # Update total score
                 compared_fields += 1
                 total_score += field_score * weight

@@ -167,6 +167,24 @@ class FieldComparator:
             nested_result = gt_val.compare_recursive(pred_val)
         nested_details = nested_result["fields"]
 
+        # If the nested model had no scorable fields (e.g. only unasked
+        # decisions), propagate None so the parent excludes it from
+        # field_scores and overall_score (#706).
+        nested_similarity = (nested_result.get("overall") or {}).get("similarity_score")
+        if nested_similarity is None:
+            return {
+                "overall": {
+                    **object_metrics,
+                    "similarity_score": None,
+                },
+                "fields": nested_details,
+                "raw_similarity_score": None,
+                "similarity_score": None,
+                "threshold_applied_score": None,
+                "weight": weight,
+                "non_matches": [],
+            }
+
         # Return structure with object-level metrics and nested field details kept separate
         return {
             "overall": {
