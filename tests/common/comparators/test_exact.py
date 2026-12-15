@@ -304,8 +304,10 @@ class TestExactComparatorSets:
         "nan_of",
         [
             pytest.param(lambda: float("nan"), id="float"),
+            pytest.param(lambda: np.float16("nan"), id="np.float16"),
             pytest.param(lambda: np.float32("nan"), id="np.float32"),
             pytest.param(lambda: np.float64("nan"), id="np.float64"),
+            pytest.param(lambda: np.longdouble("nan"), id="np.longdouble"),
             pytest.param(lambda: Decimal("NaN"), id="Decimal"),
         ],
     )

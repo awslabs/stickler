@@ -158,7 +158,7 @@ def _normalize_member(value: Any, fold: bool) -> tuple:
     if _is_nan(value):
         # A float NaN is absent under the shared policy (BaseComparator.compare),
         # and two absent values score 1.0. A set tests membership with ==, and
-        # NaN != NaN, so give every NaN one marker to make that hold for members.
+        # NaN != NaN, so give each NaN family one marker for its members.
         # Keep numpy families distinct even when their printed text is "nan".
         if isinstance(value, float):
             # np.float64 subclasses float, so the two read as one absent value.
