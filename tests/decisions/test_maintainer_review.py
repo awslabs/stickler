@@ -542,6 +542,36 @@ def test_saved_score_reload_keeps_valid_fields_and_field_selection(
     assert "severity" in fields and "priority" not in fields
 
 
+@pytest.mark.parametrize("reporter", [accept_or_escalate, confidence_intervals])
+@pytest.mark.parametrize("field", ["severity", "priority"])
+@pytest.mark.parametrize("as_result", [False, True])
+@pytest.mark.parametrize("key", ["gold", "doc"])
+def test_saved_score_reload_missing_record_key_names_the_field(
+    saved_score_result, reporter, field, as_result, key
+):
+    del saved_score_result.decision_metrics["fields"][field]["records"][1][key]
+    stored = saved_score_result if as_result else saved_score_result.decision_metrics
+    with pytest.raises(KeyError) as exc:
+        reporter(stored)
+    assert repr(field) in str(exc.value)
+    assert repr(key) in str(exc.value)
+    assert isinstance(exc.value.__cause__, KeyError)
+    assert exc.value.__cause__.args == (key,)
+
+
+@pytest.mark.parametrize("reporter", [accept_or_escalate, confidence_intervals])
+@pytest.mark.parametrize("as_result", [False, True])
+def test_saved_score_reload_ignores_missing_record_keys_in_unselected_fields(
+    saved_score_result, reporter, as_result
+):
+    del saved_score_result.decision_metrics["fields"]["priority"]["records"][1]["gold"]
+    stored = saved_score_result if as_result else saved_score_result.decision_metrics
+    kwargs = {"n_boot": 10} if reporter is confidence_intervals else {}
+    report = reporter(stored, fields=["severity"], **kwargs)
+    fields = report.fields if reporter is accept_or_escalate else report
+    assert "severity" in fields and "priority" not in fields
+
+
 def test_score_level_names_reach_the_check_through_dict_levels():
     """A level given as a dict is named by its ``name``; two such of one name are refused."""
     with pytest.raises(ValueError, match="Score level names must be unique"):

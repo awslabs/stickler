@@ -39,6 +39,7 @@ def arrays_from_result(res: Any, fields: Optional[Sequence[str]] = None) -> Dict
     Raises:
         ValueError: If there are no decision metrics, a field is unknown, or a
             stored decision definition is invalid (naming the field).
+        KeyError: If a stored record is missing a required key (naming the field).
     """
     stored = _decision_metrics(res)["fields"]
     if fields is not None:
@@ -54,7 +55,10 @@ def arrays_from_result(res: Any, fields: Optional[Sequence[str]] = None) -> Dict
             )
         except ValueError as exc:
             raise ValueError(f"Invalid decision field {name!r}: {exc}") from exc
-        out[name] = DecisionArrays.from_records(spec, f["records"])
+        try:
+            out[name] = DecisionArrays.from_records(spec, f["records"])
+        except KeyError as exc:
+            raise KeyError(f"Invalid decision field {name!r}: {exc}") from exc
     return out
 
 
