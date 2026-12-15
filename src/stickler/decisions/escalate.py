@@ -37,7 +37,8 @@ def arrays_from_result(res: Any, fields: Optional[Sequence[str]] = None) -> Dict
             ``decision_metrics["fields"]``, e.g. ``msgs[].intent``.
 
     Raises:
-        ValueError: If there are no decision metrics, or a field is unknown.
+        ValueError: If there are no decision metrics, a field is unknown, or a
+            stored decision definition is invalid (naming the field).
     """
     stored = _decision_metrics(res)["fields"]
     if fields is not None:
@@ -47,7 +48,12 @@ def arrays_from_result(res: Any, fields: Optional[Sequence[str]] = None) -> Dict
         stored = {f: stored[f] for f in fields}
     out: Dict[str, DecisionArrays] = {}
     for name, f in stored.items():
-        spec = spec_from_question(f["kind"], None if f["kind"] == "noul" else list(f["labels"]))
+        try:
+            spec = spec_from_question(
+                f["kind"], None if f["kind"] == "noul" else list(f["labels"])
+            )
+        except ValueError as exc:
+            raise ValueError(f"Invalid decision field {name!r}: {exc}") from exc
         out[name] = DecisionArrays.from_records(spec, f["records"])
     return out
 

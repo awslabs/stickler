@@ -61,7 +61,8 @@ Each release links to full notes on the
   defined.** Upgrade note: questions that built on 1.1.0 with duplicate level
   names now raise in `model_from_questions`, `model_from_json()` and
   `from_json_schema()`, naming the field. `accept_or_escalate` and
-  `confidence_intervals` also raise for `decision_metrics` saved from one.
+  `confidence_intervals` also raise for `decision_metrics` saved from one,
+  naming the affected field.
   The [decision-models guide](docs/docs/Guides/Evaluation/decision-models.md#answers)
   says "Score keys may be level numbers (`"0"`) or level names (`"low"`)",
   and a repeated name does not pick one level

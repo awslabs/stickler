@@ -466,8 +466,8 @@ def test_score_level_named_after_another_number_is_rejected():
     Score(["0", "1", "2"])  # each name is its own position: fine
 
 
-# A probability key is a level name, so two levels of one name make it ambiguous. Score
-# refuses that when the question is defined, as Choice refuses duplicate options.
+# Probability keys can be level numbers or names. Score refuses repeated names
+# when the question is defined, as Choice refuses duplicate options.
 
 
 def test_score_with_a_repeated_level_name_is_rejected_when_defined():
@@ -478,6 +478,68 @@ def test_score_with_a_repeated_level_name_is_rejected_when_defined():
         match=r"Score level names must be unique, got \['low', 'low', 'high'\]",
     ):
         spec_from_question("score", ["low", "low", "high"])
+
+
+@pytest.fixture
+def saved_score_result():
+    class Scores(StructuredModel):
+        severity: Optional[int] = Score(["low", "mid", "high"])
+        priority: Optional[int] = Score(["low", "mid", "high"])
+
+    evaluator = BulkStructuredModelEvaluator(target_schema=Scores)
+    answer = {
+        "type": "score",
+        "probabilities": {"low": 0.7, "mid": 0.2, "high": 0.1},
+    }
+    for i in range(3):
+        evaluator.update(
+            Scores(severity=i, priority=2 - i),
+            Scores.from_json({"severity": answer, "priority": answer}),
+            doc_id=f"d{i}",
+        )
+    result = evaluator.compute()
+    result.decision_metrics = json.loads(json.dumps(result.decision_metrics))
+    return result
+
+
+@pytest.mark.parametrize("reporter", [accept_or_escalate, confidence_intervals])
+@pytest.mark.parametrize("field", ["severity", "priority"])
+@pytest.mark.parametrize("as_result", [False, True])
+def test_saved_score_reload_error_names_the_field(
+    saved_score_result, reporter, field, as_result
+):
+    saved_score_result.decision_metrics["fields"][field]["labels"] = [
+        "low",
+        "low",
+        "high",
+    ]
+    stored = saved_score_result if as_result else saved_score_result.decision_metrics
+    with pytest.raises(ValueError) as exc:
+        reporter(stored)
+    assert repr(field) in str(exc.value)
+    assert "Score level names must be unique" in str(exc.value)
+    assert isinstance(exc.value.__cause__, ValueError)
+
+
+@pytest.mark.parametrize("reporter", [accept_or_escalate, confidence_intervals])
+@pytest.mark.parametrize("as_result", [False, True])
+def test_saved_score_reload_keeps_valid_fields_and_field_selection(
+    saved_score_result, reporter, as_result
+):
+    stored = saved_score_result if as_result else saved_score_result.decision_metrics
+    kwargs = {"n_boot": 10} if reporter is confidence_intervals else {}
+    report = reporter(stored, **kwargs)
+    fields = report.fields if reporter is accept_or_escalate else report
+    assert "severity" in fields and "priority" in fields
+
+    saved_score_result.decision_metrics["fields"]["priority"]["labels"] = [
+        "low",
+        "low",
+        "high",
+    ]
+    report = reporter(stored, fields=["severity"], **kwargs)
+    fields = report.fields if reporter is accept_or_escalate else report
+    assert "severity" in fields and "priority" not in fields
 
 
 def test_score_level_names_reach_the_check_through_dict_levels():
