@@ -30,6 +30,7 @@ def _compare(gt, pred, threshold: float = 0.0):
         return Model(v=gt).compare_with(
             Model(v=pred),
             include_confusion_matrix=True,
+            document_non_matches=True,
             document_field_comparisons=True,
         )
 
@@ -55,6 +56,7 @@ def test_a_zero_score_that_was_compared_is_still_a_match_at_zero_threshold():
     row = result["field_comparisons"][0]
     assert row["match"] is True
     assert row["reason"] == "above threshold (0.000 >= 0.0)"
+    assert result["non_matches"] == []
 
 
 def test_a_not_comparable_pair_at_a_positive_threshold_says_not_comparable():
@@ -73,6 +75,44 @@ def test_a_below_threshold_pair_keeps_its_reason():
     row = result["field_comparisons"][0]
     assert row["match"] is False
     assert row["reason"] == "below threshold (0.667 < 0.9)"
+    assert result["non_matches"][0]["details"]["reason"] == row["reason"]
+
+
+@pytest.mark.parametrize("threshold", [0.0, 0.5])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("ground_truth", ["abc", {"key": "value"}])
+def test_non_match_reason_honors_the_not_comparable_verdict(
+    threshold, nested, ground_truth
+):
+    if nested:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+
+            class Inner(StructuredModel):
+                v: Any = ComparableField(threshold=threshold)
+
+            class Outer(StructuredModel):
+                inner: Inner
+
+            result = Outer(inner=Inner(v=ground_truth)).compare_with(
+                Outer(inner=Inner(v=[1])),
+                include_confusion_matrix=True,
+                document_non_matches=True,
+                document_field_comparisons=True,
+            )
+        path = "inner.v"
+    else:
+        result = _compare(ground_truth, [1], threshold=threshold)
+        path = "v"
+
+    assert len(result["non_matches"]) == 1
+    non_match = result["non_matches"][0]
+    assert non_match["field_path"] == path
+    assert non_match["similarity_score"] == 0.0
+    assert non_match["details"]["reason"] == "not comparable"
+    row = next(r for r in result["field_comparisons"] if r["expected_key"] == path)
+    assert row["reason"] == non_match["details"]["reason"]
+    assert row["match"] is False
 
 
 def _nodes_with_mark(node, path=""):

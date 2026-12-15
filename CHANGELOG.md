@@ -19,7 +19,9 @@ Each release links to full notes on the
   field cannot score as one) as `match: False` with reason `not comparable`,
   as the confusion matrix counts it (one FD). Upgrade note: at a threshold
   of `0.0` such a row read `match: True`, so confidence metrics, which score
-  against `match`, move for it. At other thresholds only the reason changes
+  against `match`, move for it. At other thresholds only the reason changes.
+  Its `non_matches` record also says `not comparable` instead of describing a
+  threshold comparison that never ran; its similarity and counts are unchanged
   ([#509](https://github.com/awslabs/stickler/issues/509)).
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
