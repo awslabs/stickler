@@ -27,8 +27,9 @@ Each release links to full notes on the
 ### Documentation
 
 - The README gives `false` as the default `x-aws-stickler-clip-under-threshold`
-  for an array of models, as the Evaluation guide does. It said `true` there.
-  Scoring is unchanged ([#437](https://github.com/awslabs/stickler/issues/437)).
+  for an array of models, as the Evaluation guide does. The README said `true`
+  for that case. Scoring is unchanged
+  ([#436](https://github.com/awslabs/stickler/issues/436)).
 
 ## [1.1.0] - 2026-12-04
 
