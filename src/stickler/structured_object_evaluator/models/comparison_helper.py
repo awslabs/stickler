@@ -496,6 +496,11 @@ class ComparisonHelper:
                     individual_result = gt_item.compare_with(pred_item)
                     threshold_applied_score = individual_result["overall_score"]
 
+                    # Scalar comparison must remain numeric for Hungarian matching.
+                    # An unscored item retains the legacy compare() semantics.
+                    if threshold_applied_score is None:
+                        threshold_applied_score = gt_item.compare(pred_item)
+
                     threshold_corrected_pairs.append(
                         (gt_idx, pred_idx, threshold_applied_score)
                     )
@@ -537,8 +542,12 @@ class ComparisonHelper:
             classification_threshold = threshold
 
             matched_pairs = _match_non_structured_lists(
-                gt_list, pred_list, comparator,
-                model_cls=model_cls, field_name=field_name, warn_selected=True,
+                gt_list,
+                pred_list,
+                comparator,
+                model_cls=model_cls,
+                field_name=field_name,
+                warn_selected=True,
             )
 
         result = ComparisonHelper.unordered_list_metrics(
@@ -551,8 +560,7 @@ class ComparisonHelper:
         )
         if matching_sink is not None:
             matching_sink["pairs"] = [
-                (gt_indices[i], pred_indices[j], score)
-                for i, j, score in matched_pairs
+                (gt_indices[i], pred_indices[j], score) for i, j, score in matched_pairs
             ]
         return result
 
@@ -592,7 +600,9 @@ class ComparisonHelper:
         ]
         if matching_sink is not None:
             matching_sink.update(
-                pairs=matched_pairs, threshold=classification_threshold, verdicts=verdicts
+                pairs=matched_pairs,
+                threshold=classification_threshold,
+                verdicts=verdicts,
             )
 
         for is_match in verdicts:

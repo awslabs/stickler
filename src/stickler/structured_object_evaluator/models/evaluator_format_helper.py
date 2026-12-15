@@ -48,7 +48,17 @@ class EvaluatorFormatHelper:
         overall_counts = (recursive_result or {}).get("overall")
 
         # If we have confusion matrix data, use its derived metrics for overall
-        if (
+        if overall_score is None:
+            # No evaluable content: derived classification metrics are
+            # unavailable, not zero.
+            overall_metrics = {
+                "precision": None,
+                "recall": None,
+                "f1": None,
+                "accuracy": None,
+                "anls_score": None,
+            }
+        elif (
             confusion_matrix
             and "overall" in confusion_matrix
             and "derived" in confusion_matrix["overall"]
@@ -57,15 +67,10 @@ class EvaluatorFormatHelper:
                 confusion_matrix["overall"]["derived"], overall_score
             )
         elif EvaluatorFormatHelper._has_decisions(overall_counts):
-            # The same counts, read before the confusion matrix is built, so a
-            # node with a TP, FP or FN gets the same precision and recall with
-            # or without include_confusion_matrix. A TN-only node does not
-            # (#434).
             overall_metrics = EvaluatorFormatHelper._metrics_from_counts(
                 overall_counts, overall_score, recall_with_fd
             )
         else:
-            # Fallback to binary conversion if no confusion matrix
             metrics_helper = MetricsHelper()
             overall_metrics = metrics_helper.convert_score_to_binary_metrics(
                 overall_score

@@ -59,12 +59,21 @@ class EvalResult:
         self._non_matches: Optional[List[Dict[str, Any]]] = None
         cm = raw.get("confusion_matrix", {}) or {}
         derived = (cm.get("overall", {}) or {}).get("derived", {}) or {}
-        self.overall_score: float = raw.get("overall_score", 0.0)
+        self.overall_score: Optional[float] = raw.get("overall_score", 0.0)
         self.field_scores: Dict[str, float] = raw.get("field_scores", {})
-        self.precision: float = derived.get("cm_precision", 0.0)
-        self.recall: float = derived.get("cm_recall", 0.0)
-        self.f1: float = derived.get("cm_f1", 0.0)
-        self.accuracy: float = derived.get("cm_accuracy", 0.0)
+
+        self.precision: Optional[float] = (
+            derived.get("cm_precision", 0.0) if self.overall_score is not None else None
+        )
+        self.recall: Optional[float] = (
+            derived.get("cm_recall", 0.0) if self.overall_score is not None else None
+        )
+        self.f1: Optional[float] = (
+            derived.get("cm_f1", 0.0) if self.overall_score is not None else None
+        )
+        self.accuracy: Optional[float] = (
+            derived.get("cm_accuracy", 0.0) if self.overall_score is not None else None
+        )
         self.confusion_matrix: Dict[str, Any] = cm
         # The `match_threshold` knob's model-level verdict: did this pair match?
         #
@@ -83,7 +92,8 @@ class EvalResult:
         # `match_threshold`, else DEFAULT_MATCH_THRESHOLD. See `eval_for`. The
         # test is the one list pairing uses for the same threshold (#417).
         self.matched: bool = bool(
-            ThresholdHelper.is_above_threshold(
+            self.overall_score is not None
+            and ThresholdHelper.is_above_threshold(
                 self.overall_score, spec._match_threshold
             )
         )
@@ -175,10 +185,14 @@ class EvalResult:
         )
 
     def __repr__(self) -> str:  # pragma: no cover - display only
+        def format_score(score: Optional[float]) -> str:
+            return f"{score:.3f}" if score is not None else "None"
+
         return (
-            f"EvalResult(overall_score={self.overall_score:.3f}, "
-            f"precision={self.precision:.3f}, recall={self.recall:.3f}, "
-            f"f1={self.f1:.3f}, matched={self.matched})"
+            f"EvalResult(overall_score={format_score(self.overall_score)}, "
+            f"precision={format_score(self.precision)}, "
+            f"recall={format_score(self.recall)}, "
+            f"f1={format_score(self.f1)}, matched={self.matched})"
         )
 
 

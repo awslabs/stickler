@@ -15,6 +15,7 @@ import pytest
 from stickler import ComparableField, StructuredModel
 from stickler.auto import eval_for
 from stickler.comparators import ExactComparator, LevenshteinComparator
+from stickler.decisions import Choice, Noul
 
 
 class Tags(StructuredModel):
@@ -36,6 +37,15 @@ class Item(StructuredModel):
     match_threshold = 0.9
     a: Optional[str] = ComparableField(comparator=ExactComparator(), default=None)
     b: Optional[str] = ComparableField(comparator=ExactComparator(), default=None)
+
+
+class DecisionItem(StructuredModel):
+    urgent: Optional[bool] = Noul()
+    intent: Optional[str] = Choice(criteria=["ask", "complain"])
+
+
+class DecisionItems(StructuredModel):
+    items: Optional[List[DecisionItem]] = ComparableField(default=None)
 
 
 class Items(StructuredModel):
@@ -132,6 +142,54 @@ def test_structured_list_raw_score_matches_compare():
     assert node["raw_similarity_score"] == pytest.approx(0.75)
     assert node["threshold_applied_score"] == pytest.approx(0.75)
     assert result["field_scores"]["items"] == pytest.approx(0.75)
+
+
+def test_unscored_matched_items_do_not_dilute_list_score():
+    """Matched items with no asked decisions are excluded from evaluation."""
+    gt = DecisionItems(
+        items=[
+            DecisionItem(urgent=True, intent="ask"),
+            DecisionItem(),
+        ]
+    )
+    pred = DecisionItems(
+        items=[
+            DecisionItem(urgent=False, intent="ask"),
+            DecisionItem.from_json({}),
+        ]
+    )
+
+    result, node = _node(gt, pred, "items")
+
+    assert node["raw_similarity_score"] == pytest.approx(0.5)
+    assert node["similarity_score"] == pytest.approx(0.5)
+    assert node["threshold_applied_score"] == pytest.approx(0.5)
+    assert result["field_scores"]["items"] == pytest.approx(0.5)
+    assert result["overall_score"] == pytest.approx(0.5)
+
+
+def test_unscored_matched_items_do_not_hide_unmatched_objects():
+    """Unscored matches are excluded, but unmatched objects still reduce coverage."""
+    gt = DecisionItems(
+        items=[
+            DecisionItem(urgent=True, intent="ask"),
+            DecisionItem(),
+        ]
+    )
+    pred = DecisionItems(
+        items=[
+            DecisionItem(urgent=False, intent="ask"),
+            DecisionItem.from_json({}),
+            DecisionItem(urgent=True, intent="complain"),
+        ]
+    )
+
+    _, node = _node(gt, pred, "items")
+
+    # One scored match (0.5), one unscored match, and one unmatched prediction.
+    # Coverage is 1 / 2 because the unscored match is excluded from the
+    # denominator, but the unmatched prediction is not.
+    assert node["raw_similarity_score"] == pytest.approx(0.25)
 
 
 def test_explain_list_verdict_does_not_read_raw_as_one_score():
