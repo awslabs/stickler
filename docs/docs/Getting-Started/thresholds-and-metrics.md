@@ -304,7 +304,8 @@ every threshold: a pair the field cannot compare, such as a scalar against
 a list or a dict, or two objects the field cannot score as one. The confusion
 matrix counts one FD without applying the threshold. For a top-level or
 nested-model field, the `field_comparisons` row reports `match: False` with
-reason `not comparable`.
+reason `not comparable`, except for empty or all-`None` lists, which follow
+the separate unmatched-item reporting path.
 Perfect precision and recall are *not* invariant either, and it is worth
 knowing why, because it is easy to over-claim here. Unmatched items are not
 subject to any threshold, so:

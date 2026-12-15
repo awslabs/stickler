@@ -78,6 +78,18 @@ def test_a_below_threshold_pair_keeps_its_reason():
     assert result["non_matches"][0]["details"]["reason"] == row["reason"]
 
 
+def test_a_compared_zero_score_keeps_its_below_threshold_non_match_reason():
+    result = _compare("abc", "xyz", threshold=0.5)
+
+    row = result["field_comparisons"][0]
+    assert row["score"] == 0.0
+    assert row["match"] is False
+    assert row["reason"] == "below threshold (0.000 < 0.5)"
+    non_match = result["non_matches"][0]
+    assert non_match["similarity_score"] == 0.0
+    assert non_match["details"]["reason"] == row["reason"]
+
+
 @pytest.mark.parametrize("threshold", [0.0, 0.5])
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("ground_truth", ["abc", {"key": "value"}])
