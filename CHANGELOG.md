@@ -26,7 +26,9 @@ Each release links to full notes on the
 
 ### Documentation
 
-- Correct the README clipping default for arrays of models to `false`.
+- The README gives `false` as the default `x-aws-stickler-clip-under-threshold`
+  for an array of models, as the Evaluation guide does. It said `true` there.
+  Scoring is unchanged ([#437](https://github.com/awslabs/stickler/issues/437)).
 
 ## [1.1.0] - 2026-12-04
 
