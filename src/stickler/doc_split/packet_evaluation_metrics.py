@@ -95,11 +95,11 @@ def create_composite_group_ids(
         group_id_predicted_eval = data["group_id_predicted"].copy()
         # Both operands come from the same frame, so the comparison is already
         # label aligned; the mask only has to be a plain bool array because it
-        # is applied by position below. Categorical columns only compare when
-        # their category sets are identical, so compare the values as objects.
-        # A missing label on either side is a misclassification: object columns
-        # already compare as True there, while nullable dtypes give NA, which has
-        # to count the same way instead of reading as a match.
+        # is applied by position below. Comparing the values as objects is what
+        # makes a missing label a misclassification on every dtype: categorical
+        # columns with different category sets would otherwise raise, and a
+        # missing value compares as unequal there rather than as a match. The
+        # fill is only a guard for a comparison that yields NA instead of a bool.
         misclassified = (
             (
                 data["class_label"].astype(object)
