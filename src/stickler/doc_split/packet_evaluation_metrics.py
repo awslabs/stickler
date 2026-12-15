@@ -95,10 +95,17 @@ def create_composite_group_ids(
         group_id_predicted_eval = data["group_id_predicted"].copy()
         # Both operands come from the same frame, so the comparison is already
         # label aligned; the mask only has to be a plain bool array because it
-        # is applied by position below.
+        # is applied by position below. Categorical columns only compare when
+        # their category sets are identical, so compare the values as objects.
+        # A missing label on either side is a misclassification: object columns
+        # already compare as True there, while nullable dtypes give NA, which has
+        # to count the same way instead of reading as a match.
         misclassified = (
-            (data["class_label"] != data["class_label_predicted"])
-            .fillna(False)
+            (
+                data["class_label"].astype(object)
+                != data["class_label_predicted"].astype(object)
+            )
+            .fillna(True)
             .to_numpy(dtype=bool)
         )
 
@@ -109,7 +116,9 @@ def create_composite_group_ids(
             # can collide once stringified (1 and "1" both become "1"). Either
             # way two misclassified pages would share one error id, land in the
             # same predicted cluster, and earn clustering credit they must not get.
-            values = list(group_id_predicted_eval)
+            # The ids are stringified together with the error ids: a Series mixing
+            # ints and strings cannot be sorted, which the metrics have to do.
+            values = [str(value) for value in group_id_predicted_eval]
             for position in np.flatnonzero(misclassified):
                 values[int(position)] = f"ERROR_ROW_{int(position)}"
             group_id_predicted_eval = pd.Series(

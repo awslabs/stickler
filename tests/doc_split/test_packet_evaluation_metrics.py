@@ -359,7 +359,8 @@ class TestStrictClusteringErrorIds:
         assert list(pred_ids) == ["ERROR_ROW_0", "ERROR_ROW_1", "inv-01"]
 
     def test_pd_na_class_labels_do_not_raise(self):
-        # "string" columns carry pd.NA, which has no truth value.
+        # "string" columns carry pd.NA, which has no truth value. A missing label
+        # is a misclassification here, the same as it is for object columns.
         df = pd.DataFrame(
             [
                 _page(None, "inv-01", 1, None, "inv-01", 1),
@@ -374,7 +375,43 @@ class TestStrictClusteringErrorIds:
 
         _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
 
-        assert list(pred_ids) == ["inv-01", "ERROR_ROW_1", "inv-01"]
+        assert list(pred_ids) == ["ERROR_ROW_0", "ERROR_ROW_1", "inv-01"]
+
+    def test_numeric_predicted_group_ids_do_not_break_the_metrics(self):
+        # The error ids are strings, so a numeric predicted id leaves the Series
+        # mixing types that the metrics then have to sort.
+        df = pd.DataFrame(
+            [
+                _page("invoice", "inv-01", 1, "invoice", 1, 1),
+                _page("invoice", "inv-01", 2, "form", 1, 2),
+                _page("form", "form-01", 1, "form", 2, 1),
+            ]
+        )
+
+        _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
+
+        assert list(pred_ids) == ["1", "ERROR_ROW_1", "2"]
+        score, _, _ = calculate_clustering_score(df, strict_clustering=True)
+        assert 0.0 <= score <= 1.0
+
+    def test_categorical_labels_with_different_categories_do_not_raise(self):
+        # Categorical columns only compare when their category sets are equal.
+        df = pd.DataFrame(
+            [
+                _page("invoice", "inv-01", 1, "form", "inv-01", 1),
+                _page("form", "form-01", 1, "form", "form-01", 1),
+            ]
+        )
+        df["class_label"] = pd.Categorical(
+            df["class_label"], categories=["invoice", "form"]
+        )
+        df["class_label_predicted"] = pd.Categorical(
+            df["class_label_predicted"], categories=["form", "receipt"]
+        )
+
+        _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
+
+        assert list(pred_ids) == ["ERROR_ROW_0", "form-01"]
 
 
 class TestCalculateOrderingScore:
