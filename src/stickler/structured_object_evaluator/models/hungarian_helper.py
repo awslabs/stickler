@@ -52,6 +52,47 @@ def _fails_required_match(gt_item: Any, pred_item: Any) -> bool:
     return fails is not None and fails(pred_item)
 
 
+def is_unscored_gt_item(item: Any) -> bool:
+    """Return True when a GT StructuredModel has no scorable fields."""
+    from stickler.decisions.primitives import has_decision_fields
+
+    if not has_decision_fields(type(item)):
+        return False
+    return item.compare_with(item)["overall_score"] is None
+
+
+def partition_scored_pairs(
+    threshold_corrected_pairs: List[Any],
+    gt_list: List[Any],
+    pred_list: List[Any],
+    unscored_flags: List[bool],
+) -> tuple:
+    """Separate scorable pairs from unscored matched/unasked-GT items."""
+    unscored_gt_indices = set()
+    unscored_pred_indices = set()
+    scoring_pairs = []
+
+    for gt_idx, pred_idx, score in threshold_corrected_pairs:
+        if score is None:
+            unscored_gt_indices.add(gt_idx)
+            unscored_pred_indices.add(pred_idx)
+        else:
+            scoring_pairs.append((gt_idx, pred_idx, score))
+
+    matched_gt_indices = {gt_idx for gt_idx, _, _ in threshold_corrected_pairs}
+    for idx, is_unscored in enumerate(unscored_flags):
+        if idx not in matched_gt_indices and is_unscored:
+            unscored_gt_indices.add(idx)
+
+    scoring_gt_list = [
+        item for idx, item in enumerate(gt_list) if idx not in unscored_gt_indices
+    ]
+    scoring_pred_list = [
+        item for idx, item in enumerate(pred_list) if idx not in unscored_pred_indices
+    ]
+    return scoring_pairs, scoring_gt_list, scoring_pred_list, unscored_gt_indices
+
+
 class HungarianHelper:
     """Helper class for Hungarian matching operations with StructuredModel objects."""
 
@@ -130,3 +171,50 @@ class HungarianHelper:
             "matched_gt_indices": matched_gt_indices,
             "matched_pred_indices": matched_pred_indices,
         }
+
+    def get_scorable_first_matching_info(
+        self, gt_list: List[Any], pred_list: List[Any]
+    ) -> tuple[List[Any], List[bool]]:
+        """Match scorable GT items before unasked-only GT items (#706).
+
+        Prevents an unasked-only GT item (which scores 1.0 under compare())
+        from stealing a prediction from an asked GT item. Returns
+        ``(matched_pairs, unscored_flags)`` where ``unscored_flags`` caches
+        ``is_unscored_gt_item`` per ``gt_list`` element.
+        """
+        unscored_flags = [is_unscored_gt_item(item) for item in gt_list]
+        scorable_gt_indices = [
+            idx for idx, is_unscored in enumerate(unscored_flags) if not is_unscored
+        ]
+        unscored_gt_indices = [
+            idx for idx, is_unscored in enumerate(unscored_flags) if is_unscored
+        ]
+
+        if not unscored_gt_indices or not scorable_gt_indices:
+            matched_pairs = self.get_complete_matching_info(gt_list, pred_list)[
+                "matched_pairs"
+            ]
+            return matched_pairs, unscored_flags
+
+        scorable_info = self.get_complete_matching_info(
+            [gt_list[i] for i in scorable_gt_indices], pred_list
+        )
+        matched_pairs = [
+            (scorable_gt_indices[i], j, score)
+            for i, j, score in scorable_info["matched_pairs"]
+        ]
+        matched_pred_1 = {j for _, j, _ in matched_pairs}
+        remaining_pred_indices = [
+            j for j in range(len(pred_list)) if j not in matched_pred_1
+        ]
+        if remaining_pred_indices:
+            unscored_info = self.get_complete_matching_info(
+                [gt_list[i] for i in unscored_gt_indices],
+                [pred_list[j] for j in remaining_pred_indices],
+            )
+            matched_pairs.extend(
+                (unscored_gt_indices[i], remaining_pred_indices[j], score)
+                for i, j, score in unscored_info["matched_pairs"]
+            )
+        matched_pairs.sort(key=lambda pair: (pair[0], pair[1]))
+        return matched_pairs, unscored_flags

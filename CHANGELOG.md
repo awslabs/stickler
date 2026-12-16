@@ -14,7 +14,7 @@ Each release links to full notes on the
 
 ### Fixed
 
-- **A document (or list of models) with no asked decision fields now returns `overall_score=None` instead of `1.0`.** `compare_with()` returns `overall_score=None` and `field_scores={}` when every field is an unasked decision (`None` gold), an unscored nested model, or an unscored list of models with no unmatched items; `evaluator_format=True` and `stickler.evaluate()` return `None` for derived overall metrics (`matched=False` in `EvalResult`), and `BulkStructuredModelEvaluator` excludes `overall_score=None` documents from `weighted_overall_score`. Scalar `compare()` leaves unscored nested models out of `total_weight` and returns `1.0` when nothing was scored ([#706](https://github.com/awslabs/stickler/issues/706)).
+- **A document (or list of models) with no asked decision fields now returns `overall_score=None` instead of `1.0`.** `compare_with()` returns `overall_score=None` and `field_scores={}` when every field is an unasked decision (`None` gold), an unscored nested model, or an unscored list of models with no unmatched scorable gold or extra predicted items; `evaluator_format=True` and `stickler.evaluate()` return `None` for derived overall metrics (`matched=False` in `EvalResult`), and `BulkStructuredModelEvaluator` excludes `overall_score=None` documents from `weighted_overall_score`. Scalar `compare()` leaves unscored nested models out of `total_weight` and returns `1.0` when nothing was scored ([#706](https://github.com/awslabs/stickler/issues/706)).
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or

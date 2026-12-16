@@ -271,6 +271,34 @@ def test_all_unasked_list_with_fewer_predicted_items_scores_none():
     assert result["field_scores"] == {}
 
 
+def test_outer_list_score_is_independent_of_item_order():
+    """Outer List[Group] uses compare() for Hungarian pairing; order must not matter."""
+
+    class Group(StructuredModel):
+        items: Optional[List[DecisionItem]] = ComparableField(default=None)
+
+    class Doc(StructuredModel):
+        groups: Optional[List[Group]] = ComparableField(default=None)
+
+    a = {"urgent": True, "intent": "ask"}
+    b = {"urgent": False, "intent": "complain"}
+    g1 = Group(items=[DecisionItem(), DecisionItem(**a)])
+    g2 = Group(items=[DecisionItem(), DecisionItem(**b)])
+    p1 = {"items": [a]}
+    p2 = {"items": [b]}
+
+    assert g1.compare(Group.from_json(p1)) == pytest.approx(1.0)
+    assert g1.compare(Group.from_json(p2)) == pytest.approx(0.0)
+
+    gt = Doc(groups=[g1, g2])
+    assert gt.compare_with(Doc.from_json({"groups": [p1, p2]}))[
+        "overall_score"
+    ] == pytest.approx(1.0)
+    assert gt.compare_with(Doc.from_json({"groups": [p2, p1]}))[
+        "overall_score"
+    ] == pytest.approx(1.0)
+
+
 def test_explain_list_verdict_does_not_read_raw_as_one_score():
     """A list's raw is a coverage-scaled mean, so the verdict does not compare
     it to the per-element threshold: 'banxxx' scored 0.5, not the 0.25 shown."""

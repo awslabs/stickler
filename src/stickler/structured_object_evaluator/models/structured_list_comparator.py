@@ -11,7 +11,10 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from .comparable_field import ComparableField
 from .comparison_helper import ComparisonHelper
-from .hungarian_helper import HungarianHelper
+from .hungarian_helper import (
+    HungarianHelper,
+    partition_scored_pairs,
+)
 from .metrics_helper import MetricsHelper
 from .null_helper import NullHelper
 from .reporting_context import ReportingContext
@@ -20,15 +23,6 @@ from .threshold_helper import ThresholdHelper
 
 if TYPE_CHECKING:
     from .structured_model import StructuredModel
-
-
-def _is_unscored_gt_item(item: "StructuredModel") -> bool:
-    """Return True when a GT StructuredModel has no scorable fields."""
-    from stickler.decisions.primitives import has_decision_fields
-
-    if not has_decision_fields(type(item)):
-        return False
-    return item.compare_with(item)["overall_score"] is None
 
 
 class StructuredListComparator:
@@ -96,6 +90,7 @@ class StructuredListComparator:
             _matched_gt_indices,
             _matched_pred_indices,
             verdicts,
+            unscored_flags,
         ) = self._calculate_object_level_metrics(gt_list, pred_list, match_threshold)
 
         # The field's score and its unclipped twin (#330).
@@ -115,6 +110,7 @@ class StructuredListComparator:
             matching,
             verdicts=verdicts,
             clip=self._list_clip(field_name),
+            unscored_flags=unscored_flags,
         )
         if matching is not None:
             matching["pairs"] = [
@@ -189,40 +185,9 @@ class StructuredListComparator:
         # GT item (which scores 1.0 under compare()) never steals a prediction
         # from an asked GT item (#706).
         hungarian_helper = HungarianHelper()
-        scorable_gt_indices = [
-            idx for idx, item in enumerate(gt_list) if not _is_unscored_gt_item(item)
-        ]
-        unscored_gt_indices = [
-            idx for idx, item in enumerate(gt_list) if _is_unscored_gt_item(item)
-        ]
-
-        if not unscored_gt_indices or not scorable_gt_indices:
-            hungarian_info = hungarian_helper.get_complete_matching_info(
-                gt_list, pred_list
-            )
-            matched_pairs = hungarian_info["matched_pairs"]
-        else:
-            scorable_info = hungarian_helper.get_complete_matching_info(
-                [gt_list[i] for i in scorable_gt_indices], pred_list
-            )
-            matched_pairs = [
-                (scorable_gt_indices[i], j, score)
-                for i, j, score in scorable_info["matched_pairs"]
-            ]
-            matched_pred_1 = {j for _, j, _ in matched_pairs}
-            remaining_pred_indices = [
-                j for j in range(len(pred_list)) if j not in matched_pred_1
-            ]
-            if remaining_pred_indices:
-                unscored_info = hungarian_helper.get_complete_matching_info(
-                    [gt_list[i] for i in unscored_gt_indices],
-                    [pred_list[j] for j in remaining_pred_indices],
-                )
-                matched_pairs.extend(
-                    (unscored_gt_indices[i], remaining_pred_indices[j], score)
-                    for i, j, score in unscored_info["matched_pairs"]
-                )
-            matched_pairs.sort(key=lambda pair: (pair[0], pair[1]))
+        matched_pairs, unscored_flags = (
+            hungarian_helper.get_scorable_first_matching_info(gt_list, pred_list)
+        )
 
         # Count OBJECTS, not individual fields
         tp_objects = 0  # Objects whose similarity meets match_threshold
@@ -261,6 +226,7 @@ class StructuredListComparator:
             matched_gt_indices,
             matched_pred_indices,
             verdicts,
+            unscored_flags,
         )
 
     def _calculate_struct_list_similarity(
@@ -272,6 +238,7 @@ class StructuredListComparator:
         matching: Dict[str, Any] | None = None,
         verdicts: List[bool] | None = None,
         clip: bool = False,
+        unscored_flags: List[bool] | None = None,
     ) -> tuple:
         """Calculate the score of a structured list, and its unclipped twin.
 
@@ -326,35 +293,18 @@ class StructuredListComparator:
             else:
                 threshold_corrected_pairs.append((gt_idx, pred_idx, raw_score))
 
-        # Unscored matched objects remain valid object-level matches, but
-        # contribute neither a numeric score nor list-score coverage.
-        unscored_gt_indices = set()
-        unscored_pred_indices = set()
-        scoring_pairs = []
+        # Unscored matched objects and unmatched GT objects with nothing asked
+        # remain valid object-level matches/omissions, but contribute neither a
+        # numeric score nor list-score coverage.
+        if unscored_flags is None:
+            from .hungarian_helper import is_unscored_gt_item
 
-        for gt_idx, pred_idx, score in threshold_corrected_pairs:
-            if score is None:
-                unscored_gt_indices.add(gt_idx)
-                unscored_pred_indices.add(pred_idx)
-            else:
-                scoring_pairs.append((gt_idx, pred_idx, score))
-
-        # Unmatched GT items with nothing asked also have nothing to score.
-        matched_gt_indices = {gt_idx for gt_idx, _, _ in threshold_corrected_pairs}
-        for idx, item in enumerate(gt_list):
-            if idx not in matched_gt_indices and _is_unscored_gt_item(item):
-                unscored_gt_indices.add(idx)
-
-        # Remove only unscored matched objects from the scoring population.
-        # Unmatched objects remain and therefore continue to reduce coverage.
-        scoring_gt_list = [
-            item for idx, item in enumerate(gt_list) if idx not in unscored_gt_indices
-        ]
-        scoring_pred_list = [
-            item
-            for idx, item in enumerate(pred_list)
-            if idx not in unscored_pred_indices
-        ]
+            unscored_flags = [is_unscored_gt_item(item) for item in gt_list]
+        scoring_pairs, scoring_gt_list, scoring_pred_list, unscored_gt_indices = (
+            partition_scored_pairs(
+                threshold_corrected_pairs, gt_list, pred_list, unscored_flags
+            )
+        )
 
         # Preserve the existing empty-list semantics. Return (None, None) only
         # when matched objects exist and no unmatched objects remain on either

@@ -223,6 +223,10 @@ def test_nested_unasked_decision_model_does_not_raise_in_compare_or_list():
     outer_pred = Outer.from_json({"name": "a", "inner": {}})
     assert outer_gt.compare(outer_pred) == pytest.approx(1.0)
 
+    # An unscored nested model is left out of total_weight in compare() too.
+    wrong_name_pred = Outer.from_json({"name": "b", "inner": {}})
+    assert outer_gt.compare(wrong_name_pred) == pytest.approx(0.0)
+
     outer_cmp = outer_gt.compare_with(outer_pred)
     assert outer_cmp["overall_score"] == pytest.approx(1.0)
     assert outer_cmp["field_scores"] == {"name": pytest.approx(1.0)}
