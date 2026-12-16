@@ -696,3 +696,160 @@ def test_a_bare_union_or_optional_raises_value_error(type_string):
     }
     with pytest.raises(ValueError, match="give its arguments"):
         StructuredModel.model_from_json(config)
+
+
+_MaybeStrAlias = TypeAliasType("_MaybeStrAlias", str | None)
+_NullableNewType = NewType("_NullableNewType", Optional[str])
+
+
+def test_nested_list_multi_arm_union_with_none_keeps_null():
+    class Holder(StructuredModel):
+        items: List[List[Union[str, Literal["b"], None]]] = ComparableField(
+            default=...
+        )
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        schema = json.loads(json.dumps(Holder.to_json_schema()))
+    assert not [w for w in caught if "has no export type" in str(w.message)]
+    assert schema["properties"]["items"]["items"] == {
+        "type": "array",
+        "items": {"type": ["string", "null"]},
+    }
+    rebuilt = StructuredModel.from_json_schema(schema)
+    assert rebuilt(items=[["a", None]]).items == [["a", None]]
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        _MaybeStrAlias,
+        _NullableNewType,
+        Optional[str],
+        Union[str, Literal["b"], None],
+    ],
+)
+def test_required_nullable_scalars_round_trip_none_in_both_exporters(annotation):
+    class Holder(StructuredModel):
+        value: annotation = ComparableField(default=...)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        schema = json.loads(json.dumps(Holder.to_json_schema()))
+        config = json.loads(json.dumps(Holder.to_stickler_config()))
+    assert not [w for w in caught if "has no export type" in str(w.message)]
+    assert schema["properties"]["value"]["type"] == ["string", "null"]
+    assert schema["required"] == ["value"]
+    assert config["fields"]["value"]["type"] == "Optional[str]"
+    assert config["fields"]["value"]["required"] is True
+
+    for rebuilt in (
+        StructuredModel.from_json_schema(schema),
+        StructuredModel.model_from_json(config),
+    ):
+        assert rebuilt(value=None).value is None
+
+
+@pytest.mark.parametrize("element", [_MaybeStrAlias, _NullableNewType])
+def test_list_of_nullable_alias_or_newtype_round_trips_in_json_schema_and_warns_in_config(
+    element,
+):
+    class Holder(StructuredModel):
+        items: List[element] = ComparableField(default=...)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        schema = json.loads(json.dumps(Holder.to_json_schema()))
+    assert not [w for w in caught if "has no export type" in str(w.message)]
+    assert schema["properties"]["items"]["items"] == {"type": ["string", "null"]}
+    rebuilt = StructuredModel.from_json_schema(schema)
+    assert rebuilt(items=["a", None]).items == ["a", None]
+
+    _, message = _unmapped_warnings(Holder.to_stickler_config)
+    assert "field 'Holder.items'" in message
+
+
+def test_required_and_optional_nested_card_round_trip_none():
+    class HolderRequired(StructuredModel):
+        card: Optional[Card] = ComparableField(default=...)
+
+    schema = json.loads(json.dumps(HolderRequired.to_json_schema()))
+    config = json.loads(json.dumps(HolderRequired.to_stickler_config()))
+    assert schema["properties"]["card"]["type"] == ["object", "null"]
+    assert "card" in schema["required"]
+    assert config["fields"]["card"]["type"] == "optional_structured_model"
+    assert config["fields"]["card"]["required"] is True
+
+    for rebuilt in (
+        StructuredModel.from_json_schema(schema),
+        StructuredModel.model_from_json(config),
+    ):
+        assert rebuilt(card=None).card is None
+
+    class HolderOptional(StructuredModel):
+        card: Optional[Card] = ComparableField()
+
+    opt_config = json.loads(json.dumps(HolderOptional.to_stickler_config()))
+    rebuilt_opt = StructuredModel.model_from_json(opt_config)
+    assert rebuilt_opt(card=None).card is None
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        Union[Annotated[Optional[str], "m"], Literal["b"]],
+        Literal["a", None],
+    ],
+)
+def test_warning_nullable_scalar_shapes_still_preserve_none(annotation):
+    class Holder(StructuredModel):
+        value: annotation = ComparableField(default=...)
+
+    schema, schema_msg = _unmapped_warnings(Holder.to_json_schema)
+    config, config_msg = _unmapped_warnings(Holder.to_stickler_config)
+    assert "has no export type" in schema_msg
+    assert "has no export type" in config_msg
+    assert schema["properties"]["value"]["type"] == ["string", "null"]
+    assert config["fields"]["value"]["type"] == "Optional[str]"
+
+    for rebuilt in (
+        StructuredModel.from_json_schema(json.loads(json.dumps(schema))),
+        StructuredModel.model_from_json(json.loads(json.dumps(config))),
+    ):
+        assert rebuilt(value=None).value is None
+
+
+def test_non_optional_structured_model_still_rejects_none_after_round_trip():
+    class Holder(StructuredModel):
+        card: Card = ComparableField(default=...)
+        optional_default_card: Card = ComparableField()
+
+    config = json.loads(json.dumps(Holder.to_stickler_config()))
+    assert config["fields"]["card"]["type"] == "structured_model"
+    assert config["fields"]["card"]["required"] is True
+    assert config["fields"]["optional_default_card"]["type"] == "structured_model"
+    rebuilt = StructuredModel.model_from_json(config)
+    with pytest.raises(Exception):
+        rebuilt(card=None, optional_default_card=Card(pan="1234"))
+    with pytest.raises(Exception):
+        rebuilt(card=Card(pan="1234"), optional_default_card=None)
+
+
+def test_list_of_optional_str_round_trips_none_element():
+    class Holder(StructuredModel):
+        items: List[Optional[str]] = ComparableField(default=...)
+
+    config = json.loads(json.dumps(Holder.to_stickler_config()))
+    assert config["fields"]["items"]["type"] == "List[Optional[str]]"
+    rebuilt = StructuredModel.model_from_json(config)
+    assert rebuilt(items=["a", None]).items == ["a", None]
+
+
+def test_required_optional_list_of_models_warns_that_none_is_rejected():
+    class Holder(StructuredModel):
+        cards: Optional[List[Card]] = ComparableField(default=...)
+
+    config, msg = _unmapped_warnings(Holder.to_stickler_config)
+    assert "rejects None" in msg
+    assert config["fields"]["cards"]["type"] == "list_structured_model"
+    assert config["fields"]["cards"]["required"] is True

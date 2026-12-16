@@ -23,10 +23,9 @@ from pydantic.fields import FieldInfo, PydanticUndefined
 
 from .configuration_helper import ConfigurationHelper
 from .optional_annotation import (
-    is_optional_union,
+    annotation_is_nullable,
     is_union,
     union_args,
-    unwrap_annotated,
     unwrap_optional,
 )
 from .threshold_rule import stacklevel_outside
@@ -162,10 +161,27 @@ def add_exportable_default(
         stickler_config
         and isinstance(value, (list, dict))
         and not value
-        and is_optional_union(unwrap_annotated(field_info.annotation))
+        and annotation_is_nullable(field_info.annotation)
     ):
         return
     target["default"] = value
+
+
+def needs_optional_config_type(field_info: FieldInfo) -> bool:
+    """Whether ``to_stickler_config()`` must spell out ``Optional[...]``.
+
+    When a nullable field is optional with a ``None`` default,
+    ``field_converter`` already widens it to ``Optional[...]`` during import.
+    A required field or one with a non-``None`` literal default is not widened
+    there, so the exported config type must carry ``Optional[...]`` itself.
+    """
+    return annotation_is_nullable(field_info.annotation) and (
+        field_info.is_required()
+        or (
+            field_info.default is not None
+            and field_info.default is not PydanticUndefined
+        )
+    )
 
 
 def _mapping_value_type(annotation: Any) -> Any:
@@ -337,6 +353,8 @@ class JsonSchemaFieldConverter:
         if was_optional:
             field_type = unwrapped
             is_nullable = True
+        elif annotation_is_nullable(field_type):
+            is_nullable = True
 
         # A StructuredModel must never reach the scalar fallback below.
         # `PYTHON_TYPE_TO_JSON_TYPE.get(..., "string")` would silently discard
@@ -450,6 +468,8 @@ class JsonSchemaFieldConverter:
                 and not string_accepts_every_value(field_type)
             ):
                 warn_unmapped_export(field_type, where, '"str"')
+        if where is not None and needs_optional_config_type(field_info):
+            stickler_type = f"Optional[{stickler_type}]"
         field_config = {"type": stickler_type}
 
         # Extract metadata and build extensions using consolidated helper

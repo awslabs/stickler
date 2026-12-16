@@ -272,9 +272,9 @@ def test_to_stickler_config_optional_fields():
     # Optional[str] unwraps to str type
     assert config["fields"]["optional_note"]["type"] == "str"
 
-    # Optional[StructuredModel] unwraps to structured_model type
+    # Optional[StructuredModel] exports as optional_structured_model
     product_field = config["fields"]["optional_product"]
-    assert product_field["type"] == "structured_model"
+    assert product_field["type"] == "optional_structured_model"
     assert "name" in product_field["fields"]
     assert "price" in product_field["fields"]
 
