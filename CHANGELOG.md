@@ -14,6 +14,19 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Strict clustering in the document packet metrics gives every misclassified
+  page its own error id even when the page-level DataFrame's index labels
+  repeat.** The id was built from the index label, so pages whose labels repeat
+  (a frame assembled per document with `pd.concat`, or `read_csv` with
+  `index_col=`) shared one id, landed in the same predicted cluster, and were
+  scored as correctly grouped: a run where every page class was wrong reported
+  `clustering_score` 1.0 instead of 0.0
+  ([#752](https://github.com/awslabs/stickler/issues/752)). Upgrade note:
+  strict clustering scores move for repeated or colliding index labels, and
+  for a missing class label in a `"string"` or pyarrow column, which now
+  counts as misclassified. Numeric predicted group ids and categorical label
+  columns with different categories now return a score instead of raising
+  `TypeError`.
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
