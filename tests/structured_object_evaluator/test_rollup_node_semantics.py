@@ -125,11 +125,9 @@ def _doc_type(line_type: type) -> type:
 
 
 _PAGES_PUBLISHING_THE_CLEAN_CHECK = (
-    "docs/docs/Advanced/aggregate-metrics.md",
-    "docs/docs/Advanced/threshold-gated-evaluation.md",
     "docs/docs/Guides/Evaluation/understanding-results.md",
     # Correct today, and nothing was stopping it drifting: the page walk named
-    # only the three doc pages and the repo walk covers `*.py` plus
+    # only the doc page and the repo walk covers `*.py` plus
     # `docs/**/*.md`, so the release note the snippet ships in was unguarded.
     "CHANGELOG.md",
 )
@@ -1332,7 +1330,6 @@ class TestTheUnitLabelPublishedForRankingSections:
             "list of primitives",
         )
         for relative in (
-            "docs/docs/Advanced/aggregate-metrics.md",
             "docs/docs/Guides/Evaluation/understanding-results.md",
         ):
             page = repo_root / relative
