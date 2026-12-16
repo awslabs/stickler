@@ -298,11 +298,35 @@ evaluator.pretty_print_metrics()
 
 This displays a formatted summary including overall confusion matrix counts, derived metrics, field-level performance sorted by F1 score, error summaries, and processing statistics.
 
+For single-document or custom result dictionaries (standard `compare_with()` output, evaluator format, or `ProcessEvaluation`), Stickler also provides `print_confusion_matrix()`:
+
+```python
+from stickler.structured_object_evaluator.utils.pretty_print import print_confusion_matrix
+
+result = ground_truth.compare_with(prediction, include_confusion_matrix=True)
+print_confusion_matrix(result, show_details=True)
+```
+
+It supports color output, visual progress bars, field filtering with regex patterns, and sorting by name, precision, recall, or F1.
+
 ---
 
 ## HTML Reports
 
-Stickler can generate interactive HTML reports from evaluation results. See [Understanding Results](understanding-results.md#html-reports) for details on the `EvaluationHTMLReporter`.
+Stickler includes an `EvaluationHTMLReporter` that generates interactive HTML reports from evaluation results. The reporter supports both `ProcessEvaluation` objects from `BulkStructuredModelEvaluator` and individual comparison results.
+
+```python
+from stickler.reporting.html.html_reporter import EvaluationHTMLReporter
+
+reporter = EvaluationHTMLReporter()
+reporter.generate_report(
+    evaluation_results=result,
+    output_path="report.html",
+    title="Invoice Extraction Evaluation",
+)
+```
+
+The reporter accepts `ProcessEvaluation` objects from bulk evaluation, individual comparison result dictionaries, optional document file mappings for linking source documents, a `model_schema` parameter for extracting field thresholds, and a path to a JSONL file of individual results for per-document drill-down.
 
 ---
 
