@@ -158,19 +158,19 @@ where a subclass arrived for its base, which `Optional[Pet]` accepts.
 
 !!! warning "Enforced for plain `BaseModel` objects, not yet for `StructuredModel`"
 
-    As of this release the rule is applied to plain `pydantic.BaseModel` objects
-    and to the elements of a list of them. Two **`StructuredModel`** objects of
-    different classes are still scored field by field and can report `TP`:
+    The rule applies to plain `pydantic.BaseModel` objects and to the elements of
+    a list of them. Two **`StructuredModel`** objects of different classes are
+    still scored field by field and can report `TP`:
 
     ```
     Pet(name="rex") vs Cat(name="rex")     plain BaseModel    0.0   FD
                                            StructuredModel    1.0   TP
     ```
 
-    That is the older behaviour rather than a deliberate exception, and closing it is
-    tracked in [#327](https://github.com/awslabs/stickler/issues/327). Until then, treat a heterogeneous `StructuredModel` pair as
-    unverified rather than as endorsed: annotate the field with a single model type
-    if you need the guarantee today.
+    This is a current gap rather than a deliberate exception; treat a
+    heterogeneous `StructuredModel` pair as unverified rather than as endorsed
+    and annotate the field with a single model type if you need the guarantee
+    today.
 
     The same gap lets a pair in a list of models count a TP even when it scores
     `0.0`. Pairing uses `compare()`, which skips the fields the prediction lacks,
@@ -201,8 +201,8 @@ where a subclass arrived for its base, which `Optional[Pet]` accepts.
     them the same way.
 
     Whether a refused object should still *pair* inside a list, or should instead
-    be counted as a missed ground truth plus an invented prediction, is the open
-    question in [#321](https://github.com/awslabs/stickler/issues/321).
+    be counted as a missed ground truth plus an invented prediction, is an open
+    design question.
 
 ## Derived Metrics
 

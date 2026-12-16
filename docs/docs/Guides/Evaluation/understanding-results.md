@@ -236,8 +236,6 @@ aggregate   tp=5  fp=1  fn=0  fa=1  fd=0
 
     The five items were all comparable, so the root `overall` rate is perfect; the score is a weighted mean over the leaves, and one of the thirty is wrong. Both numbers are right for what they measure.
 
-    That two similar-looking numbers on one object mean different things is tracked in [#288](https://github.com/awslabs/stickler/issues/288), where the naming is under review for 1.0.
-
 `aggregate` exists at every node, so the same access pattern gives field-level granularity at any depth:
 
 ```python
@@ -408,7 +406,7 @@ This is useful for comprehensive auditing of all comparisons, not just failures.
 The per-document `overall_score` above is a weighted average of field scores. When you aggregate across many documents with `BulkStructuredModelEvaluator.compute()`, the weight information is preserved via two keys:
 
 - **`metrics["weighted_overall_score"]`** (float) -- Arithmetic mean of each document's `overall_score`. Prefer this over `cm_f1` whenever your schema uses non-uniform `ComparableField(weight=...)` values: `cm_f1` treats every field-match equally, while `weighted_overall_score` preserves the declared per-field weights across the dataset.
-- **`field_metrics[path]["mean_score"]`** (float, when present) -- Arithmetic mean of each document's `threshold_applied_score` at that path, reported at every nested node that was actually scored. Paths with confusion-matrix counts but no score data are surfaced without a `mean_score` key rather than as `0.0`. Inside a `List[StructuredModel]` element, only the element's own `StructuredModel` and `List[StructuredModel]` fields (`items.addr`, `items.parts`) are scored, and each document's value is its first matched element pair's score, not a mean over pairs, so it depends on element order ([#428](https://github.com/awslabs/stickler/issues/428)). Every other path inside an element (`items.name`, `items.tags`, `items.addr.city`, `items.addr.geo`) has counts only. All of them count only element pairs that met the match threshold: `compare_with()` emits no element fields for a pair below it.
+- **`field_metrics[path]["mean_score"]`** (float, when present) -- Arithmetic mean of each document's `threshold_applied_score` at that path, reported at every nested node that was actually scored. Paths with confusion-matrix counts but no score data are surfaced without a `mean_score` key rather than as `0.0`. Inside a `List[StructuredModel]` element, only the element's own `StructuredModel` and `List[StructuredModel]` fields (`items.addr`, `items.parts`) are scored, and each document's value is its first matched element pair's score, not a mean over pairs, so it depends on element order. Every other path inside an element (`items.name`, `items.tags`, `items.addr.city`, `items.addr.geo`) has counts only. All of them count only element pairs that met the match threshold: `compare_with()` emits no element fields for a pair below it.
 
 ```python
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
@@ -488,7 +486,7 @@ tags   List[str],   one of two elements wrong    fields={}   aggregate tp=1 fd=1
 rows   List[Line],  its only item rejected       fields={}   aggregate tp=0 fd=1   object rows
 ```
 
-Two earlier versions of this snippet tried to derive it and were wrong in opposite directions. `data['overall']['tp'] == 0` is also true of a primitive field that simply failed, which is one leaf and nothing else. `'fields' in data and not data['fields']` is also true of the primitive list above, and of a scalar that was null on both sides. So the schema has to supply the answer, and `overall['tp'] == 0` then means every item in that list was rejected.
+Deriving it from the matrix alone fails: `data['overall']['tp'] == 0` is also true of a primitive field that simply failed, which is one leaf and nothing else, and `'fields' in data and not data['fields']` is also true of the primitive list above and of a scalar that was null on both sides. So the schema has to supply the answer, and `overall['tp'] == 0` then means every item in that list was rejected.
 
 ```python
 result = ground_truth.compare_with(prediction, include_confusion_matrix=True)

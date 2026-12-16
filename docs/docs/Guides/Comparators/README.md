@@ -820,7 +820,7 @@ about it. See
 [Classification Logic](../../Advanced/classification-logic.md#objects-of-different-classes)
 for the full statement.
 
-**What this release enforces**, for a plain `pydantic.BaseModel` and for the
+**Where this is enforced**, for a plain `pydantic.BaseModel` and for the
 elements of a list of them:
 
 ```python
@@ -837,11 +837,9 @@ unaffected and keep their per-field breakdown.
 !!! warning "Two `StructuredModel` classes are not covered yet"
 
     `Pet` against `Cat` scores `0.0` with `fd=1` when both are plain
-    `BaseModel`s, and `1.0` with `tp=1` when both are `StructuredModel`s. The
-    second is the older behaviour rather than a deliberate exception; the rule is
-    the same for both and the code has caught up on one half so far. Tracked in
-    [#327](https://github.com/awslabs/stickler/issues/327). Annotate the field with
-    a single model type if you need the guarantee today.
+    `BaseModel`s, and `1.0` with `tp=1` when both are `StructuredModel`s.
+    This is a current gap rather than a deliberate exception; annotate the field
+    with a single model type if you need the guarantee today.
 
 The class is part of the value's identity, not incidental to it. A correctly
 annotated field never sees this, because pydantic refuses a `Dog` for an
@@ -954,9 +952,8 @@ is honoured while a bare `YourComparator()` leaves the field on its own default.
 
 A comparator that declares a concrete default instead (`threshold: float = 1.0`)
 still works, and warns once. Stickler cannot then tell your default from a caller's
-value, so it treats a threshold equal to your default as unset -- the pre-0.8
-behaviour -- rather than silently making the field stricter than either of you asked
-for.
+value, so it treats a threshold equal to your default as unset rather than
+silently making the field stricter than either of you asked for.
 
 !!! warning "Pass `threshold` straight through; do not resolve your default first"
 
@@ -1003,7 +1000,7 @@ The policy lives in `BaseComparator.compare` and nowhere else. You don't write a
 !!! warning "Implement `_compare`, not `compare`"
     Overriding `compare` directly bypasses the `None` policy and reintroduces exactly the divergence this design prevents. Implement `_compare`.
 
-    A subclass of `BaseComparator` that does not implement `_compare` raises `TypeError` at construction. A subclass of a *concrete* comparator that supplies `compare` inherits `_compare` through the MRO, so it constructs — and emits a `UserWarning` at class definition, because its `compare` shadows the template method and can skip the `None` policy. If you are overriding `compare` deliberately, define `_compare` as well and the warning goes quiet ([#215](https://github.com/awslabs/stickler/issues/215)).
+    A subclass of `BaseComparator` that does not implement `_compare` raises `TypeError` at construction. A subclass of a *concrete* comparator that supplies `compare` inherits `_compare` through the MRO, so it constructs — and emits a `UserWarning` at class definition, because its `compare` shadows the template method and can skip the `None` policy. If you are overriding `compare` deliberately, define `_compare` as well and the warning goes quiet.
 
 ### Example: Custom RegexComparator
 

@@ -207,10 +207,10 @@ clean = (
 )
 ```
 
-Read **both nodes**. That is the fix: the earlier version of this snippet summed
-`fd` on `aggregate` but took `fa` from `overall` only, so a value invented where the
-ground truth is null went unseen. Such a value is `fa` at that leaf and rolls into
-`aggregate`, while `overall` stays clean because the item still paired.
+Read **both nodes**. Summing `fd` on `aggregate` while taking `fa` from
+`overall` only would miss a value invented where the ground truth is null: such
+a value is `fa` at that leaf and rolls into `aggregate`, while `overall` stays
+clean because the item still paired.
 
 `fa + fd` on a node would work just as well, since `FP = FA + FD` by construction.
 `fp` is preferred only because it is one term instead of two and cannot go stale if a

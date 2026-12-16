@@ -38,6 +38,7 @@ The site will be available at `http://127.0.0.1:8000`. Changes to Markdown files
 - Navigation is auto-generated from directory structure via the awesome-nav plugin
 - Use `README.md` files for section index pages
 - API documentation is generated from Python docstrings in `src/stickler/`
+- User-facing pages describe current behaviour: no issue or PR numbers, and no release history (history goes in `CHANGELOG.md`). Describe an open limit in words (e.g., "inside list elements, a nested field's `mean_score` is the first matched pair's score") and drop version numbers from pending removal warnings. `docs/docs/Getting-Started/Contributing/` is contributor documentation and is exempt.
 
 ### Testing
 
