@@ -14,6 +14,9 @@ Each release links to full notes on the
 
 ### Fixed
 
+- HTML report results now include rendered image and PDF galleries in
+  `sections_included`, so the report summary counts them.
+
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
