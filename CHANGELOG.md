@@ -75,12 +75,6 @@ Each release links to full notes on the
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
 
-### Documentation
-
-- A new use-case guide, Evaluating Object Detections from Robots and Cameras,
-  scores per-frame lists of detected objects against ground truth
-  ([#538](https://github.com/awslabs/stickler/issues/538)).
-
 - **`accept_or_escalate` raises `ValueError` for a `taus` entry or a
   `target_accuracy` that is NaN or outside [0, 1].** Upgrade note: a call that
   passed one of these on 1.1.0 now raises instead of reporting. A NaN or a
@@ -92,6 +86,12 @@ Each release links to full notes on the
   A generator of `taus` shared by several fields now gives each field its
   rows. On 1.1.0 only the first field got rows
   ([#708](https://github.com/awslabs/stickler/issues/708)).
+
+### Documentation
+
+- A new use-case guide, Evaluating Object Detections from Robots and Cameras,
+  scores per-frame lists of detected objects against ground truth
+  ([#538](https://github.com/awslabs/stickler/issues/538)).
 
 ## [1.1.0] - 2026-12-04
 
