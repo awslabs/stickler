@@ -543,6 +543,15 @@ def test_saved_score_reload_keeps_valid_fields_and_field_selection(
 
 
 @pytest.mark.parametrize("reporter", [accept_or_escalate, confidence_intervals])
+def test_saved_score_reload_preserves_probability_shape_error(saved_score_result, reporter):
+    # Two probabilities cannot fill the three levels of the saved score.
+    saved_score_result.decision_metrics["fields"]["severity"]["records"][1]["probs"] = [0.5, 0.5]
+    with pytest.raises(ValueError) as exc:
+        reporter(saved_score_result)
+    assert exc.value.__cause__ is None
+
+
+@pytest.mark.parametrize("reporter", [accept_or_escalate, confidence_intervals])
 @pytest.mark.parametrize("field", ["severity", "priority"])
 @pytest.mark.parametrize("as_result", [False, True])
 @pytest.mark.parametrize("key", ["gold", "doc"])
