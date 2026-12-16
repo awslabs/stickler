@@ -54,6 +54,25 @@ dataset = [
     ),
 ]
 
+json_dataset = [
+    (
+        "doc_001",
+        {"invoice_id": "INV-001", "vendor": "Acme Corp"},
+        {
+            "invoice_id": {"_value": "INV-001", "_confidence": 0.97},
+            "vendor": {"_value": "Acme Corp", "_confidence": 0.92},
+        },
+    ),
+    (
+        "doc_002",
+        {"invoice_id": "INV-002", "vendor": "Globex Inc"},
+        {
+            "invoice_id": {"_value": "INV-999", "_confidence": 0.35},
+            "vendor": {"_value": "Globex", "_confidence": 0.45},
+        },
+    ),
+]
+
 evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
 ```
 
@@ -103,14 +122,8 @@ The `update()` method accepts an optional `doc_id` string for tracking errors an
 For processing multiple pairs in a single call, use `update_batch()`:
 
 ```python
-# Prepare a list of (ground_truth, prediction, doc_id) tuples
-batch = [
-    (gt_model_1, pred_model_1, "doc_001"),
-    (gt_model_2, pred_model_2, "doc_002"),
-    (gt_model_3, pred_model_3, "doc_003"),
-]
-
-evaluator.update_batch(batch)
+# Pass a list of (ground_truth, prediction, doc_id) tuples
+evaluator.update_batch(dataset)
 ```
 
 This calls `update()` for each tuple and triggers garbage collection for batches of 1,000 or more items.
@@ -300,7 +313,10 @@ For simpler cases where you have a list of comparison results in memory:
 ```python
 from stickler import aggregate_from_comparisons
 
-results = [comp1, comp2, comp3]  # list of compare_with() outputs
+results = [
+    gt.compare_with(pred, include_confusion_matrix=True)
+    for gt, pred, _ in dataset
+]
 evaluation = aggregate_from_comparisons(results)
 ```
 
