@@ -75,12 +75,6 @@ Each release links to full notes on the
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
 
-### Documentation
-
-- A new use-case guide, Evaluating Object Detections from Robots and Cameras,
-  scores per-frame lists of detected objects against ground truth
-  ([#538](https://github.com/awslabs/stickler/issues/538)).
-
 - Exact comparison now gives NumPy and Decimal NaNs stable keys in sets.
   Upgrade note: two sets containing matching `numpy.float16`, `numpy.float32`,
   `numpy.longdouble` or `Decimal` NaNs now score 1.0 where 1.1.0 scored 0.0.
@@ -98,6 +92,12 @@ Each release links to full notes on the
   subclasses inside nested sets within tuple members retain their printed
   representation, as the scalar path compares them
   ([#699](https://github.com/awslabs/stickler/issues/699)).
+
+### Documentation
+
+- A new use-case guide, Evaluating Object Detections from Robots and Cameras,
+  scores per-frame lists of detected objects against ground truth
+  ([#538](https://github.com/awslabs/stickler/issues/538)).
 
 ## [1.1.0] - 2026-12-04
 
