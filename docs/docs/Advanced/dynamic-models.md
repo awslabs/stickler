@@ -542,6 +542,17 @@ declared type cannot support reports `type`, because the type default is what
 shipped -- `row['why']` records the refusal. These are the same values
 `stickler.evaluate()` reports, so the two paths read alike.
 
+`explicit` is not always a field you configured. A model from `from_json_schema()`
+infers only the fields that `x-aws-stickler-infer-unspecified` or
+`x-aws-stickler-comparator: "auto"` reaches, so every other field reports `explicit`,
+including fields left at the type default. A model from `from_pydantic()` reports
+`explicit` for every field, even where Stickler picked the comparator from the type or
+the name; run `stickler.eval_for()` on the Pydantic class itself to see `type` and
+`name-token`. A hand-written `StructuredModel` class also reports `explicit` for every
+field, but nothing there is picked from the name, and a bare `int` or `float` field is
+compared as text by `LevenshteinComparator` (see
+[Precedence, in one line](../Getting-Started/thresholds-and-metrics.md#precedence-in-one-line)).
+
 `row['why']` gives the full reasoning:
 
 ```python
@@ -566,7 +577,8 @@ Both the comparator and the threshold, matching `stickler.evaluate()`:
 | `total: float` | NumericComparator @ 0.5 | NumericComparator @ 0.95 |
 | `paid: bool` | ExactComparator @ 0.5 | ExactComparator @ 1.0 |
 | `issued` (`format: date`) | DateComparator @ 1.0 | DateComparator @ 0.95 |
-| `vendor: str` | LevenshteinComparator @ 0.5 | LevenshteinComparator @ 0.85 |
+| `vendor: str` | LevenshteinComparator @ 0.5 | LevenshteinComparator @ 0.85 (from the name `vendor`) |
+| `color: str` (no name rule matches) | LevenshteinComparator @ 0.5 | LevenshteinComparator @ 0.7 |
 | `amounts: List[float]` | NumericComparator @ 0.5 | NumericComparator @ 0.95 |
 | `meta: dict` | ExactComparator @ 1.0 | ANLSStarComparator @ the model's `match_threshold` |
 
