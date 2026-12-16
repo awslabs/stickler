@@ -207,6 +207,13 @@ Parses both sides as dates (or date ranges) using `python-dateutil` and scores s
 
 Parses both sides with libphonenumber and compares the number, so `"206-555-0100"`, `"(206) 555-0100"` and `"+1-206-555-0100"` are equal and a one-digit change is not. Numbers without a country code are read in `region` (default `"US"`). A number that is not valid for its region, such as one with a 555 area code (`"555-123-4567"`), falls back to exact string comparison.
 
+```python
+from stickler import ComparableField, PhoneComparator, StructuredModel
+
+class Contact(StructuredModel):
+    phone: str = ComparableField(comparator=PhoneComparator(region="US"))
+```
+
 | Parameter | Default | Description |
 |---|---|---|
 | `threshold` | `None` | As for every comparator |
@@ -610,7 +617,7 @@ the partial credit its strings would get as separate `str` fields: `("Acme Corp"
 model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
 scores 0.0. A tuple or set inside a `List[Any]` still uses the list's comparator.
 
-Nested `BaseModel` fields and dicts default to ANLS\*; nested `StructuredModel` fields are scored field by field. See [Classification Logic](../../Advanced/classification-logic.md).
+Nested `BaseModel` fields and dicts default to ANLS\*; nested `StructuredModel` fields are scored field by field. A plain model in a field annotated `Any`, `object`, or a union that does not name the model scores `0.0` (`fd=1`) and warns; annotate the field with the model class, or declare `ANLSStarComparator`. See [Classification Logic](../../Advanced/classification-logic.md).
 
 ---
 

@@ -267,12 +267,15 @@ Example: a basic datetime comparator.
 
 ```python
 from datetime import datetime
+from typing import Optional
 
 from stickler.comparators.base import BaseComparator
 
 
 class DateTimeComparator(BaseComparator):
-    def __init__(self, max_diff_seconds: float = 86400.0, threshold: float = 0.7):
+    DEFAULT_THRESHOLD = 0.7
+
+    def __init__(self, max_diff_seconds: float = 86400.0, threshold: Optional[float] = None):
         super().__init__(threshold=threshold)
         self.max_diff_seconds = max_diff_seconds
 

@@ -225,8 +225,8 @@ class ANLSStarComparator(BaseComparator):
                 description  | "blue widget, 3 inch" | "blue widget 3in"    | 0.7895 | 0.7895 | 0.0000
 
             Raise it toward 0.7 if the dict holds short codes; keep the default
-            for names or free text. Because the two columns disagree, declare
-            the fields you care about if one dict holds both kinds.
+            for names or free text. Because the 0.5 and 0.7 columns disagree,
+            declare the fields you care about if one dict holds both kinds.
 
     Leaves are text:
         Every leaf is compared as a string, whatever its Python type. That is
