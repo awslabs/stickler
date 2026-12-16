@@ -75,12 +75,6 @@ Each release links to full notes on the
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
 
-### Documentation
-
-- A new use-case guide, Evaluating Object Detections from Robots and Cameras,
-  scores per-frame lists of detected objects against ground truth
-  ([#538](https://github.com/awslabs/stickler/issues/538)).
-
 - **A Score question with a repeated level name raises `ValueError` when it is
   defined.** Upgrade note: questions that built on 1.1.0 with duplicate level
   names now raise in `model_from_questions`, `model_from_json()` and
@@ -93,6 +87,12 @@ Each release links to full notes on the
   says "Score keys may be level numbers (`"0"`) or level names (`"low"`)",
   and a repeated name does not pick one level
   ([#705](https://github.com/awslabs/stickler/issues/705)).
+
+### Documentation
+
+- A new use-case guide, Evaluating Object Detections from Robots and Cameras,
+  scores per-frame lists of detected objects against ground truth
+  ([#538](https://github.com/awslabs/stickler/issues/538)).
 
 ## [1.1.0] - 2026-12-04
 
