@@ -56,6 +56,30 @@ Each release links to full notes on the
   now writes a `Decimal`, `Fraction` or numpy value set on such a field without
   validation as `model_dump_json()` does
   ([#310](https://github.com/awslabs/stickler/issues/310)).
+- **`SemanticComparator` matches scipy again for `np.longdouble` embeddings.**
+  The numpy cosine similarity from 1.1.0 rounded the cosine distance to a
+  Python float before subtracting it from 1, so on platforms where
+  `np.longdouble` is wider than float64 (Linux x86_64 and arm64) scores could
+  differ from `1 - scipy.spatial.distance.cosine` by a few ulp. The
+  subtraction now happens in the input's precision and the result is rounded
+  once. Scores for float64, float32, float16, integer and list inputs are
+  unchanged ([#700](https://github.com/awslabs/stickler/issues/700)).
+- **`NumericComparator` reads a number in scientific notation.** Upgrade note:
+  scores move for values in scientific notation: `"1.5e3"` against `"1500"`
+  goes from 0.0 to 1.0, and against `"1.53"` from 1.0 to 0.0. The `E` was
+  dropped with the other non-numeric characters, so
+  `Decimal("1500.00").normalize()` (`"1.5E+3"` as text) read as 1.53 and
+  `Decimal("0.00000050")` (`"5.0E-7"`) as no number: `evaluate()` scored a
+  `Decimal` field holding 0.00000050 as 0.0 against itself. A value that is
+  exactly a number in scientific notation, with an exponent of at most five
+  digits, now reads as that number. This includes strings: `"1.5e3"` reads
+  1500, where it read 1.53.
+
+### Documentation
+
+- A new use-case guide, Evaluating Object Detections from Robots and Cameras,
+  scores per-frame lists of detected objects against ground truth
+  ([#538](https://github.com/awslabs/stickler/issues/538)).
 
 - A decision answer's probability is now read from any real number, not only an
   `int` or a `float`: `np.float32`, `np.float16`, `np.int64`, `np.uint8`,
