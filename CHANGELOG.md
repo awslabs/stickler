@@ -14,6 +14,19 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`PointDistanceComparator` on a list field scores the point, not its coordinates.**
+  Upgrade note: scores and counts move for a list-typed single-point field that uses
+  `PointDistanceComparator`. The 1.1.0 notes advised that a `List[float]` point
+  field always scores `0.0`; that has changed. A field holding one point as a list
+  (`List[float]`, `Optional[List[float]]`, `Sequence[float]`, bare `list`,
+  `List[Any]`, an `Any` field holding a list, or a JSON Schema `array` or config
+  `list` field) previously paired coordinates one by one and scored `0.0` even
+  against an identical point, with one count per coordinate. Because
+  `PointDistanceComparator` now implements `scores_as_one_value`, it scores the
+  Euclidean distance and counts one decision, matching a tuple-typed point: one TP
+  or FD, one FN or FA against `None` or `[]`, while `List[List[float]]` remains a
+  list of points ([#735](https://github.com/awslabs/stickler/issues/735)).
+
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
