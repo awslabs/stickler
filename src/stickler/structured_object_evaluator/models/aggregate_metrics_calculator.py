@@ -117,6 +117,12 @@ class AggregateMetricsCalculator:
         # Make a copy to avoid modifying the original
         result_copy = result.copy()
 
+        # `not_comparable` is how FieldComparisonCollector learns the dispatcher's
+        # verdict for a pair that could not be compared. It is not part of the
+        # public matrix, so it is dropped here, on the copy: the collector reads
+        # the original result (#509).
+        result_copy.pop("not_comparable", None)
+
         # Calculate aggregate for this node
         aggregate_metrics = {"tp": 0, "fa": 0, "fd": 0, "fp": 0, "tn": 0, "fn": 0}
 

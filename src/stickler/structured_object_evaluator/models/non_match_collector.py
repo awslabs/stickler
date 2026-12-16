@@ -174,7 +174,9 @@ class NonMatchCollector:
                         "similarity_score": similarity,
                         "details": {"reason": "below threshold"},
                     }
-                    if similarity is not None:
+                    if field_result.get("not_comparable", False):
+                        entry["details"]["reason"] = "not comparable"
+                    elif similarity is not None:
                         info = self.model._get_comparison_info(field_name)
                         entry["details"]["reason"] = ThresholdHelper.match_reason(
                             False, similarity, info.threshold
