@@ -80,9 +80,6 @@ Each release links to full notes on the
 - A new use-case guide, Evaluating Object Detections from Robots and Cameras,
   scores per-frame lists of detected objects against ground truth
   ([#538](https://github.com/awslabs/stickler/issues/538)).
-
-### Documentation
-
 - The README gives `false` as the default `x-aws-stickler-clip-under-threshold`
   for an array of models, as the Evaluation guide does. The README said `true`
   for that case. Scoring is unchanged
