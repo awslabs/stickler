@@ -3,7 +3,10 @@
 import math
 from collections.abc import Mapping as abc_Mapping
 from collections.abc import Set as abc_Set
+from decimal import Decimal
 from typing import Any, Dict, Optional
+
+import numpy as np
 
 from stickler.comparators.base import BaseComparator
 from stickler.utils.canonical import canonicalize_json_sorted
@@ -140,8 +143,11 @@ def _normalize_member(value: Any, fold: bool) -> tuple:
     are written differently, such as ``1``, ``1.0`` and ``True``, stay distinct.
     A string is case-folded when ``fold`` is set. A nested set becomes a
     frozenset of normalised members, so it is both order-independent and folded.
-    A float NaN becomes one fixed marker, so two NaN members compare equal, as
-    two NaN values do under the shared policy.
+    A NaN becomes one marker per family. NumPy NaNs outside the float family keep their
+    concrete type even when their scalar text matches: np.float16 and
+    np.float32 NaNs compare equal as scalars and differ as set members.
+    Python float NaNs and their subclasses share the missing-value marker.
+    Decimal NaNs keep their sign and payload.
     """
     if isinstance(value, abc_Set):
         return (frozenset, frozenset(_normalize_member(item, fold) for item in value))
@@ -149,9 +155,31 @@ def _normalize_member(value: Any, fold: bool) -> tuple:
         return (type(value), tuple(_normalize_member(item, fold) for item in value))
     if fold and isinstance(value, str):
         return (str, value.casefold())
-    if isinstance(value, float) and math.isnan(value):
+    if _is_nan(value):
         # A float NaN is absent under the shared policy (BaseComparator.compare),
         # and two absent values score 1.0. A set tests membership with ==, and
-        # NaN != NaN, so give every NaN one marker to make that hold for members.
-        return (float, "nan")
+        # NaN != NaN, so give each NaN family one marker for its members.
+        # Keep numpy families distinct even when their printed text is "nan".
+        if isinstance(value, float):
+            # np.float64 subclasses float, so the two read as one absent value.
+            return (float, "nan")
+        if isinstance(value, Decimal):
+            # The text keeps -NaN and NaN123 apart from NaN, as the scalar does.
+            return (Decimal, str(value))
+        return (type(value), "nan")
     return (type(value), value)
+
+
+def _is_nan(value: Any) -> bool:
+    """A NaN of any real-number type: a Python float, a numpy float scalar or 0-d
+    array, or a ``Decimal``. ``isinstance(value, float)`` misses the last two
+    families, as it misses ``np.float32`` everywhere else.
+    """
+    if isinstance(value, float):
+        return math.isnan(value)
+    if isinstance(value, Decimal):
+        return value.is_nan()
+    dtype = getattr(value, "dtype", None)
+    if getattr(value, "ndim", None) == 0 and getattr(dtype, "kind", None) == "f":
+        return bool(np.isnan(value))
+    return False
