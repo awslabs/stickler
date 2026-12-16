@@ -788,8 +788,9 @@ the partial credit its strings would get as separate `str` fields: `("Acme Corp"
 
 `"comparator": "auto"` in a Stickler config picks the same `ExactComparator`. A field typed `Any` or
 `Sequence[int]` that names no comparator compares two tuples, or two sets, the same way, on a nested
-model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
-scores 0.0. A tuple or set inside a `List[Any]` still uses the list's comparator.
+model and in a list-of-models item too. With no comparator named, a tuple against a set scores 0.0.
+A tuple or set against a list scores 0.0 from `compare()` and `compare_with()` alike, even with a
+comparator named. A tuple or set inside a `List[Any]` still uses the list's comparator.
 
 ### Nested models: `StructuredModel` versus plain `BaseModel`
 

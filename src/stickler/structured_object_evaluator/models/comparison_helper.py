@@ -236,11 +236,10 @@ _SCALAR_TYPES = (
     uuid.UUID,
 )
 _NUMBERS = (int, float, decimal.Decimal)
-# Values with their own branch in both readers; never decided here.
+# Structured values are handled or rejected before scalar-pair comparison.
 _STRUCTURED = (list, dict, BaseModel)
 # Scores a tuple or set pair under an inferred comparator (#391).
 _ONE_VALUE = ExactComparator()
-_COLLECTIONS = (tuple, set, frozenset)
 
 # PEP 695 `type X = ...` aliases exist from Python 3.12.
 _TypeAliasType = getattr(typing, "TypeAliasType", None)
@@ -339,10 +338,12 @@ def scalar_pair_comparator(
     cost matrix). Spelling it in each let the two disagree, the contradiction
     #233 rules out.
 
-    A comparator the field **declared** is always called: the caller chose it
-    for this field's values, and it decides what it can score, as it already
-    does for a dict or a plain model. That covers ``bytes``, a custom class,
-    or a ``date`` against its ISO string under ``DateComparator``.
+    A comparator the field **declared** is called for non-structured pairs: the
+    caller chose it for this field's values, and it decides what it can score.
+    A list, dict or model on either side is handled or rejected by the
+    structured-value rules instead. Declared comparators cover pairs such as
+    ``bytes``, a custom class, or a ``date`` against its ISO string under
+    ``DateComparator``.
 
     A comparator that was **inferred** sees only values it can be trusted
     with, since it was never chosen for them. An arbitrary object would reach
@@ -810,17 +811,10 @@ class ComparisonHelper:
         if isinstance(self_value, BaseModel) and isinstance(other_value, BaseModel):
             return comparator.compare(self_value, other_value)
 
-        # A declared comparator scores any pair holding a tuple or set here, as
-        # before #391, even a tuple against a list that compare_with() calls a
-        # mismatch.
-        if info.comparator_explicit and (
-            isinstance(self_value, _COLLECTIONS)
-            or isinstance(other_value, _COLLECTIONS)
-        ):
-            return comparator.compare(self_value, other_value)
-
         # Every other pair goes through the dispatcher's own rule, so a pair
         # `compare_with` calls a mismatch scores 0.0 here too (#233, #383).
+        # That includes a tuple or set against a list, dict, or model under a
+        # declared comparator, which this reader used to score on its own (#719).
         pair_comparator = scalar_pair_comparator(
             comparator,
             self_value,
