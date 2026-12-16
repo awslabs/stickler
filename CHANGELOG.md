@@ -14,6 +14,12 @@ Each release links to full notes on the
 
 ### Fixed
 
+- List matching and ANLS* now reject invalid scores before the solver can
+  hang ([#684](https://github.com/awslabs/stickler/issues/684)).
+  Upgrade note: the Custom Comparators guide requires `_compare` to return
+  a float between 0.0 and 1.0. Scores such as 1.5 now raise `ValueError`
+  beyond a rounding allowance of `1e-6`. Semantic and BERT comparators
+  now clip scores to this interval, including negative cosine similarities.
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or

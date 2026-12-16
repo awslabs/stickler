@@ -12,6 +12,7 @@ import numpy as np
 from munkres import Munkres, make_cost_matrix
 
 from stickler.comparators.base import BaseComparator
+from stickler.comparators.structured import StructuredModelComparator
 from stickler.utils.canonical import canonicalize_json
 
 # Memory threshold for warning in MB
@@ -19,6 +20,10 @@ HUNGARIAN_SIZE_WARNING_THRESHOLD = 10000  # Matrix size (product of dimensions)
 
 # Global Munkres instance for optimization
 _MUNKRES = Munkres()
+
+
+class ScoreOutOfRangeError(ValueError):
+    """A comparator returned a score outside 0.0 to 1.0 (#684)."""
 
 
 class HungarianMatcher:
@@ -193,6 +198,40 @@ class HungarianMatcher:
                 raise
             return compare(self._comparable_form(item1), self._comparable_form(item2))
 
+    def _score_out_of_range_message(self, value: float, i: int, j: int) -> str:
+        """Name the comparator that returned ``value`` for items ``i`` and ``j``.
+
+        A ``List[Any]`` of models holds a private gate around the user's
+        comparator, so the message names the inner one and says which model and
+        field it sits on. The index is into the list after ``None`` items are
+        dropped, which both callers do before matching, so it is said.
+        """
+        comparator = self.comparator
+        where = ""
+        inner = getattr(comparator, "_inner", None)
+        if inner is not None:
+            model = getattr(comparator, "_model_cls", None)
+            field = getattr(comparator, "_field_name", "")
+            comparator = inner
+            if model is not None:
+                where = (
+                    f" on {model.__name__}.{field}"
+                    if field
+                    else f" on {model.__name__}"
+                )
+        name = getattr(comparator, "__name__", None) or type(comparator).__name__
+        return (
+            f"{name}{where} returned {value} for ground truth item {i} and "
+            f"prediction item {j} (counting non-null items). A comparator's score "
+            "must be a finite number between 0.0 and 1.0."
+            + (
+                " The score comes from a field comparator on the model, not from "
+                "StructuredModelComparator itself."
+                if isinstance(self.comparator, StructuredModelComparator)
+                else ""
+            )
+        )
+
     def match(self, list1: Any, list2: Any) -> Tuple[List[Tuple[int, int]], np.ndarray]:
         """Find optimal assignments between two lists.
 
@@ -229,6 +268,18 @@ class HungarianMatcher:
                 for j, item2 in enumerate(list2):
                     similarity_matrix[i, j] = self._score(item1, item2)
 
+            # Munkres does not terminate on an inf or nan cost, and a large finite
+            # one hangs it too: its search for the smallest cost starts at
+            # sys.maxsize, so a cost past that shrinks by at most sys.maxsize per
+            # pass. Reject anything outside 0.0..1.0 before the solve, with a
+            # little slack for float rounding.
+            in_range = (similarity_matrix >= -1e-6) & (similarity_matrix <= 1.0 + 1e-6)
+            if not in_range.all():
+                i, j = np.argwhere(~in_range)[0]
+                raise ScoreOutOfRangeError(
+                    self._score_out_of_range_message(similarity_matrix[i, j], i, j)
+                )
+
             # Check matrix size
             matrix_size = len(list1) * len(list2)
             if matrix_size > self.size_threshold:
@@ -245,7 +296,7 @@ class HungarianMatcher:
             # and it is dropped below. Dropping it alone after an unconstrained
             # solve would give up the allowed pairing the exclusion makes room for.
             # The sentinel is derived from the allowed costs, not assumed from
-            # scores in [0, 1], because a comparator may score outside it.
+            # scores in [0, 1].
             excluded_pairs = set()
             if self.is_pair_excluded is not None:
                 for i, item1 in enumerate(list1):
@@ -279,6 +330,10 @@ class HungarianMatcher:
 
             return matched_indices, similarity_matrix
 
+        except ScoreOutOfRangeError:
+            # A bad score is the caller's to fix and the message says how, so
+            # it goes out alone, without a printed copy and a traceback.
+            raise
         except Exception as e:
             print(f"Error in Hungarian matching: {str(e)}")
             traceback.print_exc()
@@ -348,6 +403,10 @@ class HungarianMatcher:
             # exactly like a longer one, so this branch produces the pair and
             # stops. The counting below is then shared, not repeated.
             score = self._score(prepared_list1[0], prepared_list2[0])
+            if not -1e-6 <= score <= 1.0 + 1e-6:
+                raise ScoreOutOfRangeError(
+                    self._score_out_of_range_message(score, 0, 0)
+                )
             is_excluded = self.is_pair_excluded is not None and self.is_pair_excluded(
                 prepared_list1[0], prepared_list2[0]
             )
