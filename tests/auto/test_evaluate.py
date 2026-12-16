@@ -72,6 +72,20 @@ def test_tolerant_float_within_tolerance_matches():
     assert result.field_scores["amount"] == pytest.approx(1.0)
 
 
+def test_decimal_dumped_in_scientific_notation_is_read_as_its_value():
+    # model_dump(mode="json") writes Decimal("0.00000050") as "5.0E-7".
+    class Wallet(BaseModel):
+        balance: decimal.Decimal
+
+    small = Wallet(balance=decimal.Decimal("0.00000050"))
+    assert stickler.evaluate(small, small).overall_score == pytest.approx(1.0)
+    normalized = Wallet(balance=decimal.Decimal("1500.00").normalize())
+    plain = Wallet(balance=decimal.Decimal("1500.00"))
+    assert stickler.evaluate(normalized, plain).overall_score == pytest.approx(1.0)
+    digits = Wallet(balance=decimal.Decimal("1.53"))
+    assert stickler.evaluate(normalized, digits).overall_score == pytest.approx(0.0)
+
+
 def test_date_matches_exactly_not_levenshtein():
     gt = _invoice(when=datetime.date(2020, 1, 1))
     pred = _invoice(when=datetime.date(2020, 1, 1))
