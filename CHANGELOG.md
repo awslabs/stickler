@@ -12,6 +12,16 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Changed
+
+- **`ProcessEvaluation.non_matches` is `None` instead of `[]` when there are
+  no records and a `compare_with()` result had no `non_matches` key**, as
+  from `aggregate_from_comparisons()` or `update_from_comparison_result()`
+  on default `compare_with()` results. This is a breaking change: code that
+  iterates `non_matches` from those results now raises `TypeError`, and
+  `save_metrics()` writes `null` for it. Records that were collected are
+  still returned ([#425](https://github.com/awslabs/stickler/issues/425)).
+
 ### Fixed
 
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
@@ -23,6 +33,11 @@ Each release links to full notes on the
   the threshold (`0.7996 < 0.8`, not `0.800 < 0.8`). Every row with the same
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
+- The HTML report and the terminal printer no longer print "No non-matches
+  found." for a bulk run that has no records to show it. When documents
+  raised, both say how many could not be compared
+  ([#425](https://github.com/awslabs/stickler/issues/425)).
+
 - **The HTML report's static non-matches table renders a missing, `None`,
   NaN or infinite value as an empty cell.** It printed `None`, `nan` or
   `inf`, while the per-document view showed the same value as an empty cell,
