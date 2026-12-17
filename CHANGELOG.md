@@ -14,6 +14,11 @@ Each release links to full notes on the
 
 ### Fixed
 
+- The HTML report no longer scores a bool `cm_f1` or `f1` as `1.000`. It draws
+  no Overall gauge and no field bar for it, and the field table shows `True`
+  uncoloured, as the Executive Summary card already did
+  ([#654](https://github.com/awslabs/stickler/issues/654)).
+
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
