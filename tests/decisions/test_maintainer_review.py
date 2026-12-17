@@ -548,6 +548,8 @@ def test_saved_score_reload_preserves_probability_shape_error(saved_score_result
     saved_score_result.decision_metrics["fields"]["severity"]["records"][1]["probs"] = [0.5, 0.5]
     with pytest.raises(ValueError) as exc:
         reporter(saved_score_result)
+    assert "could not broadcast" in str(exc.value)
+    assert "Invalid decision field" not in str(exc.value)
     assert exc.value.__cause__ is None
 
 
