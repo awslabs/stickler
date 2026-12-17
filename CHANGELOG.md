@@ -75,6 +75,19 @@ Each release links to full notes on the
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
 
+- **A Score question with a repeated level name raises `ValueError` when it is
+  defined.** Upgrade note: questions that built on 1.1.0 with duplicate level
+  names now raise in `model_from_questions`, `model_from_json()` and
+  `from_json_schema()`, naming the field. `accept_or_escalate` and
+  `confidence_intervals` also raise for `decision_metrics` saved from one,
+  naming the affected field.
+  Missing required keys in saved records still raise `KeyError`, now naming
+  the affected field as well as the missing key.
+  The [decision-models guide](docs/docs/Guides/Evaluation/decision-models.md#answers)
+  says "Score keys may be level numbers (`"0"`) or level names (`"low"`)",
+  and a repeated name does not pick one level
+  ([#705](https://github.com/awslabs/stickler/issues/705)).
+
 ### Documentation
 
 - A new use-case guide, Evaluating Object Detections from Robots and Cameras,
