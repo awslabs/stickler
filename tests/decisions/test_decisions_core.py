@@ -224,9 +224,12 @@ class TestAcceptOrEscalate:
         with pytest.raises(ValueError, match="taus must all be in \\[0, 1\\]"):
             accept_or_escalate(run(), taus=[0.6, tau])
 
-    def test_a_tau_outside_0_1_raises_for_per_field_taus(self):
+    @pytest.mark.parametrize("invalid_field", ["queue", "urgent"])
+    def test_a_tau_outside_0_1_raises_for_per_field_taus(self, invalid_field):
+        taus = {"queue": [0.6], "urgent": [0.6]}
+        taus[invalid_field] = [1.5]
         with pytest.raises(ValueError, match="taus must all be in \\[0, 1\\]"):
-            accept_or_escalate(run(), taus={"queue": [0.6], "urgent": [1.5]})
+            accept_or_escalate(run(), taus=taus)
 
     def test_the_default_taus_pass_their_own_check(self):
         assert all(0.0 <= tau <= 1.0 for tau in DEFAULT_TAUS)
