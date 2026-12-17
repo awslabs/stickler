@@ -511,7 +511,7 @@ class ComparisonHelper:
                     if matching_sink is not None:
                         reporting_pairs.append((gt_idx, pred_idx, raw_score))
 
-            scoring_pairs, scoring_gt_list, scoring_pred_list, _ = (
+            scoring_pairs, scoring_gt_list, scoring_pred_list, unscored_gt_indices = (
                 partition_scored_pairs(
                     threshold_corrected_pairs, gt_list, pred_list, unscored_flags
                 )
@@ -529,6 +529,14 @@ class ComparisonHelper:
                 classification_threshold=classification_threshold,
                 matching_sink=matching_sink,
             )
+            if (
+                not scoring_pairs
+                and unscored_gt_indices
+                and not scoring_gt_list
+                and not scoring_pred_list
+            ):
+                result["overall_score"] = None
+                result["raw_overall_score"] = None
             if matching_sink is not None:
                 matching_sink["pairs"] = [
                     (gt_indices[i], pred_indices[j], score)

@@ -299,6 +299,43 @@ def test_outer_list_score_is_independent_of_item_order():
     ] == pytest.approx(1.0)
 
 
+def test_outer_list_with_wrong_sibling_is_independent_of_gold_order():
+    """Unscored list field is skipped by compare(), so sibling mismatch breaks ties."""
+
+    class Group(StructuredModel):
+        page: Optional[str] = ComparableField(default=None)
+        items: Optional[List[DecisionItem]] = ComparableField(default=None)
+
+    class Doc(StructuredModel):
+        groups: Optional[List[Group]] = ComparableField(default=None)
+
+    a = {"urgent": True, "intent": "ask"}
+    unasked_group = Group(page="a", items=[DecisionItem()])
+    scored_group = Group(page="b", items=[DecisionItem(**a)])
+    pred_dict = {"page": "b", "items": [{}]}
+    pred_group = Group.from_json(pred_dict)
+
+    assert unasked_group.compare(pred_group) == pytest.approx(0.0)
+    assert scored_group.compare(pred_group) == pytest.approx(0.5)
+
+    for gold_groups in ([unasked_group, scored_group], [scored_group, unasked_group]):
+        result = Doc(groups=gold_groups).compare_with(
+            Doc.from_json({"groups": [pred_dict]})
+        )
+        assert result["overall_score"] == pytest.approx(0.25)
+
+
+def test_compare_drops_unscored_list_pairs_without_one_fallback():
+    """compare() drops None pairs instead of falling back to 1.0."""
+    gt = DecisionItems(items=[DecisionItem(), DecisionItem(urgent=True, intent="ask")])
+    pred = DecisionItems.from_json(
+        {"items": [{}, {"urgent": False, "intent": "complain"}]}
+    )
+
+    assert gt.compare(pred) == pytest.approx(0.0)
+    assert gt.compare_with(pred)["overall_score"] == pytest.approx(0.0)
+
+
 def test_explain_list_verdict_does_not_read_raw_as_one_score():
     """A list's raw is a coverage-scaled mean, so the verdict does not compare
     it to the per-element threshold: 'banxxx' scored 0.5, not the 0.25 shown."""
