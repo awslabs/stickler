@@ -6,8 +6,6 @@ from collections.abc import Set as abc_Set
 from decimal import Decimal
 from typing import Any, Dict, Optional
 
-import numpy as np
-
 from stickler.comparators.base import BaseComparator
 from stickler.utils.canonical import canonicalize_json_sorted
 
@@ -168,32 +166,12 @@ def _normalize_member(value: Any, fold: bool, *, tuple_context: bool = False) ->
         # nested sets. Preserve that context through each container.
         text = repr(value) if tuple_context else str(value)
         return (str, text.casefold() if fold else text)
-    if _is_nan(value):
-        # A float NaN is absent under the shared policy (BaseComparator.compare),
-        # and two absent values score 1.0. A set tests membership with ==, and
-        # NaN != NaN, so give every NaN one marker to make that hold for members.
-        # Keep numpy families distinct even when their printed text is "nan".
-        if isinstance(value, float):
-            # np.float64 subclasses float, so the two read as one absent value.
-            return (float, "nan")
-        if isinstance(value, Decimal):
-            # The text keeps -NaN and NaN123 apart from NaN, as the scalar does.
-            return (Decimal, str(value))
-        return (type(value), "nan")
+    if isinstance(value, float) and math.isnan(value):
+        # np.float64 subclasses float; both are absent under the shared policy.
+        return (float, "nan")
+    if isinstance(value, Decimal) and value.is_nan():
+        # Keep the sign and payload, including for Decimal subclasses.
+        return (Decimal, str(value))
+    # Other NumPy NaNs already print as "nan", retaining their concrete type.
     text = str(value)
     return (type(value), text.casefold() if fold else text)
-
-
-def _is_nan(value: Any) -> bool:
-    """A NaN of any real-number type: a Python float, a numpy float scalar or 0-d
-    array, or a ``Decimal``. ``isinstance(value, float)`` misses the last two
-    families, as it misses ``np.float32`` everywhere else.
-    """
-    if isinstance(value, float):
-        return math.isnan(value)
-    if isinstance(value, Decimal):
-        return value.is_nan()
-    dtype = getattr(value, "dtype", None)
-    if getattr(value, "ndim", None) == 0 and getattr(dtype, "kind", None) == "f":
-        return bool(np.isnan(value))
-    return False
