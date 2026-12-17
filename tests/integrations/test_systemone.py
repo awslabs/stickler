@@ -467,12 +467,20 @@ class TestPublishedShapes:
         answer = {"type": "choice", "probabilities": {"billing": value, "sales": 0.3}}
         assert normalize_answer(spec, answer).p_top == pytest.approx(0.7)
 
-    def test_a_numpy_integer_is_a_probability(self):
-        """``np.int64`` is not an ``int`` subclass, so the old check refused it too."""
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param(np.int64(1), id="np.int64"),
+            pytest.param(np.array(1, dtype=np.int64), id="0-d-signed-array"),
+            pytest.param(np.array(1, dtype=np.uint64), id="0-d-unsigned-array"),
+        ],
+    )
+    def test_a_numpy_integer_is_a_probability(self, value):
+        """Integer scalars and zero-dimensional arrays are valid probabilities."""
         spec = spec_from_question("choice", {"billing": None, "sales": None})
         answer = {
             "type": "choice",
-            "probabilities": {"billing": np.int64(1), "sales": 0},
+            "probabilities": {"billing": value, "sales": 0},
         }
         assert normalize_answer(spec, answer).p_top == pytest.approx(1.0)
 
