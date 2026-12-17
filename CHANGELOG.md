@@ -14,6 +14,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`NumericComparator` matches a difference exactly at its tolerance.**
+  Upgrade note: scores move for a difference exactly at the tolerance, which
+  now matches. The exact decimal difference was compared against the float's binary value, so
+  `absolute_tolerance=0.3` failed `8.0` against `8.3` while `0.5` passed `2.0`
+  against `2.5`. `absolute_tolerance`, `tolerance` and `relative_tolerance` are
+  now read as written
+  ([#648](https://github.com/awslabs/stickler/issues/648)).
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
