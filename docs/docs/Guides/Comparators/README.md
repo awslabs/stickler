@@ -617,7 +617,7 @@ the partial credit its strings would get as separate `str` fields: `("Acme Corp"
 model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
 scores 0.0. A tuple or set inside a `List[Any]` still uses the list's comparator.
 
-Nested `BaseModel` fields and dicts default to ANLS\*; nested `StructuredModel` fields are scored field by field. A plain model in a field annotated `Any`, `object`, or a union that does not name the model scores `0.0` (`fd=1`) and warns; annotate the field with the model class, or declare `ANLSStarComparator`. See [Classification Logic](../../Advanced/classification-logic.md).
+Nested `BaseModel` fields and dicts default to ANLS\*; nested `StructuredModel` fields are scored field by field. A plain model in a field annotated `Any`, `object`, `List[Any]`, or any union, even one that includes the model, scores `0.0` (`fd=1`) and warns; annotate the field with the model class alone, or declare `ANLSStarComparator`. See [Classification Logic](../../Advanced/classification-logic.md).
 
 ---
 

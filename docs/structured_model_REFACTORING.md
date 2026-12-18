@@ -309,7 +309,7 @@ class Event(StructuredModel):
 event1 = Event(name="Meeting", timestamp=datetime(2024, 1, 1, 10, 0, 0))
 event2 = Event(name="Meeting", timestamp=datetime(2024, 1, 1, 10, 30, 0))
 result = event1.compare_with(event2)
-print(result["field_scores"]["timestamp"])  # ~0.5 with the values above
+print(result["field_scores"]["timestamp"])  # 0.0 (raw 0.5 is clipped below threshold=0.8)
 ```
 
 #### Step 3: Update the Dispatcher (if needed)
