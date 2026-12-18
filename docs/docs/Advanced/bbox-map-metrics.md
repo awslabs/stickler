@@ -13,7 +13,11 @@ Bounding box evaluation is useful when your extraction pipeline returns spatial 
 - Signature detection and localization
 - Logo identification on documents
 - Key-value pair localization on invoices and forms
-- Table cell boundary detection
+- Table cell boundary detection (one box per cell field in a `List[Cell]`)
+
+### Scope
+
+Each field path carries at most one ground-truth box and one predicted box. List items are paired by Stickler's value matching, not by IoU, so a `List[Cell]` with one box per cell works. Use this for where on the page a field was found. It is not an object detector, and boxes are not page-aware (for a multi-page document, compare each page as its own document).
 
 ## JSON Structure
 
@@ -123,7 +127,7 @@ print(f"mAP@.50:       {bbox_metrics['map_50']:.3f}")
 print(f"Coverage: {bbox_metrics['coverage']}")
 ```
 
-`BBoxMAPAccumulator` implements the same `PostComparisonAccumulator` interface as `ConfidenceAccumulator`, so it supports `get_state()` / `load_state()` / `merge_state()` for checkpointing and distributed (sharded) evaluation.
+`BBoxMAPAccumulator` implements the [Custom Accumulators](custom-accumulators.md) (`PostComparisonAccumulator`) interface, so it supports `get_state()` / `load_state()` / `merge_state()` for checkpointing and distributed (sharded) evaluation.
 
 ### Combining with confidence metrics
 
@@ -221,13 +225,7 @@ Two things worth knowing about the class denominator:
 - **Macro-average over classes.** Each field-type class weighs equally regardless of how many observations it has — a class seen once counts the same as one seen a thousand times. A class enters the mean if *any* document carried a ground-truth box for it.
 - **List indices are normalized into one class.** `LineItems[0].StartDate` and `LineItems[2].StartDate` are grouped under `LineItems[].StartDate`, so AP is measured per field-type rather than per list slot.
 
-This is a different universe from `coverage`, which counts per-(document, field) occurrences. The two will not line up by construction; `mean_ap` answers "how well is each field-type localized on average" while `coverage` answers "what fraction of compared fields carried a bounding box". When no field carries a ground-truth box, `mean_ap` is `None`.
-
-### Scope
-
-This implementation matches the COCO/pycocotools **AP definition** — precision envelope, 101-point interpolation, and averaging over the IoU-threshold range. It is **not** a full object-detection evaluator: there is no greedy assignment of many predicted boxes to many ground-truth boxes per image. Each document field carries at most one ground-truth box and one predicted box, and they are paired by the field path (`expected_key` / `actual_key`) that the comparison already establishes. This is the right model for document field localization (each field has a single location), but it means the metric is not interchangeable with COCO mAP on detection datasets where a field/class can contain multiple instances per image.
-
-Boxes have no page. They are compared by coordinates alone, and a key such as `_page` is ignored, so a box on page 1 and a prediction with the same coordinates on page 3 score IoU `1.0`. For a multi-page document, compare each page as its own document ([#339](https://github.com/awslabs/stickler/issues/339)).
+`coverage` counts (document, field) pairs; `mean_ap` averages field types. When no field carries a ground-truth box, `mean_ap` is `None`.
 
 ## Result Structure
 
