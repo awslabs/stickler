@@ -81,4 +81,8 @@ The example script and the test suite need a clone, see [Development Setup](Cont
 
 ## Troubleshooting
 
-See [Known Issues](known-issues.md) for platform-specific problems (e.g., NumPy/GCC compatibility on RHEL).
+See [Known Issues](known-issues.md) for platform-specific problems (e.g., NumPy wheel availability on older Linux).
+
+## Next
+
+- [Ultra Quick Start](ultra-quick-start.md) — evaluate a Pydantic model with zero configuration
