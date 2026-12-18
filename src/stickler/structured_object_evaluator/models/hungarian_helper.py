@@ -177,12 +177,18 @@ class HungarianHelper:
     ) -> tuple[List[Any], List[bool]]:
         """Match scorable GT items before unasked-only GT items (#706).
 
-        Prevents an unasked-only GT item (which scores 1.0 under compare())
-        from stealing a prediction from an asked GT item. Returns
-        ``(matched_pairs, unscored_flags)`` where ``unscored_flags`` caches
-        ``is_unscored_gt_item`` per ``gt_list`` element.
+        Uses a single Hungarian solve where scorable GT rows strictly dominate
+        unasked-only GT rows (even at 0.0 similarity), while unasked-only GT
+        rows still break ties among predictions that scorable rows are
+        indifferent between. Returns ``(matched_pairs, unscored_flags)`` with
+        original unscaled similarity scores.
         """
+        from stickler.algorithms.hungarian import _MUNKRES
+
         unscored_flags = [is_unscored_gt_item(item) for item in gt_list]
+        if not gt_list or not pred_list:
+            return [], unscored_flags
+
         scorable_gt_indices = [
             idx for idx, is_unscored in enumerate(unscored_flags) if not is_unscored
         ]
@@ -196,25 +202,81 @@ class HungarianHelper:
             ]
             return matched_pairs, unscored_flags
 
-        scorable_info = self.get_complete_matching_info(
-            [gt_list[i] for i in scorable_gt_indices], pred_list
-        )
-        matched_pairs = [
-            (scorable_gt_indices[i], j, score)
-            for i, j, score in scorable_info["matched_pairs"]
-        ]
-        matched_pred_1 = {j for _, j, _ in matched_pairs}
-        remaining_pred_indices = [
-            j for j in range(len(pred_list)) if j not in matched_pred_1
-        ]
-        if remaining_pred_indices:
-            unscored_info = self.get_complete_matching_info(
-                [gt_list[i] for i in unscored_gt_indices],
-                [pred_list[j] for j in remaining_pred_indices],
+        with defer_pair_warnings():
+            n_gt = len(gt_list)
+            n_pred = len(pred_list)
+            sim_matrix = [
+                [self.hungarian._score(gt_list[i], pred_list[j]) for j in range(n_pred)]
+                for i in range(n_gt)
+            ]
+
+            asked_vals = [
+                sim_matrix[i][j] for i in scorable_gt_indices for j in range(n_pred)
+            ]
+            unasked_vals = [
+                sim_matrix[i][j] for i in unscored_gt_indices for j in range(n_pred)
+            ]
+
+            distinct_asked = sorted(set(asked_vals))
+            min_pos_diff = (
+                min(b - a for a, b in zip(distinct_asked, distinct_asked[1:]))
+                if len(distinct_asked) >= 2
+                else 1.0
             )
-            matched_pairs.extend(
-                (unscored_gt_indices[i], remaining_pred_indices[j], score)
-                for i, j, score in unscored_info["matched_pairs"]
+
+            asked_min = min(asked_vals)
+            unasked_min = min(unasked_vals)
+            unasked_max = max(unasked_vals)
+            unasked_span = max(1.0, unasked_max - unasked_min)
+
+            # Scale unasked rows so their combined spread is at most half of
+            # the smallest positive asked difference, and shift asked rows so
+            # even the lowest asked score beats all unasked rows combined.
+            scale = min(
+                1e-6,
+                min_pos_diff / (2.0 * len(unscored_gt_indices) * unasked_span),
             )
+            max_unasked_contrib = len(unscored_gt_indices) * unasked_span * scale
+            asked_bonus = max_unasked_contrib - asked_min + 1.0
+
+            adj_matrix = []
+            for i in range(n_gt):
+                if unscored_flags[i]:
+                    row = [
+                        (sim_matrix[i][j] - unasked_min) * scale for j in range(n_pred)
+                    ]
+                else:
+                    row = [sim_matrix[i][j] + asked_bonus for j in range(n_pred)]
+                adj_matrix.append(row)
+
+            max_adj = max(val for row in adj_matrix for val in row)
+            cost_matrix = [[max_adj - val for val in row] for row in adj_matrix]
+
+            excluded_pairs = set()
+            if self.hungarian.is_pair_excluded is not None:
+                for i, gt_item in enumerate(gt_list):
+                    for j, pred_item in enumerate(pred_list):
+                        if self.hungarian.is_pair_excluded(gt_item, pred_item):
+                            excluded_pairs.add((i, j))
+                if excluded_pairs:
+                    allowed = [
+                        cost_matrix[i][j]
+                        for i in range(n_gt)
+                        for j in range(n_pred)
+                        if (i, j) not in excluded_pairs
+                    ]
+                    highest = max(allowed, default=0.0)
+                    spread = highest - min(allowed, default=0.0)
+                    excluded_cost = highest + min(n_gt, n_pred) * spread + 1.0
+                    for i, j in excluded_pairs:
+                        cost_matrix[i][j] = excluded_cost
+
+            matched_indices = [
+                pair
+                for pair in _MUNKRES.compute(cost_matrix)
+                if tuple(pair) not in excluded_pairs
+            ]
+
+        matched_pairs = [(i, j, sim_matrix[i][j]) for i, j in matched_indices]
         matched_pairs.sort(key=lambda pair: (pair[0], pair[1]))
         return matched_pairs, unscored_flags

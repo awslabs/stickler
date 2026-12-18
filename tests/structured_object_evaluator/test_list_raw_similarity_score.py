@@ -336,6 +336,74 @@ def test_compare_drops_unscored_list_pairs_without_one_fallback():
     assert gt.compare_with(pred)["overall_score"] == pytest.approx(0.0)
 
 
+def test_outer_list_score_is_independent_of_predicted_item_order():
+    """Asked-row ties break by unasked-row score rather than prediction list order."""
+
+    class Group(StructuredModel):
+        items: Optional[List[DecisionItem]] = ComparableField(default=None)
+
+    class Doc(StructuredModel):
+        groups: Optional[List[Group]] = ComparableField(default=None)
+
+    fa = {"urgent": False, "intent": "ask"}
+    fc = {"urgent": False, "intent": "complain"}
+    ta = {"urgent": True, "intent": "ask"}
+    gold = Doc.from_json({"groups": [{"items": [fa]}, {"items": [{}]}, {"items": [fc]}]})
+    x, y, z = {"items": [fa]}, {"items": [{}]}, {"items": [ta, {}]}
+
+    for pred_order in ([x, y, z], [x, z, y]):
+        pred = Doc.from_json({"groups": pred_order})
+        result = gold.compare_with(pred, include_confusion_matrix=True)
+        overall = result["confusion_matrix"]["fields"]["groups"]["overall"]
+        assert result["overall_score"] == pytest.approx(0.5)
+        assert gold.compare(pred) == pytest.approx(0.5)
+        assert (overall["tp"], overall["fd"]) == (2, 1)
+
+
+def test_unasked_list_with_extra_pred_item_scores_zero_in_compare():
+    """Extra predicted items still count against coverage in scalar compare()."""
+    gt = DecisionItems(items=[DecisionItem()])
+    pred = DecisionItems.from_json(
+        {"items": [{}, {"urgent": True, "intent": "ask"}]}
+    )
+    assert gt.compare(pred) == pytest.approx(0.0)
+    assert gt.compare_with(pred)["overall_score"] == pytest.approx(0.0)
+
+
+def test_outer_list_score_is_independent_of_predicted_item_order():
+    """Asked-row ties break by unasked-row score rather than prediction list order."""
+
+    class Group(StructuredModel):
+        items: Optional[List[DecisionItem]] = ComparableField(default=None)
+
+    class Doc(StructuredModel):
+        groups: Optional[List[Group]] = ComparableField(default=None)
+
+    fa = {"urgent": False, "intent": "ask"}
+    fc = {"urgent": False, "intent": "complain"}
+    ta = {"urgent": True, "intent": "ask"}
+    gold = Doc.from_json(
+        {"groups": [{"items": [fa]}, {"items": [{}]}, {"items": [fc]}]}
+    )
+    x, y, z = {"items": [fa]}, {"items": [{}]}, {"items": [ta, {}]}
+
+    for pred_order in ([x, y, z], [x, z, y]):
+        pred = Doc.from_json({"groups": pred_order})
+        result = gold.compare_with(pred, include_confusion_matrix=True)
+        overall = result["confusion_matrix"]["fields"]["groups"]["overall"]
+        assert result["overall_score"] == pytest.approx(0.5)
+        assert gold.compare(pred) == pytest.approx(0.5)
+        assert (overall["tp"], overall["fd"]) == (2, 1)
+
+
+def test_unasked_list_with_extra_pred_item_scores_zero_in_compare():
+    """Extra predicted items still count against coverage in scalar compare()."""
+    gt = DecisionItems(items=[DecisionItem()])
+    pred = DecisionItems.from_json({"items": [{}, {"urgent": True, "intent": "ask"}]})
+    assert gt.compare(pred) == pytest.approx(0.0)
+    assert gt.compare_with(pred)["overall_score"] == pytest.approx(0.0)
+
+
 def test_explain_list_verdict_does_not_read_raw_as_one_score():
     """A list's raw is a coverage-scaled mean, so the verdict does not compare
     it to the per-element threshold: 'banxxx' scored 0.5, not the 0.25 shown."""
