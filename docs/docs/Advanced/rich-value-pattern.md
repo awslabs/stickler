@@ -8,7 +8,7 @@ The Rich Value Pattern lets fields carry metadata alongside their actual values.
 
 ## The Convention
 
-A rich value is any JSON dict with a `_value` key. The underscore prefix prevents collision with user data.
+A dict is a rich value if and only if it contains a `_value` key; dicts without `_value` are treated as regular nested data and passed through to pydantic unchanged. The underscore prefix prevents collision with user data.
 
 ```json
 {
@@ -119,8 +119,14 @@ All three fields produce the same model values. The first two are unwrapped from
 
 **All keys inside a rich value wrapper must use an underscore prefix.** This is enforced with a warning at parse time. Non-prefixed keys will still be stored in extras, but a `UserWarning` is emitted to help you catch the issue early.
 
+| Key in rich value | Where it goes | How to access it |
+|---|---|---|
+| `_value` | Model field value | `pred.field_name` |
+| `_confidence` | Confidence store | `pred.get_field_confidence("field_name")` |
+| `_bbox`, `_handwritten`, etc. | Extras store | `pred.get_field_extras("field_name")` |
+
 !!! note "Reserved namespace"
-    Underscore-prefixed keys (`_*`) inside a rich value wrapper are a reserved namespace owned by stickler. Any dict containing a `_value` key is treated as a wrapper, and stickler may extract additional `_`-prefixed keys (`_confidence`, `_bbox`, `_source_span`, ...) into typed accessors as the schema grows. Don't ship `{"_value": x}` payloads where `_value` is meant to be user data — wrap once at the boundary, or use a different key name.
+    Underscore-prefixed keys (`_*`) inside a rich value wrapper are a reserved namespace owned by stickler, which may extract additional `_`-prefixed keys (`_confidence`, `_bbox`, `_source_span`, ...) into typed accessors as the schema grows. Don't ship `{"_value": x}` payloads where `_value` is meant to be user data — wrap once at the boundary, or use a different key name.
 
 !!! note "Reserved top-level dunder names"
     The following keys cannot appear at the top level of a payload passed to `StructuredModel.from_json()`:
@@ -130,22 +136,6 @@ All three fields produce the same model values. The first two are unwrapped from
     - `__stickler_field_extras__`
 
     These names back library-managed metadata stores on the model instance. Allowing them through `extra: "allow"` would let user data silently shadow stickler's own state. `from_json()` raises `ValueError` if any of them appear in the input dict.
-
-| Key in rich value | Where it goes | How to access it |
-|---|---|---|
-| `_value` | Model field value | `pred.field_name` |
-| `_confidence` | Confidence store | `pred.get_field_confidence("field_name")` |
-| `_bbox`, `_handwritten`, etc. | Extras store | `pred.get_field_extras("field_name")` |
-
-## Detection Rule
-
-A dict is a rich value if and only if it contains a `_value` key. The underscore prefix is chosen because:
-
-- It's conventionally "private/system" in Python and JSON
-- It's extremely unlikely to appear as a real data key
-- It's visually distinct from user data keys
-
-Dicts without `_value` are treated as regular nested data and passed through to pydantic unchanged.
 
 ### Deprecated legacy shape
 
@@ -165,9 +155,7 @@ The confidence evaluation module consumes `_confidence` values from rich values.
 
 ## JSONL Serialization
 
-When a prediction is created via `from_json()` with rich values, the original JSON is stored on the model instance. When `compare_with()` runs, this raw JSON is included in the result as `prediction_raw`. This enables the map/reduce pattern: compare individual documents, save results to JSONL, and later aggregate them via `update_from_comparison_result()` with full confidence and bounding-box (mAP) metric support.
-
-See [Bulk Evaluation: Map/Reduce](../Guides/Evaluation/bulk-evaluation.md#mapreduce-single-doc-compare-bulk-aggregate) for the full pattern.
+When `from_json()` unwraps rich values, `compare_with()` includes `prediction_raw` in its result so serialized JSONL results can be aggregated later without the original model instances. See [Map/Reduce Evaluation](map-reduce-evaluation.md).
 
 ## Metadata Types
 
