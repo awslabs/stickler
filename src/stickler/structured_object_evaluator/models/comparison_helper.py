@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from stickler.comparators.base import BaseComparator
 from stickler.comparators.exact import ExactComparator
 
-from .hungarian_helper import HungarianHelper
+from .hungarian_helper import HungarianHelper, partition_scored_pairs
 from .null_helper import NullHelper
 from .optional_annotation import (
     is_union,
@@ -477,16 +477,16 @@ class ComparisonHelper:
         if (gt_list or pred_list) and all(
             isinstance(item, StructuredModel) for item in gt_list[:1] + pred_list[:1]
         ):
-            # For StructuredModel lists, we need to use individual comparison scoring for consistency
-            # Use HungarianHelper to get optimal pairings - OPTIMIZED: Single call gets all info
-            hungarian_info = hungarian_helper.get_complete_matching_info(
-                gt_list, pred_list
+            # Pair scorable GT items before unasked-only GT items so an unasked
+            # GT item never steals a prediction from an asked GT item (#706).
+            matched_pairs, unscored_flags = (
+                hungarian_helper.get_scorable_first_matching_info(gt_list, pred_list)
             )
-            matched_pairs = hungarian_info["matched_pairs"]
 
             # CRITICAL FIX: Replace raw scores with threshold-applied scores from individual comparison
             # This ensures consistency between individual and list comparison results
             threshold_corrected_pairs = []
+            reporting_pairs = []
             for gt_idx, pred_idx, raw_score in matched_pairs:
                 if gt_idx < len(gt_list) and pred_idx < len(pred_list):
                     gt_item = gt_list[gt_idx]
@@ -499,16 +499,50 @@ class ComparisonHelper:
                     threshold_corrected_pairs.append(
                         (gt_idx, pred_idx, threshold_applied_score)
                     )
+                    if matching_sink is not None:
+                        reporting_score = (
+                            threshold_applied_score
+                            if threshold_applied_score is not None
+                            else gt_item.compare(pred_item)
+                        )
+                        reporting_pairs.append((gt_idx, pred_idx, reporting_score))
                 else:
                     threshold_corrected_pairs.append((gt_idx, pred_idx, raw_score))
+                    if matching_sink is not None:
+                        reporting_pairs.append((gt_idx, pred_idx, raw_score))
 
-            # Replace matched_pairs with threshold-corrected version
-            matched_pairs = threshold_corrected_pairs
+            scoring_pairs, scoring_gt_list, scoring_pred_list, unscored_gt_indices = (
+                partition_scored_pairs(
+                    threshold_corrected_pairs, gt_list, pred_list, unscored_flags
+                )
+            )
 
             # Use a very low threshold since we've already applied thresholds in individual comparison
             classification_threshold = (
                 0.01  # Almost everything that's not 0.0 should be TP
             )
+            result = ComparisonHelper.unordered_list_metrics(
+                matched_pairs=scoring_pairs,
+                clip_under_threshold=clip_under_threshold,
+                gt_list=scoring_gt_list,
+                pred_list=scoring_pred_list,
+                classification_threshold=classification_threshold,
+                matching_sink=matching_sink,
+            )
+            if (
+                not scoring_pairs
+                and unscored_gt_indices
+                and not scoring_gt_list
+                and not scoring_pred_list
+            ):
+                result["overall_score"] = None
+                result["raw_overall_score"] = None
+            if matching_sink is not None:
+                matching_sink["pairs"] = [
+                    (gt_indices[i], pred_indices[j], score)
+                    for i, j, score in reporting_pairs
+                ]
+            return result
         else:
             # Use the provided comparator for other types
             # CRITICAL FIX: Use match_threshold=0.0 to capture ALL matches, not just those above threshold
@@ -537,8 +571,12 @@ class ComparisonHelper:
             classification_threshold = threshold
 
             matched_pairs = _match_non_structured_lists(
-                gt_list, pred_list, comparator,
-                model_cls=model_cls, field_name=field_name, warn_selected=True,
+                gt_list,
+                pred_list,
+                comparator,
+                model_cls=model_cls,
+                field_name=field_name,
+                warn_selected=True,
             )
 
         result = ComparisonHelper.unordered_list_metrics(
@@ -551,8 +589,7 @@ class ComparisonHelper:
         )
         if matching_sink is not None:
             matching_sink["pairs"] = [
-                (gt_indices[i], pred_indices[j], score)
-                for i, j, score in matched_pairs
+                (gt_indices[i], pred_indices[j], score) for i, j, score in matched_pairs
             ]
         return result
 
@@ -592,7 +629,9 @@ class ComparisonHelper:
         ]
         if matching_sink is not None:
             matching_sink.update(
-                pairs=matched_pairs, threshold=classification_threshold, verdicts=verdicts
+                pairs=matched_pairs,
+                threshold=classification_threshold,
+                verdicts=verdicts,
             )
 
         for is_match in verdicts:

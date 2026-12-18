@@ -114,7 +114,7 @@ Leaving the omitted options out and relying on `on_invalid="missing"` instead wo
 
 ## Unasked vs missing
 
-- **Unasked**: gold is `None`. The field is left out of every decision metric, the coverage denominator, and the document's `field_scores` and `overall_score`.
+- **Unasked**: gold is `None`. The field is left out of every decision metric, the coverage denominator, and the document's `field_scores` and `overall_score`. When a document (or nested model/list with no unmatched scorable gold or extra predicted items) has no asked decisions at all, `compare_with()` returns `overall_score=None` and `BulkStructuredModelEvaluator` excludes it from `weighted_overall_score`.
 - **Missing**: gold exists but no answer came back (refused, errored, timed out). It counts as wrong for `accuracy`, is excluded from calibration and from `answered_accuracy`, and is counted in `coverage`.
 - **Rejected**: an answer came back but could not be scored, on a field with `on_invalid="missing"`. It is treated like a missing answer, and counted separately in `coverage`.
 

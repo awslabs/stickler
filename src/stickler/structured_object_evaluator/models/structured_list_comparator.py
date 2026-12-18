@@ -11,7 +11,10 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from .comparable_field import ComparableField
 from .comparison_helper import ComparisonHelper
-from .hungarian_helper import HungarianHelper
+from .hungarian_helper import (
+    HungarianHelper,
+    partition_scored_pairs,
+)
 from .metrics_helper import MetricsHelper
 from .null_helper import NullHelper
 from .reporting_context import ReportingContext
@@ -26,7 +29,9 @@ class StructuredListComparator:
     """Handles comparison of List[StructuredModel] fields using Hungarian matching."""
 
     def __init__(
-        self, parent_model: "StructuredModel", report_context: ReportingContext | None = None
+        self,
+        parent_model: "StructuredModel",
+        report_context: ReportingContext | None = None,
     ):
         """Initialize the comparator with reference to parent model.
 
@@ -85,6 +90,7 @@ class StructuredListComparator:
             _matched_gt_indices,
             _matched_pred_indices,
             verdicts,
+            unscored_flags,
         ) = self._calculate_object_level_metrics(gt_list, pred_list, match_threshold)
 
         # The field's score and its unclipped twin (#330).
@@ -104,11 +110,11 @@ class StructuredListComparator:
             matching,
             verdicts=verdicts,
             clip=self._list_clip(field_name),
+            unscored_flags=unscored_flags,
         )
         if matching is not None:
             matching["pairs"] = [
-                (gt_indices[i], pred_indices[j], score)
-                for i, j, score in matched_pairs
+                (gt_indices[i], pred_indices[j], score) for i, j, score in matched_pairs
             ]
             matching["pair_results"] = {
                 (gt_indices[i], pred_indices[j]): child
@@ -174,10 +180,14 @@ class StructuredListComparator:
         Returns:
             Object metrics, pairs, matched GT/prediction indices, and pair verdicts.
         """
-        # Use Hungarian matching for OBJECT-LEVEL counts
+        # Use Hungarian matching for OBJECT-LEVEL counts.
+        # Pair scorable GT items before unasked-only GT items so an unasked
+        # GT item (which scores 1.0 under compare()) never steals a prediction
+        # from an asked GT item (#706).
         hungarian_helper = HungarianHelper()
-        hungarian_info = hungarian_helper.get_complete_matching_info(gt_list, pred_list)
-        matched_pairs = hungarian_info["matched_pairs"]
+        matched_pairs, unscored_flags = (
+            hungarian_helper.get_scorable_first_matching_info(gt_list, pred_list)
+        )
 
         # Count OBJECTS, not individual fields
         tp_objects = 0  # Objects whose similarity meets match_threshold
@@ -216,6 +226,7 @@ class StructuredListComparator:
             matched_gt_indices,
             matched_pred_indices,
             verdicts,
+            unscored_flags,
         )
 
     def _calculate_struct_list_similarity(
@@ -227,6 +238,7 @@ class StructuredListComparator:
         matching: Dict[str, Any] | None = None,
         verdicts: List[bool] | None = None,
         clip: bool = False,
+        unscored_flags: List[bool] | None = None,
     ) -> tuple:
         """Calculate the score of a structured list, and its unclipped twin.
 
@@ -280,30 +292,65 @@ class StructuredListComparator:
                 )
             else:
                 threshold_corrected_pairs.append((gt_idx, pred_idx, raw_score))
-        
-        # Feeds the score only: counts come from `verdicts` (the element
-        # class's `match_threshold`), and the field's clip is applied below.
+
+        # Unscored matched objects and unmatched GT objects with nothing asked
+        # remain valid object-level matches/omissions, but contribute neither a
+        # numeric score nor list-score coverage.
+        if unscored_flags is None:
+            from .hungarian_helper import is_unscored_gt_item
+
+            unscored_flags = [is_unscored_gt_item(item) for item in gt_list]
+        scoring_pairs, scoring_gt_list, scoring_pred_list, unscored_gt_indices = (
+            partition_scored_pairs(
+                threshold_corrected_pairs, gt_list, pred_list, unscored_flags
+            )
+        )
+
+        # Preserve the existing empty-list semantics. Return (None, None) only
+        # when matched objects exist and no unmatched objects remain on either
+        # side; otherwise score the remaining unmatched objects against coverage.
+        if not scoring_pairs:
+            if not matched_pairs and not gt_list and not pred_list:
+                return 1.0, 1.0
+            if unscored_gt_indices and not scoring_gt_list and not scoring_pred_list:
+                return None, None
+
+        scoring_verdicts = (
+            [
+                is_match
+                for (_, _, score), is_match in zip(
+                    threshold_corrected_pairs, verdicts, strict=True
+                )
+                if score is not None
+            ]
+            if verdicts is not None
+            else None
+        )
+
         classification_threshold = 0.01
 
         match_result = ComparisonHelper.unordered_list_metrics(
-            threshold_corrected_pairs, gt_list, pred_list, classification_threshold
+            scoring_pairs,
+            scoring_gt_list,
+            scoring_pred_list,
+            classification_threshold,
         )
         raw_score = match_result.get("raw_overall_score", 0.0)
 
-        # `clip_under_threshold` on the list field: a pair the element class's
-        # `match_threshold` rejected (an FD, per `verdicts`) contributes 0.0
-        # instead of its partial score (#415). It defaults to off, so a list
-        # that does not set it scores as before. The counts were settled by
-        # `verdicts` and do not move, and `raw_score` stays unclipped.
-        if clip and verdicts is not None:
-            threshold_corrected_pairs = [
+        # Apply list-level clipping only to the scored pairs. The original
+        # verdicts and object-level counts remain unchanged.
+        if clip and scoring_verdicts is not None:
+            clipped_pairs = [
                 (gt_idx, pred_idx, score if is_match else 0.0)
                 for (gt_idx, pred_idx, score), is_match in zip(
-                    threshold_corrected_pairs, verdicts, strict=True
+                    scoring_pairs, scoring_verdicts, strict=True
                 )
             ]
             match_result = ComparisonHelper.unordered_list_metrics(
-                threshold_corrected_pairs, gt_list, pred_list, classification_threshold
+                clipped_pairs,
+                scoring_gt_list,
+                scoring_pred_list,
+                classification_threshold,
             )
 
         score = match_result.get("overall_score", 0.0)
@@ -346,7 +393,9 @@ class StructuredListComparator:
             # Filter to good matches only - poor matches get no recursive analysis
             good_matched_pairs = [
                 (gt_idx, pred_idx, similarity)
-                for (gt_idx, pred_idx, similarity), is_match in zip(matched_pairs, verdicts)
+                for (gt_idx, pred_idx, similarity), is_match in zip(
+                    matched_pairs, verdicts
+                )
                 if is_match
                 and gt_idx < len(gt_list)
                 and pred_idx < len(pred_list)
@@ -405,14 +454,16 @@ class StructuredListComparator:
                         )
                     else:
                         # Handle primitive fields with simple aggregation - ONLY for good matches
-                        field_details[sub_field_name] = self._handle_non_hierarchical_field(
-                            sub_field_name,
-                            gt_list,
-                            pred_list,
-                            pairs,
-                            owner,
-                            reader,
-                            may_fall_back,
+                        field_details[sub_field_name] = (
+                            self._handle_non_hierarchical_field(
+                                sub_field_name,
+                                gt_list,
+                                pred_list,
+                                pairs,
+                                owner,
+                                reader,
+                                may_fall_back,
+                            )
                         )
 
         return field_details
@@ -458,6 +509,14 @@ class StructuredListComparator:
                 gt_item = gt_list[gt_idx]
                 gt_sub_value = getattr(gt_item, sub_field_name, None)
                 pred_sub_value = getattr(pred_list[pred_idx], sub_field_name, None)
+                field_info = type(gt_item).model_fields.get(sub_field_name)
+                field_extra = getattr(field_info, "json_schema_extra", None)
+
+                # An unasked decision field contributes no nested evaluation metrics.
+                if gt_sub_value is None and getattr(
+                    field_extra, "_decision_spec", None
+                ):
+                    continue
                 by_value = not _routes_directly(reader or type(gt_item), sub_field_name)
 
                 if by_value:
@@ -693,7 +752,9 @@ class StructuredListComparator:
 
         See: https://github.com/awslabs/stickler/issues/33
         """
-        is_simple_list = _annotation_is_list(owner.model_fields[sub_field_name].annotation)
+        is_simple_list = _annotation_is_list(
+            owner.model_fields[sub_field_name].annotation
+        )
         # Classify through the dispatcher, as top level does. Calling the
         # comparator directly skipped its guards, so a dict it cannot score
         # raised instead of scoring an FD (#400). A list-annotated field, such
