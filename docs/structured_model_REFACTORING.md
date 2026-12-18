@@ -267,12 +267,15 @@ Example: a basic datetime comparator.
 
 ```python
 from datetime import datetime
+from typing import Optional
 
 from stickler.comparators.base import BaseComparator
 
 
 class DateTimeComparator(BaseComparator):
-    def __init__(self, max_diff_seconds: float = 86400.0, threshold: float = 0.7):
+    DEFAULT_THRESHOLD = 0.7
+
+    def __init__(self, max_diff_seconds: float = 86400.0, threshold: Optional[float] = None):
         super().__init__(threshold=threshold)
         self.max_diff_seconds = max_diff_seconds
 
@@ -306,7 +309,7 @@ class Event(StructuredModel):
 event1 = Event(name="Meeting", timestamp=datetime(2024, 1, 1, 10, 0, 0))
 event2 = Event(name="Meeting", timestamp=datetime(2024, 1, 1, 10, 30, 0))
 result = event1.compare_with(event2)
-print(result["field_scores"]["timestamp"])  # ~0.5 with the values above
+print(result["field_scores"]["timestamp"])  # 0.0 (raw 0.5 is clipped below threshold=0.8)
 ```
 
 #### Step 3: Update the Dispatcher (if needed)

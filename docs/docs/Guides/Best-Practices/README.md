@@ -127,17 +127,7 @@ class Invoice(StructuredModel):
 
 ### Comparator speed ranking
 
-Comparators vary significantly in computational cost. Choose the simplest comparator that meets your accuracy needs.
-
-| Comparator                | Relative Speed | When to Use                                |
-| ------------------------- | -------------- | ------------------------------------------ |
-| `ExactComparator`       | Fastest        | IDs, codes, booleans, enums                |
-| `NumericComparator`     | Fast           | Prices, quantities, measurements           |
-| `LevenshteinComparator` | Fast           | Names, addresses, short text               |
-| `FuzzyComparator`       | Moderate       | Descriptions, token-order-independent text |
-| `BERTComparator`        | Slow           | Deep semantic similarity                   |
-| `SemanticComparator`    | Slow           | Embedding-based semantic comparison        |
-| `LLMComparator`         | Slowest        | Complex semantic evaluation with reasoning |
+Comparators vary significantly in computational cost. Choose the simplest comparator that meets your accuracy needs; see [Which Comparator Should I Use?](../Comparators/README.md#which-comparator-should-i-use) for speed and AWS requirements across all comparators.
 
 ### Use bulk evaluation for large datasets
 
