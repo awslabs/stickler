@@ -4236,7 +4236,7 @@ requires-dist = [
     { name = "mkdocs-awesome-nav", marker = "extra == 'dev'" },
     { name = "mkdocs-material", marker = "extra == 'dev'" },
     { name = "mkdocstrings-python", marker = "extra == 'dev'" },
-    { name = "munkres", specifier = ">=1.1.4" },
+    { name = "munkres", specifier = ">=1.1.4,<2" },
     { name = "numpy", specifier = ">=1.26.0,<3.0.0" },
     { name = "pandas", marker = "extra == 'dev'", specifier = ">=2.1.1,<3.0.0" },
     { name = "pandas", marker = "extra == 'docsplit'", specifier = ">=2.1.1,<3.0.0" },

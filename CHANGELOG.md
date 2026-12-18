@@ -14,6 +14,17 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **The same lists give the same counts on every install.** Stickler now
+  requires `munkres<2`. munkres 2.x and 3.x are a rewrite with a native kernel
+  and a pure-Python fallback, and each of the three solvers breaks a tie
+  between equally good assignments differently. So which ground truth item
+  ended up an FN, FD or TP could depend on the platform, and 1.1.0 tested a
+  different solver (1.1.4, from `uv.lock`) than a fresh install got (3.0.0).
+  Upgrade note: counts for a single object, or for a slice built from
+  `non_matches`, can move on an install that had munkres 2.x or 3.x, when a
+  list has tied assignments
+  ([#736](https://github.com/awslabs/stickler/issues/736)).
+
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
