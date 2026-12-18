@@ -123,7 +123,7 @@ For a stricter check than the default: raise `match_threshold`, gate on named fi
 from `report.per_case()`, read `fd` from `report.metrics()`, or raise `weight` on the
 fields you expect to be populated, which is usually cleanest because it makes the score
 itself reflect what you care about. See
-[Sparse Objects](../../Getting-Started/thresholds-and-metrics.md#sparse-objects).
+[Sparse Objects](../Best-Practices/README.md#sparse-objects).
 
 ## Reading nested rows
 

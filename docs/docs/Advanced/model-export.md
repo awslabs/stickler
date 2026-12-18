@@ -87,6 +87,14 @@ out as `ExactComparator` at `1.0`, `customer_name` as `LevenshteinComparator` at
 `x-aws-stickler-*` extensions; `Invoice.model_json_schema()` gives you the shape with none of them.
 See [Choosing a Configuration Path](../Getting-Started/choosing-a-configuration-path.md).
 
+!!! warning "Round-trip limitation for `from_pydantic()` models"
+    The exported config carries each field's comparator, threshold, and weight,
+    but not the wire-normalizers that let the in-memory class accept
+    `model_dump()` output directly. Feed a rebuilt class JSON-form values
+    (`model_dump(mode="json")`), and note that `dict` and `set` fields do not
+    survive the round-trip at all: re-declare those explicitly on the rebuilt
+    class, or edit inference by hand-authoring the field instead.
+
 ## Common Workflow: Export, Customize, Re-import
 
 ```python

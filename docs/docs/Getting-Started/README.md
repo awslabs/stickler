@@ -4,6 +4,8 @@ title: Getting Started
 
 # Getting Started
 
+This page configures each field by hand with a `StructuredModel`. If you have a Pydantic model and want defaults, start with [Ultra Quick Start](ultra-quick-start.md).
+
 ## What is Stickler?
 
 You're building an invoice extraction pipeline. Your AI reads scanned documents and produces structured JSON — invoice IDs, amounts, line items. How accurate is it? Do the errors matter? A wrong total is a billing error. A wrong ID routes a package to the wrong warehouse. A minor typo in a vendor name is cosmetic.
@@ -106,10 +108,12 @@ print(f"Weighted Score: {result.metrics['weighted_overall_score']:.3f}")
 print(f"Aggregate F1:   {result.metrics['cm_f1']:.3f}")
 ```
 
-`metrics["weighted_overall_score"]` is the weight-aware dataset headline -- the mean of each document's per-field-weighted `overall_score`. Prefer it over `cm_f1` whenever your schema assigns non-uniform `weight=...` values, since `cm_f1` treats every field-match equally regardless of business importance. See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md#weighted-overall-score) for the full guide.
+`weighted_overall_score` respects field weights; `cm_f1` counts every field equally. Report `weighted_overall_score` when weights differ. See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md#weighted-overall-score).
 
 ## Learn More
 
-- [Thresholds and Metrics](thresholds-and-metrics.md) — understand the four thresholds (comparator, field, model, runtime) and how to read confusion-matrix metrics
 - [Installation](installation.md) — installation options and optional extras
+- [Ultra Quick Start](ultra-quick-start.md) — evaluate a Pydantic model with zero configuration
+- [Choosing a Configuration Path](choosing-a-configuration-path.md) — inference vs JSON Schema
+- [Thresholds and Metrics](thresholds-and-metrics.md) — understand the four thresholds and how to read confusion-matrix metrics
 
