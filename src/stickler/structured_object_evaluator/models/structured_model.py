@@ -5,6 +5,7 @@ with comparison configuration and evaluation capabilities.
 """
 
 import collections.abc
+from enum import Enum
 from typing import (
     Annotated,
     Any,
@@ -662,7 +663,7 @@ class StructuredModel(BaseModel):
 
     @classmethod
     def _collect_required_match_fields(cls) -> None:
-        """Record the fields marked ``required_match`` and refuse non-primitives.
+        """Record the fields that can veto a pair during list matching.
 
         Refused here, when the class is defined, because a required field is
         scored by its comparator against a threshold, which has no meaning for
@@ -681,11 +682,15 @@ class StructuredModel(BaseModel):
                 if inner is annotation:
                     break
                 annotation = inner
-            if annotation not in (str, int, float, bool):
+            if not (
+                annotation in (str, int, float, bool)
+                or get_origin(annotation) is Literal
+                or (isinstance(annotation, type) and issubclass(annotation, Enum))
+            ):
                 raise ValueError(
                     f"Field '{field_name}' sets required_match=True but is "
-                    f"annotated {field_info.annotation}. Only str, int, float and "
-                    f"bool fields (optionally Optional) may be required."
+                    f"annotated {field_info.annotation}. Only str, int, float, bool, "
+                    "Enum and Literal fields (including Optional forms) may be required."
                 )
             required.append(field_name)
         cls._required_match_fields = tuple(required)

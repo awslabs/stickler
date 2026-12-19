@@ -23,11 +23,14 @@ from stickler.structured_object_evaluator.bulk_structured_model_evaluator import
 )
 
 from .test_required_match import (
+    MATCHED_PAIR,
+    UNMATCHED_PAIR,
     Detection,
     Frame,
     LooseDetection,
     detection,
     exact,
+    list_counts,
 )
 
 TWO_OBJECTS_ONE_VETOED = (
@@ -267,13 +270,42 @@ def test_a_list_of_models_with_a_required_field_is_allowed():
 
 class Color(Enum):
     RED = "red"
+    BLUE = "blue"
+
+
+@pytest.mark.parametrize("annotation", [Color, Literal["red", "blue"]])
+def test_required_label_decides_whether_the_objects_can_pair(annotation):
+    class Item(StructuredModel):
+        label: annotation = exact(required_match=True)
+        # Even a wrong label would score 0.75 overall without the veto.
+        note: str = exact(weight=3.0)
+
+    class Batch(StructuredModel):
+        detections: List[Item] = ComparableField()
+
+    red = [{"label": "red", "note": "same"}]
+    blue = [{"label": "blue", "note": "same"}]
+    assert list_counts(Batch, red, red) == MATCHED_PAIR
+    assert list_counts(Batch, red, blue) == UNMATCHED_PAIR
+
+
+@pytest.mark.parametrize("annotation", [Color, Literal["red", "blue"]])
+def test_optional_required_label_uses_the_same_null_rule(annotation):
+    class Item(StructuredModel):
+        label: Optional[annotation] = exact(required_match=True)
+
+    missing = Item(label=None)
+    red = Item(label="red")
+    assert not missing._fails_required_match(missing)
+    assert missing._fails_required_match(red)
+    assert red._fails_required_match(missing)
 
 
 @pytest.mark.parametrize(
     "annotation",
-    [Literal["a", "b"], Color, date, Decimal, Union[int, str], List[str]],
+    [date, Decimal, Union[int, str], List[str]],
 )
-def test_a_non_primitive_required_annotation_is_refused(annotation):
+def test_an_unsupported_required_annotation_is_refused(annotation):
     with pytest.raises(ValueError, match="required_match"):
 
         class Row(StructuredModel):

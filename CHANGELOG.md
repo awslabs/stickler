@@ -12,6 +12,12 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Added
+
+- `ComparableField(required_match=True)` now accepts `Enum` and `Literal`
+  fields, including their `Optional` forms, for labels used in list
+  matching ([#682](https://github.com/awslabs/stickler/issues/682)).
+
 ### Fixed
 
 - A `field_comparisons` row that meets its threshold only through the `1e-10`

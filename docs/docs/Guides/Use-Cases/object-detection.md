@@ -154,7 +154,7 @@ aggregate {'tp': 1, 'fd': 1, 'fn': 0, 'fa': 0}
 
 The box at IoU 0.43 is a TP. Pairing uses the raw IoU, not the IoU after the field `threshold`: the pair scores `(1 + 0.43) / 2 = 0.71`, which meets `0.7`. The field `threshold` only sets the box field's own score to `0.0`, so the miss shows in `aggregate` as one FD.
 
-`required_match` cannot set this bar: it takes only `str`, `int`, `float` and `bool` fields, and a box field with it raises `ValueError`. To require an IoU of at least `0.5`, set `match_threshold = 0.75`. With two fields at equal weight, the right class at IoU `0.5` scores `(1 + 0.5) / 2 = 0.75`. The required `cls` still rejects a wrong class:
+You can require a class label such as `Literal["tote", "pallet"]` or an `Enum`. Setting `required_match` on the box itself raises `ValueError`. To require an IoU of at least `0.5`, set `match_threshold = 0.75`. With two fields at equal weight, the right class at IoU `0.5` scores `(1 + 0.5) / 2 = 0.75`. The required `cls` still rejects a wrong class:
 
 ```python
 class IoUBox(Box):
