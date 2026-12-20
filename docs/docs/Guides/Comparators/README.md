@@ -617,7 +617,11 @@ the partial credit its strings would get as separate `str` fields: `("Acme Corp"
 model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
 scores 0.0. A tuple or set inside a `List[Any]` still uses the list's comparator.
 
-Nested `BaseModel` fields and dicts default to ANLS\*; nested `StructuredModel` fields are scored field by field. A plain model in a field annotated `Any`, `object`, `List[Any]`, or any union, even one that includes the model, scores `0.0` (`fd=1`) and warns; annotate the field with the model class alone, or declare `ANLSStarComparator`. See [Classification Logic](../../Advanced/classification-logic.md).
+Nested `BaseModel` fields and dicts default to ANLS\*; nested `StructuredModel` fields are scored field by field. A plain model in a field annotated `Any`, `object`, `List[Any]`, or a union with any member besides the model and `None` (such as `Union[LineItem, str]`), scores `0.0` (`fd=1`) and warns. Annotate the field `LineItem` or `Optional[LineItem]`, or declare `ANLSStarComparator`. See [Classification Logic](../../Advanced/classification-logic.md).
+
+!!! warning "Two `StructuredModel` classes are not covered yet"
+
+    Two `StructuredModel` instances of different classes are still scored field by field (`1.0`, `tp=1`) rather than rejected as `fd=1`. That is the older behaviour rather than a deliberate exception ([#327](https://github.com/awslabs/stickler/issues/327)); annotate the field with a single model type if you need the guarantee today.
 
 ---
 
