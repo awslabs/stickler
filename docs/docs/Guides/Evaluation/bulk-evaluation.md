@@ -23,7 +23,7 @@ For comparing a single pair of documents, use `compare_with()` directly (see [Cu
 
 ## Basic Setup
 
-`BulkStructuredModelEvaluator` is imported from `stickler.structured_object_evaluator.bulk_structured_model_evaluator`. Define a `StructuredModel` and a list of `(gt, pred, doc_id)` pairs to reuse across the examples below:
+`BulkStructuredModelEvaluator` is imported from `stickler.structured_object_evaluator.bulk_structured_model_evaluator`. Define a `StructuredModel`, a `dataset` of `(gt, pred, doc_id)` model pairs, and a `json_dataset` of `(doc_id, gt_json, pred_json)` tuples to reuse across the examples below:
 
 ```python
 from stickler import ComparableField, ExactComparator, LevenshteinComparator, StructuredModel
