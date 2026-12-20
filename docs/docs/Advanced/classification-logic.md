@@ -167,7 +167,8 @@ where a subclass arrived for its base, which `Optional[Pet]` accepts.
                                            StructuredModel    1.0   TP
     ```
 
-    Annotate the field with a single model type if you need the different-class
+    That is the older behaviour rather than a deliberate exception. Annotate
+    the field with a single model type if you need the different-class
     guarantee for `StructuredModel` today.
 
     In a list of `StructuredModel` objects, a pair of different classes, or a

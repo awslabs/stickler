@@ -33,7 +33,7 @@ for doc_id, gt_json, pred_json in dataset:
     gt = Invoice(**gt_json)
     pred = Invoice.from_json(pred_json)  # from_json() preserves rich value metadata
 
-    result = gt.compare_with(
+    comparison = gt.compare_with(
         pred,
         include_confusion_matrix=True,
         document_field_comparisons=True,  # required for confidence metrics
@@ -41,7 +41,7 @@ for doc_id, gt_json, pred_json in dataset:
 
     # prediction_raw is included automatically when pred has rich values
     with open("results.jsonl", "a") as f:
-        record = {"doc_id": doc_id, "comparison_result": result}
+        record = {"doc_id": doc_id, "comparison_result": comparison}
         f.write(json.dumps(record, default=str) + "\n")
 ```
 
@@ -73,7 +73,7 @@ print(f"Coverage: {result.confidence_metrics['coverage']}")
 
 For confidence metrics to survive the JSONL round-trip:
 
-1. **Predictions must use `from_json()`** with rich values (`_value`, `_confidence`). Direct construction (`Invoice(name="Widget")`) does not store raw JSON.
+1. **Predictions must use `from_json()`** with rich values (`_value`, `_confidence`). Direct construction (`Invoice(invoice_number="INV-1", total=100.0)`) does not store raw JSON.
 2. **`compare_with()` must include `document_field_comparisons=True`**. This provides the field-level comparison data needed to reconstruct confidence pairs.
 3. **`compare_with()` must include `include_confusion_matrix=True`**. This is required by `update_from_comparison_result()` — passing a dict without a `confusion_matrix` key raises `ValueError` at the call site rather than being silently recorded as a per-doc error.
 
@@ -97,7 +97,7 @@ from stickler.structured_object_evaluator.bulk_structured_model_evaluator import
     aggregate_from_comparisons,
 )
 
-comparisons = [result]  # list of compare_with() outputs
+comparisons = [comparison]  # list of compare_with() outputs
 evaluation = aggregate_from_comparisons(comparisons)
 ```
 

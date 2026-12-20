@@ -482,5 +482,5 @@ These counts are `confusion_matrix["aggregate"]`, the leaves. `result.f1` and bu
 ## See Also
 
 - [Classification Logic](../Advanced/classification-logic.md) — detailed definitions
-- [How Below-Threshold Pairs Are Classified](../Advanced/threshold-gated-evaluation.md) — the gating mechanism in detail
+- [Threshold-Gated Evaluation](../Advanced/threshold-gated-evaluation.md) — the gating mechanism in detail
 - [Hungarian Matching](../Advanced/hungarian-matching.md) — list pairing algorithm

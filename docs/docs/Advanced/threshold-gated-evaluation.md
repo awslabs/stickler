@@ -171,8 +171,8 @@ whole would score something the comparison declared not comparable.
 ```python
 cm = result["confusion_matrix"]
 clean = (
-    cm["aggregate"]["fp"] + cm["aggregate"]["fn"] == 0
-    and cm["overall"]["fp"] + cm["overall"]["fn"] == 0
+    cm['aggregate']['fp'] + cm['aggregate']['fn'] == 0
+    and cm['overall']['fp'] + cm['overall']['fn'] == 0
 )
 ```
 
