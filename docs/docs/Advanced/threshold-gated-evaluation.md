@@ -218,4 +218,4 @@ For the raw object similarity used by Hungarian matching, fields absent on both 
 - [Thresholds and Metrics](../Getting-Started/thresholds-and-metrics.md) -- the explainer: all four thresholds, precedence, the metrics glossary, and the zero-threshold trap
 - [Hungarian Matching](hungarian-matching.md) -- the assignment algorithm that produces pairings
 - [Classification Logic](classification-logic.md) -- full definitions of TP, FD, FA, FN, TN
-- [Aggregate Metrics](aggregate-metrics.md) -- how metrics roll up through the result tree
+- [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate) -- how metrics roll up through the result tree
