@@ -122,12 +122,12 @@ invoice_id             ExactComparator                          threshold=1.0 sr
 vendor_name            LevenshteinComparator                    threshold=0.85 src=name-token
 invoice_date           DateComparator                           threshold=0.95 src=name-token
 total_amount           NumericComparator                        threshold=0.95 src=name-token
-priority               ExactComparator                          threshold=1.0  src=type
-notes                  FuzzyComparator                          threshold=0.6  src=name-token
-line_items             Hungarian (per-element StructuredModel)  threshold=0.7  src=type
-line_items.sku         ExactComparator                          threshold=1.0  src=name-token
-line_items.description FuzzyComparator                          threshold=0.6  src=name-token
-line_items.quantity    NumericComparator                        threshold=1.0  src=name-token
+priority               ExactComparator                          threshold=1.0 src=type
+notes                  FuzzyComparator                          threshold=0.6 src=name-token
+line_items             Hungarian (per-element StructuredModel)  threshold=0.7 src=type
+line_items.sku         ExactComparator                          threshold=1.0 src=name-token
+line_items.description FuzzyComparator                          threshold=0.6 src=name-token
+line_items.quantity    NumericComparator                        threshold=1.0 src=name-token
 line_items.unit_price  NumericComparator                        threshold=0.95 src=name-token
 ```
 
@@ -175,7 +175,7 @@ spec = stickler.eval_for(Invoice)
 result = spec.evaluate(ground_truth, prediction)
 
 # Set the bar for result.matched and for pairing list items:
-result = stickler.evaluate(gt, pred, match_threshold=0.8)
+result = stickler.evaluate(ground_truth, prediction, match_threshold=0.8)
 
 # Let field names hint at business importance (id/amount weigh more):
 result = stickler.evaluate(ground_truth, prediction, weight_hints=True)

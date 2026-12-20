@@ -58,7 +58,7 @@ Bare `int` and `float` fields are compared as text by `LevenshteinComparator`; d
 
 ## Valid Threshold Values
 
-A threshold must be a number from `0.0` to `1.0`, inclusive (not a boolean, string, NaN, or infinity). Out-of-range or invalid values raise `ValueError` at class definition or schema load (for `List[StructuredModel]` comparator thresholds, which are unused, Stickler warns instead). The runtime `match_threshold` on `evaluate()` and `eval_for()` is validated for plain Pydantic models (`ValueError` if out of range or non-numeric).
+A threshold must be a number from `0.0` to `1.0`, inclusive (not a boolean, string, NaN, or infinity). Out-of-range or invalid values raise `ValueError` at class definition or schema load (for `List[StructuredModel]` comparator thresholds, which are unused, Stickler warns instead). A class `match_threshold = None` is not checked at class definition and raises `TypeError` when read—omit `match_threshold` to use the `0.7` default. The runtime `match_threshold` on `evaluate()` and `eval_for()` is validated for plain Pydantic models (`ValueError` if out of range or non-numeric).
 
 ## Meeting a Threshold
 
@@ -98,7 +98,7 @@ Default recall ignores FD. If you compare recall across threshold changes, set `
 
 ## The Zero-Threshold Trap
 
-Setting a `threshold` or `match_threshold` to `0.0` makes every compared value a TP, because `0.0` is satisfied by every score including `0.0` itself. Stickler emits a `UserWarning` when it sees `0.0`. Use a small positive value such as `0.01` instead—it still accepts weak matches while classifying `0.0` scores as FD.
+Setting a field `threshold` to `0.0` makes every compared value a TP, because `0.0` is satisfied by every score including `0.0` itself. A `match_threshold` of `0.0` does the same for list pairs and bare-annotated fields, while a `ComparableField()` field keeps its own threshold. Stickler emits a `UserWarning` when it sees `0.0`. Use a small positive value such as `0.01` instead—it still accepts weak matches while classifying `0.0` scores as FD.
 
 ---
 
