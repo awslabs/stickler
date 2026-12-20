@@ -217,7 +217,9 @@ class HungarianHelper:
                 sim_matrix[i][j] for i in unscored_gt_indices for j in range(n_pred)
             ]
 
-            distinct_asked = sorted(set(asked_vals))
+            # Round asked values so floating-point noise (e.g. 1e-16) does not
+            # collapse `scale` below float precision in `cost_matrix`.
+            distinct_asked = sorted({round(v, 9) for v in asked_vals})
             min_pos_diff = (
                 min(b - a for a, b in zip(distinct_asked, distinct_asked[1:]))
                 if len(distinct_asked) >= 2
