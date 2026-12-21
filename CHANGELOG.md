@@ -75,7 +75,7 @@ Each release links to full notes on the
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
 
-- Exact comparison now gives NumPy and Decimal NaNs stable keys in sets.
+- Matching NumPy and Decimal NaN set members now score 1.0.
   Upgrade note: two sets containing matching `numpy.float16`, `numpy.float32`,
   `numpy.longdouble` or `Decimal` NaNs now score 1.0 where 1.1.0 scored 0.0.
   Distinct NumPy NaN families retain distinct keys
