@@ -365,4 +365,4 @@ results = wa.compute()
 ## See Also
 
 - [Classification Logic](classification-logic.md): how match/no-match is determined for each field
-- [Aggregate Metrics](aggregate-metrics.md): hierarchical metric rollup
+- [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate): hierarchical metric rollup

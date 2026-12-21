@@ -50,13 +50,10 @@ can still be paired with someone else. This holds identically for a one-item lis
 one; see `tests/common/algorithms/test_hungarian_path_parity.py`.
 
 `HungarianMatcher.calculate_metrics` returns these same four counts if you call
-it directly. Before
-[#231](https://github.com/awslabs/stickler/issues/231) it did not have an `fd`
-key and reported every low score pair in `fn` as well, which contradicted the
-rule above. `tests/common/algorithms/test_hungarian_fd_contract.py` now pins the
-agreement. Its `recall` key, however, follows the `recall_with_fd=True` row of
-the table below rather than the default, so do not recompute it from the `fn` in
-the same dict.
+it directly (matching the contract in
+`tests/common/algorithms/test_hungarian_fd_contract.py`). Its `recall` key,
+however, follows the `recall_with_fd=True` row of the table below rather than
+the default, so do not recompute it from the `fn` in the same dict.
 
 ### FD and recall
 
@@ -85,14 +82,12 @@ opposite directions:
 | move | numerator | denominator | default recall |
 |---|---|---|---|
 | TP → FD (raise `match_threshold`) | `-1` | `-1` | falls, or stays equal |
-| FN → FD (what changed for 1-vs-1 lists) | unchanged | `-1` | **rises** |
+| FN → FD (reclassify unmatched as below-threshold pair) | unchanged | `-1` | **rises** |
 
 Raising `match_threshold` moves pairs from TP to FD, which lowers both default
 recall and precision. The move that *raises* default recall is reclassifying an
 unmatched item (FN) as a matched-but-below-threshold pair (FD), because that
-drops a denominator term while leaving the numerator alone. That is the change
-1-vs-1 lists saw in
-[#224](https://github.com/awslabs/stickler/issues/224).
+drops a denominator term while leaving the numerator alone.
 
 Either way an FD is invisible to default recall, which is the reason to set
 `recall_with_fd=True` if you track recall over time.

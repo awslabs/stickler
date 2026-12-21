@@ -149,15 +149,13 @@ Dicts without `_value` are treated as regular nested data and passed through to 
 
 ### Deprecated legacy shape
 
-The pre-rename `{"value": ..., "confidence": ...}` shape is still
-recognized for one release so existing JSONL corpora keep their
-confidence data on upgrade. Both `value` and `confidence` keys must be
-present for the shim to fire — a plain dict like
+The legacy `{"value": ..., "confidence": ...}` shape is deprecated and will
+be removed; use `_value`/`_confidence`. Both `value` and `confidence` keys must
+be present for the shim to fire — a plain dict like
 `{"currency": "USD", "value": 100}` is treated as user data, not a rich
 value. When the shim does fire, a `DeprecationWarning` names the
 offending field path and the value is unwrapped the same way as the new
-form. The legacy shape will be removed in 0.5.0 — migrate payloads to
-`_value`/`_confidence` as soon as you can.
+form.
 
 ## Integration with Confidence Evaluation
 
