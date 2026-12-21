@@ -125,6 +125,10 @@ Each release links to full notes on the
 - A new use-case guide, Evaluating Object Detections from Robots and Cameras,
   scores per-frame lists of detected objects against ground truth
   ([#538](https://github.com/awslabs/stickler/issues/538)).
+- Confidence Metrics no longer calls an AUROC of 0.7 or more well calibrated.
+  AUROC measures whether confidence ranks right answers above wrong ones, and
+  the page now points to `ECEMetric`'s bins to check calibration
+  ([#491](https://github.com/awslabs/stickler/issues/491)).
 - The README gives `false` as the default `x-aws-stickler-clip-under-threshold`
   for an array of models, as the Evaluation guide does. The README said `true`
   for that case. Scoring is unchanged
@@ -154,13 +158,6 @@ Each release links to full notes on the
   pairs meeting the field's threshold, then to the one where those pairs score
   more. `List[StructuredModel]` is unchanged
   ([#658](https://github.com/awslabs/stickler/issues/658)).
-
-### Documentation
-
-- Confidence Metrics no longer calls an AUROC of 0.7 or more well calibrated.
-  AUROC measures whether confidence ranks right answers above wrong ones, and
-  the page now points to `ECEMetric`'s bins to check calibration
-  ([#491](https://github.com/awslabs/stickler/issues/491)).
 
 ## [1.1.0] - 2026-12-04
 
@@ -690,7 +687,6 @@ Each release links to full notes on the
   another page score IoU `1.0`, and `_page` is ignored. For a multi-page
   document, compare each page as its own document
   ([#339](https://github.com/awslabs/stickler/issues/339)).
-
 - The comparator guide has a Language Support section
   ([#592](https://github.com/awslabs/stickler/issues/592)). It gives the score
   each text comparator returns for Arabic spelling variants, diacritics,
