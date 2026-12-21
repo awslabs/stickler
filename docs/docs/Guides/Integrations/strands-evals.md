@@ -140,8 +140,7 @@ single-item invoices means five pairs were close enough to look inside, not that
 was right five times out of six.
 
 Nested leaves carry counts and precision/recall/F1 but no mean score, because stickler
-emits no per-leaf score for list children
-([#249](https://github.com/awslabs/stickler/issues/249)). The row set is
+emits no per-leaf score for list children. The row set is
 data-dependent, so use `.get()` rather than indexing.
 
 ## Notebooks
