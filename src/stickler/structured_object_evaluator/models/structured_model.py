@@ -2155,7 +2155,7 @@ class StructuredModel(BaseModel):
                 always reported on `aggregate`, and its `overall` verdict comes
                 from the field's own `threshold`, not from `match_threshold`.
                 See
-                https://awslabs.github.io/stickler/Advanced/aggregate-metrics/
+                https://awslabs.github.io/stickler/Guides/Evaluation/understanding-results/#overall-vs-aggregate
             document_non_matches: Whether to document non-matches for analysis
             evaluator_format: Whether to format results for the evaluator.
                 Its ``non_matches`` key is present only with

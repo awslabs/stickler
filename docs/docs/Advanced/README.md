@@ -20,6 +20,6 @@ This section provides deep dives into Stickler's internal algorithms and advance
 
 - **[Bounding Box mAP Metrics](bbox-map-metrics.md)** -- Mean Average Precision for bounding-box localization: attaching `_bbox` metadata to fields and computing COCO-style AP (precision envelope + 101-point interpolation) over a configurable IoU-threshold range.
 
-- **[Aggregate Metrics](aggregate-metrics.md)** -- Automatic hierarchical confusion-matrix aggregation at every node in the comparison result tree.
+- **[`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate)** -- Automatic hierarchical confusion-matrix aggregation at every node in the comparison result tree.
 
 - **[Model Export](model-export.md)** -- Exporting and importing model schemas in JSON Schema and Stickler-config formats for round-trip serialization, version control, and cross-system interoperability.
