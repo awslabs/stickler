@@ -46,7 +46,11 @@ class SectionGenerator:
         
         # Add performance gauge for overall F1 score
         f1_score = metrics.get('cm_f1', metrics.get('f1', 0))
-        if isinstance(f1_score, (int, float)) and f1_score > 0:
+        if (
+            isinstance(f1_score, (int, float))
+            and not isinstance(f1_score, bool)
+            and f1_score > 0
+        ):
             html_string += f'<div class="performance-section">{self.viz_engine.generate_performance_gauge(f1_score, config)}</div>'
         
         html_string += f"""
