@@ -23,6 +23,8 @@ Each release links to full notes on the
 
 ### Fixed
 
+- HTML report results now include rendered image and PDF galleries in
+  `sections_included`, so the report summary counts them.
 - **`NumericComparator` matches a difference exactly at its tolerance.**
   Upgrade note: scores move for a difference exactly at the tolerance, which
   now matches. The exact decimal difference was compared against the float's binary value, so
