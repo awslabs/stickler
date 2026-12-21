@@ -283,7 +283,7 @@ class ComparisonEngine:
                 element class's `match_threshold` is a single FD and is not
                 descended into. A single nested `StructuredModel` field is not
                 gated: its leaves are always reported. See
-                https://awslabs.github.io/stickler/Advanced/aggregate-metrics/
+                https://awslabs.github.io/stickler/Guides/Evaluation/understanding-results/#overall-vs-aggregate
             document_non_matches: Whether to document non-matches for analysis
             evaluator_format: Whether to format results for the evaluator
             recall_with_fd: If True, include FD in recall denominator (TP/(TP+FN+FD))
