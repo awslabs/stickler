@@ -56,6 +56,51 @@ Each release links to full notes on the
   now writes a `Decimal`, `Fraction` or numpy value set on such a field without
   validation as `model_dump_json()` does
   ([#310](https://github.com/awslabs/stickler/issues/310)).
+- **`SemanticComparator` matches scipy again for `np.longdouble` embeddings.**
+  The numpy cosine similarity from 1.1.0 rounded the cosine distance to a
+  Python float before subtracting it from 1, so on platforms where
+  `np.longdouble` is wider than float64 (Linux x86_64 and arm64) scores could
+  differ from `1 - scipy.spatial.distance.cosine` by a few ulp. The
+  subtraction now happens in the input's precision and the result is rounded
+  once. Scores for float64, float32, float16, integer and list inputs are
+  unchanged ([#700](https://github.com/awslabs/stickler/issues/700)).
+- **`from_json_schema()` raises for a decision property whose type is not its
+  kind's answer type.** Upgrade note: a schema with such a property now fails
+  to load. 1.1.0 ignored the property's `type` and rebuilt it as its kind's type
+  anyway, so an `integer` Choice came back as `Optional[str]` with no warning.
+  It now raises `ValueError` naming the field and what it imported as, unless
+  the property imports as `string` for Choice, `integer` for Score or `boolean`
+  for Noul, alone or with `null`, so an `enum`, a `const` or a `format` such as
+  `date-time` raises too. The decision-models guide already required this: "the
+  field's `type` must be its answer type (`str` for Choice, `int` for Score,
+  `bool` for Noul)". That line is written for a hand-written config; the guide
+  now says the same for a JSON Schema property. `required` on a decision
+  property is unchanged, and schemas written by `to_json_schema()` are not
+  affected ([#707](https://github.com/awslabs/stickler/issues/707)).
+- **`NumericComparator` reads a number in scientific notation.** Upgrade note:
+  scores move for values in scientific notation: `"1.5e3"` against `"1500"`
+  goes from 0.0 to 1.0, and against `"1.53"` from 1.0 to 0.0. The `E` was
+  dropped with the other non-numeric characters, so
+  `Decimal("1500.00").normalize()` (`"1.5E+3"` as text) read as 1.53 and
+  `Decimal("0.00000050")` (`"5.0E-7"`) as no number: `evaluate()` scored a
+  `Decimal` field holding 0.00000050 as 0.0 against itself. A value that is
+  exactly a number in scientific notation, with an exponent of at most five
+  digits, now reads as that number. This includes strings: `"1.5e3"` reads
+  1500, where it read 1.53.
+
+### Documentation
+
+- A new use-case guide, Evaluating Object Detections from Robots and Cameras,
+  scores per-frame lists of detected objects against ground truth
+  ([#538](https://github.com/awslabs/stickler/issues/538)).
+
+### Documentation
+
+- Dynamic Model Creation no longer reads as if 0.85 were the `str` default:
+  `vendor: str` gets it from its name, and a `str` field that no name rule
+  matches gets 0.7. The page also says when `explain()` reports `explicit`
+  for a field you did not configure
+  ([#489](https://github.com/awslabs/stickler/issues/489)).
 
 ## [1.1.0] - 2026-12-04
 
