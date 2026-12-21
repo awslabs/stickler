@@ -94,6 +94,14 @@ Each release links to full notes on the
   scores per-frame lists of detected objects against ground truth
   ([#538](https://github.com/awslabs/stickler/issues/538)).
 
+### Documentation
+
+- Dynamic Model Creation no longer reads as if 0.85 were the `str` default:
+  `vendor: str` gets it from its name, and a `str` field that no name rule
+  matches gets 0.7. The page also says when `explain()` reports `explicit`
+  for a field you did not configure
+  ([#489](https://github.com/awslabs/stickler/issues/489)).
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
