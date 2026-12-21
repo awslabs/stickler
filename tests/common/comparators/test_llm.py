@@ -111,6 +111,19 @@ class TestLLMComparator:
         )
         assert new_comp.agent is self.mock_agent_class.return_value
 
+    def test_compare_skips_non_text_blocks(self):
+        """A reasoning model puts a ``reasoningContent`` block before the text."""
+        mock_result = MagicMock()
+        mock_result.message = {
+            "content": [
+                {"reasoningContent": {"reasoningText": {"text": "false?"}}},
+                {"text": "true"},
+            ]
+        }
+        self.mock_agent.return_value = mock_result
+
+        assert self.comparator.compare("St.", "Street") == 1.0
+
     @pytest.mark.parametrize(
         "response", ["true", "TRUE", "True", " true ", "  TRUE  "]
     )
@@ -519,7 +532,7 @@ class TestLLMComparator:
         mock_result.message = {"content": []}
         self.mock_agent.return_value = mock_result
 
-        with pytest.raises(Exception):
+        with pytest.raises(ValueError, match="no text content block"):
             self.comparator.compare("value1", "value2")
 
     def test_malformed_response_missing_text_key(self):
@@ -528,8 +541,27 @@ class TestLLMComparator:
         mock_result.message = {"content": [{"no_text": "value"}]}
         self.mock_agent.return_value = mock_result
 
-        with pytest.raises(Exception):
+        with pytest.raises(ValueError, match="no text content block"):
             self.comparator.compare("value1", "value2")
+
+    def test_compare_reasoning_only_raises(self):
+        """A reply that holds only a reasoning block has no text to read."""
+        mock_result = MagicMock()
+        mock_result.message = {
+            "content": [
+                {"reasoningContent": {"reasoningText": {"text": "maybe"}}},
+            ]
+        }
+        self.mock_agent.return_value = mock_result
+
+        with pytest.raises(ValueError, match="no text content block"):
+            self.comparator.compare("St.", "Street")
+
+        details = self.comparator.get_comparison_details("St.", "Street")
+        assert details == {
+            "error": "LLM reply has no text content block",
+            "comparison_result": False,
+        }
 
     def test_get_comparison_details_comprehensive_error_handling(self):
         """Test comprehensive error handling in get_comparison_details."""
