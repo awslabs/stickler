@@ -14,6 +14,10 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`LLMComparator` no longer raises `KeyError: 'text'` when the reply does not
+  start with a text block**, as with a reasoning model that sends
+  `reasoningContent` first. The verdict is read from the reply's text blocks; a
+  reply with none still raises, now as a `ValueError` that says so.
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
@@ -64,6 +68,19 @@ Each release links to full notes on the
   subtraction now happens in the input's precision and the result is rounded
   once. Scores for float64, float32, float16, integer and list inputs are
   unchanged ([#700](https://github.com/awslabs/stickler/issues/700)).
+- **`from_json_schema()` raises for a decision property whose type is not its
+  kind's answer type.** Upgrade note: a schema with such a property now fails
+  to load. 1.1.0 ignored the property's `type` and rebuilt it as its kind's type
+  anyway, so an `integer` Choice came back as `Optional[str]` with no warning.
+  It now raises `ValueError` naming the field and what it imported as, unless
+  the property imports as `string` for Choice, `integer` for Score or `boolean`
+  for Noul, alone or with `null`, so an `enum`, a `const` or a `format` such as
+  `date-time` raises too. The decision-models guide already required this: "the
+  field's `type` must be its answer type (`str` for Choice, `int` for Score,
+  `bool` for Noul)". That line is written for a hand-written config; the guide
+  now says the same for a JSON Schema property. `required` on a decision
+  property is unchanged, and schemas written by `to_json_schema()` are not
+  affected ([#707](https://github.com/awslabs/stickler/issues/707)).
 - **`NumericComparator` reads a number in scientific notation.** Upgrade note:
   scores move for values in scientific notation: `"1.5e3"` against `"1500"`
   goes from 0.0 to 1.0, and against `"1.53"` from 1.0 to 0.0. The `E` was
@@ -84,6 +101,14 @@ Each release links to full notes on the
   for an array of models, as the Evaluation guide does. The README said `true`
   for that case. Scoring is unchanged
   ([#436](https://github.com/awslabs/stickler/issues/436)).
+
+### Documentation
+
+- Dynamic Model Creation no longer reads as if 0.85 were the `str` default:
+  `vendor: str` gets it from its name, and a `str` field that no name rule
+  matches gets 0.7. The page also says when `explain()` reports `explicit`
+  for a field you did not configure
+  ([#489](https://github.com/awslabs/stickler/issues/489)).
 
 ## [1.1.0] - 2026-12-04
 
