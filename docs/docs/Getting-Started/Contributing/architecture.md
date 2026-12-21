@@ -32,9 +32,8 @@ StructuredModel
 │       ├── AggregateMetricsCalculator  # Aggregate metrics
 │       └── DerivedMetricsCalculator    # Precision, recall, F1, accuracy
 │
-├── ComparisonHelper          # List metrics & Hungarian integration
-│   └── ThresholdHelper       # Threshold comparison logic
-└── MetricsHelper             # Also used directly for score→metrics conversion
+└── ComparisonHelper          # List metrics & Hungarian integration
+    └── ThresholdHelper       # Threshold comparison logic
 ```
 
 ### File Path Reference

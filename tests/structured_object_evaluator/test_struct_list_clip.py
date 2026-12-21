@@ -438,7 +438,7 @@ def test_an_unresolved_forward_reference_is_not_cached_as_not_a_list():
     answer: once the class is rebuilt the same field reads as a list of
     models, and repeat reads stay stable."""
     ns = {}
-    exec(
+    exec(  # nosec B102: fixed source that defines test classes in a local namespace
         "from typing import List\n"
         "from stickler import ComparableField, StructuredModel\n"
         "class EarlyHolder(StructuredModel):\n"
@@ -452,7 +452,7 @@ def test_an_unresolved_forward_reference_is_not_cached_as_not_a_list():
     assert read(holder, "items", field_info) is None
     assert "_stickler_model_list_clip_cache" not in holder.__dict__
 
-    exec(
+    exec(  # nosec B102: fixed source that defines test classes in a local namespace
         "class EarlyItem(StructuredModel):\n    sku: str = ComparableField()\n",
         ns,
     )
