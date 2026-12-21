@@ -23,6 +23,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`NumericComparator` matches a difference exactly at its tolerance.**
+  Upgrade note: scores move for a difference exactly at the tolerance, which
+  now matches. The exact decimal difference was compared against the float's binary value, so
+  `absolute_tolerance=0.3` failed `8.0` against `8.3` while `0.5` passed `2.0`
+  against `2.5`. `absolute_tolerance`, `tolerance` and `relative_tolerance` are
+  now read as written
+  ([#648](https://github.com/awslabs/stickler/issues/648)).
 - **`LLMComparator` no longer raises `KeyError: 'text'` when the reply does not
   start with a text block**, as with a reasoning model that sends
   `reasoningContent` first. The verdict is read from the reply's text blocks; a
