@@ -12,10 +12,26 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Changed
+
+- **`FuzzyComparator` raises `ValueError` for an unknown or non-string
+  `method`.** Upgrade note: a config with a typo in `method` now fails to load.
+  An unknown string used to score as `ratio`, but the Comparators guide's
+  `method` row lists the only four: `ratio`, `partial_ratio`,
+  `token_sort_ratio` and `token_set_ratio`. Python and config values must use
+  one of them.
+
 ### Fixed
 
 - HTML report results now include rendered image and PDF galleries in
   `sections_included`, so the report summary counts them.
+- **`NumericComparator` matches a difference exactly at its tolerance.**
+  Upgrade note: scores move for a difference exactly at the tolerance, which
+  now matches. The exact decimal difference was compared against the float's binary value, so
+  `absolute_tolerance=0.3` failed `8.0` against `8.3` while `0.5` passed `2.0`
+  against `2.5`. `absolute_tolerance`, `tolerance` and `relative_tolerance` are
+  now read as written
+  ([#648](https://github.com/awslabs/stickler/issues/648)).
 - **`LLMComparator` no longer raises `KeyError: 'text'` when the reply does not
   start with a text block**, as with a reasoning model that sends
   `reasoningContent` first. The verdict is read from the reply's text blocks; a
@@ -99,6 +115,10 @@ Each release links to full notes on the
 - A new use-case guide, Evaluating Object Detections from Robots and Cameras,
   scores per-frame lists of detected objects against ground truth
   ([#538](https://github.com/awslabs/stickler/issues/538)).
+- The README gives `false` as the default `x-aws-stickler-clip-under-threshold`
+  for an array of models, as the Evaluation guide does. The README said `true`
+  for that case. Scoring is unchanged
+  ([#436](https://github.com/awslabs/stickler/issues/436)).
 
 ### Documentation
 
