@@ -16,7 +16,10 @@ Each release links to full notes on the
 
 - HTML report results now include rendered image and PDF galleries in
   `sections_included`, so the report summary counts them.
-
+- **`LLMComparator` no longer raises `KeyError: 'text'` when the reply does not
+  start with a text block**, as with a reasoning model that sends
+  `reasoningContent` first. The verdict is read from the reply's text blocks; a
+  reply with none still raises, now as a `ValueError` that says so.
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
@@ -26,6 +29,92 @@ Each release links to full notes on the
   the threshold (`0.7996 < 0.8`, not `0.800 < 0.8`). Every row with the same
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
+- **The HTML report's static non-matches table renders a missing, `None`,
+  NaN or infinite value as an empty cell.** It printed `None`, `nan` or
+  `inf`, while the per-document view showed the same value as an empty cell,
+  so the text changed when you picked a document and changed back on return.
+  Other values are unchanged and still cut at 100 characters
+  ([#578](https://github.com/awslabs/stickler/issues/578)).
+
+- **A non-numeric string in a numeric field is scored instead of aborting the
+  run.** Upgrade note: under strict validation, including
+  `model_validate_json(..., strict=True)`, a numeric string such as `"1234.5"`
+  is now kept as a string rather than raising. A prediction holding `"N/A"`,
+  `""` or `"see attached"` in a `number` or `integer` property of
+  `from_json_schema()`, or a `float` or `int` field of `model_from_json()`,
+  raised `ValidationError` when the model was built, so a bulk run stopped at
+  that document. Such a string is now kept as written and scored by the field's
+  comparator: `NumericComparator` scores `"N/A"` as 0.0 and reads `"١٢٥٠"` as
+  1250. A value the numeric type accepts is stored as before (`"1234.50"` still
+  becomes `1234.5`); `FieldInfo.annotation`, `to_json_schema()`,
+  `to_stickler_config()` and `model_json_schema()` in both modes are unchanged;
+  and `model_dump()` returns the kept string. The field's `FieldInfo.metadata`
+  now holds the serializer that does that. A ground truth holding such a string
+  now builds too; one the comparator cannot read, such as `"N/A"`, scores 0.0
+  against every prediction (`""` is absent, so `""` against `""` or `None`
+  scores 1.0). Only strings in a numeric or optional numeric field are kept; a
+  list or a dict there, an element of a numeric array, a union of two numeric
+  types or a mixed numeric enum, and a string in a class written by hand, built
+  by `from_pydantic()`, or built by `ModelFactory.create_model_from_fields()` on
+  a base that is not itself schema- or config-built, still raise. A decision
+  field, such as a `Score`, keeps its own validation, and so does a field a
+  subclass redeclares as anything other than a number. `model_dump(mode="json")`
+  now writes a `Decimal`, `Fraction` or numpy value set on such a field without
+  validation as `model_dump_json()` does
+  ([#310](https://github.com/awslabs/stickler/issues/310)).
+- **`SemanticComparator` matches scipy again for `np.longdouble` embeddings.**
+  The numpy cosine similarity from 1.1.0 rounded the cosine distance to a
+  Python float before subtracting it from 1, so on platforms where
+  `np.longdouble` is wider than float64 (Linux x86_64 and arm64) scores could
+  differ from `1 - scipy.spatial.distance.cosine` by a few ulp. The
+  subtraction now happens in the input's precision and the result is rounded
+  once. Scores for float64, float32, float16, integer and list inputs are
+  unchanged ([#700](https://github.com/awslabs/stickler/issues/700)).
+- **`from_json_schema()` raises for a decision property whose type is not its
+  kind's answer type.** Upgrade note: a schema with such a property now fails
+  to load. 1.1.0 ignored the property's `type` and rebuilt it as its kind's type
+  anyway, so an `integer` Choice came back as `Optional[str]` with no warning.
+  It now raises `ValueError` naming the field and what it imported as, unless
+  the property imports as `string` for Choice, `integer` for Score or `boolean`
+  for Noul, alone or with `null`, so an `enum`, a `const` or a `format` such as
+  `date-time` raises too. The decision-models guide already required this: "the
+  field's `type` must be its answer type (`str` for Choice, `int` for Score,
+  `bool` for Noul)". That line is written for a hand-written config; the guide
+  now says the same for a JSON Schema property. `required` on a decision
+  property is unchanged, and schemas written by `to_json_schema()` are not
+  affected ([#707](https://github.com/awslabs/stickler/issues/707)).
+- **`NumericComparator` reads a number in scientific notation.** Upgrade note:
+  scores move for values in scientific notation: `"1.5e3"` against `"1500"`
+  goes from 0.0 to 1.0, and against `"1.53"` from 1.0 to 0.0. The `E` was
+  dropped with the other non-numeric characters, so
+  `Decimal("1500.00").normalize()` (`"1.5E+3"` as text) read as 1.53 and
+  `Decimal("0.00000050")` (`"5.0E-7"`) as no number: `evaluate()` scored a
+  `Decimal` field holding 0.00000050 as 0.0 against itself. A value that is
+  exactly a number in scientific notation, with an exponent of at most five
+  digits, now reads as that number. This includes strings: `"1.5e3"` reads
+  1500, where it read 1.53.
+
+### Documentation
+
+- A new use-case guide, Evaluating Object Detections from Robots and Cameras,
+  scores per-frame lists of detected objects against ground truth
+  ([#538](https://github.com/awslabs/stickler/issues/538)).
+
+### Documentation
+
+- Dynamic Model Creation no longer reads as if 0.85 were the `str` default:
+  `vendor: str` gets it from its name, and a `str` field that no name rule
+  matches gets 0.7. The page also says when `explain()` reports `explicit`
+  for a field you did not configure
+  ([#489](https://github.com/awslabs/stickler/issues/489)).
+
+### Documentation
+
+- The docs recipe for silencing the `auroc_confidence_metric`
+  `DeprecationWarning` never matched it (it filtered on the comparison engine
+  module). It now filters by message, adds the pytest `filterwarnings` form, and
+  names the second `UserWarning` that `compare_with(add_confidence_metrics=True)`
+  emits.
 
 ## [1.1.0] - 2026-12-04
 
