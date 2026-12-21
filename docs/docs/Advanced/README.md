@@ -24,6 +24,6 @@ Reference for users who already compare models. Each page answers one question a
 
 - **[Map/Reduce Evaluation](map-reduce-evaluation.md)**: How to compare documents individually, store their results, and combine them into bulk evaluation metrics.
 
-- **[Aggregate Metrics](aggregate-metrics.md)**: How to understand hierarchical confusion-matrix counts. See [Understanding Results](../Guides/Evaluation/understanding-results.md) for the canonical explanation.
+- **[`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate)**: How hierarchical confusion-matrix counts roll up at every node in the comparison result tree.
 
 - **[Model Export](model-export.md)**: How to export and import model schemas using JSON Schema and Stickler configuration formats.
