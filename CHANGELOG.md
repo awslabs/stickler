@@ -12,8 +12,28 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Changed
+
+- **`FuzzyComparator` raises `ValueError` for an unknown or non-string
+  `method`.** Upgrade note: a config with a typo in `method` now fails to load.
+  An unknown string used to score as `ratio`, but the Comparators guide's
+  `method` row lists the only four: `ratio`, `partial_ratio`,
+  `token_sort_ratio` and `token_set_ratio`. Python and config values must use
+  one of them.
+
 ### Fixed
 
+- **`NumericComparator` matches a difference exactly at its tolerance.**
+  Upgrade note: scores move for a difference exactly at the tolerance, which
+  now matches. The exact decimal difference was compared against the float's binary value, so
+  `absolute_tolerance=0.3` failed `8.0` against `8.3` while `0.5` passed `2.0`
+  against `2.5`. `absolute_tolerance`, `tolerance` and `relative_tolerance` are
+  now read as written
+  ([#648](https://github.com/awslabs/stickler/issues/648)).
+- **`LLMComparator` no longer raises `KeyError: 'text'` when the reply does not
+  start with a text block**, as with a reasoning model that sends
+  `reasoningContent` first. The verdict is read from the reply's text blocks; a
+  reply with none still raises, now as a `ValueError` that says so.
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
@@ -64,6 +84,55 @@ Each release links to full notes on the
   subtraction now happens in the input's precision and the result is rounded
   once. Scores for float64, float32, float16, integer and list inputs are
   unchanged ([#700](https://github.com/awslabs/stickler/issues/700)).
+- **`from_json_schema()` raises for a decision property whose type is not its
+  kind's answer type.** Upgrade note: a schema with such a property now fails
+  to load. 1.1.0 ignored the property's `type` and rebuilt it as its kind's type
+  anyway, so an `integer` Choice came back as `Optional[str]` with no warning.
+  It now raises `ValueError` naming the field and what it imported as, unless
+  the property imports as `string` for Choice, `integer` for Score or `boolean`
+  for Noul, alone or with `null`, so an `enum`, a `const` or a `format` such as
+  `date-time` raises too. The decision-models guide already required this: "the
+  field's `type` must be its answer type (`str` for Choice, `int` for Score,
+  `bool` for Noul)". That line is written for a hand-written config; the guide
+  now says the same for a JSON Schema property. `required` on a decision
+  property is unchanged, and schemas written by `to_json_schema()` are not
+  affected ([#707](https://github.com/awslabs/stickler/issues/707)).
+- **`NumericComparator` reads a number in scientific notation.** Upgrade note:
+  scores move for values in scientific notation: `"1.5e3"` against `"1500"`
+  goes from 0.0 to 1.0, and against `"1.53"` from 1.0 to 0.0. The `E` was
+  dropped with the other non-numeric characters, so
+  `Decimal("1500.00").normalize()` (`"1.5E+3"` as text) read as 1.53 and
+  `Decimal("0.00000050")` (`"5.0E-7"`) as no number: `evaluate()` scored a
+  `Decimal` field holding 0.00000050 as 0.0 against itself. A value that is
+  exactly a number in scientific notation, with an exponent of at most five
+  digits, now reads as that number. This includes strings: `"1.5e3"` reads
+  1500, where it read 1.53.
+
+### Documentation
+
+- A new use-case guide, Evaluating Object Detections from Robots and Cameras,
+  scores per-frame lists of detected objects against ground truth
+  ([#538](https://github.com/awslabs/stickler/issues/538)).
+- The README gives `false` as the default `x-aws-stickler-clip-under-threshold`
+  for an array of models, as the Evaluation guide does. The README said `true`
+  for that case. Scoring is unchanged
+  ([#436](https://github.com/awslabs/stickler/issues/436)).
+
+### Documentation
+
+- Dynamic Model Creation no longer reads as if 0.85 were the `str` default:
+  `vendor: str` gets it from its name, and a `str` field that no name rule
+  matches gets 0.7. The page also says when `explain()` reports `explicit`
+  for a field you did not configure
+  ([#489](https://github.com/awslabs/stickler/issues/489)).
+
+### Documentation
+
+- The docs recipe for silencing the `auroc_confidence_metric`
+  `DeprecationWarning` never matched it (it filtered on the comparison engine
+  module). It now filters by message, adds the pytest `filterwarnings` form, and
+  names the second `UserWarning` that `compare_with(add_confidence_metrics=True)`
+  emits.
 
 ## [1.1.0] - 2026-12-04
 
