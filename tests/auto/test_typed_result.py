@@ -280,5 +280,17 @@ def test_docs_page_examples_run():
     assert done.stdout.startswith(report)
 
 
+@pytest.mark.parametrize("page", ["index.md", "Getting-Started/ultra-quick-start.md"])
+def test_reports_shown_in_the_guides_are_current(page):
+    text = (DOCS.parent / page).read_text(encoding="utf-8")
+    pairs = re.findall(
+        r"```python\n((?:(?!```).)*)```\n\n```text\n(EvalResult.*?)\n```", text, re.S
+    )
+    assert len(pairs) == 1
+    code, report = pairs[0]
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.stdout.rstrip() == report, done.stderr
+
+
 if __name__ == "__main__":
     SCHEMA.write_text(schema_text(), encoding="utf-8")
