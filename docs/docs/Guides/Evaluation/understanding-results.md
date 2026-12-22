@@ -10,7 +10,19 @@ This guide explains how to read and interpret the output of Stickler evaluations
 
 ## Result Structure
 
-A default call to `compare_with()` returns a dictionary with two keys:
+`stickler.evaluate()` returns a typed [`EvalResult`](../../API-Reference/results.md), the easiest way to read one document:
+
+```python
+result = stickler.evaluate(ground_truth, prediction)
+
+print(result)                         # verdict, what failed, every field
+result.failures                       # rows with expected, actual and reason
+result["billing.city"].f1             # one field, by path
+```
+
+`compare_with()` returns the same numbers as a dictionary, whose keys depend on the arguments. The rest of this page explains those numbers and shows the dictionary form.
+
+A default call returns two keys:
 
 ```python
 result = ground_truth.compare_with(prediction)
@@ -134,7 +146,7 @@ cm['aggregate']   tp=29  fd=1   P=0.9667  R=1.0000  F1=0.9831
 
     result.precision                                                 # 1.0
     result.overall_score                                             # 0.9667
-    result.confusion_matrix['aggregate']['derived']['cm_precision']  # 0.9667, per leaf
+    result.aggregate.precision                                       # 0.9667, per leaf
     ```
 
 #### Which node answers which question
