@@ -237,7 +237,10 @@ class EvalSpec:
         )
 
     def explain(self) -> Dict[str, Dict[str, Any]]:
-        """Return ``{field: {comparator, threshold, weight, source, why}}``.
+        """Return each field's configuration, keyed by its path.
+
+        Each entry holds ``comparator``, ``threshold``, ``weight``,
+        ``clip_under_threshold``, ``required_match``, ``source`` and ``why``.
 
         Makes every choice auditable. ``why`` is the ordered provenance trail;
         ``source`` is a coarse label (``type`` / ``name-token`` / ``degrade``,
@@ -255,6 +258,7 @@ class EvalSpec:
                 "threshold": spec.threshold,
                 "weight": spec.weight,
                 "clip_under_threshold": spec.clip_under_threshold,
+                "required_match": spec.required_match,
                 "source": spec.source,
                 "why": spec.provenance,
             }

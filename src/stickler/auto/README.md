@@ -10,7 +10,7 @@ import stickler
 pred = agent.structured_output(Invoice, "Extract the invoice: ...")
 result = stickler.evaluate(ground_truth, pred)
 result.overall_score, result.precision, result.recall, result.f1, result.field_scores
-result.explain()   # per-field {comparator, threshold, weight, source, why}
+result.explain()   # per-field {comparator, threshold, weight, clip_under_threshold, required_match, source, why}
 ```
 
 ## Why it exists

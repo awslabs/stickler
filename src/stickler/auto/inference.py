@@ -92,6 +92,8 @@ class InferredSpec:
     threshold: float = 0.5
     weight: float = 1.0
     clip_under_threshold: bool = True
+    # Never inferred: only a StructuredModel field can set it.
+    required_match: bool = False
     # Human-readable trail of how this spec was chosen, e.g.
     # ["type:float -> NumericComparator@0.95", "name-token:amount -> weight 2.5"].
     provenance: List[str] = field(default_factory=list)
