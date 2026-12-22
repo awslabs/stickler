@@ -46,6 +46,9 @@ class FieldComparator:
         """
         self.model = model
         self.report_context = report_context
+        # Field name -> the nested model's own compare_with() score. Kept here
+        # rather than in the field result, which is returned to callers.
+        self.nested_scores: Dict[str, float] = {}
 
     def compare_primitive_with_scores(
         self, 
@@ -138,33 +141,47 @@ class FieldComparator:
         info = self.model._get_comparison_info(field_name)
         weight = info.weight
         
-        # Classify the object's similarity, separately from its nested field metrics.
-
-        # Get object-level similarity score
-        raw_score = gt_val.compare(pred_val)  # Overall object similarity
-
-        object_metrics, threshold_applied_score = _classify(
-            raw_score, threshold, info.clip_under_threshold
-        )
-
-        # Still generate nested field details for debugging, but don't roll them up
-        # 
-        # TODO (#392): compare() walks the subtree for its score, then
-        # compare_recursive() walks it again for the nested details.
         from .comparison_engine import ComparisonEngine
         from .structured_model import StructuredModel
 
-        if type(gt_val).compare_recursive is StructuredModel.compare_recursive:
+        # Nested field details are reported but not rolled up: the object is
+        # classified on its own similarity below.
+        model_cls = type(gt_val)
+        grandchild_scores: Dict[str, float] = {}
+        if model_cls.compare_recursive is StructuredModel.compare_recursive:
             child_context = None
             if self.report_context is not None:
                 child_context = ReportingContext()
                 self.report_context.children[field_name] = child_context
             nested_result = ComparisonEngine(gt_val).compare_recursive(
-                pred_val, _report_context=child_context
+                pred_val,
+                _report_context=child_context,
+                _nested_scores=grandchild_scores,
             )
+            if model_cls.compare_with is StructuredModel.compare_with:
+                self.nested_scores[field_name] = nested_result["overall"][
+                    "similarity_score"
+                ]
         else:
             # Existing overrides need not accept internal metadata options.
             nested_result = gt_val.compare_recursive(pred_val)
+
+        # compare() scores a nested model with its compare_with() score, which
+        # the traversal above has already computed. Comparing it again at every
+        # level made the work grow exponentially with depth (#392). An override
+        # may score differently, so it is always called.
+        if (
+            model_cls.compare is StructuredModel.compare
+            and model_cls.compare_field_raw is StructuredModel.compare_field_raw
+        ):
+            raw_score = gt_val._compare_with_nested_scores(pred_val, grandchild_scores)
+        else:
+            raw_score = gt_val.compare(pred_val)
+
+        object_metrics, threshold_applied_score = _classify(
+            raw_score, threshold, info.clip_under_threshold
+        )
+
         nested_details = nested_result["fields"]
 
         # Return structure with object-level metrics and nested field details kept separate
