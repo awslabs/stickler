@@ -113,17 +113,8 @@ class HungarianMatcher:
         if hasattr(value, "compare") and callable(getattr(value, "compare")):
             return value
 
-        # Convert to string for primitive types
-        value_str = str(value)
-
-        # Strip punctuation and extra spaces if required
-        if self.normalize_values:
-            # Simple normalization: lowercase, strip, collapse spaces
-            value_str = " ".join(value_str.lower().strip().split())
-            # Remove punctuation if needed
-            # This could be enhanced based on specific requirements
-
-        return value_str
+        # Lowercase, strip, collapse spaces
+        return " ".join(str(value).lower().split())
 
     def _prepare_lists(self, list1: Any, list2: Any) -> Tuple[List[Any], List[Any]]:
         """Prepare input values for matching.
