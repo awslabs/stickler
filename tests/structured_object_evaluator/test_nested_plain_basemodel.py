@@ -1663,6 +1663,21 @@ class TestTheRuleHoldsForStructuredModels:
         items = gt.compare_with(pred, evaluator_format=True)["fields"]["dogs"]["items"]
         assert [item["overall"]["precision"] for item in items] == [1.0, 0.0]
 
+    @pytest.mark.parametrize("pred", [{"name": "rex"}, "rex", 3, None])
+    def test_a_non_list_against_a_model_list_has_no_items(self, pred):
+        """There are no pairs, so the evaluator format lists none."""
+
+        class Dog(StructuredModel):
+            name: str = ComparableField()
+
+        class Doc(StructuredModel):
+            value: Any = None
+
+        result = Doc(value=[Dog(name="rex")]).compare_with(
+            Doc(value=pred), evaluator_format=True
+        )
+        assert result["fields"]["value"]["items"] == []
+
     def test_each_list_pair_is_held_to_its_own_class_threshold(self):
         """The first element's class does not set the bar for the others."""
 

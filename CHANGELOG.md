@@ -272,6 +272,9 @@ Each release links to full notes on the
   `List[Union[A, B]]`, each pair is held to the `match_threshold` of its own
   class rather than the first element's
   ([#351](https://github.com/awslabs/stickler/issues/351)).
+- `compare_with(evaluator_format=True)` gives an empty `items` when a list of
+  `StructuredModel`s is compared with a value that is not a list. It raised for
+  a dict or a number, and listed items that were never compared for a string.
 - A warning that two objects are of different classes, or that a comparator
   cannot score one, is given only for list elements that end up paired. A list
   in an `Any` field and a bare `HungarianMatcher` also warned about pairs the
