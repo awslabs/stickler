@@ -16,6 +16,7 @@ import time
 from collections import Counter, defaultdict
 from typing import IO, Any, Callable, Dict, List, Optional, Tuple, Type, Union
 
+from stickler.results import derived_metrics
 from stickler.structured_object_evaluator.models.confidence import (
     ConfidenceMetric,
 )
@@ -699,35 +700,18 @@ class BulkStructuredModelEvaluator:
         """
         Calculate derived confusion matrix metrics (precision, recall, f1, accuracy).
 
-        This method replicates the derivation logic for confusion matrix metrics.
-
         Args:
             cm_dict: Dictionary with basic confusion matrix counts
 
         Returns:
             Dictionary with derived metrics
         """
-        tp = cm_dict.get("tp", 0)
-        fp = cm_dict.get("fp", 0)
-        tn = cm_dict.get("tn", 0)
-        fn = cm_dict.get("fn", 0)
-
-        # Calculate derived metrics with safe division
-        precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-        recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-        f1 = (
-            2 * (precision * recall) / (precision + recall)
-            if (precision + recall) > 0
-            else 0.0
+        return derived_metrics(
+            tp=cm_dict.get("tp", 0),
+            fp=cm_dict.get("fp", 0),
+            fn=cm_dict.get("fn", 0),
+            tn=cm_dict.get("tn", 0),
         )
-        accuracy = (tp + tn) / (tp + tn + fp + fn) if (tp + tn + fp + fn) > 0 else 0.0
-
-        return {
-            "cm_precision": precision,
-            "cm_recall": recall,
-            "cm_f1": f1,
-            "cm_accuracy": accuracy,
-        }
 
     def _build_process_evaluation(self) -> ProcessEvaluation:
         """
