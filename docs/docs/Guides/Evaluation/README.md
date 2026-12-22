@@ -11,7 +11,7 @@ Stickler gives you fine-grained control over how every field in your structured 
 | You want to | Call | You get |
 |---|---|---|
 | Score one document | `stickler.evaluate(ground_truth, prediction)` | A typed [`EvalResult`](../../API-Reference/results.md) with the same attributes every time |
-| Score a test set | [`BulkStructuredModelEvaluator`](bulk-evaluation.md) | Totals over every document |
+| Score a test set | [`BulkStructuredModelEvaluator`](bulk-evaluation.md) | A typed [`ProcessEvaluation`](../../API-Reference/results.md#bulk-results) with totals over every document |
 | Get confidence or bounding-box metrics for one document, count false discoveries in recall (`recall_with_fd`), or save raw results for [map/reduce](bulk-evaluation.md#mapreduce-single-doc-compare-bulk-aggregate) | [`ground_truth.compare_with(prediction, ...)`](#the-compare_with-method) | A dict whose keys depend on the arguments |
 
 Start with `evaluate()`. It takes plain Pydantic models and `StructuredModel`s, and scores a `StructuredModel` exactly as you configured it. If you have code that reads the `compare_with()` dict, see [Coming from `compare_with()`](../../API-Reference/results.md#coming-from-compare_with).
@@ -92,7 +92,7 @@ See [Valid Threshold Values](../../Getting-Started/thresholds-and-metrics.md#val
 overall_score = sum(field_score * weight) / sum(weights)
 ```
 
-Fields with higher weights pull the overall score toward their individual result. At the dataset level, `BulkStructuredModelEvaluator.compute()` exposes this weight-aware aggregate as `metrics["weighted_overall_score"]` -- prefer it over `cm_f1` when weights are non-uniform, since `cm_f1` treats every field-match equally. See [Weighted Overall Score](bulk-evaluation.md#weighted-overall-score) in the bulk-evaluation guide.
+Fields with higher weights pull the overall score toward their individual result. At the dataset level, `BulkStructuredModelEvaluator.compute()` exposes this weight-aware aggregate as `weighted_overall_score` -- prefer it over `f1` when weights are non-uniform, since `f1` treats every field-match equally. See [Weighted Overall Score](bulk-evaluation.md#weighted-overall-score) in the bulk-evaluation guide.
 
 **`clip_under_threshold`** -- When enabled (the default, except on dict and plain-model fields), a field that scores below its threshold contributes 0.0 to the weighted average instead of its partial similarity. This prevents low-confidence matches from inflating the overall score. A list field follows the [Score](../../Advanced/classification-logic.md#list-contract) rule of the list contract instead.
 

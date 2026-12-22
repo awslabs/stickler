@@ -143,7 +143,7 @@ The examples use four tickets; the fourth has no `queue` answer.
 `BulkStructuredModelEvaluator` detects decision fields in `target_schema` and needs no configuration:
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import BulkStructuredModelEvaluator
+from stickler import BulkStructuredModelEvaluator
 
 ev = BulkStructuredModelEvaluator(target_schema=Triage)
 for doc_id, gold, answers in tickets:

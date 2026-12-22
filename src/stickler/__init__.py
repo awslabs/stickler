@@ -28,8 +28,15 @@ from .comparators.phone import PhoneComparator
 from .comparators.point_distance import PointDistanceComparator
 from .comparators.semantic import SemanticComparator
 from .comparators.structured import StructuredModelComparator
-from .results import Counts, FieldComparison, FieldResult
+from .results import (
+    Counts,
+    DocumentSummary,
+    FieldComparison,
+    FieldMetrics,
+    FieldResult,
+)
 from .structured_object_evaluator import (
+    BulkStructuredModelEvaluator,
     ComparableField,
     NonMatchField,
     NonMatchType,
@@ -161,6 +168,10 @@ __all__ = [
     "Counts",
     "FieldResult",
     "FieldComparison",
+    # Bulk evaluation
+    "BulkStructuredModelEvaluator",
+    "FieldMetrics",
+    "DocumentSummary",
     # Comparators (always available)
     "BaseComparator",
     "ANLSStarComparator",

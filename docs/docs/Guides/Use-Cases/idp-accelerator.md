@@ -74,7 +74,7 @@ See the [Evaluation](../Evaluation/README.md) documentation for the full extensi
 ### Use bulk evaluation for batch processing
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import BulkStructuredModelEvaluator
+from stickler import BulkStructuredModelEvaluator
 
 evaluator = BulkStructuredModelEvaluator(
     target_schema=IDPInvoice,
@@ -89,8 +89,8 @@ for doc_id, ground_truth_data, extracted_data in idp_results:
     evaluator.update(gt, pred, doc_id)
 
 result = evaluator.compute()
-print(f"Weighted Score: {result.metrics['weighted_overall_score']:.3f}")
-print(f"Aggregate F1:   {result.metrics['cm_f1']:.3f}")
+print(f"Weighted Score: {result.weighted_overall_score:.3f}")
+print(f"Aggregate F1:   {result.f1:.3f}")
 
 evaluator.save_metrics("idp_evaluation_metrics.json")
 evaluator.pretty_print_metrics()
