@@ -149,6 +149,11 @@ Each release links to full notes on the
   `numpy.longdouble` or `Decimal` NaNs now score 1.0 where 1.1.0 scored 0.0.
   Distinct NumPy NaN families retain distinct keys
   ([#698](https://github.com/awslabs/stickler/issues/698)).
+- **`compare_with(evaluator_format=True)` no longer raises when an `Any` field
+  holds a list of models and the prediction is not a list.** It raised
+  `TypeError` or `KeyError` where the default format scored the field 0.0. The
+  field now scores 0.0 in both, with an empty `items`
+  ([#780](https://github.com/awslabs/stickler/issues/780)).
 - **`SemanticComparator` matches scipy again for `np.longdouble` embeddings.**
   The numpy cosine similarity from 1.1.0 rounded the cosine distance to a
   Python float before subtracting it from 1, so on platforms where
