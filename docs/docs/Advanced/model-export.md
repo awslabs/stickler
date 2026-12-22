@@ -43,12 +43,22 @@ as `Tuple[Optional[int], int]`, is written as `tuple`: it re-imports as a tuple 
 and element checks. `model_from_json()` reads `...` only as the second of two `Tuple` arguments.
 The default of a tuple field becomes a list in JSON and re-imports as a tuple, nested tuples
 included, and so does a tuple inside a list default, as in `List[Tuple[int, int]]`.
-`to_json_schema()` has no tuple type and writes it as `"string"`.
+`to_json_schema()` writes a fixed-length tuple as an array with one `prefixItems` schema per element
+and `minItems` and `maxItems` at its length, on its own, in a list and in another tuple:
+
+```json
+{"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "minItems": 2, "maxItems": 2}
+```
+
+It re-imports as that `Tuple`, with its length and element checks. A tuple is compared whole, so a
+model or mapping inside one is written as a free-form object and re-imports as `dict`. A
+variable-length tuple (`Tuple[int, ...]`), a bare `tuple`, and a tuple with an element JSON Schema
+has no type for, such as `Tuple[Decimal, int]`, are still written as `"string"`.
 
 A field type an exporter does not map is written as a string (`"string"`, `"str"`, or `string`
 items for a list element). It emits a `UserWarning` naming the model, the field and the type when
 the re-imported string field rejects some of the original's values: `Decimal`, `UUID`, `date`,
-`datetime`, `Set`, a tuple in `to_json_schema()`, `bytes` (non-UTF-8 bytes are rejected), `Any`
+`datetime`, `Set`, a tuple `to_json_schema()` writes as a string, `bytes` (non-UTF-8 bytes are rejected), `Any`
 and `Union[int, str]` (a number is rejected), an enum with a non-string value such as an `IntEnum`
 (the raw `1` is rejected), and a list of any of these in `to_json_schema()`. An enum whose values
 are all strings, and a `Literal` of strings or of such members, are accepted by a string field and

@@ -2427,13 +2427,15 @@ class StructuredModel(BaseModel):
                         metadata, output_format="json_schema"
                     )
                     property_schema.update(extensions)
-                    # The element type above is "string" for a list of lists or
-                    # of plain models, which re-imported as List[str] and
-                    # rejected the original data (#349). Write the structure
+                    # The element type above is "string" for a list of lists, of
+                    # plain models or of tuples, which re-imported as List[str]
+                    # and rejected the original data (#349). Write the structure
                     # instead, after refusing what both exports refuse.
                     cls._refuse_scalar_export(field_type)
-                    if get_origin(element_type) is list or (
-                        ConfigurationHelper.is_plain_model_annotation(element_type)
+                    if (
+                        get_origin(element_type) is list
+                        or ConfigurationHelper.is_plain_model_annotation(element_type)
+                        or cls._json_tuple_items(element_type) is not None
                     ):
                         property_schema["items"] = cls._json_type_schema(args[0])
                     # The same rule as a scalar field (#636): string items
@@ -2676,11 +2678,72 @@ class StructuredModel(BaseModel):
             inner
         ) or ConfigurationHelper.is_plain_model_annotation(inner):
             schema = {"type": "object"}
+        elif (items := StructuredModel._json_tuple_items(inner)) is not None:
+            # As pydantic writes a tuple. No `"items": false`: the drafts before
+            # 2020-12 do not know `prefixItems`, and read it as an empty array.
+            schema = {
+                "type": "array",
+                "prefixItems": items,
+                "minItems": len(items),
+                "maxItems": len(items),
+            }
         else:
             schema = {"type": PYTHON_TYPE_TO_JSON_TYPE.get(inner, "string")}
         if nullable:
             schema["type"] = [schema["type"], "null"]
         return schema
+
+    @staticmethod
+    def _json_tuple_items(annotation: Type) -> Optional[List[Dict[str, Any]]]:
+        """The ``prefixItems`` of a fixed-length tuple, else None.
+
+        None too when an element has no JSON type: written as a string, it
+        would make the whole tuple reject the original's values. A tuple of
+        any length (``Tuple[int, ...]``) is None because JSON Schema has only
+        the array for it, which re-imports as a list and scores as one, element
+        by element rather than as one value. A model in a tuple is a free-form
+        object: the tuple is compared whole, so the model's own comparison
+        settings are not read.
+        """
+        args = get_args(annotation)
+        if (
+            not ConfigurationHelper.is_tuple_annotation(annotation)
+            or not args
+            or Ellipsis in args
+        ):
+            return None
+        items = []
+        for arg in args:
+            element = ConfigurationHelper.strip_annotation_wrappers(arg)
+            if isinstance(element, type) and issubclass(element, StructuredModel):
+                nullable = annotation_is_nullable(arg)
+                items.append({"type": ["object", "null"] if nullable else "object"})
+            elif StructuredModel._has_json_type(element):
+                items.append(StructuredModel._json_type_schema(arg))
+            else:
+                return None
+        return items
+
+    @staticmethod
+    def _has_json_type(element: Type) -> bool:
+        """Whether :meth:`_json_type_schema` writes a type that accepts every
+        value of ``element``, an unwrapped tuple element."""
+        from .json_schema_field_converter import (
+            PYTHON_TYPE_TO_JSON_TYPE,
+            string_accepts_every_value,
+        )
+
+        while get_origin(element) is list and get_args(element):
+            element = ConfigurationHelper.strip_annotation_wrappers(
+                get_args(element)[0]
+            )
+        return (
+            element in PYTHON_TYPE_TO_JSON_TYPE
+            or ConfigurationHelper.is_mapping_annotation(element)
+            or ConfigurationHelper.is_plain_model_annotation(element)
+            or StructuredModel._json_tuple_items(element) is not None
+            or string_accepts_every_value(element)
+        )
 
     @staticmethod
     def _scalar_union_config_type(
