@@ -29,6 +29,8 @@ from .comparable_field import (
     _named_comparator_threshold,
 )
 from .comparator_registry import create_comparator, normalize_comparator_config
+from .configuration_helper import ConfigurationHelper
+from .optional_annotation import is_union, unwrap_optional
 from .threshold_rule import (
     CONFIG,
     ComparatorSource,
@@ -107,6 +109,28 @@ def _has_tuple_or_set(annotation: Any) -> bool:
     )
 
 
+def _tuple_default(value: Any, annotation: Any) -> Any:
+    """Fallback walker for tuple defaults that fail strict TypeAdapter validation."""
+    if not isinstance(value, list):
+        return value
+    annotation, _ = unwrap_optional(annotation)
+    if is_union(annotation):
+        return value
+    if get_origin(annotation) is list and get_args(annotation):
+        (element,) = get_args(annotation)
+        items = [_tuple_default(item, element) for item in value]
+        changed = any(new is not old for new, old in zip(items, value))
+        return items if changed else value
+    if not ConfigurationHelper.is_tuple_annotation(annotation):
+        return value
+    args = get_args(annotation)
+    if len(args) == 2 and args[1] is Ellipsis:
+        args = (args[0],) * len(value)
+    elif len(args) != len(value):
+        return tuple(value)
+    return tuple(_tuple_default(item, arg) for item, arg in zip(value, args))
+
+
 def _coerce_default(value: Any, annotation: Any) -> Any:
     """Validate a config default against its resolved field type when it names a tuple or set (#714).
 
@@ -115,14 +139,15 @@ def _coerce_default(value: Any, annotation: Any) -> Any:
     ``TypeAdapter(annotation).validate_python(value)`` rebuilds tuples and sets
     at any nesting depth (``Tuple``, ``Set``, ``FrozenSet``, ``List``, ``Dict``,
     ``Optional``, multi-arm ``Union``) while leaving all other annotations'
-    defaults untouched and keeping the raw value on validation failure.
+    defaults untouched and falling back to ``_tuple_default`` on validation
+    failure.
     """
     if value is None or value is ... or not _has_tuple_or_set(annotation):
         return value
     try:
         return TypeAdapter(annotation).validate_python(value)
     except (ValidationError, PydanticSchemaGenerationError):
-        return value
+        return _tuple_default(value, annotation)
 
 
 def _infer_spec(

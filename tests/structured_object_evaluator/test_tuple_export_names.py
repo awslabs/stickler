@@ -307,6 +307,23 @@ def test_invalid_default_is_kept_raw_on_validation_error():
     assert Rebuilt().count == "not-an-int"
 
 
+def test_invalid_tuple_default_falls_back_to_tuple_walker():
+    Rebuilt = StructuredModel.model_from_json(
+        {
+            "model_name": "TupleFallback",
+            "fields": {
+                "pairs": {
+                    "type": "List[Tuple[int, int]]",
+                    "default": [[1, 2], [3, "x"]],
+                    "comparator": "ExactComparator",
+                }
+            },
+        }
+    )
+    assert Rebuilt().pairs == [(1, 2), (3, "x")]
+    assert Rebuilt().compare_with(Rebuilt(pairs=[(1, 2), (3, 4)]))["overall_score"] == 0.5
+
+
 @pytest.mark.parametrize(
     "type_string, raw_default",
     [
