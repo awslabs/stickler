@@ -104,6 +104,7 @@ _KNOWN_FIELD_EXTENSIONS = frozenset(
         "x-aws-stickler-threshold",
         "x-aws-stickler-weight",
         "x-aws-stickler-clip-under-threshold",
+        "x-aws-stickler-required-match",
         # Removed in #226. Accepted and ignored so schemas exported by older
         # versions still import.
         "x-aws-stickler-aggregate",
@@ -121,6 +122,7 @@ _DOCUMENTED_FIELD_EXTENSIONS = frozenset(
         "x-aws-stickler-threshold",
         "x-aws-stickler-weight",
         "x-aws-stickler-clip-under-threshold",
+        "x-aws-stickler-required-match",
     }
 )
 
@@ -190,6 +192,17 @@ def _closest_known_key(key: str, candidates: FrozenSet[str]) -> Optional[str]:
         return known[suffix]
     matches = difflib.get_close_matches(suffix, sorted(known), n=1, cutoff=0.75)
     return known[matches[0]] if matches else None
+
+
+def _boolean_extension(extra: Dict[str, Any], key: str, field_path: str) -> bool:
+    """The value of the boolean extension ``key``, or a ``ValueError`` naming the field."""
+    value = extra[key]
+    if not isinstance(value, bool):
+        raise ValueError(
+            f"{key} must be a boolean for field '{field_path}', "
+            f"got: {type(value).__name__}"
+        )
+    return value
 
 
 def _reject_unknown_extensions(
@@ -768,6 +781,11 @@ class JsonSchemaImporter:
         kwargs: Dict[str, Any] = {"default": _decision_default(spec, default, field_path)}
         if field_info.description:
             kwargs["description"] = field_info.description
+        required_key = "x-aws-stickler-required-match"
+        if required_key in extra:
+            kwargs["required_match"] = _boolean_extension(
+                extra, required_key, field_path
+            )
         try:
             field = _decision_field(
                 spec, extra.get("x-aws-stickler-weight", 1.0), kwargs, question.get("on_invalid", "raise")
@@ -883,6 +901,7 @@ class JsonSchemaImporter:
                 threshold=extensions.get("threshold", None if adopted else 0.7),
                 weight=extensions.get("weight", 1.0),
                 clip_under_threshold=extensions.get("clip_under_threshold"),
+                required_match=extensions.get("required_match", False),
             )
             # The 0.7 is this path's default, not the author's (#334).
             _mark_unstated(comparison_field, threshold="threshold" not in extensions)
@@ -1334,6 +1353,7 @@ class JsonSchemaImporter:
             clip_under_threshold=(
                 inferred.clip_under_threshold if clip_inferred else clip
             ),
+            required_match=extensions.get("required_match", False),
         )
         _mark_unstated(field, threshold=threshold_defaulted, clip=clip_inferred)
         if inferred is not None and inferred.provenance:
@@ -1373,6 +1393,7 @@ class JsonSchemaImporter:
         threshold: Optional[float],
         weight: float,
         clip_under_threshold: Optional[bool],
+        required_match: bool,
     ) -> FieldInfo:
         if comparator is None:
             comparator = create_comparator(comparator_name, {})
@@ -1409,6 +1430,7 @@ class JsonSchemaImporter:
             threshold=threshold,
             weight=weight,
             clip_under_threshold=clip_under_threshold,
+            required_match=required_match,
             default=default,
             json_schema_extra=source_extra,
         )
@@ -2169,13 +2191,15 @@ class JsonSchemaImporter:
 
         clip_key = "x-aws-stickler-clip-under-threshold"
         if clip_key in extra:
-            value = extra[clip_key]
-            if not isinstance(value, bool):
-                raise ValueError(
-                    f"{clip_key} must be a boolean for field '{field_path}', "
-                    f"got: {type(value).__name__}"
-                )
-            extensions["clip_under_threshold"] = value
+            extensions["clip_under_threshold"] = _boolean_extension(
+                extra, clip_key, field_path
+            )
+
+        required_key = "x-aws-stickler-required-match"
+        if required_key in extra:
+            extensions["required_match"] = _boolean_extension(
+                extra, required_key, field_path
+            )
 
         # ``x-aws-stickler-aggregate`` was removed in #226. Accept and ignore
         # it here so schemas exported by older Stickler versions still import.

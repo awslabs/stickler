@@ -144,6 +144,14 @@ Each release links to full notes on the
   now writes a `Decimal`, `Fraction` or numpy value set on such a field without
   validation as `model_dump_json()` does
   ([#310](https://github.com/awslabs/stickler/issues/310)).
+- `to_json_schema()` and `to_stickler_config()` write `required_match`, as
+  `x-aws-stickler-required-match` and `"required_match"`, and
+  `from_json_schema()` and `model_from_json()` read it. A round trip dropped
+  it, so the rebuilt model paired list objects without the veto. A field that
+  does not set it exports as before
+  ([#679](https://github.com/awslabs/stickler/issues/679)). Upgrade note: a
+  model rebuilt from a new export of a model that sets `required_match` now
+  scores as the original does, so its scores and counts can move.
 - Matching NumPy and Decimal NaN set members now score 1.0.
   Upgrade note: two sets containing matching `numpy.float16`, `numpy.float32`,
   `numpy.longdouble` or `Decimal` NaNs now score 1.0 where 1.1.0 scored 0.0.

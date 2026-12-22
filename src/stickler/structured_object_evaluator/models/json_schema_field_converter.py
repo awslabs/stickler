@@ -537,6 +537,14 @@ class JsonSchemaFieldConverter:
                 else "clip_under_threshold"
             )
             extensions[clip_key] = metadata["clip_under_threshold"]
+        # Written only when set, as False is what an absent key means.
+        if metadata.get("required_match"):
+            required_key = (
+                f"{prefix}required-match"
+                if output_format == "json_schema"
+                else "required_match"
+            )
+            extensions[required_key] = True
         return extensions
 
     def _extract_field_metadata(self, field_info: FieldInfo) -> Dict[str, Any]:
@@ -572,5 +580,8 @@ class JsonSchemaFieldConverter:
 
         if hasattr(json_func, "_clip_under_threshold"):
             metadata["clip_under_threshold"] = json_func._clip_under_threshold
+
+        if hasattr(json_func, "_required_match"):
+            metadata["required_match"] = json_func._required_match
 
         return metadata

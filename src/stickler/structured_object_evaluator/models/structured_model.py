@@ -1523,6 +1523,7 @@ class StructuredModel(BaseModel):
                        "comparator_config": {"threshold": 0.9},  # Optional; a threshold the field adopts must be a number from 0.0 to 1.0, else ValueError
                        "threshold": 0.8,  # Optional; default: a threshold named on the comparator (comparator_config or a custom constructor), else 0.5
                        "weight": 2.0,     # Optional, default 1.0
+                       "required_match": true,  # Optional, default false
                        "required": true,  # Optional, default false
                        "default": "value", # Optional
                        "description": "Field description",  # Optional
@@ -1595,6 +1596,8 @@ class StructuredModel(BaseModel):
         - x-aws-stickler-clip-under-threshold: Clip scores below threshold to 0.0
           (bool, default: true; false on a free-form object, an array of them,
           or an array of models)
+        - x-aws-stickler-required-match: ``ComparableField(required_match=True)``
+          for this property, with the same field rules (bool, default: false)
 
         An object with properties is scored field by field, so a comparator on
         it, and any comparator-config key but threshold, has no effect and emits
