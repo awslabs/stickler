@@ -34,6 +34,7 @@ import importlib.metadata
 import json
 import os
 import pathlib
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -42,7 +43,7 @@ import urllib.request
 HERE = pathlib.Path(__file__).resolve().parent
 DEFAULT_URL = "http://localhost:8000/v1/systemone"
 REFUSED = 422  # the server declined the request; its questions count as missing
-LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+LOOPBACK_HOST_RE = re.compile(r"(localhost|127\.0\.0\.1|\[::1\])(:\d+)?", re.IGNORECASE)
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -70,11 +71,13 @@ def validate_url(url, api_key=None):
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError(f"--url must be an http:// or https:// URL, got {url!r}")
-    if api_key and scheme != "https" and parsed.hostname not in LOOPBACK_HOSTS:
-        raise ValueError(
-            "refusing to send TYPESAFE_API_KEY over http:// to a non-loopback host "
-            f"({parsed.hostname!r}); use https:// or localhost/127.0.0.1/::1"
-        )
+    if api_key and scheme != "https":
+        req_host = urllib.request.Request(url).host or ""
+        if not LOOPBACK_HOST_RE.fullmatch(req_host):
+            raise ValueError(
+                "refusing to send TYPESAFE_API_KEY over http:// to a non-loopback host "
+                f"({req_host!r}); use https:// or localhost/127.0.0.1/::1"
+            )
 
 
 def post(url, body, timeout, api_key):
@@ -154,13 +157,14 @@ def main(argv=None):
                     "refusal": {"http_status": exc.code, "detail": detail},
                 }))
                 continue
-            if 300 <= exc.code < 400 and not detail:
+            if 300 <= exc.code < 400:
                 location = exc.headers.get("Location") if exc.headers else None
-                detail = (
+                note = (
                     f"redirects are not followed (Location: {location})"
                     if location
                     else "redirects are not followed"
                 )
+                detail = f"{note}: {detail}" if detail else note
             print(
                 f"{ticket['id']}: HTTP {exc.code} from {args.url}: {detail}",
                 file=sys.stderr,

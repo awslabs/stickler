@@ -75,6 +75,7 @@ def test_a_run_with_no_answers_fails(recorder, monkeypatch, tmp_path):
     [
         "http://remote-host/v1/systemone",
         "http://localhost.evil.com/v1/systemone",
+        "http://[::1].evil.example/v1/systemone",
         "ftp://localhost/v1/systemone",
     ],
 )
@@ -244,3 +245,39 @@ def test_post_ignores_http_proxy(recorder, monkeypatch):
         target.shutdown()
         proxy.server_close()
         target.server_close()
+
+
+def test_redirect_with_html_body_logs_note_and_location(
+    recorder, monkeypatch, tmp_path, capsys
+):
+    body = b"<html><body>Moved Permanently</body></html>"
+
+    class RedirectHtmlHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            self.send_response(301)
+            self.send_header("Location", "https://other.example/v1/systemone")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RedirectHtmlHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1/systemone"
+        monkeypatch.setenv("TYPESAFE_API_KEY", "secret-key")
+        code = recorder.main(["--out-dir", str(tmp_path), "--url", url])
+        assert code == 1
+        err = capsys.readouterr().err
+        assert "redirects are not followed" in err
+        assert "Location: https://other.example/v1/systemone" in err
+        assert "Moved Permanently" in err
+    finally:
+        server.shutdown()
+        server.server_close()
