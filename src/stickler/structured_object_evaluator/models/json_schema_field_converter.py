@@ -11,7 +11,6 @@ from typing import (
     Dict,
     List,
     Literal,
-    NewType,
     Optional,
     Tuple,
     Type,
@@ -26,6 +25,7 @@ from .optional_annotation import (
     annotation_is_nullable,
     is_union,
     union_args,
+    unwrap_aliases_and_annotated,
     unwrap_optional,
 )
 from .threshold_rule import stacklevel_outside
@@ -252,13 +252,7 @@ def string_accepts_every_value(annotation: Any) -> bool:
     ``None`` arm is skipped, as it is for ``Optional[T]``: the rule judges the
     type, not nullability.
     """
-    while True:
-        if isinstance(annotation, NewType):
-            annotation = annotation.__supertype__
-        elif type(annotation).__name__ == "TypeAliasType":
-            annotation = annotation.__value__
-        else:
-            break
+    annotation = unwrap_aliases_and_annotated(annotation)
     if is_union(annotation):
         return all(string_accepts_every_value(arm) for arm in union_args(annotation))
     if isinstance(annotation, type) and issubclass(annotation, str):

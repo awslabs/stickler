@@ -60,7 +60,7 @@ member, and `ExactComparator` compares `str()` of each, which is `"A.X"` for a m
 original and `1.0` rebuilt.
 `to_stickler_config()` writes a list element by its type name, so it warns when
 `model_from_json()` cannot read that name, as for `List[Decimal]`, `List[Literal["a"]]` or
-`List[Union]` ([#636](https://github.com/awslabs/stickler/issues/636)).
+`List[Union]`.
 
 A Stickler config has no nullable flag: `model_from_json()` makes a field `Optional` only when its
 type is `Optional[...]` (or `optional_structured_model` for a nested model) or when its default is
@@ -164,8 +164,7 @@ threshold. `price` has no `x-aws-stickler-comparator-config` only because
 `NumericComparator()` was constructed with no arguments to record. Fields declared `Optional` export
 as `{"type": ["string", "null"]}`; see [Optional fields and `null`](dynamic-models.md#optional-fields-and-null).
 Re-importing an export preserves comparison settings. A field that is not required (a bare `T`
-without `default=...`) is currently re-imported as nullable `Optional[T]`
-([#189](https://github.com/awslabs/stickler/issues/189)).
+without `default=...`) is currently re-imported as nullable `Optional[T]`.
 
 ## to_stickler_config()
 
@@ -218,11 +217,9 @@ This method is **not** round-trip compatible. Use `to_json_schema()` or
 
 Feeding its output to `from_json_schema()` parses without error — `Optional`
 fields render as `anyOf: [{"type": ...}, {"type": "null"}]` and are read
-correctly since [#198](https://github.com/awslabs/stickler/pull/198) — but the
-result misleads. The rebuilt model is named `DynamicModel` and every field
-carries default comparators, thresholds and weights, because the shape alone
-does not describe them
-([#214](https://github.com/awslabs/stickler/issues/214)). A field configured
+correctly — but the result misleads. The rebuilt model is named `DynamicModel`
+and every field carries default comparators, thresholds and weights, because the
+shape alone does not describe them. A field configured
 `ExactComparator` at threshold `1.0` and weight `3.0` comes back as
 `LevenshteinComparator` at `0.5` and `1.0`, so the round trip scores differently
 while raising nothing to tell you.
@@ -269,10 +266,10 @@ field does not coerce its values.
 
 A model built with `from_pydantic()` exports the same way, with two differences. Its element accepts
 any value, so a malformed prediction is scored rather than rejected; `to_stickler_config()` keeps
-that by writing `List[Any]`, but the `to_json_schema()` re-import validates each element as a dict,
+that by writing `List[Any]` (or `List[Optional[Any]]` for an optional element), but the `to_json_schema()` re-import validates each element as a dict,
 so a prediction element that is not a mapping raises instead of scoring `0.0`. Both
 `List[Annotated[Optional[Dict], ...]]` and `Optional[Annotated[...]]` preserve their `null`
-(`["object", "null"]` in JSON Schema and `List[Optional[Dict]]` in Stickler config).
+(`["object", "null"]` in JSON Schema and `List[Optional[Any]]` in Stickler config).
 
 A mapping field that is not in a list still exports as a string. A list whose element is a union
 of built-in scalars, such as `List[Union[int, str]]`, including an `Optional` element, round-trips

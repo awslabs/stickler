@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from stickler.comparators import SemanticComparator
-from stickler.comparators.semantic import _cosine_distance
+from stickler.comparators.semantic import _cosine_distance, _cosine_similarity
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -271,3 +271,79 @@ def test_semantic_extra_does_not_list_scipy():
     names = re.findall(r'^\s*"([A-Za-z0-9._-]+)', block.group(1), re.MULTILINE)
 
     assert names == ["boto3"]
+
+
+# --- 1 - distance rounds once (#700) ----------------------------------------
+
+_LONGDOUBLE_IS_FLOAT64 = np.finfo(np.longdouble).nmant <= np.finfo(np.float64).nmant
+_needs_wide_longdouble = pytest.mark.skipif(
+    _LONGDOUBLE_IS_FLOAT64,
+    reason="np.longdouble is float64 here (macOS arm64, Windows), so there is "
+    "no extra precision to lose; runs where it is wider, such as Linux",
+)
+
+
+def _longdouble_pair(rng, n=1024):
+    return (
+        rng.standard_normal(n).astype(np.longdouble),
+        rng.standard_normal(n).astype(np.longdouble),
+    )
+
+
+def _similarity_in_longdouble(x, y):
+    """scipy's steps for ``1 - cosine(x, y)`` in longdouble, rounded once.
+
+    Like scipy, the square root goes through ``math.sqrt``, so it is float64.
+    """
+    uv, uu, vv = np.dot(x, y), np.dot(x, x), np.dot(y, y)
+    dist = np.longdouble(1) - uv / np.longdouble(math.sqrt(uu * vv))
+    return float(np.longdouble(1) - np.clip(dist, 0, 2))
+
+
+@_needs_wide_longdouble
+def test_longdouble_similarity_rounds_once():
+    """The vectors from #700: 1 - distance must not round to float64 first."""
+    x, y = _longdouble_pair(np.random.default_rng(20261201))
+    comparator = SemanticComparator(
+        embedding_function={"x": x, "y": y}.__getitem__, threshold=0.0
+    )
+
+    score = comparator.compare("x", "y")
+
+    assert type(score) is float
+    assert score == _similarity_in_longdouble(x, y)
+    # Rounding the distance first gives a different float64 for this pair.
+    assert score != 1 - _cosine_distance(x, y)
+
+
+@_needs_wide_longdouble
+def test_longdouble_similarity_matches_scipy():
+    cosine = _scipy_cosine()
+    rng = np.random.default_rng(700)
+    for _ in range(200):
+        x, y = _longdouble_pair(rng, int(rng.integers(1, 2048)))
+        assert _cosine_similarity(x, y) == float(1 - cosine(x, y))
+
+
+@pytest.mark.parametrize(
+    "dtype", [np.float16, np.float32, np.float64, np.int64, "python_list"]
+)
+def test_similarity_unchanged_for_float64_and_narrower(dtype):
+    """Bit-identical to the score before #700, ``1 - float(distance)``."""
+    rng = np.random.default_rng(7000)
+    for _ in range(200):
+        # Short float16 vectors, so that uu * vv stays below its 65504 max.
+        n = int(rng.integers(1, 64 if dtype == np.float16 else 2048))
+        x, y = rng.standard_normal(n), rng.standard_normal(n)
+        if dtype == "python_list":
+            x, y = x.tolist(), y.tolist()
+        else:
+            scale = 10 if dtype == np.int64 else 1  # ints: not all zeros
+            x, y = (x * scale).astype(dtype), (y * scale).astype(dtype)
+        if not np.any(x) or not np.any(y):
+            continue  # a zero vector is NaN, covered above
+
+        score = _cosine_similarity(x, y)
+
+        assert type(score) is float
+        assert score == 1 - _cosine_distance(x, y)

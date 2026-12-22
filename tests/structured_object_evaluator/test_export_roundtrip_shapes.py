@@ -797,7 +797,7 @@ def test_required_and_optional_nested_card_round_trip_none():
 @pytest.mark.parametrize(
     "annotation",
     [
-        Union[Annotated[Optional[str], "m"], Literal["b"]],
+        Union[Annotated[Optional[int], "m"], Literal["b"]],
         Literal["a", None],
     ],
 )
@@ -809,6 +809,27 @@ def test_warning_nullable_scalar_shapes_still_preserve_none(annotation):
     config, config_msg = _unmapped_warnings(Holder.to_stickler_config)
     assert "has no export type" in schema_msg
     assert "has no export type" in config_msg
+    assert schema["properties"]["value"]["type"] == ["string", "null"]
+    assert config["fields"]["value"]["type"] == "Optional[str]"
+
+    for rebuilt in (
+        StructuredModel.from_json_schema(json.loads(json.dumps(schema))),
+        StructuredModel.model_from_json(json.loads(json.dumps(config))),
+    ):
+        assert rebuilt(value=None).value is None
+
+
+def test_annotated_optional_str_union_preserves_none_without_warning():
+    class Holder(StructuredModel):
+        value: Union[Annotated[Optional[str], "m"], Literal["b"]] = ComparableField(
+            default=...
+        )
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        schema = Holder.to_json_schema()
+        config = Holder.to_stickler_config()
+    assert caught == []
     assert schema["properties"]["value"]["type"] == ["string", "null"]
     assert config["fields"]["value"]["type"] == "Optional[str]"
 
@@ -853,3 +874,19 @@ def test_required_optional_list_of_models_warns_that_none_is_rejected():
     assert "rejects None" in msg
     assert config["fields"]["cards"]["type"] == "list_structured_model"
     assert config["fields"]["cards"]["required"] is True
+
+
+@pytest.mark.parametrize("default_val", [[], [Card(pan="1234")]])
+def test_non_required_optional_list_of_models_does_not_warn_and_accepts_none(
+    default_val,
+):
+    class Holder(StructuredModel):
+        cards: Optional[List[Card]] = ComparableField(default=default_val)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        config = json.loads(json.dumps(Holder.to_stickler_config()))
+    assert caught == []
+    assert "default" not in config["fields"]["cards"]
+    rebuilt = StructuredModel.model_from_json(config)
+    assert rebuilt(cards=None).cards is None
