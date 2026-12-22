@@ -206,6 +206,8 @@ def _collect_specs(
         for name, field_info in cls.model_fields.items():
             if name in _RESERVED_FIELD_NAMES:
                 continue
+            if not is_structured and field_info.exclude:
+                continue
             path = f"{prefix}{name}"
             annotation, _ = unwrap_optional(field_info.annotation)
             kind = _field_kind(annotation)
@@ -398,6 +400,10 @@ def _build(
         field_definitions: Dict[str, Tuple[Any, Any]] = {}
 
         for name, field_info in cls.model_fields.items():
+            # The author keeps it out of the model's output, so it is not graded
+            # and its value does not reach a report.
+            if field_info.exclude:
+                continue
             if name in _RESERVED_FIELD_NAMES:
                 raise TypeError(
                     f"evaluate() cannot mirror field {cls.__name__}.{name}: "
@@ -419,13 +425,21 @@ def _build(
                 _path=f"{_path}.{name}" if _path else f"{cls.__name__}.{name}",
             )
 
-        if not field_definitions:
+        # A nested model whose fields are all excluded still says whether it is
+        # present, so only the class the caller passed needs a field.
+        if not field_definitions and not (_path and cls.model_fields):
             raise TypeError(
                 f"evaluate() needs at least one field to score; "
-                f"{cls.__name__} defines none."
+                f"{cls.__name__} defines none outside Field(exclude=True)."
             )
 
         model_name = _valid_identifier(f"{cls.__name__}Eval")
+        if not field_definitions:
+            return type(
+                model_name,
+                (StructuredModel,),
+                {"__module__": __name__, "match_threshold": match_threshold},
+            )
         shadow = ModelFactory.create_model_from_fields(
             model_name=model_name,
             field_definitions=field_definitions,
@@ -463,7 +477,8 @@ def _field_definition(
     # An omitted optional field materializes as None after model_dump, so the
     # shadow must accept None whenever the source annotation does OR the field
     # can be absent. Any admits None by definition.
-    nullable = was_optional or not field_info.is_required() or annotation is Any
+    required = field_info.is_required() and not _has_exclude_if(field_info)
+    nullable = was_optional or not required or annotation is Any
 
     if kind == "model":
         child = _shadow_for(
@@ -531,7 +546,7 @@ def _field_definition(
         match_threshold=match_threshold,
     )
     wire = _scalar_wire_type(annotation)
-    default = ... if field_info.is_required() else None
+    default = ... if required else None
     return (
         Optional[wire] if nullable else wire,
         _comparable_from_spec(spec, default=default),
@@ -609,6 +624,27 @@ def _field_kind(annotation: Any) -> str:
             return "model_list"
         return "primitive_list"
     return "primitive"
+
+
+def mirrored_model(annotation: Any) -> Optional[Type[BaseModel]]:
+    """The model class the shadow types a field with, itself or per list element."""
+    annotation, _ = unwrap_optional(annotation)
+    kind = _field_kind(annotation)
+    if kind == "model_list":
+        annotation, _ = unwrap_optional(_list_element(annotation))
+    return annotation if kind in ("model", "model_list") else None
+
+
+def is_left_out(field_info: FieldInfo, value: Any) -> bool:
+    """Whether pydantic leaves this value of a plain model's field out of a dump."""
+    if field_info.exclude:
+        return True
+    return _has_exclude_if(field_info) and bool(field_info.exclude_if(value))
+
+
+def _has_exclude_if(field_info: FieldInfo) -> bool:
+    """Whether a value can be left out of the dump. pydantic 2.12 added this."""
+    return getattr(field_info, "exclude_if", None) is not None
 
 
 def _list_element(annotation: Any) -> Any:

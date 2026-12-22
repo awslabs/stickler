@@ -236,8 +236,9 @@ class ComparisonEngine:
         # Calculate overall similarity score from percolated scores
         if total_weight > 0:
             result["overall"]["similarity_score"] = total_score / total_weight
-        elif unasked_fields and not scored_fields:
-            # Only unasked decisions: nothing disagreed, as compare() also says.
+        elif not scored_fields and (unasked_fields or not result["fields"]):
+            # Only unasked decisions, or no fields: nothing disagreed, as
+            # compare() also says.
             result["overall"]["similarity_score"] = 1.0
 
         return result

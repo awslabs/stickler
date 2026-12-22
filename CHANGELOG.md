@@ -189,6 +189,23 @@ Each release links to full notes on the
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
 
+- **`evaluate()` and `eval_for()` read every field they score, whatever the
+  model's aliases.** Under `serialize_by_alias=True` a required field raised
+  `ValidationError` and an optional one scored 1.0 against any value. An aliased
+  `StructuredModel` could do the same. Upgrade note: scores fall where such a
+  field was wrong ([#378](https://github.com/awslabs/stickler/issues/378)).
+- **`evaluate()` and `eval_for()` leave out a plain model's
+  `Field(exclude=True)`.** It was listed as compared and scored 1.0 against any
+  value, or raised `ValidationError` when required. Upgrade note: the field is
+  no longer in `field_scores` or `explain()`, so averages move, and a model with
+  no other field raises `TypeError`. A nested one is scored on whether it is
+  present, so `compare_with()` now scores two models with no fields 1.0, as
+  `compare()` does. In a model built by `from_pydantic()`, a key
+  for it in the data counts as an extra field. An excluded field of a
+  `StructuredModel` is now compared, as `compare_with()` always did, so a
+  mismatch lowers the score and shows both values in `non_matches`. See
+  [Excluded fields](https://awslabs.github.io/stickler/API-Reference/auto/#excluded-fields)
+  ([#379](https://github.com/awslabs/stickler/issues/379)).
 - **`PointDistanceComparator` on a list field scores the point, not its coordinates.**
   Upgrade note: scores and counts move for a list-typed single-point field that uses
   `PointDistanceComparator`. The 1.1.0 notes advised that a `List[float]` point

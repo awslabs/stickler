@@ -27,12 +27,21 @@ from ..structured_object_evaluator.models.structured_model import (
     _annotation_is_list,
 )
 from ..structured_object_evaluator.models.threshold_helper import ThresholdHelper
-from .builder import _runtime_match_threshold, specs_for, structured_model_for
+from .builder import (
+    _runtime_match_threshold,
+    is_left_out,
+    mirrored_model,
+    specs_for,
+    structured_model_for,
+)
 
 #: Object-level match threshold applied when neither the caller nor the model
 #: declares one. ``None`` is the "caller said nothing" sentinel on the public
 #: entry points, which lets a ``StructuredModel``'s own declaration win.
 DEFAULT_MATCH_THRESHOLD = 0.7
+
+#: The keys of a ``non_matches`` record that hold the compared values.
+_REPORTED_VALUES = ("ground_truth_value", "prediction_value")
 
 
 class EvalResult:
@@ -115,7 +124,13 @@ class EvalResult:
                 include_confusion_matrix=True,
                 document_non_matches=True,
             )
-            self._non_matches = list(detailed.get("non_matches") or [])
+            self._non_matches = [
+                {
+                    key: _hide_excluded(value) if key in _REPORTED_VALUES else value
+                    for key, value in record.items()
+                }
+                for record in detailed.get("non_matches") or []
+            ]
         return self._non_matches
 
     def explain(self) -> Dict[str, Dict[str, Any]]:
@@ -214,8 +229,8 @@ class EvalSpec:
         from a JSON dataset); dicts are validated into the source class first,
         so type coercion and error messages come from the user's own model.
         """
-        gt = self.eval_model.from_json(_dump(self._coerce(ground_truth)))
-        pred = self.eval_model.from_json(_dump(self._coerce(prediction)))
+        gt = self._to_eval_model(self._coerce(ground_truth))
+        pred = self._to_eval_model(self._coerce(prediction))
         raw = gt.compare_with(
             pred, include_confusion_matrix=True, add_derived_metrics=True
         )
@@ -225,6 +240,12 @@ class EvalSpec:
         # ~50ms, flat regardless of how many fields actually fail, and almost
         # nobody printing a report is in that hot path.
         return EvalResult(raw, self, ground_truth=gt, prediction=pred)
+
+    def _to_eval_model(self, instance: BaseModel) -> StructuredModel:
+        """The instance to compare: a ``StructuredModel`` itself, else its shadow."""
+        if type(instance) is self.eval_model:
+            return instance
+        return self.eval_model.from_json(_dump(instance, self.source_cls))
 
     def _coerce(self, value: Union[BaseModel, Dict[str, Any]]) -> BaseModel:
         if isinstance(value, BaseModel):
@@ -332,7 +353,8 @@ def evaluate(
 
     ``ground_truth`` and ``prediction`` must be pydantic instances of the same
     class (or a compatible superset, so extra/missing fields are tolerated). The
-    comparison config is inferred from their class.
+    comparison config is inferred from their class. A plain model's
+    ``Field(exclude=True)`` is left out of the evaluation; aliases have no effect.
 
     Args:
         ground_truth: The reference instance.
@@ -361,18 +383,67 @@ def evaluate(
     return spec.evaluate(ground_truth, prediction)
 
 
-def _dump(instance: BaseModel) -> Dict[str, Any]:
+def _dump(instance: BaseModel, source_cls: Type[BaseModel]) -> Dict[str, Any]:
     """Normalize a pydantic instance to its JSON wire form.
 
     ``mode="json"`` is required: it turns ``date``/``datetime`` into ISO
     strings and enums into their values, matching the wire types the inferred
     comparators expect.
+
+    A plain model is keyed by field name, because its shadow declares no
+    aliases. A ``StructuredModel`` in it is passed as the instance: a dump
+    follows serialization settings, which are not part of how it is compared.
     """
-    if not isinstance(instance, BaseModel):
-        raise TypeError(
-            f"expected a pydantic BaseModel instance, got {type(instance)!r}"
-        )
-    return instance.model_dump(mode="json")
+    if issubclass(source_cls, StructuredModel):
+        return instance.model_dump(mode="json")
+    dumped = instance.model_dump(mode="json", by_alias=False)
+    return _keep_structured_models(instance, dumped, source_cls)
+
+
+def _keep_structured_models(value: Any, dumped: Any, cls: Type[BaseModel]) -> Any:
+    """Replace the dump of each ``StructuredModel`` in ``value`` by the instance.
+
+    ``cls`` is the class the enclosing field declares. Only the fields the
+    shadow gives a ``StructuredModel`` type are followed.
+    """
+    if isinstance(value, list) and isinstance(dumped, list):
+        if len(value) != len(dumped):  # a custom serializer
+            return dumped
+        return [_keep_structured_models(v, d, cls) for v, d in zip(value, dumped)]
+    if not isinstance(value, BaseModel) or not isinstance(dumped, dict):
+        return dumped
+    if issubclass(cls, StructuredModel):
+        return value if type(value) is cls else dumped
+    for name, field in cls.model_fields.items():
+        child = mirrored_model(field.annotation)
+        if child is not None and name in dumped:
+            dumped[name] = _keep_structured_models(
+                getattr(value, name), dumped[name], child
+            )
+    return dumped
+
+
+def _hide_excluded(value: Any) -> Any:
+    """``value`` with the excluded fields of its plain models removed.
+
+    They are not scored, so a report does not show them. The caller's own
+    instance is left as it is.
+    """
+    if isinstance(value, dict):
+        return {key: _hide_excluded(item) for key, item in value.items()}
+    if type(value) in (list, tuple):
+        return type(value)(_hide_excluded(item) for item in value)
+    if not isinstance(value, BaseModel):
+        return value
+    keeps_all = isinstance(value, StructuredModel)
+    fields = type(value).model_fields
+    shown = value.model_copy()
+    for name, item in value.__dict__.items():
+        if not keeps_all and name in fields and is_left_out(fields[name], item):
+            del shown.__dict__[name]
+        else:
+            shown.__dict__[name] = _hide_excluded(item)
+    return shown
 
 
 def _shared_class(gt: BaseModel, pred: BaseModel) -> Type[BaseModel]:

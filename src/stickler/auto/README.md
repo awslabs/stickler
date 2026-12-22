@@ -129,6 +129,16 @@ Every decision is recorded in `InferredSpec.provenance` and surfaced by
 
 ## Wire-form normalization
 
+`_dump` in `facade.py` turns a plain model into what its shadow reads. It dumps
+by field name, since the shadow declares no aliases, and passes a
+`StructuredModel` inside it as the live instance. A `StructuredModel` given to
+`evaluate()` is not dumped at all. Serialization settings (aliases, `exclude`)
+therefore cannot hide one of its fields. An instance of a subclass of the
+declared `StructuredModel` is still dumped.
+
+The builder leaves out a plain model's `Field(exclude=True)`, so the shadow
+never declares a field the dump lacks.
+
 Instances are normalized before comparison: `date`/`datetime` become ISO
 strings and enums become their values, matching the wire types the inferred
 comparators expect. Fields whose JSON form is not a string scalar (`tuple`,
@@ -137,7 +147,8 @@ canonicalize to a deterministic form (via `pydantic_core.to_jsonable_python`
 then sorted-key JSON), so key order, container spelling, and dump mode never
 affect scores. Both `model_dump()` (native `date`/`Decimal`/`set` objects) and
 `model_dump(mode="json")` (already-serialized) validate and score identically,
-so `Model.from_json(instance.model_dump())` is safe either way.
+so `Model.from_json(instance.model_dump())` is safe either way. A model that
+sets `serialize_by_alias` needs `by_alias=False` there.
 
 `dict` is the exception, and deliberately so. It keeps its shape rather than
 being flattened to a string, because ANLS\* scores it structurally and cannot do

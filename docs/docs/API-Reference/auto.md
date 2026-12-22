@@ -78,6 +78,20 @@ result.explain()["invoice_id"]
 `explain()` on the `EvalSpec` instead omits `score` and `raw_similarity`, since no pair has been
 scored yet — use it to review the configuration before running a dataset.
 
+## Excluded fields
+
+A plain model's `Field(exclude=True)` is not evaluated, at any depth. It is outside the model's
+output, like a reasoning trace or an internal note, so it is not scored, not listed by `explain()`,
+and its value does not reach `non_matches` or a report.
+
+- **`exclude_if`** is decided per value. A value it keeps is scored, and a value it omits is absent,
+  like `None`.
+- **A nested model whose fields are all excluded** is scored only on whether it is present.
+- **A `StructuredModel`** is used as configured, so its excluded fields are compared, as in
+  `compare_with()`, and a mismatch shows their values.
+
+To score an excluded field, evaluate a `StructuredModel` that declares it.
+
 ## Inference
 
 The rules behind every decision above, plus the precedence between the type signal and the
