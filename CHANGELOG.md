@@ -158,6 +158,14 @@ Each release links to full notes on the
   now says the same for a JSON Schema property. `required` on a decision
   property is unchanged, and schemas written by `to_json_schema()` are not
   affected ([#707](https://github.com/awslabs/stickler/issues/707)).
+- **`explain()`, `to_json_schema()` and `to_stickler_config()` report an unset
+  `clip_under_threshold` as `False` for a list of models, as the list scores.**
+  `List[Union[A, B]]`, `Sequence[A]`, a bare `List[Optional[A]]`, a bare
+  `List[Annotated[A, ...]]` and a `List["Item"]` whose class is defined later
+  reported `True` while the list scored with clipping off. Scores do not
+  change. A `List[Any]` or `Sequence[Any]` that holds models still reports
+  `True`, because the annotation cannot say what the list will hold
+  ([#691](https://github.com/awslabs/stickler/issues/691)).
 - **`NumericComparator` reads a number in scientific notation.** Upgrade note:
   scores move for values in scientific notation: `"1.5e3"` against `"1500"`
   goes from 0.0 to 1.0, and against `"1.53"` from 1.0 to 0.0. The `E` was
