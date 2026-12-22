@@ -71,7 +71,7 @@ All paths are relative to `src/stickler/structured_object_evaluator/`.
 The engine iterates through every field in the ground truth model **once**, dispatching each comparison and collecting scores, confusion matrix counts, and non-match data in the same pass.
 
 ```python
-# See: comparison_engine.py:84-180
+# See: comparison_engine.py
 # Simplified flow, see source for full implementation
 
 result = {"overall": {metrics}, "fields": {}, "non_matches": []}
@@ -150,7 +150,7 @@ The dispatcher routes each field comparison through a 5-step decision tree:
 Both `ComparisonEngine` and `ComparisonDispatcher` use `@property` with `None`-guard patterns to lazily create sub-components. This avoids circular imports between `structured_model.py` and the helper modules.
 
 ```python
-# See: comparison_dispatcher.py:41-63
+# See: comparison_dispatcher.py
 @property
 def field_comparator(self):
     if self._field_comparator is None:
@@ -164,7 +164,7 @@ def field_comparator(self):
 Null cases use Python 3.10+ `match` statements for clarity:
 
 ```python
-# See: comparison_dispatcher.py:157-169
+# See: comparison_dispatcher.py
 match (gt_effectively_null, pred_effectively_null):
     case (True, True):   return ResultHelper.create_true_negative_result(weight)
     case (True, False):  return ResultHelper.create_false_alarm_result(weight)
@@ -196,20 +196,6 @@ The most complex comparator — handles `List[StructuredModel]` with three phase
 1. **Object-level metrics** — Hungarian matching determines TP/FD/FA/FN at the *object* level (counting whole objects, not individual fields)
 2. **Similarity scoring** — Threshold-corrected individual comparisons for each matched pair
 3. **Nested field metrics** — Threshold-gated recursive analysis of matched pairs
-
-#### Known Bugs (from source header)
-
-The source header documents preserved behavioral bugs:
-
-```python
-# See: structured_list_comparator.py:8-12
-# Current Behavior Preserved (including bugs):
-# - Uses parent field threshold instead of object match_threshold (bug)
-# - Generates nested metrics for all matched pairs regardless of threshold (bug)
-# - Object-level counting discrepancies in some scenarios (bug)
-```
-
-> **Note:** Phase 3 fixes have addressed some of these. The `match_threshold` fix is implemented at line 59-67. The header comments may be stale — verify against current behavior before assuming bugs are present.
 
 #### Threshold-Gated Recursion Internals
 
@@ -260,7 +246,7 @@ When enabled on a field, a score below the threshold contributes 0.0 instead of 
 For a primitive or a single nested `StructuredModel`, `FieldComparator` clips when producing `threshold_applied_score`, and the engine's percolation loop uses the already-clipped score:
 
 ```python
-# See: field_comparator.py:73-76 — clipping for primitives and nested models
+# See: field_comparator.py, clipping for primitives and nested models
 threshold_applied_score = (
     0.0 if info.clip_under_threshold else raw_similarity
 )
@@ -305,7 +291,7 @@ else:
 Sums confusion matrix counts from each field result into the overall totals:
 
 ```python
-# See: comparison_engine.py:315-328
+# See: comparison_engine.py
 for metric in ["tp", "fa", "fd", "fp", "tn", "fn"]:
     if metric in field_result:
         overall[metric] += field_result[metric]
@@ -342,7 +328,9 @@ if document_non_matches:
 if document_field_comparisons:
     field_comparisons = self.field_comparison_collector.collect_field_comparisons(...)
 if add_confidence_metrics:
-    auroc = ConfidenceCalculator().calculate_overall_auroc(...)
+    calculator = ConfidenceCalculator(metrics=confidence_metrics)
+    extraction = calculator.extract(result, other)
+    result["confidence_metrics"] = calculator.compute_metrics(extraction.keyed_pairs, ...)
 ```
 
 ### Threshold Gating as Optimization
@@ -352,16 +340,6 @@ Threshold-gated recursion in `StructuredListComparator` avoids expensive recursi
 ### Hungarian Algorithm Complexity
 
 The Hungarian algorithm runs in **O(n³)** time. For `StructuredListComparator`, this is applied at the object level (not field level), so `n` is the number of list items — typically small. For large lists, this can become a bottleneck.
-
-### Known TODOs
-
-From `ComparisonDispatcher` source:
-
-```python
-# See: comparison_dispatcher.py:177-184
-# TODO: Refactor to use a cleaner match-based dispatch pattern that separates
-#       list handling from singleton handling more explicitly.
-```
 
 ## Debugging & Troubleshooting
 

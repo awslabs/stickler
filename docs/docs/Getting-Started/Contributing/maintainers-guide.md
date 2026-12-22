@@ -32,8 +32,6 @@ Hold every PR (including your own) to this:
 
 `main` = released code. `dev` = integration branch and default target for all
 PRs. Releases are `dev` → `main` squash merges.
-[Issue #103](https://github.com/awslabs/stickler/issues/103) proposes retiring
-`dev` for GitHub Flow — read it before making structural changes to branching.
 
 ## Architecture orientation
 
@@ -63,10 +61,6 @@ Things that will surprise you if nobody tells you:
   redundant nested-tree traversal on deeply nested models.
 - **Install failures on older GCC** (RHEL/Amazon Linux): see
   [known issues](../known-issues.md).
-- **PEP 604 unions (`X | None`) are inconsistently handled** in schema export
-  and `from_json` — see [#160](https://github.com/awslabs/stickler/issues/160),
-  [#161](https://github.com/awslabs/stickler/issues/161),
-  [#162](https://github.com/awslabs/stickler/issues/162).
 - **Publishing is not idempotent.** A published GitHub Release fires the PyPI
   publish workflow; a version can never be re-uploaded. Details and recovery
   steps in RELEASING.md.
@@ -84,9 +78,9 @@ Things that will surprise you if nobody tells you:
 
 | Workflow | Trigger | What it does |
 |----------|---------|--------------|
-| `run_pytest.yaml` | push/PR | Test suite with `llm` + `bert` extras |
-| `lint.yaml` | push/PR | Ruff |
-| `security.yaml` + `security-pr-comment.yaml` | push/PR | Bandit + AWS ASH, posts summary comment |
+| `run_pytest.yaml` | PR, push to `dev` or `main` | Test suite with `llm` + `bert` extras |
+| `lint.yaml` | PR, push to `dev` or `main` | Ruff |
+| `security.yaml` + `security-pr-comment.yaml` | PR, push to `dev` or `main` | Bandit + AWS ASH, posts summary comment |
 | `docs.yml` | push to `main` | Builds and deploys MkDocs to GitHub Pages |
 | `workflow.yml` | Release published | Builds and publishes to TestPyPI + PyPI |
 
@@ -97,4 +91,4 @@ Things that will surprise you if nobody tells you:
 - **Refactoring rationale**: the refactoring notes linked above
 - **Release history**: `CHANGELOG.md` +
   [GitHub Releases](https://github.com/awslabs/stickler/releases)
-- **AI-assistant conventions**: `AGENTS.md` files throughout the repo
+- **AI-assistant conventions**: `AGENTS.md` at the repo root
