@@ -823,8 +823,8 @@ about it. See
 [Classification Logic](../../Advanced/classification-logic.md#objects-of-different-classes)
 for the full statement.
 
-**Where this is enforced**, for a plain `pydantic.BaseModel` and for the
-elements of a list of them:
+It holds for plain `pydantic.BaseModel` objects, for `StructuredModel`s, and for
+the elements of a list of either:
 
 ```python
 Cat(name="rex")             vs  Dog(name="rex")         ->  0.0, fd=1   (not 1.0)
@@ -832,17 +832,10 @@ Base(a="x")                 vs  Sub(a="x")              ->  0.0, fd=1
 StructuredShape(name="rex") vs  PlainShape(name="rex")  ->  0.0, fd=1
 ```
 
-The last row is the mixed case: a `StructuredModel` on one side and a plain
+`Cat`, `Dog`, `Base` and `Sub` may be either kind. The last row is the mixed case: a `StructuredModel` on one side and a plain
 `BaseModel` on the other are still two different classes, and one is not even the
 same kind of model. Two `StructuredModel` instances of the **same** class are
 unaffected and keep their per-field breakdown.
-
-!!! warning "Two `StructuredModel` classes are not covered yet"
-
-    `Pet` against `Cat` scores `0.0` with `fd=1` when both are plain
-    `BaseModel`s, and `1.0` with `tp=1` when both are `StructuredModel`s.
-    This is a current gap rather than a deliberate exception; annotate the field
-    with a single model type if you need the guarantee today.
 
 The class is part of the value's identity, not incidental to it. A correctly
 annotated field never sees this, because pydantic refuses a `Dog` for an

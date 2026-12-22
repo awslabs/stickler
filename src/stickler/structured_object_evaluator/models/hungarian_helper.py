@@ -1,8 +1,11 @@
 """Hungarian matching helper for StructuredModel comparisons."""
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel
 
 from stickler.algorithms.hungarian import HungarianMatcher
+from stickler.comparators.base import BaseComparator
 from stickler.comparators.structured import StructuredModelComparator
 
 from .null_helper import NullHelper
@@ -14,12 +17,107 @@ def _fails_required_match(gt_item: Any, pred_item: Any) -> bool:
     return fails is not None and fails(pred_item)
 
 
+def is_plain_model(value: Any) -> bool:
+    """Whether a value is a pydantic model that is NOT a ``StructuredModel``.
+
+    A ``StructuredModel`` also passes ``isinstance(v, BaseModel)``, and it is
+    scored by recursion rather than by the field's comparator.
+    """
+    from .structured_model import StructuredModel
+
+    return isinstance(value, BaseModel) and not isinstance(value, StructuredModel)
+
+
+def mixes_model_kinds(gt_list: List[Any], pred_list: List[Any]) -> bool:
+    """Whether two lists hold both a plain model and a ``StructuredModel``.
+
+    Read over every element of both, so neither the order of the elements nor
+    the side they are on decides how the lists are compared.
+    """
+    from .structured_model import StructuredModel
+
+    # By type: a long list holds few, and an isinstance test on a pydantic class
+    # is slow enough to show in a cost matrix.
+    models = [t for t in {*map(type, gt_list), *map(type, pred_list)} if issubclass(t, BaseModel)]
+    structured = sum(issubclass(t, StructuredModel) for t in models)
+    return 0 < structured < len(models)
+
+
+def is_refused_pair(gt_item: Any, pred_item: Any, *, mixed: bool) -> bool:
+    """Whether two list elements can never match, whatever they hold.
+
+    Two models of different classes never do. In a list that
+    :func:`mixes_model_kinds`, neither does a model and a value that is not one.
+    A list of ``StructuredModel`` and scalars does not settle that pair yet.
+    """
+    if type(gt_item) is type(pred_item):
+        return False
+    gt_is_model = isinstance(gt_item, BaseModel)
+    pred_is_model = isinstance(pred_item, BaseModel)
+    if gt_is_model and pred_is_model:
+        return True
+    return mixed and gt_is_model != pred_is_model
+
+
+class _ModelPairComparator(StructuredModelComparator):
+    """Pairing similarity of two elements of a list of models.
+
+    Two ``StructuredModel`` of one class score by ``compare()``, and a refused
+    pair 0.0. ``elements`` is the comparator for a pair with no
+    ``StructuredModel``, given only for a list that :func:`mixes_model_kinds`.
+    """
+
+    def __init__(
+        self,
+        model_cls: Any = None,
+        field_name: str = "",
+        elements: Optional[BaseComparator] = None,
+    ):
+        super().__init__()
+        self._owner = model_cls
+        self._field = field_name
+        self._elements = elements
+
+    def _compare(self, model1: Any, model2: Any) -> float:
+        mixed = self._elements is not None
+        if is_refused_pair(model1, model2, mixed=mixed):
+            if self._field:
+                from .configuration_helper import ConfigurationHelper
+
+                # Asked only for its warning, which names the field.
+                ConfigurationHelper.values_are_same_model_class(
+                    self._owner, self._field, model1, model2
+                )
+            return 0.0
+        # By `compare_with`, so a plain model that scores itself still does.
+        if mixed and not hasattr(model1, "compare_with"):
+            return self._elements.compare(model1, model2)
+        return super()._compare(model1, model2)
+
+
 class HungarianHelper:
     """Helper class for Hungarian matching operations with StructuredModel objects."""
 
-    def __init__(self):
+    def __init__(
+        self,
+        model_cls: Any = None,
+        field_name: str = "",
+        elements: Optional[BaseComparator] = None,
+    ):
+        """Build the matcher for one list field.
+
+        Args:
+            model_cls: The model that owns the field, named in a warning.
+            field_name: The field. Without it, a pair of different classes
+                still scores 0.0 but does not warn.
+            elements: Scores a pair with no ``StructuredModel``, for a list that
+                :func:`mixes_model_kinds`.
+        """
         self.hungarian = HungarianMatcher(
-            StructuredModelComparator(), is_pair_excluded=_fails_required_match
+            _ModelPairComparator(model_cls, field_name, elements),
+            # Normalizing would hand a plain model to its comparator as text.
+            normalize_values=elements is None,
+            is_pair_excluded=_fails_required_match,
         )
 
     def get_complete_matching_info(
