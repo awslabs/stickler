@@ -15,8 +15,6 @@ Level 1: Organization (1 instance)
 Total objects: ~10 (not 64!), testing both single nesting and small lists.
 """
 
-import signal
-import time
 from typing import List
 
 from stickler.comparators.exact import ExactComparator
@@ -25,29 +23,6 @@ from stickler.structured_object_evaluator import (
     ComparableField,
     StructuredModel,
 )
-
-
-# Timeout decorator for performance safety
-def timeout_handler(signum, frame):
-    raise TimeoutError("Test exceeded maximum execution time")
-
-
-def with_timeout(seconds):
-    def decorator(func):
-        def wrapper(*args, **kwargs):
-            signal.signal(signal.SIGALRM, timeout_handler)
-            signal.alarm(seconds)
-            try:
-                result = func(*args, **kwargs)
-                signal.alarm(0)
-                return result
-            except TimeoutError:
-                signal.alarm(0)
-                raise
-
-        return wrapper
-
-    return decorator
 
 
 # Level 6: Task (deepest level)
@@ -256,11 +231,8 @@ class TestRealisticDeepNesting:
 
         return organization
 
-    @with_timeout(10)  # 10 second timeout
-    def test_perfect_match_6_levels_with_timeout(self):
+    def test_perfect_match_6_levels(self, comparator_calls):
         """Test perfect match across 6 levels with performance safeguard."""
-
-        start_time = time.time()
 
         # Create identical organizations
         gt_org = self.create_test_organization("base")
@@ -269,10 +241,7 @@ class TestRealisticDeepNesting:
         # Evaluate
         result = gt_org.compare_with(pred_org, evaluator_format=True)
 
-        duration = time.time() - start_time
-
-        # Performance assertions
-        assert duration < 5.0, f"Perfect match took too long: {duration:.2f}s"
+        comparator_calls.assert_at_most(461, "perfect match")
 
         # Functionality assertions
         assert result["overall"]["anls_score"] == 1.0, (
@@ -281,10 +250,9 @@ class TestRealisticDeepNesting:
         assert result["overall"]["precision"] == 1.0
         assert result["overall"]["recall"] == 1.0
 
-        print(f"✅ Perfect match test passed: {duration:.3f}s")
+        print("✅ Perfect match test passed")
 
-    @with_timeout(15)  # 15 second timeout
-    def test_differences_at_each_level_with_timeout(self):
+    def test_differences_at_each_level(self, comparator_calls):
         """Test differences at each level with performance safeguards."""
         base_org = self.create_test_organization("base")
 
@@ -298,8 +266,6 @@ class TestRealisticDeepNesting:
         ]
 
         for variation, level_name in test_variations:
-            start_time = time.time()
-
             modified_org = self.create_test_organization(variation)
 
             result = base_org.compare_with(
@@ -309,10 +275,7 @@ class TestRealisticDeepNesting:
                 include_confusion_matrix=True
             )
 
-            duration = time.time() - start_time
-
-            # Performance assertions
-            assert duration < 3.0, f"{level_name} took too long: {duration:.2f}s"
+            comparator_calls.assert_at_most(461, level_name)
 
             # Functionality assertions
             assert 0.0 < result["overall"]["anls_score"] < 1.0, (
@@ -323,14 +286,11 @@ class TestRealisticDeepNesting:
             assert len(result["non_matches"]) > 0, f"{level_name}: Expected non-matches"
 
             print(
-                f"✅ {level_name}: {duration:.3f}s, Score: {result['overall']['anls_score']:.3f}"
+                f"✅ {level_name}: Score: {result['overall']['anls_score']:.3f}"
             )
 
-    @with_timeout(10)  # 10 second timeout
-    def test_deep_field_paths_with_timeout(self):
+    def test_deep_field_paths(self, comparator_calls):
         """Test 6-level deep field path generation with performance safeguard."""
-        start_time = time.time()
-
         base_org = self.create_test_organization("base")
         level6_diff_org = self.create_test_organization("level6_diff")
 
@@ -341,10 +301,7 @@ class TestRealisticDeepNesting:
             include_confusion_matrix=True
         )
 
-        duration = time.time() - start_time
-
-        # Performance assertion
-        assert duration < 5.0, f"Deep field path test took too long: {duration:.2f}s"
+        comparator_calls.assert_at_most(436, "level 6 difference")
 
         # Should have non-matches with deep field paths
         non_matches = result["non_matches"]
@@ -368,15 +325,12 @@ class TestRealisticDeepNesting:
             f"Expected deep paths with pattern {expected_deep_pattern}"
         )
 
-        print(f"✅ Deep field paths test passed: {duration:.3f}s")
+        print("✅ Deep field paths test passed")
         print(f"   Found {len(deep_paths)} deep paths")
         print(f"   Sample: {found_deep_paths[0] if found_deep_paths else 'None'}")
 
-    @with_timeout(10)  # 10 second timeout
-    def test_confusion_matrix_6_levels_with_timeout(self):
+    def test_confusion_matrix_6_levels(self, comparator_calls):
         """Test confusion matrix aggregation across 6 levels with performance safeguard."""
-        start_time = time.time()
-
         base_org = self.create_test_organization("base")
         diff_org = self.create_test_organization("level3_diff")
 
@@ -387,10 +341,7 @@ class TestRealisticDeepNesting:
             include_confusion_matrix=True
         )
 
-        duration = time.time() - start_time
-
-        # Performance assertion
-        assert duration < 5.0, f"Confusion matrix test took too long: {duration:.2f}s"
+        comparator_calls.assert_at_most(461, "level 3 difference")
 
         # Should have confusion matrix data
         assert "confusion_matrix" in result, "Expected confusion matrix in result"
@@ -414,16 +365,13 @@ class TestRealisticDeepNesting:
         # are a potential future enhancement. Current implementation tracks top-level fields.
         nested_fields = [field for field in fields.keys() if "." in field]
 
-        print(f"✅ Confusion matrix test passed: {duration:.3f}s")
+        print("✅ Confusion matrix test passed")
         print(f"   Nested field entries: {len(nested_fields)} (dot-notation fields)")
         print(f"   Top-level fields: {list(fields.keys())}")
         print(f"   Overall: TP={overall['tp']}, FP={overall['fp']}, FN={overall['fn']}")
 
-    @with_timeout(20)  # 20 second timeout for performance test
-    def test_performance_stress_test_with_timeout(self):
+    def test_performance_stress_test(self, comparator_calls):
         """Stress test with multiple evaluations to ensure no performance degradation."""
-        start_time = time.time()
-
         # Create multiple organizations for stress testing
         organizations = []
         for i in range(5):  # 5 organizations (reasonable for stress test)
@@ -444,32 +392,22 @@ class TestRealisticDeepNesting:
             )
             results.append(result)
 
-        duration = time.time() - start_time
-
-        # Performance assertions
-        assert duration < 15.0, f"Stress test took too long: {duration:.2f}s"
+        comparator_calls.assert_at_most(2_230, "5 organizations")
 
         # Verify all evaluations completed successfully
         assert len(results) == 5, "Not all evaluations completed"
         assert all("overall" in result for result in results), "Some evaluations failed"
 
-        avg_time = duration / 5
-
-        print(f"✅ Stress test passed: {duration:.2f}s total")
-        print(f"   Average per evaluation: {avg_time:.3f}s")
+        print("✅ Stress test passed")
         print(f"   All {len(results)} evaluations completed successfully")
 
 
-def test_integration():
+def test_integration(comparator_calls):
     """Quick integration test."""
     test_instance = TestRealisticDeepNesting()
 
     # Run key tests
-    test_instance.test_perfect_match_6_levels_with_timeout()
-    test_instance.test_deep_field_paths_with_timeout()
+    test_instance.test_perfect_match_6_levels(comparator_calls)
+    test_instance.test_deep_field_paths(comparator_calls)
 
     print("✅ Realistic deep nesting integration test passed!")
-
-
-if __name__ == "__main__":
-    test_integration()

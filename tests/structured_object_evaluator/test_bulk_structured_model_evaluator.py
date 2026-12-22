@@ -653,8 +653,8 @@ class TestPerformance:
         assert incremental_result.metrics == bulk_result.metrics
 
     def test_scalability_characteristics(self):
-        """Test that evaluator maintains performance characteristics at scale."""
-        import time
+        """Adding a document costs the same however many came before it."""
+        import sys
 
         sample_data = {
             "accountNumber": "1234567890",
@@ -667,24 +667,32 @@ class TestPerformance:
 
         evaluator = BulkStructuredModelEvaluator(BankStatement, verbose=False)
 
-        # Test small scale
-        evaluator.reset()
-        start_time = time.time()
-        for i in range(100):
-            evaluator.update(gt_model, pred_model, f"doc_{i}")
-        small_scale_time = time.time() - start_time
+        def calls_for(documents):
+            """Function calls made to add this many documents."""
+            calls = 0
 
-        # Test larger scale
-        evaluator.reset()
-        start_time = time.time()
-        for i in range(1000):
-            evaluator.update(gt_model, pred_model, f"doc_{i}")
-        large_scale_time = time.time() - start_time
+            def count(frame, event, arg):
+                nonlocal calls
+                if event in ("call", "c_call"):
+                    calls += 1
 
-        # Should scale approximately linearly (within reasonable bounds)
-        # Allow for some overhead but shouldn't be more than 15x slower for 10x data
-        time_ratio = large_scale_time / small_scale_time
-        assert time_ratio < 15, f"Scaling poorly: {time_ratio}x time for 10x documents"
+            evaluator.reset()
+            previous = sys.getprofile()
+            sys.setprofile(count)
+            try:
+                for i in range(documents):
+                    evaluator.update(gt_model, pred_model, f"doc_{i}")
+            finally:
+                sys.setprofile(previous)
+            return calls
+
+        # An update that re-read earlier documents would cost more as they
+        # accumulate. Count calls, not seconds: a busy runner makes no more.
+        calls_for(1)  # fill the caches
+        small, large = calls_for(100), calls_for(1000)
+        assert large <= small * 10 * 1.01, (
+            f"10x the documents took {large / small:.1f}x the function calls"
+        )
 
 
 class TestUpdateFromComparisonResult:
