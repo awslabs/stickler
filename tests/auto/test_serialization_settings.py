@@ -259,6 +259,7 @@ class TestExcludedFieldsOfAStructuredModel:
         result = stickler.evaluate(gt, pred)
         assert result.field_scores == {"cred": 0.0}
         assert result.non_matches and "SECRET" not in str(result.non_matches)
+        assert result.field_comparisons and "SECRET" not in repr(result.field_comparisons)
         assert gt.cred.token == "SECRET-GT"
 
     def test_a_default_that_does_not_validate_is_not_read_back(self):

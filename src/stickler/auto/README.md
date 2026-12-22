@@ -10,6 +10,8 @@ import stickler
 pred = agent.structured_output(Invoice, "Extract the invoice: ...")
 result = stickler.evaluate(ground_truth, pred)
 result.overall_score, result.precision, result.recall, result.f1, result.field_scores
+print(result)      # verdict, failures with reasons, every field
+result.failures, result["billing.city"].f1
 result.explain()   # per-field {comparator, threshold, weight, source, why}
 ```
 
@@ -35,7 +37,9 @@ and infers a real per-field comparator, so "unconfigured" already means
 
 ## Architecture
 
-Three modules, one pipeline:
+Three modules, one pipeline. The types inside `EvalResult` (`FieldResult`,
+`FieldComparison`, `Counts`), the code that builds them from a `compare_with()` dict,
+and the metric formula are in `stickler/results.py`:
 
 | Module | Responsibility |
 |---|---|
@@ -57,11 +61,17 @@ by design.
 
 Pipeline: `model_fields` → infer `InferredSpec` per field → `ComparableField`
 tuples → `create_model_from_fields` (cached) → `from_json(model_dump(mode="json"))`
-for gt & pred → `compare_with(include_confusion_matrix=True)` → `EvalResult`.
+for gt & pred → `compare_with(include_confusion_matrix=True, document_field_comparisons=True)` →
+`EvalResult`. The rows are typed as `field_comparisons` and removed from `raw`.
 
-A single `compare_with(include_confusion_matrix=True, add_derived_metrics=True)`
-call yields both `field_scores`/`overall_score` **and** precision/recall/f1/accuracy
+That single call yields both `field_scores`/`overall_score` **and** precision/recall/f1/accuracy
 (under `confusion_matrix.overall.derived.cm_*`), so no second comparison is needed.
+
+`EvalResult.fields` holds every path in `explain()`, plus paths found only in the
+data (a model inside an `Any` field). The docstring under each field is the source for
+the API reference and the JSON Schema snapshot,
+`docs/docs/API-Reference/eval-result.schema.json`. After an intended change, run
+`python tests/auto/test_typed_result.py` to update the snapshot.
 
 ## Inference precedence (per field, first match wins)
 
