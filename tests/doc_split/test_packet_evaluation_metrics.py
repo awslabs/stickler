@@ -427,6 +427,22 @@ class TestCalculateOrderingScore:
         avg = calculate_average_ordering_score(scores)
         assert avg == pytest.approx(-1.0, abs=1e-4)
 
+    @pytest.mark.parametrize("strict", [False, True])
+    def test_unused_categories_do_not_count_as_single_page_groups(self, strict):
+        df = pd.DataFrame(
+            [
+                _page("invoice", "A", 1, "invoice", "A", 2),
+                _page("invoice", "A", 2, "invoice", "A", 1),
+            ]
+        )
+        expected = evaluate_packet(df, strict_clustering=strict)
+        df["group_id"] = pd.Categorical(df["group_id"], categories=list("ABCD"))
+
+        result = evaluate_packet(df, strict_clustering=strict)
+
+        assert result["group_ordering_scores"] == {"A": pytest.approx(-1.0)}
+        assert result == expected
+
     def test_single_page_groups_score_perfect(self):
         """Single-page groups should receive a perfect ordering score of 1.0."""
         data = [

@@ -12,6 +12,17 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Added
+
+- **`stickler.evaluate()` returns a typed `EvalResult` with the same shape for
+  every document.** New: `fields` (every path in the model, typed),
+  `field_comparisons`, `failures`, `overall`, `aggregate`, `doc_id`, and
+  `result["billing.city"]` lookup. `print(result)` shows the verdict, what failed
+  and every field, and `model_dump_json()` saves a result that loads back.
+  Existing attributes keep their values. `Counts`, `FieldResult` and
+  `FieldComparison` are exported from `stickler`
+  ([#728](https://github.com/awslabs/stickler/issues/728)).
+
 ### Changed
 
 - **`FuzzyComparator` raises `ValueError` for an unknown or non-string
@@ -38,6 +49,11 @@ Each release links to full notes on the
   ([#392](https://github.com/awslabs/stickler/issues/392)).
 
 ### Fixed
+
+- **Packet ordering counts only documents present in the data.** Upgrade note:
+  scores can decrease when a categorical `group_id` retains unused categories
+  after filtering. Each absent document previously earned a perfect ordering
+  score. Single-page documents still score 1.0 (#766).
 
 - **Strict clustering in the document packet metrics gives every misclassified
   page its own error id even when the page-level DataFrame's index labels
