@@ -36,6 +36,7 @@ To declare the model by hand, use `Choice`, `Score` and `Noul` from `stickler.de
 
 ```python
 from typing import Optional
+import stickler
 from stickler import StructuredModel
 from stickler.decisions import Choice, Noul, Score
 
@@ -122,8 +123,8 @@ Leaving the omitted options out and relying on `on_invalid="missing"` instead wo
 
 ```python
 gold = Triage(queue="sales", urgent=True, severity=None)   # severity not asked
-r = gold.compare_with(Triage.from_json({"queue": {"type": "choice", "probabilities": {"billing": 0.6, "sales": 0.3, "retail": 0.1}}}))
-r["field_scores"]   # {'queue': 0.0, 'urgent': 0.0}
+r = stickler.evaluate(gold, Triage.from_json({"queue": {"type": "choice", "probabilities": {"billing": 0.6, "sales": 0.3, "retail": 0.1}}}))
+r.field_scores   # {'queue': 0.0, 'urgent': 0.0}
 ```
 
 `queue` is wrong and `urgent` is missing; `severity` does not appear.

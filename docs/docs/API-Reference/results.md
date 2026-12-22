@@ -119,6 +119,28 @@ import pandas as pd
 rows = pd.DataFrame([row.model_dump() for row in result.field_comparisons])
 ```
 
+## Coming from `compare_with()`
+
+`compare_with()` still works and returns the same numbers. With its dict in `raw`:
+
+| `compare_with()` | `evaluate()` |
+|---|---|
+| `raw["overall_score"]` | `result.overall_score` |
+| `raw["field_scores"]["vendor"]` | `result["vendor"].threshold_applied_score` |
+| `raw["confusion_matrix"]["overall"]["derived"]["cm_f1"]` | `result.f1` |
+| `raw["confusion_matrix"]["aggregate"]["derived"]["cm_f1"]` | `result.aggregate.f1` |
+| `raw["confusion_matrix"]["fields"]["items"]["overall"]["fn"]` | `result["items"].overall.fn` |
+| `raw["confusion_matrix"]["fields"]["billing"]["fields"]["city"]["overall"]["fd"]` | `result["billing.city"].overall.fd` |
+| `raw["field_comparisons"][0]["expected_key"]` | `result.field_comparisons[0].expected_key` |
+
+`failures` takes the place of `non_matches`, with different rows: `expected_key`, `expected_value`
+and `actual_value` instead of `field_path`, `ground_truth_value` and `prediction_value`. When a list
+item matched but an object or list nested inside it holds a wrong value, that value is only in
+`result.non_matches`.
+
+`evaluate()` takes none of the `compare_with()` options. [Which call do I use?](../Guides/Evaluation/README.md#which-call-do-i-use)
+lists what still needs `compare_with()`.
+
 ## Reference
 
 ::: stickler.auto.facade.EvalResult

@@ -6,14 +6,24 @@ title: Customizing Your Evaluation
 
 Stickler gives you fine-grained control over how every field in your structured data is compared. You can tune comparison algorithms, thresholds, and weights at the field level -- whether you define your models in Python or through JSON Schema configuration files.
 
+## Which call do I use?
+
+| You want to | Call | You get |
+|---|---|---|
+| Score one document | `stickler.evaluate(ground_truth, prediction)` | A typed [`EvalResult`](../../API-Reference/results.md) with the same attributes every time |
+| Score a test set | [`BulkStructuredModelEvaluator`](bulk-evaluation.md) | Totals over every document |
+| Get confidence or bounding-box metrics for one document, count false discoveries in recall (`recall_with_fd`), or save raw results for [map/reduce](bulk-evaluation.md#mapreduce-single-doc-compare-bulk-aggregate) | [`ground_truth.compare_with(prediction, ...)`](#the-compare_with-method) | A dict whose keys depend on the arguments |
+
+Start with `evaluate()`. It takes plain Pydantic models and `StructuredModel`s, and scores a `StructuredModel` exactly as you configured it. If you have code that reads the `compare_with()` dict, see [Coming from `compare_with()`](../../API-Reference/results.md#coming-from-compare_with).
+
+How you configure the fields is a separate choice:
+
 | Goal | Path |
 |------|------|
 | Have a Pydantic model? | `stickler.evaluate(gt, pred)` |
 | Need per-field control? | A `StructuredModel` with `ComparableField`, or a JSON Schema |
 
 Inference and JSON Schema infer differently, not as two steps of one workflow — see [Choosing a Configuration Path](../../Getting-Started/choosing-a-configuration-path.md).
-
-Both work with `stickler.evaluate(gt, pred)`: a `StructuredModel` is scored exactly as you configured it. It returns a typed result you can print, query by field and save. See [Result Objects](../../API-Reference/results.md).
 
 !!! tip "Evaluating a test set?"
     If you need to evaluate many document pairs (not just one), use **`BulkStructuredModelEvaluator`** — it handles streaming aggregation, progress reporting, and metrics export. See the [Bulk Evaluation](bulk-evaluation.md) guide.
@@ -147,9 +157,23 @@ class Invoice(StructuredModel):
 
 ---
 
+## Run the Evaluation
+
+```python
+result = stickler.evaluate(ground_truth, prediction)
+
+print(result)                           # verdict, what failed and why, every field
+print(result.overall_score)             # weighted average of the field scores
+print(result["total_amount"].overall)   # counts for one field
+for row in result.failures:
+    print(row.expected_key, row.expected_value, row.actual_value, row.reason)
+```
+
+---
+
 ## The `compare_with()` Method
 
-Once you have two model instances -- a ground truth and a prediction -- call `compare_with()` to evaluate them.
+`compare_with()` returns a dictionary and takes options that `evaluate()` does not. See [Which call do I use?](#which-call-do-i-use)
 
 ### Basic Usage
 
@@ -304,8 +328,10 @@ The two fields that a document may not show are typed `["string", "null"]` and `
 ### Loading a Schema
 
 ```python
-from stickler import StructuredModel
 import json
+
+import stickler
+from stickler import StructuredModel
 
 with open("invoice_schema.json") as f:
     schema = json.load(f)
@@ -315,21 +341,25 @@ Invoice = StructuredModel.from_json_schema(schema)
 ground_truth = Invoice(**{"invoice_id": "INV-001", "customer_name": "Acme Corp", "total_amount": 1250.00})
 prediction = Invoice(**{"invoice_id": "INV-001", "customer_name": "ACME Corporation", "total_amount": 1250.00})
 
-result = ground_truth.compare_with(prediction)
-print(f"Overall Score: {result['overall_score']:.3f}")
+print(stickler.evaluate(ground_truth, prediction))
 ```
 
 ??? example "Sample Output"
 
-    ```json
-    {
-      "field_scores": {
-        "invoice_id": 1.0,
-        "customer_name": 0.0,
-        "total_amount": 1.0
-      },
-      "overall_score": 0.786
-    }
+    ```text
+    EvalResult: matched
+      overall_score 0.786 (match_threshold 0.75)
+      precision 0.667  recall 1.000  f1 0.800  (tp 2, fd 1, fa 0, fn 0, tn 0)
+
+      failures: 1
+        customer_name: below threshold (0.562 < 0.8)
+          expected 'Acme Corp'
+          got      'ACME Corporation'
+
+      field          score     f1   tp  fd  fa  fn  tn
+      invoice_id     1.000  1.000    1   0   0   0   0
+      customer_name  0.000  0.000    0   1   0   0   0
+      total_amount   1.000  1.000    1   0   0   0   0
     ```
 
     Note that `customer_name` scores 0.0: "Acme Corp" vs "ACME Corporation" produces a Levenshtein similarity below the 0.8 threshold, so `clip_under_threshold` zeros it out.

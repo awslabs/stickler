@@ -124,7 +124,7 @@ class RegressionOutput(StructuredModel):
     )
 ```
 
-Enable `include_confusion_matrix=True` when calling `compare_with()` to get precision, recall, and F1 metrics alongside the similarity scores.
+`stickler.evaluate()` returns precision, recall and F1 alongside the similarity scores: read `result.f1` for the record or `result["predicted_label"].f1` for one field.
 
 ---
 

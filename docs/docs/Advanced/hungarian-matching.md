@@ -192,24 +192,20 @@ pred = Account(account_id="ACC-1", transactions=[
     Transaction(transaction_id="TXN-002", description="Online purchase", amount=89.99),
     Transaction(transaction_id="TXN-004", description="Restaurant", amount=23.45),
 ])
-result = gt.compare_with(pred, include_confusion_matrix=True)
-result["confusion_matrix"]["fields"]["transactions"]
+result = stickler.evaluate(gt, pred)
+for path in ("transactions", "transactions.transaction_id", "transactions.description", "transactions.amount"):
+    counts = result[path].overall
+    print(f"{path:28}", {k: getattr(counts, k) for k in ("tp", "fd", "fa", "fn")})
 ```
 
-With other keys left out, the counts are:
-
-```json
-{
-  "overall": { "tp": 1, "fd": 2, "fa": 0, "fn": 0, "fp": 2 },
-  "fields": {
-    "transaction_id": { "overall": { "tp": 1, "fd": 0, "fa": 0, "fn": 0 } },
-    "description":    { "overall": { "tp": 0, "fd": 1, "fa": 0, "fn": 0 } },
-    "amount":         { "overall": { "tp": 1, "fd": 0, "fa": 0, "fn": 0 } }
-  }
-}
+```text
+transactions                 {'tp': 1, 'fd': 2, 'fa': 0, 'fn': 0}
+transactions.transaction_id  {'tp': 1, 'fd': 0, 'fa': 0, 'fn': 0}
+transactions.description     {'tp': 0, 'fd': 1, 'fa': 0, 'fn': 0}
+transactions.amount          {'tp': 1, 'fd': 0, 'fa': 0, 'fn': 0}
 ```
 
-The `fields` counts come only from the TP pair (GT[0] -> Pred[0]). A TP pair can still hold a failing leaf: the pair cleared `match_threshold`, and its `description` (0.579) did not clear its own `threshold` of 0.7.
+The field counts come only from the TP pair (GT[0] -> Pred[0]). A TP pair can still hold a failing leaf: the pair cleared `match_threshold`, and its `description` (0.579) did not clear its own `threshold` of 0.7.
 
 ## Key Architectural Principles
 

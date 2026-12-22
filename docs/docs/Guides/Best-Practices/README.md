@@ -241,6 +241,7 @@ When your evaluation criteria need to change without code modifications -- for e
 
 ```python
 import json
+import stickler
 from stickler import StructuredModel
 
 with open("invoice_schema.json") as f:
@@ -250,7 +251,7 @@ InvoiceModel = StructuredModel.from_json_schema(schema)
 
 gt = InvoiceModel(**ground_truth_data)
 pred = InvoiceModel(**prediction_data)
-result = gt.compare_with(pred)
+result = stickler.evaluate(gt, pred)
 ```
 
 This pattern is particularly useful for:

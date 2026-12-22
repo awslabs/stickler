@@ -86,9 +86,11 @@ When evaluating structured outputs:
    "x-aws-stickler-infer-unspecified": true, so the other fields keep
    their inferred choice (a hand-written StructuredModel infers nothing)
 3. Set weights based on business impact (2.5-3.0 critical, 1.0 normal, 0.1-0.3 minimal)
-4. Use compare_with() for individual comparisons
+4. Score one document with stickler.evaluate(gt, pred). Print the result
+   to see what failed, and read result.failures in code
 5. Use BulkStructuredModelEvaluator for batch processing
-6. Enable document_non_matches=True and document_field_comparisons=True for debugging
+6. Call gt.compare_with(pred, ...) only for confidence metrics,
+   bounding-box metrics or map/reduce
 ```
 
 These instructions give an AI agent enough context to use Stickler effectively without needing to read the full documentation.

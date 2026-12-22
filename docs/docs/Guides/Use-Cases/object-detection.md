@@ -13,6 +13,7 @@ One `StructuredModel` per detection, and a frame that holds a `List` of them:
 ```python
 from typing import List
 
+import stickler
 from stickler import ComparableField, ExactComparator, NumericComparator, StructuredModel
 
 
@@ -27,13 +28,10 @@ class Frame(StructuredModel):
     dets: List[Det] = ComparableField()
 
 
-def show(frame_class, truth, pred, **compare_kwargs):
-    result = frame_class(dets=truth).compare_with(
-        frame_class(dets=pred), include_confusion_matrix=True, **compare_kwargs
-    )
-    dets = result["confusion_matrix"]["fields"]["dets"]
-    for node in ("overall", "aggregate"):
-        print(f"{node:9s}", {k: dets[node][k] for k in ("tp", "fd", "fn", "fa")})
+def show(frame_class, truth, pred):
+    dets = stickler.evaluate(frame_class(dets=truth), frame_class(dets=pred))["dets"]
+    for name, counts in (("overall", dets.overall), ("aggregate", dets.aggregate)):
+        print(f"{name:9s}", {k: getattr(counts, k) for k in ("tp", "fd", "fn", "fa")})
     return dets
 
 
@@ -92,7 +90,7 @@ class StrictFrame(StructuredModel):
 
 
 strict = show(StrictFrame, truth, wrong_class)
-print("recall", strict["overall"]["derived"]["cm_recall"])
+print("recall", strict.recall)
 ```
 
 ```text
@@ -101,7 +99,7 @@ aggregate {'tp': 4, 'fd': 0, 'fn': 0, 'fa': 0}
 recall 0.5
 ```
 
-The Pallet is one FN plus one FA, as a detection metric counts it, so `cm_recall` is `0.5` without `recall_with_fd`, which only changes recall when there are FDs ([FD and recall](../../Advanced/hungarian-matching.md#fd-and-recall)).
+The Pallet is one FN plus one FA, as a detection metric counts it, so recall is `0.5`. Default recall leaves FDs out ([FD and recall](../../Advanced/hungarian-matching.md#fd-and-recall)).
 
 A missed object and an unrelated extra detection of another class in the same frame count the same way:
 
@@ -200,25 +198,23 @@ For other fields or weights, set `match_threshold` to the pair score of the weak
 
 ## Read the results
 
-On the list field, `overall` counts objects and `aggregate` counts field values inside the paired objects. Read `overall` for detection precision and recall. `aggregate` covers only the fields of TP pairs, so an FD, FN or FA object adds nothing to it, unless no pair in the list was accepted, including a frame where one side is empty. Then `aggregate` counts objects, as in the rejected boxes above ([why](../Evaluation/understanding-results.md#aggregate-counts-objects-for-an-all-rejected-list)). Summed over frames, those object counts mix with field counts. See [`overall` vs `aggregate`](../Evaluation/understanding-results.md#overall-vs-aggregate). To see what failed, read `non_matches`: a field that fails inside a TP pair gets its own row, and an FD, FN or FA object gets one row with the objects. The index in `field_path` is the truth position, or the prediction position for an FA row.
+On the list field, `overall` counts objects and `aggregate` counts field values inside the paired objects. Read `overall` for detection precision and recall. `aggregate` covers only the fields of TP pairs, so an FD, FN or FA object adds nothing to it, unless no pair in the list was accepted, including a frame where one side is empty. Then `aggregate` counts objects, as in the rejected boxes above ([why](../Evaluation/understanding-results.md#aggregate-counts-objects-for-an-all-rejected-list)). Summed over frames, those object counts mix with field counts. See [`overall` vs `aggregate`](../Evaluation/understanding-results.md#overall-vs-aggregate). To see what failed, read `failures`: a field that fails inside a TP pair gets its own row, and an FD, FN or FA object gets one row with the objects. `expected_key` holds the truth position and `actual_key` the prediction position.
 
 ```python
 x_off = [pred[0], {**pred[1], "x": 3.1}]
-result = StrictFrame(dets=truth).compare_with(
-    StrictFrame(dets=x_off), include_confusion_matrix=True, document_non_matches=True
-)
-print("aggregate fd", result["confusion_matrix"]["fields"]["dets"]["aggregate"]["fd"])
-for row in result["non_matches"]:
-    print(row["field_path"], row["non_match_type"].value)
-    print(" truth", row["ground_truth_value"])
-    print(" pred ", row["prediction_value"])
+result = stickler.evaluate(StrictFrame(dets=truth), StrictFrame(dets=x_off))
+print("aggregate fd", result["dets"].aggregate.fd)
+for row in result.failures:
+    print(row.reason)
+    print(" truth", row.expected_key, row.expected_value)
+    print(" pred ", row.actual_key, row.actual_value)
 ```
 
 ```text
 aggregate fd 1
-dets[0].x false_discovery
- truth 2.0
- pred  3.1
+below threshold (0.000 < 1.0)
+ truth dets[0].x 2.0
+ pred  dets[1].x 3.1
 ```
 
 The pair is still a TP, because only `cls` is required, so the position miss is one field row.

@@ -55,6 +55,7 @@ This is one of two independent configuration paths, not the first rung of one la
 ```python
 # pip install stickler-eval
 from typing import List
+import stickler
 from stickler import StructuredModel, ComparableField, ExactComparator, NumericComparator, LevenshteinComparator
 
 # Define your models
@@ -90,12 +91,15 @@ prediction_json = {
 # Construct from JSON and compare
 ground_truth = Invoice(**ground_truth_json)
 prediction = Invoice(**prediction_json)
-result = ground_truth.compare_with(prediction)
+result = stickler.evaluate(ground_truth, prediction)
 
-print(f"Overall Score: {result['overall_score']:.3f}")  # 0.979
-print(f"Shipment ID: {result['field_scores']['shipment_id']:.3f}")  # 1.000 - exact match
-print(f"Line Items: {result['field_scores']['line_items']:.3f}")  # 0.926 - Hungarian optimal matching
+print(f"Overall Score: {result.overall_score:.3f}")  # 0.979
+print(f"Shipment ID: {result.field_scores['shipment_id']:.3f}")  # 1.000 - exact match
+print(f"Line Items: {result.field_scores['line_items']:.3f}")  # 0.926 - Hungarian optimal matching
+print(result)  # verdict, what failed and why, every field
 ```
+
+`evaluate()` is the call to start with, for plain Pydantic models and `StructuredModel`s alike. For confidence metrics, bounding-box metrics or map/reduce, use `compare_with()`: see [Which call do I use?](https://awslabs.github.io/stickler/Guides/Evaluation/#which-call-do-i-use)
 
 ### Requirements
 - Python 3.10 or later
@@ -131,6 +135,7 @@ pytest tests/
 ### Static Model Definition
 
 ```python
+import stickler
 from stickler import StructuredModel, ComparableField, LevenshteinComparator, NumericComparator
 
 # Define your data structure
@@ -141,12 +146,15 @@ class Invoice(StructuredModel):
     )
     total: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01))
 
-# Compare objects
-result = ground_truth.compare_with(
-    prediction, evaluator_format=True, document_non_matches=True
-)
+ground_truth = Invoice(invoice_number="INV-2024-001", total=1247.50)
+prediction = Invoice(invoice_number="INV-2024-001", total=1274.50)
 
-print(f"Overall Score: {result['overall']['anls_score']:.3f}")
+# Compare objects
+result = stickler.evaluate(ground_truth, prediction)
+
+print(f"Overall Score: {result.overall_score:.3f}")  # 0.500
+for row in result.failures:
+    print(row.expected_key, row.expected_value, row.actual_value)  # total 1247.5 1274.5
 ```
 
 ### Confidence Evaluation
@@ -189,6 +197,7 @@ print(results.confidence_metrics["overall"]["auroc"]["value"])
 Create models from JSON configuration for maximum flexibility:
 
 ```python
+import stickler
 from stickler import StructuredModel
 
 # Define model configuration
@@ -218,8 +227,8 @@ product1 = Product(name="Widget", price=29.99)
 product2 = Product(name="Gadget", price=29.99)
 
 # Full comparison capabilities
-result = product1.compare_with(product2)
-print(f"Similarity: {result['overall_score']:.2f}")
+result = stickler.evaluate(product1, product2)
+print(f"Similarity: {result.overall_score:.2f}")
 ```
 
 ### Complete JSON-to-Evaluation Workflow (New!)
@@ -241,7 +250,7 @@ ground_truth = Model(**data['ground_truth'])
 prediction = Model(**data['prediction'])
 
 # Evaluate - no Python object construction needed!
-result = ground_truth.compare_with(prediction)
+result = stickler.evaluate(ground_truth, prediction)
 ```
 
 **Benefits of JSON-Driven Approach:**
@@ -647,8 +656,9 @@ Here's a production-ready invoice schema with all extensions:
 ### Using Your Schema
 
 ```python
-from stickler import StructuredModel
 import json
+import stickler
+from stickler import StructuredModel
 
 # Load schema
 with open('invoice_schema.json') as f:
@@ -681,12 +691,12 @@ prediction = Invoice(**{
 })
 
 # Compare
-result = ground_truth.compare_with(prediction)
+result = stickler.evaluate(ground_truth, prediction)
 
-print(f"Overall Score: {result['overall_score']:.3f}")  # 0.919
-print(f"Invoice ID: {result['field_scores']['invoice_id']:.3f}")  # 1.000 - exact
-print(f"Customer: {result['field_scores']['customer_name']:.3f}")  # 0.562 - below its 0.8 threshold, unclipped because clip is false
-print(f"Line Items: {result['field_scores']['line_items']:.3f}")  # 1.000 - reordered, still matched
+print(f"Overall Score: {result.overall_score:.3f}")  # 0.919
+print(f"Invoice ID: {result.field_scores['invoice_id']:.3f}")  # 1.000 - exact
+print(f"Customer: {result.field_scores['customer_name']:.3f}")  # 0.562 - below its 0.8 threshold, unclipped because clip is false
+print(f"Line Items: {result.field_scores['line_items']:.3f}")  # 1.000 - reordered, still matched
 ```
 
 ### Quick Reference
