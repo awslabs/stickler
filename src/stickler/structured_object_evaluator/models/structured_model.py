@@ -2499,6 +2499,7 @@ class StructuredModel(BaseModel):
         """
         resolved = ConfigurationHelper.get_comparison_info(cls, field_name)
         return {
+            "required_match": field_name in cls._required_match_fields,
             "comparator": resolved.comparator,
             "threshold": resolved.threshold,
             "weight": resolved.weight,
