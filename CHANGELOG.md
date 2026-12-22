@@ -115,6 +115,11 @@ Each release links to full notes on the
   now writes a `Decimal`, `Fraction` or numpy value set on such a field without
   validation as `model_dump_json()` does
   ([#310](https://github.com/awslabs/stickler/issues/310)).
+- Matching NumPy and Decimal NaN set members now score 1.0.
+  Upgrade note: two sets containing matching `numpy.float16`, `numpy.float32`,
+  `numpy.longdouble` or `Decimal` NaNs now score 1.0 where 1.1.0 scored 0.0.
+  Distinct NumPy NaN families retain distinct keys
+  ([#698](https://github.com/awslabs/stickler/issues/698)).
 - **`SemanticComparator` matches scipy again for `np.longdouble` embeddings.**
   The numpy cosine similarity from 1.1.0 rounded the cosine distance to a
   Python float before subtracting it from 1, so on platforms where
