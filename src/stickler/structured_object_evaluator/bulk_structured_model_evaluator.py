@@ -748,8 +748,9 @@ class BulkStructuredModelEvaluator:
         )
 
         field_metrics = {}
-        field_paths = set(self._confusion_matrix["fields"].keys())
-        field_paths.update(self._field_score_sums.keys())
+        field_paths = dict.fromkeys(
+            (*self._confusion_matrix["fields"], *self._field_score_sums)
+        )
         for field_path in field_paths:
             field_cm_dict = dict(self._confusion_matrix["fields"].get(field_path, {}))
             field_derived = self._calculate_derived_metrics(field_cm_dict)
