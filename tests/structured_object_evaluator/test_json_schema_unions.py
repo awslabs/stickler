@@ -41,6 +41,19 @@ def _export(annotation):
     )
 
 
+def _arms_sorted(schema):
+    """``schema`` with its union arms in a fixed order.
+
+    ``typing`` caches equal unions, so ``Optional[Union[int, str]]`` can be the
+    ``Union[str, int, None]`` some other module wrote first, arms in that order.
+    """
+    if isinstance(schema, dict):
+        return {key: _arms_sorted(value) for key, value in schema.items()}
+    if isinstance(schema, list):
+        return sorted(map(_arms_sorted, schema), key=repr)
+    return schema
+
+
 @pytest.mark.parametrize(
     "annotation, written, values",
     [
@@ -66,7 +79,7 @@ def test_a_union_round_trips(annotation, written, values, depth):
         written = {"type": "array", "items": written}
         values = [[value] for value in values]
     exported, unmapped = _export(annotation)
-    assert (exported, unmapped) == (written, [])
+    assert (_arms_sorted(exported), unmapped) == (_arms_sorted(written), [])
 
     original = _holder(annotation)
     rebuilt = StructuredModel.from_json_schema(original.to_json_schema())
