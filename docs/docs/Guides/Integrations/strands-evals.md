@@ -100,6 +100,17 @@ itself reflect what you care about. See
 
 Rows under a list, such as `line_items.sku`, count matched pairs of elements rather than documents, so they can total more than the number of cases. A pair scoring below the match threshold (the evaluator's `match_threshold` for a plain model, the element class's own for a `StructuredModel`) counts as one `fd` on the list and adds nothing to the rows under it, so read those rows with `.get()`.
 
+## Compatibility
+
+The `stickler` extra accepts any stickler 1.x, so the parts of stickler the evaluator reads are part of stickler's 1.x public contract:
+
+- `eval_for()`, and `evaluate()` and `explain()` on the spec it returns
+- `EvalResult`: `overall_score`, `matched`, `precision`, `recall`, `f1`, `field_scores` and `raw`
+- `raw["confusion_matrix"]["overall"]`: the `tp`, `fn`, `fd` and `fa` counts
+- `aggregate_from_comparisons()` on those `raw` results without `prediction_raw`, and the `field_metrics` it returns
+
+Changing any of these needs a major version of stickler, or a release coordinated with Strands Evals. The [contract tests](https://github.com/awslabs/stickler/tree/dev/tests/integrations) enforce this.
+
 ## Notebooks
 
 - [`Strands_Evals_Evaluator.ipynb`](https://github.com/awslabs/stickler/blob/dev/examples/notebooks/Strands_Evals_Evaluator.ipynb): every feature above, offline, on six invoices broken six ways.
