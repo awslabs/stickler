@@ -111,6 +111,10 @@ The `x-aws-stickler-*` extensions control comparison behavior on each property:
 | `x-aws-stickler-match-threshold` | Hungarian match threshold (object-level) | `0.75` |
 | `x-aws-stickler-infer-unspecified` | Infer comparators for properties that name none (object-level). See [Inferring unspecified fields](#inferring-unspecified-fields) | `true` |
 
+The object-level keys configure the class an object with `properties` generates. On anything
+else, such as a free-form `{"type": "object"}`, a mapping, or a scalar, on a property, `items` or
+an `anyOf`/`oneOf` arm, they raise.
+
 A nested object typed `["object", "null"]` or `["object"]` reads the same keys as one
 typed `"object"`.
 Beside a `$ref`, `["object", "null"]` or `["array", "null"]` builds what `"object"` or

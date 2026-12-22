@@ -138,22 +138,32 @@ _KNOWN_MODEL_EXTENSIONS = frozenset(
 _EXTENSION_PREFIXES = ("x-aws-stickler-", "x-stickler-")
 
 
-def _is_object_schema(node: Any) -> bool:
-    """Whether this node generates a StructuredModel of its own.
+def _property_scope(node: Any) -> str:
+    """The keys a property reads: the field keys, which describe how its parent
+    scores it, and the model keys too when it generates a StructuredModel.
 
-    Such a node reads both key sets: the field keys describe how its parent
-    scores it, the model keys configure the class it generates. Checked
-    structurally rather than by `type` alone so the list form
-    (``["object", "null"]``) and a bare ``properties`` both count.
+    An object with no `properties` is a free-form `dict` field, so it generates
+    none. One that takes its shape from a `$ref` or an `allOf` is left to the
+    checks that name where the class is built.
     """
     if not isinstance(node, dict):
-        return False
+        return "field"
     if "properties" in node or "patternProperties" in node:
-        return True
+        return "field_or_model"
     declared = node.get("type")
-    if declared == "object":
-        return True
-    return isinstance(declared, list) and "object" in declared
+    types = declared if isinstance(declared, list) else [declared]
+    if "object" in types and not _builds_no_class(node):
+        return "field_or_model"
+    return "field"
+
+
+def _builds_no_class(node: Any) -> bool:
+    """Whether a schema generates no class: it has no `properties`, and no `$ref`
+    or `allOf` that could supply them. An `anyOf` or `oneOf` only chooses between
+    arms, and each arm that has `properties` generates its own class."""
+    return isinstance(node, dict) and not any(
+        key in node for key in ("properties", "patternProperties", "$ref", "allOf")
+    )
 
 
 def _closest_known_key(key: str, candidates: FrozenSet[str]) -> Optional[str]:
@@ -267,6 +277,16 @@ def _reject_unknown_extensions(
             accepted = accepted | removed
             misplaced = ((beside_ref_object, _DOCUMENTED_FIELD_EXTENSIONS),)
             where = f"definition '{field_path}'"
+    elif scope == "value":
+        # An `items` or a combiner arm that generates no class: there is nothing
+        # for the model keys to configure, and field keys go on the property.
+        accepted = frozenset()
+        suggestible = frozenset()
+        misplaced = (
+            ("field", _DOCUMENTED_FIELD_EXTENSIONS),
+            ("object with 'properties'", _KNOWN_MODEL_EXTENSIONS),
+        )
+        where = f"object '{field_path}'"
     elif scope in ("value_definition", "alias_definition"):
         # A definition that generates no class (a scalar, an array, a combiner,
         # an alias `$ref`, a mapping) reads neither set. Accepting the model keys
@@ -292,7 +312,7 @@ def _reject_unknown_extensions(
     else:
         accepted = _KNOWN_FIELD_EXTENSIONS
         suggestible = _DOCUMENTED_FIELD_EXTENSIONS
-        misplaced = (("object", _KNOWN_MODEL_EXTENSIONS),)
+        misplaced = (("object with 'properties'", _KNOWN_MODEL_EXTENSIONS),)
         where = f"field '{field_path}'"
     valid_here = ", ".join(sorted(suggestible)) or "none"
 
@@ -1620,7 +1640,17 @@ class JsonSchemaImporter:
                 return
 
             if scope is not None:
-                _reject_unknown_extensions(node, path or "(root)", scope=scope)
+                # The root always builds a class. An `allOf` arm (`reads` False)
+                # has a check of its own, after the walk.
+                classless = (
+                    scope == "model"
+                    and reads
+                    and position == "schema"
+                    and _builds_no_class(node)
+                )
+                _reject_unknown_extensions(
+                    node, path or "(root)", scope="value" if classless else scope
+                )
 
             ref = node.get("$ref")
             target, target_parts, entry, entry_body = resolve(ref)
@@ -1720,7 +1750,7 @@ class JsonSchemaImporter:
                         walk(
                             child,
                             f"{path}.{name}" if path else name,
-                            "field_or_model" if _is_object_schema(child) else "field",
+                            _property_scope(child),
                             built,
                             position=_position_after(inside, name),
                         )
@@ -1777,9 +1807,9 @@ class JsonSchemaImporter:
             if not under_x or not isinstance(body, dict):
                 return
             if kind == "property":
-                scope = "field_or_model" if _is_object_schema(body) else "field"
+                scope = _property_scope(body)
             elif kind == "items":
-                scope = "model"
+                scope = "value" if _builds_no_class(body) else "model"
             else:
                 return
             _reject_unknown_extensions(body, at, scope=scope)

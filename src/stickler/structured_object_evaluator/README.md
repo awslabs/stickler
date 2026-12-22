@@ -242,8 +242,9 @@ An object with `properties` is scored field by field, so `x-aws-stickler-compara
 - `x-aws-stickler-match-threshold`: the score at which two objects count as the same object (default: 0.7)
 
 The two sets are not interchangeable, and position matters. A field-level key on
-the root, or an object-level key on a scalar field, is not read, so it is
-rejected rather than dropped. An unrecognized or misspelled `x-aws-stickler-*`
+the root, or an object-level key on a node that generates no class (a scalar, or
+an object with no `properties`, on a property, `items` or an `anyOf`/`oneOf`
+arm), is not read, so it is rejected rather than dropped. An unrecognized or misspelled `x-aws-stickler-*`
 key raises and names the closest valid key for that position; unrelated `x-*`
 extensions from other tooling are left alone. A nested `["object", "null"]` or
 `["object"]` node reads the same keys as an `"object"` one; the root must be
