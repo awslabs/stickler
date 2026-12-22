@@ -183,7 +183,7 @@ def test_an_empty_list_in_an_open_sub_field_is_null(
         pytest.param(b"", "", _expect(fn=1), id="empty-bytes-vs-empty-str"),
         pytest.param(set(), {}, _expect(fn=1), id="empty-set-vs-empty-dict"),
         pytest.param("  ", "  ", _expect(tp=1), id="whitespace-vs-itself"),
-        pytest.param((), (), _expect(fd=1), id="empty-tuple-vs-itself"),
+        pytest.param((), (), _expect(tp=1), id="empty-tuple-vs-itself"),
     ],
 )
 @pytest.mark.parametrize(
@@ -409,10 +409,9 @@ class SequenceModelHolder(StructuredModel):
 def test_a_sequence_sub_field_counts_per_element_as_at_top_level(
     holder, element, gt, pred, overall, aggregate, fields
 ):
-    # `Sequence[...]` is not routed as a list, so its pairs are read by value,
-    # and two lists go to the dispatcher. It counts one per element and keeps
-    # a list of models' fields, as at top level. Before, both rows counted one
-    # TP with no fields.
+    # `Sequence[...]` is routed as a list, so its pairs go to the dispatcher.
+    # It counts one per element and keeps a list of models' fields, as at top
+    # level. Before, both rows counted one TP with no fields.
     node = _value_node(_in_list(gt, pred, holder=holder, element=element))
     assert _counts(node) == overall
     assert _counts(node, "aggregate") == aggregate
@@ -425,6 +424,79 @@ def test_a_sequence_sub_field_counts_per_element_as_at_top_level(
     assert _counts(top) == overall
     assert _counts(top, "aggregate") == aggregate
     assert _field_names(top) == fields
+
+
+class OptionalSequenceFloatElement(StructuredModel):
+    key: str = ComparableField(threshold=1.0)
+    value: Optional[Sequence[float]] = ComparableField()
+    match_threshold = 0.4
+
+
+class OptionalSequenceFloatHolder(StructuredModel):
+    items: List[OptionalSequenceFloatElement] = ComparableField()
+
+
+class OptionalSequenceStrElement(StructuredModel):
+    key: str = ComparableField(threshold=1.0)
+    value: Optional[Sequence[str]] = ComparableField()
+    match_threshold = 0.4
+
+
+class OptionalSequenceStrHolder(StructuredModel):
+    items: List[OptionalSequenceStrElement] = ComparableField()
+
+
+@pytest.mark.parametrize(
+    "holder, element, gt, pred",
+    [
+        pytest.param(
+            OptionalSequenceFloatHolder,
+            OptionalSequenceFloatElement,
+            None,
+            [],
+            id="float-none-empty",
+        ),
+        pytest.param(
+            OptionalSequenceFloatHolder,
+            OptionalSequenceFloatElement,
+            [],
+            None,
+            id="float-empty-none",
+        ),
+        pytest.param(
+            OptionalSequenceFloatHolder,
+            OptionalSequenceFloatElement,
+            None,
+            [float("nan")] * 4,
+            id="float-none-all-nan",
+        ),
+        pytest.param(
+            OptionalSequenceStrHolder,
+            OptionalSequenceStrElement,
+            None,
+            [],
+            id="str-none-empty",
+        ),
+        pytest.param(
+            OptionalSequenceStrHolder,
+            OptionalSequenceStrElement,
+            [],
+            None,
+            id="str-empty-none",
+        ),
+    ],
+)
+def test_two_null_sequences_in_a_list_element_score_as_a_match(
+    holder, element, gt, pred
+):
+    # The sub-field takes the list null rule, so the pair scores `1.0` in the
+    # element and at top level, as `List[X]` does. Before, it counted a TN but
+    # scored `0.0`, so the element and `compare()` scored `0.5`.
+    result = _in_list(gt, pred, holder=holder, element=element)
+    assert _counts(_value_node(result)) == _expect(tn=1)
+    assert result["overall_score"] == 1.0
+
+    assert element(key="k", value=gt).compare(element(key="k", value=pred)) == 1.0
 
 
 class AnnotatedModelElement(StructuredModel):
@@ -1740,7 +1812,7 @@ def test_a_fixed_score_element_sub_field_warns_as_without_it(
 @pytest.mark.parametrize(
     "gt, pred, expected",
     [
-        pytest.param(("a", "b"), ("a", "b"), NonMatchType.FALSE_DISCOVERY, id="tuple"),
+        pytest.param(("a", "b"), ("a", "c"), NonMatchType.FALSE_DISCOVERY, id="tuple"),
         pytest.param("  ", "x", NonMatchType.FALSE_DISCOVERY, id="whitespace"),
         pytest.param("  ", None, NonMatchType.FALSE_NEGATIVE, id="whitespace-vs-none"),
     ],

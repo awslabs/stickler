@@ -32,6 +32,7 @@ __all__ = [
     "is_union",
     "union_args",
     "is_optional_union",
+    "annotation_is_nullable",
     "unwrap_optional",
     "unwrap_annotated",
 ]
@@ -123,6 +124,26 @@ def is_optional_union(annotation: Any) -> bool:
     args = get_args(annotation)
     non_none = [arg for arg in args if arg is not type(None)]
     return len(non_none) == 1 and type(None) in args
+
+
+def annotation_is_nullable(annotation: Any) -> bool:
+    """Whether ``annotation`` accepts ``None``: a union with a ``None`` arm.
+
+    Broader than :func:`is_optional_union`, which answers only for a single
+    type plus ``None``. ``A | B | None`` accepts ``None`` too, and an exporter
+    that asked :func:`unwrap_optional` instead wrote it as non-nullable, so the
+    rebuilt model rejected the ``None`` the original accepts. ``Annotated`` is
+    seen through, since Pydantic keeps it on a list element or a union arm.
+
+    Args:
+        annotation: Type annotation to inspect.
+
+    Returns:
+        True if the annotation, once unwrapped from ``Annotated``, is a union
+        with ``NoneType`` among its arms.
+    """
+    annotation = unwrap_annotated(annotation)
+    return is_union(annotation) and type(None) in get_args(annotation)
 
 
 def unwrap_optional(annotation: Any) -> Tuple[Any, bool]:

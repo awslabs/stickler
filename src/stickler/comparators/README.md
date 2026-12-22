@@ -14,7 +14,8 @@ field annotation names sequence elements (`List[List[float]]`).
 
 `PointDistanceComparator` requires `max_distance` and has no default for it, so its `config`
 always carries `max_distance`. That lets an exported list-of-points field import again. A
-single `Tuple` point field still exports as a string type and does not round-trip.
+single `Tuple` point field still exports as a string type in `to_json_schema()` and does not
+round-trip there; `to_stickler_config()` writes it as a tuple.
 
 `AngleComparator` scores two angles by their shortest difference around the
 circle, using `math.remainder` over a full turn in the configured unit.

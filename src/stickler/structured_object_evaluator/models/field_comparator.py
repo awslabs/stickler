@@ -10,6 +10,8 @@ from .reporting_context import ReportingContext
 from .threshold_helper import ThresholdHelper
 
 if TYPE_CHECKING:
+    from stickler.comparators.base import BaseComparator
+
     from .structured_model import StructuredModel
 
 
@@ -49,7 +51,8 @@ class FieldComparator:
         self, 
         gt_val: Any, 
         pred_val: Any, 
-        field_name: str
+        field_name: str,
+        comparator: Optional["BaseComparator"] = None,
     ) -> Dict[str, Any]:
         """Compare primitive fields and return metrics + scores.
         
@@ -61,6 +64,8 @@ class FieldComparator:
             gt_val: Ground truth value (primitive type)
             pred_val: Predicted value (primitive type)
             field_name: Name of the field being compared
+            comparator: Scores this pair in place of the configured one, when
+                the dispatcher's pair rule picked another (#391)
             
         Returns:
             Dictionary with structure:
@@ -76,7 +81,7 @@ class FieldComparator:
             }
         """
         info = self.model.__class__._get_comparison_info(field_name)
-        raw_similarity = info.comparator.compare(gt_val, pred_val)
+        raw_similarity = (comparator or info.comparator).compare(gt_val, pred_val)
         weight = info.weight
         threshold = info.threshold
 

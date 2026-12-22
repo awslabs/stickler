@@ -8,6 +8,7 @@ import tempfile
 from unittest.mock import Mock, mock_open, patch
 
 import numpy as np
+import pytest
 
 from stickler.reporting.html.html_reporter import EvaluationHTMLReporter
 from stickler.reporting.html.report_config import ReportConfig
@@ -215,6 +216,57 @@ class TestEvaluationHTMLReporter:
             assert output_path.is_file()
             assert '1001' in output_path.read_text(encoding='utf-8')
 
+    @pytest.mark.parametrize(
+        ("file_type", "attach_document", "heading"),
+        [
+            ("image", True, "Document Gallery"),
+            ("pdf", True, "PDF Gallery"),
+            ("image", False, None),
+            ("other", True, None),
+        ],
+    )
+    def test_sections_included_reports_document_gallery(
+        self, tmp_path, file_type, attach_document, heading
+    ):
+        attachment = tmp_path / "sample"
+        attachment.write_bytes(b"document fixture")
+        output_path = tmp_path / "report.html"
+        config = ReportConfig(
+            document_file_type=file_type,
+            include_executive_summary=False,
+            include_field_analysis=False,
+            include_non_matches=False,
+            include_confusion_matrix=False,
+        )
+
+        result = self.reporter.generate_report(
+            {},
+            str(output_path),
+            config=config,
+            document_files={"doc": str(attachment)} if attach_document else None,
+        )
+
+        assert result.success
+        report = output_path.read_text(encoding="utf-8")
+        if heading:
+            assert f"<h2>{heading}</h2>" in report
+            assert result.sections_included == ["document_gallery"]
+        else:
+            assert "<h2>Document Gallery</h2>" not in report
+            assert "<h2>PDF Gallery</h2>" not in report
+            assert result.sections_included == []
+
+    def test_report_omits_gallery_when_no_document_files_resolve(self, tmp_path):
+        output_path = tmp_path / "report.html"
+        with patch.object(self.reporter, "_copy_files_to_report_dir", return_value={}):
+            result = self.reporter.generate_report(
+                {}, str(output_path), document_files={"doc": "sample.png"}
+            )
+
+        assert result.success
+        assert "document_gallery" not in result.sections_included
+        assert "<h2>Document Gallery</h2>" not in output_path.read_text(encoding="utf-8")
+
     def test_copy_files_to_report_dir_success(self):
         """Test successful file copying to report directory."""
         # Create temporary source files
@@ -322,7 +374,33 @@ class TestEvaluationHTMLReporter:
             title = self.reporter._generate_title(mock_process_eval, True)
         
         assert title == "Evaluation Report - 15 Documents"
-    
+
+    def test_bulk_title_never_shows_none_document_count(self):
+        """A ProcessEvaluation without document_count counts as 1, not None (#467)."""
+        results = ProcessEvaluation(metrics={})
+
+        assert "- 1 Document" in self.reporter._generate_title(results, True)
+        assert self.reporter._get_document_count(results) == 1
+
+    def test_generate_report_never_shows_none_document_count(self):
+        """generate_report's metadata and bulk page title use the count (#467)."""
+        report = self.reporter.generate_report(ProcessEvaluation(metrics={}), self.output_path)
+        with open(self.output_path, encoding='utf-8') as f:
+            page = f.read()
+
+        assert report.success, report.errors
+        assert report.metadata["document_count"] == 1
+        assert '<title>Evaluation Report - 1 Document' in page
+
+        report = self.reporter.generate_report({'overall': {}, 'document_count': 7}, self.output_path)
+
+        assert report.success, report.errors
+        assert report.metadata["document_count"] == 7
+
+    def test_get_document_count_reads_a_results_dict_key(self):
+        """_get_document_count reads a results dict's document_count key (#467)."""
+        assert self.reporter._get_document_count({'overall': {}, 'document_count': 7}) == 7
+
     def test_generate_title_individual_results(self):
         """Test title generation for individual results."""
         individual_results = {'overall': {'cm_f1': 0.85}}

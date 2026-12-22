@@ -21,9 +21,51 @@ Semantic versioning, judged by *content since the last release*
 
 | Bump | When |
 |------|------|
-| **patch** (X.Y.Z → X.Y.Z+1) | Only fixes, dependency bumps, docs — no new public API |
-| **minor** (X.Y.Z → X.Y+1.0) | Additive features, no breaking changes |
-| **major** (X.Y.Z → X+1.0.0) | Breaking change to the public API |
+| **patch** (X.Y.Z → X.Y.Z+1) | Fixes, dependency bumps and docs. No new public API and no breaking change |
+| **minor** (X.Y.Z → X.Y+1.0) | New features, and breaking changes that an earlier release announced |
+| **major** (X.Y.Z → X+1.0.0) | A breaking change no earlier release could announce, or a redesign of the public API |
+
+### What counts as a breaking change
+
+A change is breaking when code or config written to the docs has to change to
+keep working:
+
+- A public name, parameter or result field is removed or renamed, or its type
+  changes.
+- A parameter's default changes.
+- Input the docs accept is now rejected, including input they accepted with a
+  warning.
+- A documented output format changes (the results JSONL, report data,
+  exports).
+
+These are not breaking, even when scores, counts or tests change:
+
+- Behaviour that contradicted the docs now matches them.
+- Input the docs never allowed, such as an out-of-range threshold or a
+  misspelled or misplaced key, now raises instead of being ignored or misread.
+- New warnings, private code, and test changes.
+
+When the code and the docs disagree, the docs decide which side is the bug. If
+the docs are unclear, fix them first. A PR that relies on "the docs never
+allowed it" cites the docs line that made the input invalid, in the PR and in
+its CHANGELOG entry, so a reviewer can check the call.
+
+**Shipping one.** Announce a breaking change before making it: one release
+warns, naming the release that will change, and a later minor release makes
+the change. A patch release never carries a breaking change, so one that is
+ready between minor releases waits for the next.
+
+**Labelling it.** Two fixed phrases in a CHANGELOG entry let readers find what
+an upgrade can affect:
+
+- `This is a breaking change:` follows the entry's summary when the change is
+  breaking under the rule above, and says what to change.
+- `Upgrade note:` marks a change that isn't breaking but can still surprise an
+  upgrade: it moves scores or counts, or turns input the docs never allowed
+  into an error, so a config with a typo can fail to load.
+
+The release PR's Version line says whether the release is breaking, and the
+GitHub Release lists breaking changes and upgrade notes before anything else.
 
 Check for unmerged dependabot security PRs first — consider merging them so
 they ride the same release.

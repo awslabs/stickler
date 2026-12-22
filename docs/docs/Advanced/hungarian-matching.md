@@ -8,11 +8,12 @@ When Stickler compares `List[StructuredModel]` fields, it uses the Hungarian alg
 
 ## Overview
 
-The algorithm has three phases:
+The algorithm has four phases:
 
 1. **Pairwise similarity** -- Compute a similarity score for every GT/Pred combination.
-2. **Optimal assignment** -- Use the Hungarian algorithm to find the pairing that maximizes total similarity.
-3. **Threshold-gated classification** -- Classify each pair as TP or FD based on `match_threshold`, then handle unmatched items.
+2. **Exclusion** -- Remove every pair that a `required_match` field vetoes. A no-op when no field sets it.
+3. **Optimal assignment** -- Use the Hungarian algorithm to find the pairing that maximizes total similarity among the allowed pairs.
+4. **Threshold-gated classification** -- Classify each pair as TP or FD based on `match_threshold`, then handle unmatched items.
 
 ## Algorithm Steps
 
@@ -20,11 +21,15 @@ The algorithm has three phases:
 
 For each (GT[i], Pred[j]) pair, Stickler calls `GT[i].compare(Pred[j])` to obtain a raw weighted similarity score. Fields absent on both sides are excluded because a true negative is not match evidence. If every field is absent, the score is `1.0`. The result is an N x M cost matrix.
 
-### 2. Hungarian Assignment
+### 2. Exclusion
 
-The Hungarian algorithm solves the assignment problem in O(n^3) time, producing a one-to-one mapping that maximizes total similarity. When lists differ in length, some items remain unmatched.
+A pair is excluded when a field marked `required_match` is null on one side only, or scores below its threshold, on either object's class. The assignment then keeps as many allowed pairs as it can, even at lower similarity. See `required_match` in [Evaluation](../Guides/Evaluation/README.md).
 
-### 3. Threshold-Gated Classification
+### 3. Hungarian Assignment
+
+The Hungarian algorithm solves the assignment problem in O(n^3) time, producing a one-to-one mapping that maximizes total similarity over the allowed pairs. When lists differ in length, or pairs were excluded, some items remain unmatched.
+
+### 4. Threshold-Gated Classification
 
 Each matched pair is classified using `StructuredModel.match_threshold`, with `>=` as described in [Meeting a Threshold](../Getting-Started/thresholds-and-metrics.md#meeting-a-threshold):
 
@@ -39,17 +44,16 @@ The threshold splits matched pairs into TP and FD; it does not un-match them.
 A pair the algorithm assigned is a match, so **similarity magnitude never
 changes the classification** -- a pair at similarity `0.0` is still an assigned
 pair and is therefore FD, not FN + FA. Only items with no partner at all
-become FN or FA. This holds identically for a one-item list and a hundred-item
+become FN or FA. An excluded pair is never assigned, so an item left with no
+allowed partner is an FN or an FA, never an FD. Both items of an excluded pair
+can still be paired with someone else. This holds identically for a one-item list and a hundred-item
 one; see `tests/common/algorithms/test_hungarian_path_parity.py`.
 
 `HungarianMatcher.calculate_metrics` returns these same four counts if you call
-it directly. Before
-[#231](https://github.com/awslabs/stickler/issues/231) it did not have an `fd`
-key and reported every low score pair in `fn` as well, which contradicted the
-rule above. `tests/common/algorithms/test_hungarian_fd_contract.py` now pins the
-agreement. Its `recall` key, however, follows the `recall_with_fd=True` row of
-the table below rather than the default, so do not recompute it from the `fn` in
-the same dict.
+it directly (matching the contract in
+`tests/common/algorithms/test_hungarian_fd_contract.py`). Its `recall` key,
+however, follows the `recall_with_fd=True` row of the table below rather than
+the default, so do not recompute it from the `fn` in the same dict.
 
 ### FD and recall
 
@@ -78,14 +82,12 @@ opposite directions:
 | move | numerator | denominator | default recall |
 |---|---|---|---|
 | TP → FD (raise `match_threshold`) | `-1` | `-1` | falls, or stays equal |
-| FN → FD (what changed for 1-vs-1 lists) | unchanged | `-1` | **rises** |
+| FN → FD (reclassify unmatched as below-threshold pair) | unchanged | `-1` | **rises** |
 
 Raising `match_threshold` moves pairs from TP to FD, which lowers both default
 recall and precision. The move that *raises* default recall is reclassifying an
 unmatched item (FN) as a matched-but-below-threshold pair (FD), because that
-drops a denominator term while leaving the numerator alone. That is the change
-1-vs-1 lists saw in
-[#224](https://github.com/awslabs/stickler/issues/224).
+drops a denominator term while leaving the numerator alone.
 
 Either way an FD is invisible to default recall, which is the reason to set
 `recall_with_fd=True` if you track recall over time.

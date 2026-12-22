@@ -10,7 +10,7 @@ Stickler uses specialized comparators for different data types: exact matching f
 
 Consider an invoice extraction agent that perfectly captures shipment numbers (which must be exact or packages get routed to the wrong warehouse) but sometimes garbles driver notes like "delivered to front door" vs "left at entrance." Those note variations don't affect logistics operations at all. Traditional evaluation treats both error types identically and reports your agent as "95% accurate" without telling you if that 5% error rate matters. Stickler tells you exactly where the errors are and whether they're actually problems.
 
-Whether you're extracting data from documents, performing ETL transformations, evaluating ML model outputs, or simply trying to diff complex JSON structures, Stickler transforms evaluation from a technical afterthought into a business-aligned decision tool.
+Whether you're extracting data from documents, performing ETL transformations, evaluating ML model outputs such as [decision models](#use-cases), or simply trying to diff complex JSON structures, Stickler transforms evaluation from a technical afterthought into a business-aligned decision tool.
 
 ## Installation
 ```bash
@@ -21,7 +21,7 @@ That installs the comparison engine and confidence calibration, which is everyth
 
 | Extra | Adds | For |
 |---|---|---|
-| `[semantic]` | boto3, scipy | `SemanticComparator` (Bedrock embeddings) |
+| `[semantic]` | boto3 | `SemanticComparator` (Bedrock embeddings) |
 | `[llm]` | strands-agents, jinja2 | `LLMComparator` (LLM-as-judge comparison) |
 | `[bert]` | evaluate, torch, bert-score | `BERTComparator` (BERTScore similarity) |
 | `[docsplit]` | pandas | Document packet splitting metrics |
@@ -481,9 +481,9 @@ Relative importance of this field in aggregate scoring and weighted averages.
 
 **Type:** `boolean`  
 **Required:** No  
-**Default:** `true`, except `false` for a free-form `{"type": "object"}` or an array of them
+**Default:** `true`, except `false` for a free-form `{"type": "object"}`, an array of them, or an array of models
 
-Controls whether similarity scores below threshold are clipped to 0.0. Clipping is **on** for a scalar unless you turn it off, so a field scoring just under its threshold reports `0.0` rather than its raw similarity. A free-form object keeps the partial credit its comparator gives, such as `ANLSStarComparator`'s, unless you set `true`. The default `ExactComparator` scores it `0.0` or `1.0`, so clipping does not change it.
+Controls whether similarity scores below threshold are clipped to 0.0. Clipping is **on** for a scalar unless you turn it off, so a field scoring just under its threshold reports `0.0` rather than its raw similarity. A free-form object keeps the partial credit its comparator gives, such as `ANLSStarComparator`'s, unless you set `true`. The default `ExactComparator` scores it `0.0` or `1.0`, so clipping does not change it. Arrays of models also keep partial credit by default.
 
 **How Clipping Works:**
 - `true`: Scores below threshold are **set to 0.0** (hard cutoff)
@@ -695,6 +695,14 @@ Every extension, its default, and the default threshold for each field position 
 - **Complete examples**: [`examples/scripts/json_schema_demo.py`](examples/scripts/json_schema_demo.py)
 - **Dynamic model creation**: [`docs/StructuredModel_Dynamic_Creation.md`](docs/StructuredModel_Dynamic_Creation.md)
 - **Comparator details**: [`src/stickler/comparators/Comparators.md`](src/stickler/comparators/Comparators.md)
+
+## Use cases
+
+### Decision models
+
+A decision model answers a typed question with a probability distribution instead of free text: one option out of a set (`Choice`), a level on an ordered scale (`Score`), or yes or no (`Noul`). Stickler scores those answers against gold labels and answers the deployment question first: if you accept every decision above a confidence threshold, how much is handled automatically, and how much of that is wrong. Accuracy, per-class metrics, the confusion matrix and calibration explain the answer. `stickler.decisions` is experimental.
+
+Guide: [Evaluating Decision Models](https://awslabs.github.io/stickler/Guides/Evaluation/decision-models/). Notebook: [`Evaluate_A_Decider_Model.ipynb`](examples/notebooks/Evaluate_A_Decider_Model.ipynb) scores a decider on 100 support tickets, offline. Its stored responses are synthetic placeholders, so its numbers are not a measurement of any model.
 
 ## Examples
 

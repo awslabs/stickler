@@ -229,5 +229,5 @@ score = comparator.compare(
 from stickler.comparators import LevenshteinComparator
 
 comparator = LevenshteinComparator(threshold=0.8)
-tp, fp = comparator.binary_compare("color", "colour")  # Returns (1, 0) if score >= 0.8
+tp, fp = comparator.binary_compare("color", "colour")  # Returns (1, 0) if the score meets 0.8
 ```
