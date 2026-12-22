@@ -189,6 +189,11 @@ Each release links to full notes on the
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
 
+- A warning that two objects are of different classes, or that a comparator
+  cannot score one, is given only for list elements that end up paired. A list
+  in an `Any` field and a bare `HungarianMatcher` also warned about pairs the
+  matching discarded, which used up the field's one warning before a real
+  mismatch arrived ([#433](https://github.com/awslabs/stickler/issues/433)).
 - **`PointDistanceComparator` on a list field scores the point, not its coordinates.**
   Upgrade note: scores and counts move for a list-typed single-point field that uses
   `PointDistanceComparator`. The 1.1.0 notes advised that a `List[float]` point

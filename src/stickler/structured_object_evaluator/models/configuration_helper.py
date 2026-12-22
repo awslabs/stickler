@@ -17,9 +17,9 @@ from stickler.comparators.anls import ANLSStarComparator
 from stickler.comparators.exact import ExactComparator
 from stickler.comparators.levenshtein import LevenshteinComparator
 from stickler.utils.deprecation import warn_once
+from stickler.utils.pair_warnings import warn_if_kept
 
 from .comparable_field import _LEGACY_DEFAULT_THRESHOLD
-from .hungarian_helper import deferring_pair_warnings
 from .optional_annotation import (
     is_union,
     union_args,
@@ -44,6 +44,10 @@ from stickler.comparators.structured import StructuredModelComparator
 _COMPARATORS_THAT_CANNOT_SCORE_MAPPINGS = frozenset(
     {"LevenshteinComparator", "FuzzyComparator", "NormalizedComparator"}
 )
+
+#: Frames between ``warnings.warn`` and the gate: warn_once (1), the lambda (2),
+#: warn_if_kept (3), the rule (4), can_compare_object_pair (5).
+_PAIR_WARNING_STACKLEVEL = 5
 
 
 class ConfigurationHelper:
@@ -154,18 +158,13 @@ class ConfigurationHelper:
         return instance
 
     @staticmethod
-    def can_score_object(
-        model_cls, field_name: str, comparator, *, shape: str, warn: bool = True
-    ) -> bool:
+    def can_score_object(model_cls, field_name: str, comparator, *, shape: str) -> bool:
         """Whether ``comparator`` can score a whole object, warning once if not.
 
-        ``warn=False`` returns the same verdict silently. A list element is asked
-        this question once per cell of the Hungarian cost matrix, and the matcher
-        discards all but one cell per row, so warning while probing described an
-        outcome that did not happen -- and, because ``warn_once`` spends its one
-        message per field for the life of the process, spent it on a pair nothing
-        was decided from. ``_ClassGatedComparator`` probes silently and replays
-        the gate on the pairs the matcher actually selected.
+        A list element is asked this once per cell of the Hungarian cost matrix,
+        so the warning goes through ``warn_if_kept``: one from a cell the matcher
+        discards would describe an outcome that did not happen, and would spend
+        the field's one ``warn_once`` message.
 
         Half of :meth:`can_compare_object_pair`, which is what callers use; see
         there for why the halves are composed in one place.
@@ -219,8 +218,6 @@ class ConfigurationHelper:
         # disabled is refused. Option-aware mapping support is a separate change.
         if comparator.__class__.__name__ not in _COMPARATORS_THAT_CANNOT_SCORE_MAPPINGS:
             return True
-        if not warn:
-            return False
         if shape == "mapping":
             noun, plural, advice = (
                 "a mapping",
@@ -239,16 +236,19 @@ class ConfigurationHelper:
                 "ComparableField(comparator=ANLSStarComparator()) explicitly, or "
                 "make it a nested StructuredModel for per-field detail.",
             )
-        warn_once(
-            "dict-value-uncomparable"
-            if shape == "mapping"
-            else "model-value-uncomparable",
-            f"{getattr(model_cls, '__name__', model_cls)}.{field_name}",
-            f"Field '{field_name}' holds {noun}, but its comparator "
-            f"({comparator.__class__.__name__}) scores scalars, so the pair is "
-            f"counted as a false discovery even if the two {plural} are "
-            f"identical. {advice}",
-            category=UserWarning,
+        warn_if_kept(
+            lambda: warn_once(
+                "dict-value-uncomparable"
+                if shape == "mapping"
+                else "model-value-uncomparable",
+                f"{getattr(model_cls, '__name__', model_cls)}.{field_name}",
+                f"Field '{field_name}' holds {noun}, but its comparator "
+                f"({comparator.__class__.__name__}) scores scalars, so the pair is "
+                f"counted as a false discovery even if the two {plural} are "
+                f"identical. {advice}",
+                category=UserWarning,
+                stacklevel=_PAIR_WARNING_STACKLEVEL,
+            )
         )
         return False
 
@@ -566,12 +566,11 @@ class ConfigurationHelper:
 
     @staticmethod
     def values_are_same_model_class(
-        model_cls, field_name: str, gt_val, pred_val, *, warn: bool = True
+        model_cls, field_name: str, gt_val, pred_val
     ) -> bool:
         """Whether two pydantic models are the same class, warning once if not.
 
-        ``warn=False`` returns the same verdict silently; see
-        :meth:`can_score_object` for why a cost-matrix probe must not warn.
+        Warns as :meth:`can_score_object` does.
 
         Reached only through :meth:`can_compare_object_pair`, which is the single
         gate every reader consults; see there for why the two halves of the rule
@@ -611,8 +610,6 @@ class ConfigurationHelper:
             return True
         if type(gt_val) is type(pred_val):
             return True
-        if not warn:
-            return False
         # Keyed on `model_identity`, not `cls.__name__`. `warn_once` memoises on
         # (id, context) for the process lifetime, and every model built by
         # `create_model` or the JSON schema importer is named `DynamicModel`, so a
@@ -620,22 +617,25 @@ class ConfigurationHelper:
         # same collision `__init_subclass__` uses `model_identity` to avoid.
         from .threshold_helper import model_identity
 
-        warn_once(
-            "plain-model-class-mismatch",
-            f"{model_identity(getattr(model_cls, '__name__', str(model_cls)), getattr(model_cls, '__annotations__', {}))}"
-            f".{field_name}",
-            f"Field '{field_name}' compared a {type(gt_val).__name__} against a "
-            f"{type(pred_val).__name__}. Different classes are scored as a false "
-            "discovery (0.0), even where field names and values match. Annotate "
-            "the field with a single model type, or use a nested StructuredModel, "
-            "if you did not intend to permit both.",
-            category=UserWarning,
+        warn_if_kept(
+            lambda: warn_once(
+                "plain-model-class-mismatch",
+                f"{model_identity(getattr(model_cls, '__name__', str(model_cls)), getattr(model_cls, '__annotations__', {}))}"
+                f".{field_name}",
+                f"Field '{field_name}' compared a {type(gt_val).__name__} against a "
+                f"{type(pred_val).__name__}. Different classes are scored as a false "
+                "discovery (0.0), even where field names and values match. Annotate "
+                "the field with a single model type, or use a nested StructuredModel, "
+                "if you did not intend to permit both.",
+                category=UserWarning,
+                stacklevel=_PAIR_WARNING_STACKLEVEL,
+            )
         )
         return False
 
     @staticmethod
     def can_compare_object_pair(
-        model_cls, field_name: str, comparator, gt_val, pred_val, *, warn: bool = True
+        model_cls, field_name: str, comparator, gt_val, pred_val
     ) -> bool:
         """The whole gate on scoring a pair of values as ONE object.
 
@@ -681,14 +681,9 @@ class ConfigurationHelper:
         a ``StructuredModel`` is scored by recursion instead and is not the
         comparator's problem. The ``Cat`` element is still refused, which is the
         declared treatment of a multi-arm union.
-
-        ``warn=False`` gives the same verdict silently; see
-        :meth:`can_score_object`. It is also silent, whatever ``warn`` says,
-        while :func:`deferring_pair_warnings` is true; see there (#336).
         """
-        warn = warn and not deferring_pair_warnings()
         if not ConfigurationHelper.values_are_same_model_class(
-            model_cls, field_name, gt_val, pred_val, warn=warn
+            model_cls, field_name, gt_val, pred_val
         ):
             return False
 
@@ -719,7 +714,7 @@ class ConfigurationHelper:
             # and StructuredModel list elements, are the comparator's own business.
             return True
         return ConfigurationHelper.can_score_object(
-            model_cls, field_name, comparator, shape=shape, warn=warn
+            model_cls, field_name, comparator, shape=shape
         )
 
     @staticmethod
