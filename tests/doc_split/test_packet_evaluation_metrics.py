@@ -19,6 +19,7 @@ from stickler.doc_split.packet_evaluation_metrics import (
     calculate_clustering_score,
     calculate_final_score,
     calculate_ordering_score_per_group,
+    create_composite_group_ids,
     evaluate_packet,
 )
 
@@ -293,6 +294,124 @@ class TestCalculateClusteringScore:
         df = pd.DataFrame([{"foo": 1}])
         with pytest.raises(KeyError):
             calculate_clustering_score(df)
+
+
+class TestStrictClusteringErrorIds:
+    """Strict mode has to give every misclassified page its own error id.
+
+    The id is what removes a misclassified page from its predicted cluster, so
+    two pages sharing one id are counted as correctly grouped. Deriving the id
+    from the index label breaks that whenever labels repeat or collide.
+    """
+
+    # One 2-page document where the model got both page classes wrong.
+    BOTH_WRONG = [
+        _page("invoice", "inv-01", 1, "form", "inv-01", 1),
+        _page("invoice", "inv-01", 2, "form", "inv-01", 2),
+    ]
+
+    def test_distinct_error_ids_with_a_range_index(self):
+        df = pd.DataFrame(self.BOTH_WRONG)
+
+        _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
+
+        assert list(pred_ids) == ["ERROR_ROW_0", "ERROR_ROW_1"]
+        score, v, ri = calculate_clustering_score(df, strict_clustering=True)
+        assert score == pytest.approx(0.0, abs=1e-4)
+
+    def test_repeated_index_labels_still_get_distinct_error_ids(self):
+        # Concatenating per-document page frames leaves the labels repeating.
+        df = pd.concat(
+            [pd.DataFrame(self.BOTH_WRONG[:1]), pd.DataFrame(self.BOTH_WRONG[1:])]
+        )
+        assert df.index.tolist() == [0, 0]
+
+        _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
+
+        assert len(set(pred_ids)) == 2
+        score, v, ri = calculate_clustering_score(df, strict_clustering=True)
+        assert score == pytest.approx(0.0, abs=1e-4)
+        assert v == pytest.approx(0.0, abs=1e-4)
+
+    def test_index_labels_that_collide_when_stringified(self):
+        # 1 and "1" are distinct labels that stringify to the same text.
+        df = pd.DataFrame(self.BOTH_WRONG)
+        df.index = pd.Index([1, "1"])
+
+        _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
+
+        assert len(set(pred_ids)) == 2
+        score, v, ri = calculate_clustering_score(df, strict_clustering=True)
+        assert score == pytest.approx(0.0, abs=1e-4)
+
+    def test_missing_class_labels_on_both_sides_are_misclassified(self):
+        # A blank label is not a correct classification, just like a NaN one.
+        df = pd.DataFrame(
+            [
+                _page(None, "inv-01", 1, None, "inv-01", 1),
+                _page(None, "inv-01", 2, None, "inv-01", 2),
+                _page("invoice", "inv-01", 3, "invoice", "inv-01", 3),
+            ]
+        )
+
+        _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
+
+        assert list(pred_ids) == ["ERROR_ROW_0", "ERROR_ROW_1", "inv-01"]
+
+    def test_pd_na_class_labels_do_not_raise(self):
+        # "string" columns carry pd.NA, which has no truth value. A missing label
+        # is a misclassification here, the same as it is for object columns.
+        df = pd.DataFrame(
+            [
+                _page(None, "inv-01", 1, None, "inv-01", 1),
+                _page("invoice", "inv-01", 2, "form", "inv-01", 2),
+                _page("invoice", "inv-01", 3, "invoice", "inv-01", 3),
+            ]
+        )
+        df["class_label"] = pd.array(df["class_label"], dtype="string")
+        df["class_label_predicted"] = pd.array(
+            df["class_label_predicted"], dtype="string"
+        )
+
+        _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
+
+        assert list(pred_ids) == ["ERROR_ROW_0", "ERROR_ROW_1", "inv-01"]
+
+    def test_numeric_predicted_group_ids_do_not_break_the_metrics(self):
+        # The error ids are strings, so a numeric predicted id leaves the Series
+        # mixing types that the metrics then have to sort.
+        df = pd.DataFrame(
+            [
+                _page("invoice", "inv-01", 1, "invoice", 1, 1),
+                _page("invoice", "inv-01", 2, "form", 1, 2),
+                _page("form", "form-01", 1, "form", 2, 1),
+            ]
+        )
+
+        _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
+
+        assert list(pred_ids) == ["1", "ERROR_ROW_1", "2"]
+        score, _, _ = calculate_clustering_score(df, strict_clustering=True)
+        assert 0.0 <= score <= 1.0
+
+    def test_categorical_labels_with_different_categories_do_not_raise(self):
+        # Categorical columns only compare when their category sets are equal.
+        df = pd.DataFrame(
+            [
+                _page("invoice", "inv-01", 1, "form", "inv-01", 1),
+                _page("form", "form-01", 1, "form", "form-01", 1),
+            ]
+        )
+        df["class_label"] = pd.Categorical(
+            df["class_label"], categories=["invoice", "form"]
+        )
+        df["class_label_predicted"] = pd.Categorical(
+            df["class_label_predicted"], categories=["form", "receipt"]
+        )
+
+        _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
+
+        assert list(pred_ids) == ["ERROR_ROW_0", "form-01"]
 
 
 class TestCalculateOrderingScore:
