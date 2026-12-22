@@ -15,8 +15,8 @@ from stickler.comparators.base import BaseComparator
 from stickler.comparators.structured import StructuredModelComparator
 from stickler.utils.canonical import canonicalize_json
 
-# Memory threshold for warning in MB
-HUNGARIAN_SIZE_WARNING_THRESHOLD = 10000  # Matrix size (product of dimensions)
+# Matrix size (rows x columns) above which matching prints a warning
+HUNGARIAN_SIZE_WARNING_THRESHOLD = 10000
 
 # Total weight of the tie-break, small enough not to outrank a real difference
 # between two assignments' similarity totals.

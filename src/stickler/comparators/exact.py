@@ -41,8 +41,7 @@ class ExactComparator(BaseComparator):
 
     Args:
         threshold: Similarity threshold (default 1.0). Since this comparator
-            only returns 0.0 or 1.0, values below 1.0 effectively accept any
-            non-null value as a match.
+            only returns 0.0 or 1.0, any value above 0.0 gives the same verdict.
         case_sensitive: If True (default), comparison distinguishes case.
             If False, uses ``str.casefold()`` for Unicode-aware case folding.
 
