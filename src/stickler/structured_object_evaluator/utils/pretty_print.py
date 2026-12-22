@@ -312,6 +312,7 @@ def print_confusion_matrix(
     use_color: bool = True,
     output_file: Optional[str] = None,
     nested_detail: str = "standard",
+    show_aggregates: bool = True,
 ) -> None:
     """
     Pretty print confusion matrix metrics in a readable, visually appealing format.
@@ -327,6 +328,7 @@ def print_confusion_matrix(
                        'minimal' - Show only top-level fields
                        'standard' - Show nested fields with basic metrics (default)
                        'detailed' - Show comprehensive metrics for nested fields and their items
+        show_aggregates: Whether to mark rows with child fields as [aggregate]
     """
     # Normalize results format
     normalized_results = _normalize_results_format(results)
@@ -352,7 +354,12 @@ def print_confusion_matrix(
                 _print_bulk_info_summary(results, use_color)
             if show_details:
                 _print_field_details(
-                    results, field_filter, sort_by, use_color, nested_detail
+                    results,
+                    field_filter,
+                    sort_by,
+                    use_color,
+                    nested_detail,
+                    show_aggregates,
                 )
                 _print_matrix_visualization(results, use_color)
 
@@ -458,6 +465,7 @@ def _print_field_details(
     sort_by: str = "name",
     use_color: bool = True,
     nested_detail: str = "standard",
+    show_aggregates: bool = True,
 ) -> None:
     """
     Print detailed field-level confusion matrix metrics.
@@ -468,8 +476,16 @@ def _print_field_details(
         sort_by: How to sort fields
         use_color: Whether to use color in the output
         nested_detail: Level of detail for nested objects ('minimal', 'standard', or 'detailed')
+        show_aggregates: Whether to mark rows with child fields as [aggregate]
     """
     cm_fields = results["confusion_matrix"]["fields"]
+
+    # Single-document results carry child fields inside each row; bulk results
+    # use dotted paths. Detect containers before filtering out their children.
+    aggregate_fields = {name for name, data in cm_fields.items() if data.get("fields")}
+    for name in cm_fields:
+        parts = name.split(".")
+        aggregate_fields.update(".".join(parts[:i]) for i in range(1, len(parts)))
 
     print(_create_header("FIELD-LEVEL METRICS", "=", use_color))
     print()
@@ -496,7 +512,21 @@ def _print_field_details(
         sorted_fields = sorted(cm_fields.items(), key=get_metric, reverse=True)
 
     # Prepare format strings for the table
-    name_width = max(max((len(name) for name in cm_fields.keys()), default=0), 20)
+    name_width = max(
+        max(
+            (
+                len(name)
+                + (
+                    len(" [aggregate]")
+                    if show_aggregates and name in aggregate_fields
+                    else 0
+                )
+                for name in cm_fields
+            ),
+            default=0,
+        ),
+        20,
+    )
     row_format = (
         "{:<"
         + str(name_width)
@@ -532,20 +562,10 @@ def _print_field_details(
 
     # Print each group
     for top_level, fields in grouped_fields.items():
-        # Determine which fields are containers (have nested fields under them)
-        field_children = {}
-        for name, field_data in fields:
-            parts = name.split(".")
-            if len(parts) > 1:
-                parent = ".".join(parts[:-1])
-                if parent not in field_children:
-                    field_children[parent] = []
-                field_children[parent].append(name)
-
         # Print top-level field
         for name, field_data in fields:
             if name == top_level:  # This is the top-level field itself
-                is_container = top_level in field_children
+                is_container = show_aggregates and name in aggregate_fields
                 _print_field_row(
                     name, field_data, row_format, 0, use_color, is_container
                 )
@@ -558,7 +578,7 @@ def _print_field_details(
                 if name != top_level and "." in name:  # This is a nested field
                     parts = name.split(".")
                     level = len(parts) - 1
-                    is_container = name in field_children
+                    is_container = show_aggregates and name in aggregate_fields
                     _print_field_row(
                         name, field_data, row_format, level, use_color, is_container
                     )
@@ -603,13 +623,9 @@ def _print_field_row(
     else:
         base_name = _format_field_name(name, use_color)
 
-    # Add container indicator for object fields
+    # Keep aggregate rows identifiable in plain text and saved reports.
     if is_container:
-        if use_color and _supports_color():
-            obj_indicator = _colorize(" {obj}", Colors.CYAN, use_color)
-        else:
-            obj_indicator = " {obj}"
-        display_name = base_name + obj_indicator
+        display_name = base_name + _colorize(" [aggregate]", Colors.CYAN, use_color)
     else:
         display_name = base_name
 
@@ -1186,7 +1202,8 @@ def print_evaluation_results(
         results: Results from StructuredModel.compare_with() or ProcessEvaluation from bulk evaluator
         show_confusion_matrix: Whether to show confusion matrix metrics
         show_non_matches: Whether to show non-match analysis
-        show_aggregates: Whether to highlight aggregate fields in confusion matrix
+        show_aggregates: Whether to mark object/list rows with child fields as
+                         [aggregate] in the confusion matrix (default True)
         use_color: Whether to use color in the output
         output_file: Optional file path to write the output to
     """
@@ -1201,7 +1218,11 @@ def print_evaluation_results(
             if output is not None:
                 use_color = False
             _print_evaluation_results_content(
-                results, show_confusion_matrix, show_non_matches, show_aggregates, use_color
+                results,
+                show_confusion_matrix,
+                show_non_matches,
+                show_aggregates,
+                use_color,
             )
 
 
@@ -1220,7 +1241,12 @@ def _print_evaluation_results_content(
 
     # Show confusion matrix if requested
     if show_confusion_matrix:
-        print_confusion_matrix(results, use_color=use_color, show_details=True)
+        print_confusion_matrix(
+            results,
+            use_color=use_color,
+            show_details=True,
+            show_aggregates=show_aggregates,
+        )
 
     # Show non-matches if requested and available
     if show_non_matches:

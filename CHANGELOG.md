@@ -28,6 +28,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- `print_evaluation_results(show_aggregates=...)` now controls the
+  `[aggregate]` marker on object/list rows with child fields, including plain
+  text and file output ([#784](https://github.com/awslabs/stickler/issues/784)).
+  Upgrade note: the default `True` now labels these rows; pass `False` for
+  unmarked rows. `print_confusion_matrix` accepts the same option, and its
+  previous `{obj}` marker is replaced by `[aggregate]`.
+
 - **Strict clustering in the document packet metrics gives every misclassified
   page its own error id even when the page-level DataFrame's index labels
   repeat.** The id was built from the index label, so pages whose labels repeat

@@ -63,6 +63,11 @@ evaluator.pretty_print_results(
 
 ## Nested Object Display Options
 
+`print_evaluation_results` and `print_confusion_matrix` mark object/list rows
+that have child fields with `[aggregate]` by default. The marker also appears
+with `use_color=False` and in `output_file` reports. Set `show_aggregates=False`
+to omit the marker; all rows and metrics remain visible.
+
 When dealing with complex nested objects like list fields (e.g., "transactions" with many items), 
 you can control the level of detail shown with the `nested_detail` parameter:
 
