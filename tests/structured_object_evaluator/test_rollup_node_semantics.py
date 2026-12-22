@@ -35,9 +35,8 @@ the coincidence rule. Conflating the two is what put a false claim on the page.
 These tests pin the numbers and the snippet the documentation publishes, so
 neither can go stale:
 
-    docs/docs/Advanced/aggregate-metrics.md#which-node-answers-which-question
+    docs/docs/Guides/Evaluation/understanding-results.md#overall-vs-aggregate
     docs/docs/Advanced/threshold-gated-evaluation.md
-    docs/docs/Guides/Evaluation/understanding-results.md
 
 Whether aggregates should also count the leaves of below-threshold objects is a
 deliberately deferred question, not a defect. See
@@ -125,11 +124,9 @@ def _doc_type(line_type: type) -> type:
 
 
 _PAGES_PUBLISHING_THE_CLEAN_CHECK = (
-    "docs/docs/Advanced/aggregate-metrics.md",
-    "docs/docs/Advanced/threshold-gated-evaluation.md",
     "docs/docs/Guides/Evaluation/understanding-results.md",
     # Correct today, and nothing was stopping it drifting: the page walk named
-    # only the three doc pages and the repo walk covers `*.py` plus
+    # only the doc page and the repo walk covers `*.py` plus
     # `docs/**/*.md`, so the release note the snippet ships in was unguarded.
     "CHANGELOG.md",
 )
@@ -158,7 +155,8 @@ def _authored_prose(repo_root: Path):
     release notes record what was said at the time and are not rewritten, while the
     newest section is authored by the same change as the docs and drifted from them
     twice. "Newest" is the first heading through the end of the first section with
-    content, not the literal `## [Unreleased]`, which a release empties. The walk
+    content, which is `## [Unreleased]`: a release leaves its pointer to
+    `changelog.d/` in place. The walk
     this replaces never reached the changelog at all, and carried an
     `exempt = {Path("CHANGELOG.md")}` that therefore could not fire -- dead code
     reading as a deliberate exemption.
@@ -187,11 +185,11 @@ def _authored_prose(repo_root: Path):
     lines = (repo_root / "CHANGELOG.md").read_text().splitlines()
     starts = [i for i, line in enumerate(lines) if line.startswith("## [")]
     assert starts, "CHANGELOG.md has no `## [...]` heading to scan"
-    # The NEWEST notes: `## [Unreleased]` between releases, and the just-cut version
-    # immediately after one. Keyed on "first section with content" rather than on the
-    # literal `[Unreleased]`, because cutting a release empties that heading and moves
-    # the notes under a version number, which broke every guard here the moment 1.0
-    # was cut. Older shipped sections stay out, which is the original point.
+    # The NEWEST section: `## [Unreleased]`, which always holds its pointer to
+    # `changelog.d/`. Keyed on "first section with content" rather than on the literal
+    # heading, so an emptied `[Unreleased]` (as when 1.0 was cut, which broke every
+    # guard here) falls through to the version below it. Shipped sections stay out,
+    # which is the original point; their notes were read as entry files.
     window_end = None
     for index, start in enumerate(starts):
         section_end = starts[index + 1] if index + 1 < len(starts) else len(lines)
@@ -270,8 +268,7 @@ def _documented_unit_label(node: dict, *, is_object_list: bool) -> str:
 
     Published in:
 
-        docs/docs/Advanced/aggregate-metrics.md#aggregate-counts-objects-for-an-all-rejected-list
-        docs/docs/Guides/Evaluation/understanding-results.md  (prose and snippet)
+        docs/docs/Guides/Evaluation/understanding-results.md#aggregate-counts-objects-for-an-all-rejected-list
     """
     counts_objects = is_object_list and node["overall"]["tp"] == 0
     return "object rows" if counts_objects else "leaves"
@@ -289,11 +286,9 @@ def _documented_clean_check(cm: dict) -> bool:
     while a value invented on a null leaf is `fa` under `aggregate` and leaves
     `overall` untouched.
 
-    Published in three places, all of which must stay in step with this:
+    Published in:
 
-        docs/docs/Advanced/aggregate-metrics.md#asking-whether-anything-failed
-        docs/docs/Advanced/threshold-gated-evaluation.md
-        docs/docs/Guides/Evaluation/understanding-results.md  (twice)
+        docs/docs/Guides/Evaluation/understanding-results.md#asking-whether-anything-failed
     """
     return (
         cm["aggregate"]["fp"] + cm["aggregate"]["fn"] == 0
@@ -388,15 +383,15 @@ class TestRejectedObjectsReportNoLeafDetail:
         assert counts(0.66) == (4, 2)
 
     def test_the_two_documented_threshold_tables(self):
-        """Pins the `match_threshold` tables the two pages print.
+        """Pins the `match_threshold` table on Understanding Results (and a 5-item variant).
 
-        These were the only published figures no test covered, and both had
-        drifted to the numbers of a one-item document while their prose described
-        a two-item and a five-item one. The counts depend on the document, so the
-        document has to be part of the assertion.
+        These were the only published figures no test covered, and had
+        drifted to the numbers of a one-item document while the prose described
+        a two-item (and previously a five-item) one. The counts depend on the
+        document, so the document has to be part of the assertion.
 
             understanding-results.md   two items, second at 4/6
-            aggregate-metrics.md       five items, third at 4/6
+            5-item regression check    five items, third at 4/6
         """
 
         def counts(match_threshold, items, bad_index):
@@ -425,7 +420,7 @@ class TestRejectedObjectsReportNoLeafDetail:
         assert counts(0.70, items=2, bad_index=1) == (1, 1, 6, 0)
         assert counts(0.66, items=2, bad_index=1) == (2, 0, 10, 2)
 
-        # aggregate-metrics.md: five items, the third at 4/6.
+        # 5-item regression check: five items, the third at 4/6.
         assert counts(0.70, items=5, bad_index=2) == (4, 1, 24, 0)
         assert counts(0.66, items=5, bad_index=2) == (5, 0, 28, 2)
 
@@ -619,8 +614,9 @@ class TestTheDocsAndTheEngineCannotDrift:
         for relative in _PAGES_PUBLISHING_THE_CLEAN_CHECK:
             page = repo_root / relative
             assert page.exists(), f"{relative} moved; update this list"
-            # `CHANGELOG.md` is read through the same newest-notes window as
-            # `_authored_prose`, not whole. Reading all of it forbade the retired
+            # `CHANGELOG.md` stands for the unreleased notes: the same newest-notes
+            # window as `_authored_prose`, plus the entry files in `changelog.d/`
+            # that a release builds into it. It is not read whole. Reading all of it forbade the retired
             # form anywhere in the file, including a future shipped note quoting it
             # as history -- which contradicts the policy that shipped notes record
             # what was said at the time and are not rewritten. It would also break
@@ -630,6 +626,7 @@ class TestTheDocsAndTheEngineCannotDrift:
                     line
                     for path, _, line in _authored_prose(repo_root)
                     if path == Path("CHANGELOG.md")
+                    or path.parent == Path("changelog.d")
                 )
                 # PRESENCE is not required here, unlike the doc pages. A release
                 # note publishes the snippet once and is then frozen, so the
@@ -708,9 +705,8 @@ class TestTheDocsAndTheEngineCannotDrift:
         really are reached, and that an older shipped release really is not.
 
         Derives the window the same way `_authored_prose` does rather than pinning
-        the literal `## [Unreleased]`. A release empties that heading and moves the
-        notes under a version number, so the literal made this test and the walker
-        disagree exactly when a release was cut.
+        the literal `## [Unreleased]`, so the two still agree if that section is ever
+        empty.
         """
         repo_root = Path(__file__).resolve().parents[2]
         scanned = {(path, number) for path, number, _ in _authored_prose(repo_root)}
@@ -1353,7 +1349,6 @@ class TestTheUnitLabelPublishedForRankingSections:
             "list of primitives",
         )
         for relative in (
-            "docs/docs/Advanced/aggregate-metrics.md",
             "docs/docs/Guides/Evaluation/understanding-results.md",
         ):
             page = repo_root / relative

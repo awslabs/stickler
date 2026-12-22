@@ -3,8 +3,10 @@ name: Changelog
 # Unreleased changelog entries are one file each in changelog.d/ (see its
 # README.md), so pull requests don't conflict on CHANGELOG.md. This checks each
 # file's name in the pull request that adds it, since towncrier refuses to build
-# a release while any name is wrong. On a pull request into main, which is a
-# release, it also checks that every entry was built into CHANGELOG.md
+# a release while any name is wrong. It also checks that CHANGELOG.md holds no
+# entry under [Unreleased]: a pull request opened before changelog.d/ existed
+# can still merge one there without a conflict, and a release would file it under
+# the wrong heading. On a pull request into main, which is a release, it checks that every entry was built into CHANGELOG.md
 # (RELEASING.md, step 2).
 on:
   pull_request:
@@ -37,7 +39,7 @@ jobs:
           name = re.compile(
               r"^(?:\d+|\+[A-Za-z0-9][A-Za-z0-9_-]*)\.(?:%s)(?:\.\d+)?\.md$" % "|".join(types)
           )
-          not_entries = {"README.md", "template.md.jinja"}
+          not_entries = {"README.md", "template.md.jinja", ".gitkeep"}
           entries = sorted(
               p.name for p in pathlib.Path("changelog.d").iterdir() if p.name not in not_entries
           )
@@ -57,6 +59,29 @@ jobs:
                   f"::error::{len(entries)} changelog entries are not in CHANGELOG.md yet: "
                   f"{', '.join(entries)}. Build them with towncrier (RELEASING.md, step 2)."
               )
+
+          # [Unreleased] holds this pointer and marker, and nothing else.
+          pointer = """
+          Changes that haven't been released yet are one file each in
+          [`changelog.d/`](changelog.d/). A release builds them into its section below.
+
+          <!-- towncrier release notes start -->
+          """
+          lines = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8").splitlines()
+          heads = [i for i, line in enumerate(lines) if line.startswith("## [")]
+          if not heads or not lines[heads[0]].startswith("## [Unreleased]"):
+              failed = True
+              print("::error file=CHANGELOG.md::the first section must be ## [Unreleased]")
+          else:
+              end = heads[1] if len(heads) > 1 else len(lines)
+              found = [line for line in lines[heads[0] + 1 : end] if line.strip()]
+              if found != [line for line in pointer.splitlines() if line.strip()]:
+                  failed = True
+                  print(
+                      f"::error file=CHANGELOG.md,line={heads[0] + 1}::[Unreleased] must hold only "
+                      "its pointer to changelog.d/ and the towncrier marker. Move the entry to its "
+                      "own file in changelog.d/ (changelog.d/README.md)."
+                  )
           print(f"{len(entries)} changelog entries checked")
           sys.exit(1 if failed else 0)
           EOF

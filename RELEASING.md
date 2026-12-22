@@ -114,9 +114,8 @@ Three parts, and the last two are easy to miss:
 
 1. **Build the section.** towncrier writes it under the
    `<!-- towncrier release notes start -->` marker, below `## [Unreleased]`,
-   and deletes the entry files. A pull request opened before `changelog.d/`
-   existed may have written its entry under `## [Unreleased]` instead; move any
-   such entry into the new section by hand.
+   and deletes the entry files. The `Changelog` check keeps entries out of
+   `## [Unreleased]` itself, so there is nothing to move by hand.
 2. **Leave `## [Unreleased]` and its pointer to `changelog.d/` in place**, for
    the next cycle.
 3. **Add the link definition** at the bottom of the file, and retarget
@@ -133,12 +132,12 @@ Three parts, and the last two are easy to miss:
 
 The docs-drift guards in
 `tests/structured_object_evaluator/test_rollup_node_semantics.py` read the entry
-files in `changelog.d/` and the changelog's newest section. The walker finds the
-newest section by content rather than by the literal heading, so it survives a
-release.
+files in `changelog.d/`, so they check each note before it is built. They don't
+read built sections, which record what was said at the time.
 
 The `Changelog` check fails a release pull request while any entry file is left
-in `changelog.d/`, so a skipped build can't ship.
+in `changelog.d/`. It isn't a required check on `main`, so GitHub won't block the
+merge: don't merge a release while it is red.
 
 Before opening the release PR, confirm the version really is what you think it
 is, by path and not just by string:
@@ -251,8 +250,9 @@ uv venv /tmp/stickler-check && VIRTUAL_ENV=/tmp/stickler-check uv pip install st
 - **Version mismatch between `pyproject.toml` and `__init__.py`**: fix both to
   the target version in a single commit before releasing.
 - **Hotfix without releasing `dev`**: branch from `main`, bump the patch
-  version on the hotfix branch, PR back to `main`, release, then merge `main`
-  into `dev`.
+  version on the hotfix branch, add the fix's entry to `changelog.d/` and build
+  it with towncrier (step 2), PR back to `main`, release, then merge `main` into
+  `dev`.
 
 ## Historical tag quirks
 

@@ -21,6 +21,12 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
 - `model_factory.py`, `field_converter.py`, `type_resolver.py` — building models
   from Stickler's compact JSON config.
 - `configuration_helper.py` — configuration helpers for comparison and ingestion.
+  An unset `clip_under_threshold` on a list of models is resolved when the
+  field is read (`model_list_clip`), not stored on the class. That covers a
+  forward reference once pydantic has resolved it, and `List[Union[A, B]]`,
+  `Sequence[A]`, `List[Optional[A]]` and `List[Annotated[A, ...]]`.
+  `explain()`, `to_json_schema()`, `to_stickler_config()` and the list scorer
+  all ask that function.
 - `json_schema_importer.py`, `json_schema_field_converter.py` — two-stage JSON
   Schema import. The maintained `json-schema-to-pydantic` library resolves
   standard schema types, references, combiners, and constraints;
@@ -76,6 +82,8 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   `evaluator_format_helper.py` — result shaping. Evaluator-format output
   carries `non_matches` only with `document_non_matches=True`, as the default
   dict does, so a missing key means "not collected" and `[]` "none found".
+  An FD field record honors the dispatcher's `not_comparable` verdict in its
+  reason; only a compared pair gets a threshold-comparison reason.
 
 **Metrics**
 - `derived_metrics_calculator.py`, `aggregate_metrics_calculator.py`,
