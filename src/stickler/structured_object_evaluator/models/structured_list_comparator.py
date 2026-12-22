@@ -273,22 +273,16 @@ class StructuredListComparator:
                 pred_item = pred_list[pred_idx]
 
                 # Use individual comparison with threshold application (same as .compare_with())
-                if (
-                    matching is not None
-                    and matching["verdicts"][pair_index]
-                    and type(gt_item).compare_with is StructuredModel.compare_with
-                ):
-                    child_context = ReportingContext()
-                    item_engine = ComparisonEngine(gt_item)
-                    individual_result = item_engine.compare_with(
+                if type(gt_item).compare_with is StructuredModel.compare_with:
+                    child_context = None
+                    if matching is not None and matching["verdicts"][pair_index]:
+                        child_context = ReportingContext()
+                        matching["pair_results"][(gt_idx, pred_idx)] = child_context
+                    engine = ComparisonEngine(gt_item)
+                    individual_result = engine.compare_with(
                         pred_item, _report_context=child_context
                     )
-                    matching["pair_results"][(gt_idx, pred_idx)] = child_context
-                    moved_pairs.append(item_engine.score_moves)
-                elif type(gt_item).compare_with is StructuredModel.compare_with:
-                    item_engine = ComparisonEngine(gt_item)
-                    individual_result = item_engine.compare_with(pred_item)
-                    moved_pairs.append(item_engine.score_moves)
+                    moved_pairs.append(engine.score_moves)
                 else:
                     # Preserve custom compare_with overrides, which may not
                     # expose an internal traversal for report reuse.
