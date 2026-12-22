@@ -55,12 +55,23 @@ model or mapping inside one is written as a free-form object and re-imports as `
 variable-length tuple (`Tuple[int, ...]`), a bare `tuple`, and a tuple with an element JSON Schema
 has no type for, such as `Tuple[Decimal, int]`, are still written as `"string"`.
 
+`to_json_schema()` writes a union of built-in scalars as a list of types, and one with a mapping or
+list arm as `anyOf`. Both re-import as that union, on their own or as a list element:
+
+```json
+{"type": ["integer", "string"]}
+{"anyOf": [{"type": "object"}, {"type": "string"}]}
+```
+
+A union with a tuple arm, an arm JSON Schema has no type for, or a list of models as an arm
+(`Union[List[Card], str]`) is still written as `"string"`.
+
 A field type an exporter does not map is written as a string (`"string"`, `"str"`, or `string`
 items for a list element). It emits a `UserWarning` naming the model, the field and the type when
 the re-imported string field rejects some of the original's values: `Decimal`, `UUID`, `date`,
-`datetime`, `Set`, a tuple `to_json_schema()` writes as a string, `bytes` (non-UTF-8 bytes are rejected), `Any`
-and `Union[int, str]` (a number is rejected), an enum with a non-string value such as an `IntEnum`
-(the raw `1` is rejected), and a list of any of these in `to_json_schema()`. An enum whose values
+`datetime`, `Set`, a tuple or union `to_json_schema()` writes as a string, `bytes` (non-UTF-8 bytes
+are rejected), `Any`, `Union[int, str]` in `to_stickler_config()` (a number is rejected), an enum with a non-string value such as an `IntEnum`
+(the raw `1` is rejected), and a list, nested or not, of any of these in `to_json_schema()`. An enum whose values
 are all strings, and a `Literal` of strings or of such members, are accepted by a string field and
 do not warn. A `NewType` or `type` alias is judged as the type it names, and a union by its arms:
 it warns when any arm other than `None` would. Such a union can still score differently after the
@@ -277,12 +288,10 @@ so a prediction element that is not a mapping raises instead of scoring `0.0`. A
 inside `Annotated` (`List[Annotated[Optional[Dict], ...]]`) loses its `null`; write
 `Optional[Annotated[...]]` instead.
 
-A mapping field that is not in a list still exports as a string. A list whose element is a union
-of built-in scalars, such as `List[Union[int, str]]`, including an `Optional` element, round-trips
-through `to_stickler_config()`. `to_json_schema()` still exports its items as `string`, so that
-re-import rejects non-string elements. A list whose element is any other union without a model
-arm, such as `List[Union[Dict, str]]`, exports `string` items from `to_json_schema()` and `List[Union]` from
-`to_stickler_config()`, which `model_from_json()` rejects. The config format cannot carry a
+A list whose element is a union of built-in scalars, such as `List[Union[int, str]]`, including an
+`Optional` element, round-trips through both exports. A list whose element is any other union
+without a model arm, such as `List[Union[Dict, str]]`, exports `List[Union]` from
+`to_stickler_config()`, which `model_from_json()` rejects. Neither format can carry a
 `union_mode` set on the element, so `List[Annotated[Union[int, str], Field(union_mode=...)]]`
 rebuilds with Pydantic's default smart mode.
 

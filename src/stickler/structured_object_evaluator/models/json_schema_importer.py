@@ -1804,6 +1804,8 @@ class JsonSchemaImporter:
             if shapes and combiners:
                 allowed = set(_ANNOTATION_KEYWORDS)
                 allowed.update({"$defs", "definitions"})
+                # Written by `to_json_schema()` beside any type, `anyOf` too.
+                allowed.add("alias")
                 allowed.update(combiners)
                 allowed.update(
                     key

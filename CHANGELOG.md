@@ -14,6 +14,17 @@ Each release links to full notes on the
 
 ### Added
 
+- **A union field round-trips through JSON Schema.** `to_json_schema()` writes
+  `Union[int, str]` as `"type": ["integer", "string"]` and a union with a
+  mapping or list arm as `anyOf`, on its own and as a list element at any
+  depth. Upgrade note: these were written as `"type": "string"` with a
+  `UserWarning`, or with none inside a nested list, and the rebuilt model
+  rejected values the original accepts. A union with a tuple arm, a list of
+  models as an arm, or an arm JSON Schema has no type for is still a string and
+  still warns, now inside a nested list too. `from_json_schema()` also ignores
+  `alias` beside `anyOf`, as it does beside a type, instead of raising
+  ([#426](https://github.com/awslabs/stickler/issues/426)).
+
 - **A fixed-length `Tuple` field round-trips through JSON Schema.**
   `to_json_schema()` writes it as an array with `prefixItems`, `minItems` and
   `maxItems`, and `from_json_schema()` reads `prefixItems` with no `items`

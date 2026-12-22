@@ -480,6 +480,9 @@ def test_json_schema_writes_a_variable_length_tuple_as_a_string_and_warns():
 def test_an_unmapped_type_is_written_as_a_string_and_warns(
     path, written_as, annotation
 ):
+    if path == "json_schema" and annotation == Union[int, str]:
+        pytest.skip("JSON Schema has a type for it: test_json_schema_unions.py")
+
     class Holder(StructuredModel):
         value: annotation = ComparableField(comparator=ExactComparator())
 
