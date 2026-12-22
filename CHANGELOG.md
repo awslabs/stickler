@@ -82,6 +82,17 @@ Each release links to full notes on the
   the threshold (`0.7996 < 0.8`, not `0.800 < 0.8`). Every row with the same
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
+- **`accept_or_escalate` raises `ValueError` for a `taus` entry or a
+  `target_accuracy` that is NaN or outside [0, 1].** Upgrade note: a call that
+  passed one of these on 1.1.0 now raises instead of reporting. A NaN or a
+  value above 1 gave zero coverage. A value below 0 accepted every answered
+  decision. A threshold is a confidence, and "Confidence is the probability of
+  the predicted answer" (decision-models guide), so `accept_or_escalate`
+  "measures accepting each decision whose confidence is at least `tau`" only
+  for a `tau` in [0, 1].
+  A generator of `taus` shared by several fields now gives each field its
+  rows. On 1.1.0 only the first field got rows
+  ([#708](https://github.com/awslabs/stickler/issues/708)).
 - **The HTML report's static non-matches table renders a missing, `None`,
   NaN or infinite value as an empty cell.** It printed `None`, `nan` or
   `inf`, while the per-document view showed the same value as an empty cell,
