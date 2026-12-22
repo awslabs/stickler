@@ -74,6 +74,11 @@ result.explain()["invoice_id"]
  'raw_similarity': 0.0}
 ```
 
+When a field with some similarity still scores `0.0`, the entry also has a `verdict` naming the
+threshold that caused it, such as `'raw 0.56 < threshold 0.85 -> clipped to 0.0'`. A list of models
+is not clipped at its own `threshold`, so its verdict names what did apply: the items' own field
+thresholds, or their `match_threshold` when the list sets `clip_under_threshold`.
+
 `why` is the ordered trail: the type signal fired first, then the name token overrode it. Calling
 `explain()` on the `EvalSpec` instead omits `score` and `raw_similarity`, since no pair has been
 scored yet — use it to review the configuration before running a dataset.

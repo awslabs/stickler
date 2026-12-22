@@ -5,7 +5,7 @@ A pair below the element class's `match_threshold` is an FD. With
 `False` it keeps its partial score. The default is `False`, as on dict and
 plain-model fields and lists of them, so a list that does not set the flag
 scores as it did before. The list's own counts do not move, and its
-`raw_similarity_score` stays unclipped at the list level (#437).
+`raw_similarity_score` stays unclipped (#437).
 """
 
 from types import SimpleNamespace

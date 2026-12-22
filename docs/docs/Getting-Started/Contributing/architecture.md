@@ -239,7 +239,7 @@ Every field comparison produces three score variants:
 
 | Score | Description |
 |-------|-------------|
-| `raw_similarity_score` | Unclipped score (0.0–1.0). On a list node it is the coverage-scaled mean of the matched pairs' unclipped scores, `sum(pair scores) / max(len(gt), len(pred))`, which is what `compare()` returns for the field. On a `List[StructuredModel]` each pair's score is the item's own `overall_score`, so it is still clipped inside each item. No score or count reads it. `EvalResult.explain()` shows it (`raw_similarity`, `verdict`) for each top-level field. On a scalar field it also decides `match` in `field_comparisons`, the label confidence metrics score against, unless the pair cannot be compared, in which case the row is not a match whatever the score and threshold (see [Score](../../Advanced/classification-logic.md#list-contract)). It also gives an FD non-match record its similarity. Its reason is `not comparable` when the dispatcher refused the pair; otherwise it describes the threshold comparison |
+| `raw_similarity_score` | Unclipped score (0.0–1.0). On a list node it is the coverage-scaled mean of the matched pairs' unclipped scores, `sum(pair scores) / max(len(gt), len(pred))`. On a primitive list that is what `compare()` returns for the field. On a `List[StructuredModel]` each pair's score is the item's `overall_score` computed from its fields' `raw_similarity_score`, so no field of the item is clipped; an item whose class overrides `compare_with()` reports only its `overall_score`, which is used as is. No score or count reads it. `EvalResult.explain()` shows it (`raw_similarity`, `verdict`) for each top-level field. On a scalar field it also decides `match` in `field_comparisons`, the label confidence metrics score against, unless the pair cannot be compared, in which case the row is not a match whatever the score and threshold (see [Score](../../Advanced/classification-logic.md#list-contract)). It also gives an FD non-match record its similarity. Its reason is `not comparable` when the dispatcher refused the pair; otherwise it describes the threshold comparison |
 | `similarity_score` | Maintained for API compatibility. Equal to `raw_similarity_score` on a scalar or nested model, and to `threshold_applied_score` on a list node |
 | `threshold_applied_score` | Raw score with `clip_under_threshold` applied (0.0 if below threshold and clipping is enabled). The score: `field_scores` and `overall_score` read it |
 
@@ -295,9 +295,8 @@ else:
     the threshold is one `fd` whether or not its score is kept.
 
     `List[StructuredModel]` scores each pair through the item's own
-    `compare_with`, so its fields are clipped per item first. For the same reason
-    its `raw_similarity_score` is unclipped only at the list level. The list
-    field's own `clip_under_threshold` is applied in `StructuredListComparator`:
+    `compare_with`, so its fields are clipped per item first; its
+    `raw_similarity_score` clips neither. The list field's own `clip_under_threshold` is applied in `StructuredListComparator`:
     a pair below the element class's `match_threshold` (an `fd`) contributes 0.0.
 
 ### `_aggregate_to_overall()`
