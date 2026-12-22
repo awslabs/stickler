@@ -47,6 +47,9 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Strict clustering keeps generated error IDs separate from real groups.**
+  Upgrade note: scores may decrease when a correctly classified page has a
+  group ID like `ERROR_ROW_0` that previously matched an error ID (#768).
 - **Packet ordering counts only documents present in the data.** Upgrade note:
   scores can decrease when a categorical `group_id` retains unused categories
   after filtering. Each absent document previously earned a perfect ordering
