@@ -516,8 +516,8 @@ class StructuredModel(BaseModel):
     comparison, dispatch, list comparison, confusion-matrix metrics,
     non-match collection, evaluator formatting) now live in dedicated
     components, with thin delegating shims kept on the model for backward
-    compatibility. See ``docs/structured_model_REFACTORING.md`` for the
-    full component map.
+    compatibility. See the Comparison Engine Architecture page of the docs
+    for the full component map.
 
     The delegation pattern works as follows:
     1. StructuredModel maintains the public API (compare, compare_with, compare_field_raw)
