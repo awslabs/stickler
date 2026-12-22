@@ -54,6 +54,16 @@ Each release links to full notes on the
   `TypeError`.
 - HTML report results now include rendered image and PDF galleries in
   `sections_included`, so the report summary counts them.
+- **Extra fields on `List[StructuredModel]` elements count as false alarms in
+  root `overall`.** Upgrade note: root `overall.fa` and `overall.fp` rise by one
+  per extra field on a paired list element, including an FD pair below
+  `match_threshold`; `fields.<list>.overall.fa` and `aggregate.fa` stay `0`,
+  matching a single nested model. Previously,
+  `isinstance(gt_val[0].__class__, StructuredModel)` checked whether the class
+  object itself was an instance of `StructuredModel`, which always evaluated to
+  `False`. This bypassed extra field counting on list elements, causing extra
+  fields on models in lists to report `fa = 0`
+  ([#439](https://github.com/awslabs/stickler/issues/439)).
 - **`NumericComparator` matches a difference exactly at its tolerance.**
   Upgrade note: scores move for a difference exactly at the tolerance, which
   now matches. The exact decimal difference was compared against the float's binary value, so
@@ -61,10 +71,25 @@ Each release links to full notes on the
   against `2.5`. `absolute_tolerance`, `tolerance` and `relative_tolerance` are
   now read as written
   ([#648](https://github.com/awslabs/stickler/issues/648)).
+- List matching and ANLS* now reject invalid scores before the solver can
+  hang ([#684](https://github.com/awslabs/stickler/issues/684)).
+  Upgrade note: the Custom Comparators guide requires `_compare` to return
+  a float between 0.0 and 1.0. Scores such as 1.5 now raise `ValueError`
+  beyond a rounding allowance of `1e-6`. Semantic and BERT comparators
+  now clip scores to this interval, including negative cosine similarities.
 - **`LLMComparator` no longer raises `KeyError: 'text'` when the reply does not
   start with a text block**, as with a reasoning model that sends
   `reasoningContent` first. The verdict is read from the reply's text blocks; a
   reply with none still raises, now as a `ValueError` that says so.
+- `field_comparisons` reports a top-level or nested-model field whose pair
+  cannot be compared (a scalar against a list or a dict, or two objects the
+  field cannot score as one) as `match: False` with reason `not comparable`,
+  as the confusion matrix counts it (one FD). Upgrade note: at a threshold
+  of `0.0` such a row read `match: True`, so confidence metrics, which score
+  against `match`, move for it. At other thresholds only the reason changes.
+  Its `non_matches` record also says `not comparable` instead of describing a
+  threshold comparison that never ran; its similarity and counts are unchanged
+  ([#509](https://github.com/awslabs/stickler/issues/509)).
 - A `field_comparisons` row that meets its threshold only through the `1e-10`
   allowance now reads `within threshold tolerance (<score> vs <threshold>)` for a
   top-level or nested-model field too, where it read `above threshold` (or
@@ -74,6 +99,17 @@ Each release links to full notes on the
   the threshold (`0.7996 < 0.8`, not `0.800 < 0.8`). Every row with the same
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
+- **`accept_or_escalate` raises `ValueError` for a `taus` entry or a
+  `target_accuracy` that is NaN or outside [0, 1].** Upgrade note: a call that
+  passed one of these on 1.1.0 now raises instead of reporting. A NaN or a
+  value above 1 gave zero coverage. A value below 0 accepted every answered
+  decision. A threshold is a confidence, and "Confidence is the probability of
+  the predicted answer" (decision-models guide), so `accept_or_escalate`
+  "measures accepting each decision whose confidence is at least `tau`" only
+  for a `tau` in [0, 1].
+  A generator of `taus` shared by several fields now gives each field its
+  rows. On 1.1.0 only the first field got rows
+  ([#708](https://github.com/awslabs/stickler/issues/708)).
 - **The HTML report's static non-matches table renders a missing, `None`,
   NaN or infinite value as an empty cell.** It printed `None`, `nan` or
   `inf`, while the per-document view showed the same value as an empty cell,
@@ -107,6 +143,11 @@ Each release links to full notes on the
   now writes a `Decimal`, `Fraction` or numpy value set on such a field without
   validation as `model_dump_json()` does
   ([#310](https://github.com/awslabs/stickler/issues/310)).
+- Matching NumPy and Decimal NaN set members now score 1.0.
+  Upgrade note: two sets containing matching `numpy.float16`, `numpy.float32`,
+  `numpy.longdouble` or `Decimal` NaNs now score 1.0 where 1.1.0 scored 0.0.
+  Distinct NumPy NaN families retain distinct keys
+  ([#698](https://github.com/awslabs/stickler/issues/698)).
 - **`SemanticComparator` matches scipy again for `np.longdouble` embeddings.**
   The numpy cosine similarity from 1.1.0 rounded the cosine distance to a
   Python float before subtracting it from 1, so on platforms where
@@ -128,6 +169,14 @@ Each release links to full notes on the
   now says the same for a JSON Schema property. `required` on a decision
   property is unchanged, and schemas written by `to_json_schema()` are not
   affected ([#707](https://github.com/awslabs/stickler/issues/707)).
+- **`explain()`, `to_json_schema()` and `to_stickler_config()` report an unset
+  `clip_under_threshold` as `False` for a list of models, as the list scores.**
+  `List[Union[A, B]]`, `Sequence[A]`, a bare `List[Optional[A]]`, a bare
+  `List[Annotated[A, ...]]` and a `List["Item"]` whose class is defined later
+  reported `True` while the list scored with clipping off. Scores do not
+  change. A `List[Any]` or `Sequence[Any]` that holds models still reports
+  `True`, because the annotation cannot say what the list will hold
+  ([#691](https://github.com/awslabs/stickler/issues/691)).
 - **`NumericComparator` reads a number in scientific notation.** Upgrade note:
   scores move for values in scientific notation: `"1.5e3"` against `"1500"`
   goes from 0.0 to 1.0, and against `"1.53"` from 1.0 to 0.0. The `E` was
@@ -154,6 +203,10 @@ Each release links to full notes on the
 - A new use-case guide, Evaluating Object Detections from Robots and Cameras,
   scores per-frame lists of detected objects against ground truth
   ([#538](https://github.com/awslabs/stickler/issues/538)).
+- Confidence Metrics no longer calls an AUROC of 0.7 or more well calibrated.
+  AUROC measures whether confidence ranks right answers above wrong ones, and
+  the page now points to `ECEMetric`'s bins to check calibration
+  ([#491](https://github.com/awslabs/stickler/issues/491)).
 - The README gives `false` as the default `x-aws-stickler-clip-under-threshold`
   for an array of models, as the Evaluation guide does. The README said `true`
   for that case. Scoring is unchanged
@@ -169,6 +222,14 @@ Each release links to full notes on the
 
 ### Documentation
 
+- Best Practices starts from `stickler.evaluate(gt, pred).explain()`, says
+  clipping is on by default (its example now turns it off to keep partial
+  credit), sends dates to the `DateComparator` page and comparator speed to the
+  catalog's selection table, and says `document_non_matches` lists every field
+  that did not match. Agentic Development is for agents that use Stickler; the
+  repository navigation for agents that change Stickler moved to the
+  Contributing guide and now says there is one `AGENTS.md`
+  ([#499](https://github.com/awslabs/stickler/issues/499)).
 - The docs recipe for silencing the `auroc_confidence_metric`
   `DeprecationWarning` never matched it (it filtered on the comparison engine
   module). It now filters by message, adds the pytest `filterwarnings` form, and
