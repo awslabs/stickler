@@ -58,9 +58,6 @@ Things that will surprise you if nobody tells you:
 - **Two parallel evaluation paths exist** — `trees/` (ANLSTree) and the
   `ComparisonEngine`. [#135](https://github.com/awslabs/stickler/issues/135)
   is the RFC to resolve this. Don't build new features on `trees/`.
-- **Known performance TODO** in
-  `src/stickler/structured_object_evaluator/models/field_comparator.py`:
-  redundant nested-tree traversal on deeply nested models.
 - **Install failures on older GCC** (RHEL/Amazon Linux): see
   [known issues](../known-issues.md).
 - **PEP 604 unions (`X | None`) are inconsistently handled** in schema export

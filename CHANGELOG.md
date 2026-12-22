@@ -26,6 +26,14 @@ Each release links to full notes on the
   ([#458](https://github.com/awslabs/stickler/issues/458)). Test-only; no
   runtime behaviour changes.
 
+### Performance
+
+- **Comparing nested models no longer takes exponentially longer with depth.**
+  `compare()` and `compare_with()` each called the other on every nested model,
+  so one field nested 8 levels deep was scored 55 times. It is now scored twice
+  at any depth. Scores do not change
+  ([#392](https://github.com/awslabs/stickler/issues/392)).
+
 ### Fixed
 
 - **Strict clustering in the document packet metrics gives every misclassified
