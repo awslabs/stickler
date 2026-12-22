@@ -189,6 +189,16 @@ Each release links to full notes on the
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
 
+- **A default on a list or mapping field survives repeated exports, and one
+  that does not fit the exported type is left out.** Upgrade note: a model
+  rebuilt from a new `to_json_schema()` export holds the original's default when
+  a document omits such a field, where it held `None`. `to_json_schema()` wrote
+  a `default_factory` default but not a literal one, which is what the first
+  re-import turns it into, so `default_factory=list` gave `[]` after one round
+  trip and `None` after two. `default_factory=dict` on a `List[str]` exported
+  `"default": {}`, and `Set[str] = ComparableField(default={"a"})` exported a
+  list default on a `"str"` field; both now export no default and re-import as
+  `None` ([#435](https://github.com/awslabs/stickler/issues/435)).
 - **`PointDistanceComparator` on a list field scores the point, not its coordinates.**
   Upgrade note: scores and counts move for a list-typed single-point field that uses
   `PointDistanceComparator`. The 1.1.0 notes advised that a `List[float]` point

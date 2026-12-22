@@ -10,7 +10,8 @@ See: https://github.com/awslabs/stickler/issues/306
 
 import inspect
 import json
-from typing import Annotated, Dict, List, Optional, Set
+from decimal import Decimal
+from typing import Annotated, Any, Dict, List, Optional, Set, Tuple
 
 import pytest
 from pydantic import Field
@@ -443,3 +444,91 @@ def test_a_hand_written_list_of_models_is_nullable_unless_required(required):
     }
     model = StructuredModel.model_from_json(config)
     assert _accepts_none(model, "subs") is not required
+
+
+@pytest.mark.parametrize(
+    "annotation, kwargs, expected",
+    [
+        (List[str], {"default_factory": list}, []),
+        (List[str], {"default": ["a"]}, ["a"]),
+        (List[str], {"default": {"b", "a"}}, ["a", "b"]),
+        (List[List[int]], {"default": [[1], []]}, [[1], []]),
+        (Optional[List[str]], {"default": ["a"]}, ["a"]),
+        (List[Sub], {"default_factory": list}, []),
+        (Dict[str, int], {"default_factory": dict}, {}),
+        (Dict[str, int], {"default": {"a": 1}}, {"a": 1}),
+    ],
+)
+def test_a_collection_default_survives_two_json_schema_round_trips(
+    annotation, kwargs, expected
+):
+    class Holder(StructuredModel):
+        value: annotation = ComparableField(**kwargs)
+
+    model = Holder
+    for _ in range(2):
+        schema = json.loads(json.dumps(model.to_json_schema()))
+        assert schema["properties"]["value"]["default"] == expected
+        model = StructuredModel.from_json_schema(schema)
+        assert model().value == expected
+
+
+@pytest.mark.parametrize("export", ["to_json_schema", "to_stickler_config"])
+@pytest.mark.parametrize(
+    "annotation, kwargs",
+    [
+        (List[str], {"default_factory": dict}),
+        (List[str], {"default": {}}),
+        (Dict[str, str], {"default_factory": list}),
+        (Set[str], {"default": {"a"}}),
+        (Any, {"default": ["a"]}),
+        (Any, {"default": {"a": 1}}),
+    ],
+)
+@pytest.mark.filterwarnings("ignore:.*has no export type:UserWarning")
+def test_a_default_the_exported_type_cannot_hold_is_not_written(
+    export, annotation, kwargs
+):
+    class Holder(StructuredModel):
+        value: annotation = ComparableField(comparator=ExactComparator(), **kwargs)
+
+    exported = getattr(Holder, export)()
+    field = (exported.get("properties") or exported["fields"])["value"]
+    assert "default" not in field
+
+
+@pytest.mark.parametrize(
+    "annotation, default, written_as",
+    [
+        (Tuple[int, int], (1, 2), "Tuple[int, int]"),
+        (List[Tuple[int, int]], [(1, 2)], "List[Tuple[int, int]]"),
+        (Dict[str, int], {"a": 1}, "Dict[str, int]"),
+    ],
+)
+def test_the_config_still_writes_a_default_its_type_holds(
+    annotation, default, written_as
+):
+    class Holder(StructuredModel):
+        value: annotation = ComparableField(default=default)
+
+    field = Holder.to_stickler_config()["fields"]["value"]
+    assert (field["type"], field["default"]) == (written_as, default)
+
+
+@pytest.mark.parametrize(
+    "annotation, default",
+    [
+        (List[Tuple[int, int]], [(1, 2)]),
+        (List[Decimal], [Decimal("1")]),
+        (List[Sub], [Sub(sku="a")]),
+    ],
+    ids=["tuples-written-as-strings", "not-json", "model-instances"],
+)
+@pytest.mark.filterwarnings("ignore:.*has no export type:UserWarning")
+def test_a_literal_the_json_schema_cannot_hold_is_not_written(annotation, default):
+    class Holder(StructuredModel):
+        value: annotation = ComparableField(default=default)
+
+    schema = Holder.to_json_schema()
+    json.dumps(schema)
+    assert "default" not in schema["properties"]["value"]

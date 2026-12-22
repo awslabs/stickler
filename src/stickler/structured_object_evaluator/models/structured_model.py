@@ -2418,7 +2418,7 @@ class StructuredModel(BaseModel):
                             else json_element_type
                         },
                     }
-                    # As above. A literal default is still not exported here.
+                    # As above.
                     add_exportable_default(property_schema, field_info)
                     metadata = cls._list_export_metadata(
                         converter, field_name, field_info, args[0]
