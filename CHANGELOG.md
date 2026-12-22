@@ -47,6 +47,11 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **An `Any` field holding an empty list against a value that is not a list is
+  one `field_comparisons` row, `not comparable`.** A number or a boolean raised
+  `TypeError` with `document_field_comparisons=True`, so the bulk evaluator
+  recorded an error and left the document out. A string gave one row per
+  character. Scores and counts do not change.
 - **Packet ordering counts only documents present in the data.** Upgrade note:
   scores can decrease when a categorical `group_id` retains unused categories
   after filtering. Each absent document previously earned a perfect ordering
