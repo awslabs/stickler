@@ -189,6 +189,18 @@ Each release links to full notes on the
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
 
+- **`PointDistanceComparator` on a list field scores the point, not its coordinates.**
+  Upgrade note: scores and counts move for a list-typed single-point field that uses
+  `PointDistanceComparator`. The 1.1.0 notes advised that a `List[float]` point
+  field always scores `0.0`; that has changed. A field holding one point as a list
+  (`List[float]`, `Optional[List[float]]`, `Sequence[float]`, bare `list`,
+  `List[Any]`, an `Any` field holding a list, or a JSON Schema `array` or config
+  `list` field) previously paired coordinates one by one and scored `0.0` even
+  against an identical point, with one count per coordinate. Because
+  `PointDistanceComparator` now implements `scores_as_one_value`, it scores the
+  Euclidean distance and counts one decision, matching a tuple-typed point: one TP
+  or FD, one FN or FA against `None` or `[]`, while `List[List[float]]` remains a
+  list of points ([#735](https://github.com/awslabs/stickler/issues/735)).
 - A decision answer's probability is now read from any real number, not only an
   `int` or a `float`: `np.float32`, `np.float16`, `np.int64`, `np.uint8`,
   `np.longdouble`, `Fraction`, `Decimal` and a 0-d numpy array all count. On

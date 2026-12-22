@@ -487,7 +487,7 @@ class Scene(StructuredModel):
     )
 ```
 
-Annotate a single point as a `Tuple`: a `list` or `List[float]` point field always scores 0.0, even against an identical point, because the comparator never sees the whole point. In a Stickler config a single point is `"type": "tuple"`; JSON Schema cannot declare one, and a `Tuple` field exports as `"type": "string"`, so it does not round-trip. A list of points imports and exports in both formats.
+Annotate a single point as a `Tuple` or `List[float]` (or bare `list`): `PointDistanceComparator` implements `scores_as_one_value`, so a list-typed single point is scored whole rather than coordinate by coordinate. A `Tuple` field exports as `"type": "string"` in `to_json_schema()`, while `List[float]` exports as an array of numbers and round-trips through `to_json_schema()` and `to_stickler_config()`. A list of points (`List[List[float]]`) imports and exports in both formats.
 
 Lists, tuples and 1D NumPy arrays of `numbers.Real` coordinates are accepted. A point of the wrong length, a 2D point against a 3D one, and non-numeric (including `Decimal`) or non-finite coordinates score 0.0.
 
