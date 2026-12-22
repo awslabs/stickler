@@ -26,6 +26,9 @@ matcher.calculate_metrics(["apple", "banana"], ["banana", "aple"])
 | `match(list1, list2)` | `(matched_indices, similarity_matrix)` | you want the assignment and the raw scores, and you will classify them yourself |
 | `calculate_metrics(list1, list2)` | nine keys, described below | you want the assignment already classified against `match_threshold` |
 
+A pair that `is_pair_excluded` excludes is not scored: the comparator is not
+called for it, and `similarity_matrix` holds `0.0` there.
+
 `__call__` and `binary_compare` are legacy wrappers that return only
 `(tp, fp)`.
 

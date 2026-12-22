@@ -21,6 +21,14 @@ Each release links to full notes on the
   `token_sort_ratio` and `token_set_ratio`. Python and config values must use
   one of them.
 
+- **Matching a list with `required_match` fields is faster.** A pair that a
+  required field vetoes is no longer scored, and each required field's
+  threshold is resolved once per class. Scores, counts and pairings do not
+  change ([#681](https://github.com/awslabs/stickler/issues/681)). Upgrade note:
+  a comparator on a required field that returns NaN or a negative score now
+  always raises `ValueError`. The Custom Comparators guide requires a score
+  between 0.0 and 1.0.
+
 - The Strands Evals snapshot now covers NaN predictions when the expected
   lead has no findable fields. The integration tests pin all five NaN verdicts
   ([#458](https://github.com/awslabs/stickler/issues/458)). Test-only; no

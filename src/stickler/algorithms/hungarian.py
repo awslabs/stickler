@@ -80,7 +80,8 @@ class HungarianMatcher:
             match_threshold: Minimum similarity score to consider a match as TP
             is_pair_excluded: Tells whether a pair must never be assigned, as
                           whatever its score. The pair is left unmatched, so it
-                          is neither a TP nor an FD. None excludes nothing.
+                          is neither a TP nor an FD, and the comparator is not
+                          called for it. None excludes nothing.
         """
         self.comparator = comparator or (lambda x, y: float(x == y))
         self.size_threshold = size_threshold
@@ -269,7 +270,8 @@ class HungarianMatcher:
         Returns:
             Tuple of (matched_indices, similarity_matrix) where:
                 - matched_indices is list of (i, j) pairs for matches
-                - similarity_matrix is the calculated similarity matrix
+                - similarity_matrix is the calculated similarity matrix, with
+                  0.0 for a pair ``is_pair_excluded`` excludes, which is not scored
 
             An empty input on either side gives an empty list and an empty
             array. :meth:`calculate_metrics` counts on that, so it is part of
@@ -287,10 +289,17 @@ class HungarianMatcher:
             # Create similarity matrix
             similarity_matrix = np.zeros((len(list1), len(list2)))
 
-            # Fill the matrix with similarity scores
+            # Fill the matrix with similarity scores. An excluded pair is never
+            # assigned, so it is not scored.
+            excluded_pairs = set()
             for i, item1 in enumerate(list1):
                 for j, item2 in enumerate(list2):
-                    similarity_matrix[i, j] = self._score(item1, item2)
+                    if self.is_pair_excluded is not None and self.is_pair_excluded(
+                        item1, item2
+                    ):
+                        excluded_pairs.add((i, j))
+                    else:
+                        similarity_matrix[i, j] = self._score(item1, item2)
 
             # Munkres does not terminate on an inf or nan cost, and a large finite
             # one hangs it too: its search for the smallest cost starts at
@@ -323,24 +332,18 @@ class HungarianMatcher:
             # solve would give up the allowed pairing the exclusion makes room for.
             # The sentinel is derived from the allowed costs, not assumed from
             # scores in [0, 1].
-            excluded_pairs = set()
-            if self.is_pair_excluded is not None:
-                for i, item1 in enumerate(list1):
-                    for j, item2 in enumerate(list2):
-                        if self.is_pair_excluded(item1, item2):
-                            excluded_pairs.add((i, j))
-                if excluded_pairs:
-                    allowed = [
-                        cost_matrix[i][j]
-                        for i in range(len(list1))
-                        for j in range(len(list2))
-                        if (i, j) not in excluded_pairs
-                    ]
-                    highest = max(allowed, default=0.0)
-                    spread = highest - min(allowed, default=0.0)
-                    excluded_cost = highest + min(len(list1), len(list2)) * spread + 1.0
-                    for i, j in excluded_pairs:
-                        cost_matrix[i][j] = excluded_cost
+            if excluded_pairs:
+                allowed = [
+                    cost_matrix[i][j]
+                    for i in range(len(list1))
+                    for j in range(len(list2))
+                    if (i, j) not in excluded_pairs
+                ]
+                highest = max(allowed, default=0.0)
+                spread = highest - min(allowed, default=0.0)
+                excluded_cost = highest + min(len(list1), len(list2)) * spread + 1.0
+                for i, j in excluded_pairs:
+                    cost_matrix[i][j] = excluded_cost
 
             # Compute the optimal assignment
             matched_indices = [
@@ -428,15 +431,17 @@ class HungarianMatcher:
             # match() and the solver. #224: a one item list has to classify
             # exactly like a longer one, so this branch produces the pair and
             # stops. The counting below is then shared, not repeated.
-            score = self._score(prepared_list1[0], prepared_list2[0])
-            if not -1e-6 <= score <= 1.0 + 1e-6:
-                raise ScoreOutOfRangeError(
-                    self._score_out_of_range_message(score, 0, 0)
-                )
-            is_excluded = self.is_pair_excluded is not None and self.is_pair_excluded(
+            if self.is_pair_excluded is not None and self.is_pair_excluded(
                 prepared_list1[0], prepared_list2[0]
-            )
-            matched_pairs = [] if is_excluded else [(0, 0, score)]
+            ):
+                matched_pairs = []
+            else:
+                score = self._score(prepared_list1[0], prepared_list2[0])
+                if not -1e-6 <= score <= 1.0 + 1e-6:
+                    raise ScoreOutOfRangeError(
+                        self._score_out_of_range_message(score, 0, 0)
+                    )
+                matched_pairs = [(0, 0, score)]
         else:
             # An empty list needs no branch of its own. match() returns no
             # pairs for one, which is what the counting below expects.
