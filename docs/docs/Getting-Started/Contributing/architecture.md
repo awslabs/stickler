@@ -179,7 +179,7 @@ match (gt_effectively_null, pred_effectively_null):
 Handles two cases:
 
 - **Primitives** (`compare_primitive_with_scores`): Uses the field's configured `BaseComparator` (e.g., Levenshtein, exact match) to produce a similarity score, then applies threshold and weight.
-- **Nested StructuredModel** (`compare_structured_field`): Recursively calls `compare_recursive` on the nested model, wrapping the result with the parent field's weight and threshold.
+- **Nested StructuredModel** (`compare_structured_field`): Recursively calls `compare_recursive` on the nested model, wrapping the result with the parent field's weight and threshold. The object's own score follows `compare()`, which reuses the scores that traversal already computed for deeper models.
 
 ### PrimitiveListComparator
 

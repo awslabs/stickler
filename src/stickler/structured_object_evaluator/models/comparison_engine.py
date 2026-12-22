@@ -105,7 +105,11 @@ class ComparisonEngine:
         return self._field_comparison_collector
 
     def compare_recursive(
-        self, other: "StructuredModel", *, _report_context: Optional[ReportingContext] = None
+        self,
+        other: "StructuredModel",
+        *,
+        _report_context: Optional[ReportingContext] = None,
+        _nested_scores: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
         """The core recursive comparison function.
         
@@ -122,6 +126,8 @@ class ComparisonEngine:
         
         Args:
             other: Another instance of the same model to compare with
+            _nested_scores: Filled with the ``compare_with()`` score of each
+                nested-model field, for ``compare_structured_field`` to reuse.
             
         Returns:
             Dictionary with hierarchical comparison results:
@@ -154,15 +160,23 @@ class ComparisonEngine:
             >>> print(result["overall"]["similarity_score"])
         """
         if _ACTIVE_LIST_MATCHES.get() is not None:
-            return self._compare_recursive(other, _report_context=_report_context)
+            return self._compare_recursive(
+                other, _report_context=_report_context, _nested_scores=_nested_scores
+            )
         token = _ACTIVE_LIST_MATCHES.set({})
         try:
-            return self._compare_recursive(other, _report_context=_report_context)
+            return self._compare_recursive(
+                other, _report_context=_report_context, _nested_scores=_nested_scores
+            )
         finally:
             _ACTIVE_LIST_MATCHES.reset(token)
 
     def _compare_recursive(
-        self, other: "StructuredModel", *, _report_context: Optional[ReportingContext] = None
+        self,
+        other: "StructuredModel",
+        *,
+        _report_context: Optional[ReportingContext] = None,
+        _nested_scores: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
         """Execute single-traversal recursive comparison with active list matches scoped."""
         result = {
@@ -227,6 +241,9 @@ class ComparisonEngine:
                 threshold_applied_score = field_result["threshold_applied_score"]
                 total_score += threshold_applied_score * weight
                 total_weight += weight
+
+        if _nested_scores is not None:
+            _nested_scores.update(dispatcher.field_comparator.nested_scores)
 
         # CRITICAL FIX: Handle hallucinated fields (extra fields) as False Alarms
         extra_fields_fa = self._count_extra_fields_as_false_alarms(other)
