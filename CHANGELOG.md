@@ -21,6 +21,11 @@ Each release links to full notes on the
   `token_sort_ratio` and `token_set_ratio`. Python and config values must use
   one of them.
 
+- The Strands Evals snapshot now covers NaN predictions when the expected
+  lead has no findable fields. The integration tests pin all five NaN verdicts
+  ([#458](https://github.com/awslabs/stickler/issues/458)). Test-only; no
+  runtime behaviour changes.
+
 ### Fixed
 
 - **Strict clustering in the document packet metrics gives every misclassified
