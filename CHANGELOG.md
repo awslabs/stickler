@@ -60,6 +60,12 @@ Each release links to full notes on the
   against `2.5`. `absolute_tolerance`, `tolerance` and `relative_tolerance` are
   now read as written
   ([#648](https://github.com/awslabs/stickler/issues/648)).
+- List matching and ANLS* now reject invalid scores before the solver can
+  hang ([#684](https://github.com/awslabs/stickler/issues/684)).
+  Upgrade note: the Custom Comparators guide requires `_compare` to return
+  a float between 0.0 and 1.0. Scores such as 1.5 now raise `ValueError`
+  beyond a rounding allowance of `1e-6`. Semantic and BERT comparators
+  now clip scores to this interval, including negative cosine similarities.
 - **`LLMComparator` no longer raises `KeyError: 'text'` when the reply does not
   start with a text block**, as with a reasoning model that sends
   `reasoningContent` first. The verdict is read from the reply's text blocks; a

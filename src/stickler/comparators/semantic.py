@@ -143,7 +143,9 @@ class SemanticComparator(BaseComparator):
         """
         try:
             x, y = self.embedding_function(str1), self.embedding_function(str2)
-            return self.similarity_function(x, y)
+            # Keep the signed cosine at full precision until the comparator
+            # maps it to the score range expected by the list solvers.
+            return float(np.clip(self.similarity_function(x, y), 0.0, 1.0))
         except Exception:
             logger.exception(
                 "Semantic embedding comparison failed; falling back to string equality",
