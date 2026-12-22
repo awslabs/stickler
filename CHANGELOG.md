@@ -106,6 +106,18 @@ Each release links to full notes on the
   Other values are unchanged and still cut at 100 characters
   ([#578](https://github.com/awslabs/stickler/issues/578)).
 
+- **A Score question with a repeated level name raises `ValueError` when it is
+  defined.** Upgrade note: questions that built on 1.1.0 with duplicate level
+  names now raise in `model_from_questions`, `model_from_json()` and
+  `from_json_schema()`, naming the field. `accept_or_escalate` and
+  `confidence_intervals` also raise for `decision_metrics` saved from one,
+  naming the affected field.
+  Missing required keys in saved records still raise `KeyError`, now naming
+  the affected field as well as the missing key.
+  The [decision-models guide](docs/docs/Guides/Evaluation/decision-models.md#answers)
+  says "Score keys may be level numbers (`"0"`) or level names (`"low"`)",
+  and a repeated name does not pick one level
+  ([#705](https://github.com/awslabs/stickler/issues/705)).
 - **A non-numeric string in a numeric field is scored instead of aborting the
   run.** Upgrade note: under strict validation, including
   `model_validate_json(..., strict=True)`, a numeric string such as `"1234.5"`
