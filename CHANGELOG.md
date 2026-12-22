@@ -70,6 +70,11 @@ Each release links to full notes on the
   start with a text block**, as with a reasoning model that sends
   `reasoningContent` first. The verdict is read from the reply's text blocks; a
   reply with none still raises, now as a `ValueError` that says so.
+- **The HTML report shows the `document_files` gallery when there is no
+  `individual_results_jsonl_path`.** The gallery was in the page but hidden,
+  and the button that reveals it needs per-document results. Images are now
+  visible, and PDFs are links to the copied files
+  ([#782](https://github.com/awslabs/stickler/issues/782)).
 - `field_comparisons` reports a top-level or nested-model field whose pair
   cannot be compared (a scalar against a list or a dict, or two objects the
   field cannot score as one) as `match: False` with reason `not comparable`,
