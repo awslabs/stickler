@@ -7,7 +7,7 @@ at the field level and object level for both parent objects and nested child obj
 from typing import List
 
 from stickler.comparators.levenshtein import LevenshteinComparator
-from stickler.structured_object_evaluator.models.comparison_info import ComparisonInfo
+from stickler.structured_object_evaluator.models.comparable_field import ComparableField
 from stickler.structured_object_evaluator.models.structured_model import StructuredModel
 from stickler.structured_object_evaluator.utils import anls_score
 
@@ -16,19 +16,19 @@ from stickler.structured_object_evaluator.utils import anls_score
 class LineItem(StructuredModel):
     """LineItem model for representing invoice line items."""
 
-    description: str = ComparisonInfo(
+    description: str = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.7, weight=1.0
     )
 
-    quantity: float = ComparisonInfo(
+    quantity: float = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.95, weight=1.0
     )
 
-    unit_price: float = ComparisonInfo(
+    unit_price: float = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.95, weight=1.0
     )
 
-    total: float = ComparisonInfo(
+    total: float = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.95, weight=2.0
     )
 
@@ -36,19 +36,19 @@ class LineItem(StructuredModel):
 class Invoice(StructuredModel):
     """Invoice model with nested LineItem objects."""
 
-    invoice_number: str = ComparisonInfo(
+    invoice_number: str = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.9, weight=2.0
     )
 
-    date: str = ComparisonInfo(
+    date: str = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.8, weight=1.0
     )
 
-    vendor: str = ComparisonInfo(
+    vendor: str = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.7, weight=1.5
     )
 
-    total_amount: float = ComparisonInfo(
+    total_amount: float = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.95, weight=2.0
     )
 
