@@ -58,7 +58,7 @@ The `ReportConfig` class allows you to customize report generation:
 | `include_decision_metrics` | bool | True | Include the decision metrics section; rendered only when results carry `decision_metrics` |
 | `max_non_matches_displayed` | int | 1000 | Maximum number of non-matches to show |
 | `document_file_type` | str | "image" | Document display format: "image" or "pdf" |
-| `image_thumbnail_size` | int | 200 | Size of document image thumbnails (pixels) |
+| `image_thumbnail_size` | Optional[int] | None | Maximum width of document images (pixels); `None` lets them fill the column |
 | `color_thresholds` | Dict[str, float] | {"EXCELLENT": 0.8, "GOOD": 0.6, "FAIR": 0.4} | Performance score thresholds for color coding |
 
 ## Report Result
@@ -81,6 +81,8 @@ The reporter accepts two types of evaluation results:
 
 1. **Individual Results**: Dictionary containing evaluation metrics for a single document
 2. **Bulk Results**: `ProcessEvaluation` object containing aggregated metrics across multiple documents
+
+Pass `model_schema` (your `StructuredModel` class) to show each field's threshold beside its F1 score, with or without per-document results. The threshold is the similarity one value needs to count as a match, not a target for F1. For a `List[StructuredModel]` field it is the element class's `match_threshold`.
 
 ## Generated Report Sections
 

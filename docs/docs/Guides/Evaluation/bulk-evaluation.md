@@ -360,7 +360,11 @@ reporter.generate_report(
 )
 ```
 
-The reporter accepts `ProcessEvaluation` objects from bulk evaluation, individual comparison result dictionaries, optional document file mappings for linking source documents, a `model_schema` parameter for extracting field thresholds, and a path to a JSONL file of individual results for per-document drill-down.
+The reporter accepts `ProcessEvaluation` objects from bulk evaluation, individual comparison result dictionaries, optional document file mappings for linking source documents, a `model_schema` parameter that shows each field's threshold beside its F1 score, and a path to a JSONL file of individual results for per-document drill-down.
+
+The threshold shown is the similarity one value needs to count as a match, not a target for F1. For a `List[StructuredModel]` field it is the element class's `match_threshold`.
+
+To limit the width of document images, set `image_thumbnail_size` (pixels) on the `ReportConfig` you pass as `config`.
 
 ---
 
