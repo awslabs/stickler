@@ -157,6 +157,17 @@ Each release links to full notes on the
   subtraction now happens in the input's precision and the result is rounded
   once. Scores for float64, float32, float16, integer and list inputs are
   unchanged ([#700](https://github.com/awslabs/stickler/issues/700)).
+- Exact comparison uses each set member's text and preserves the type of non-strings.
+  Upgrade note: on 1.1.0, sets containing `0.0` and `-0.0`, or `Decimal("1")` and
+  `Decimal("1.0")`, scored 1.0; they now score 0.0. A string-mixin enum whose text
+  differs from its value also stays distinct in case-insensitive mode. A string
+  subclass with the same text as a plain string now matches it in case-sensitive
+  mode. A string subclass inside a tuple member can now score 0.0 against its
+  plain string in case-insensitive mode, where 1.1.0 scored 1.0. Text of
+  non-string members is also folded in case-insensitive comparisons. String
+  subclasses inside nested sets within tuple members retain their printed
+  representation, as the scalar path compares them
+  ([#699](https://github.com/awslabs/stickler/issues/699)).
 - **`from_json_schema()` raises for a decision property whose type is not its
   kind's answer type.** Upgrade note: a schema with such a property now fails
   to load. 1.1.0 ignored the property's `type` and rebuilt it as its kind's type
