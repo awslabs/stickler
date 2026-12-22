@@ -114,6 +114,18 @@ Each release links to full notes on the
   Other values are unchanged and still cut at 100 characters
   ([#578](https://github.com/awslabs/stickler/issues/578)).
 
+- **A Score question with a repeated level name raises `ValueError` when it is
+  defined.** Upgrade note: questions that built on 1.1.0 with duplicate level
+  names now raise in `model_from_questions`, `model_from_json()` and
+  `from_json_schema()`, naming the field. `accept_or_escalate` and
+  `confidence_intervals` also raise for `decision_metrics` saved from one,
+  naming the affected field.
+  Missing required keys in saved records still raise `KeyError`, now naming
+  the affected field as well as the missing key.
+  The [decision-models guide](docs/docs/Guides/Evaluation/decision-models.md#answers)
+  says "Score keys may be level numbers (`"0"`) or level names (`"low"`)",
+  and a repeated name does not pick one level
+  ([#705](https://github.com/awslabs/stickler/issues/705)).
 - **A non-numeric string in a numeric field is scored instead of aborting the
   run.** Upgrade note: under strict validation, including
   `model_validate_json(..., strict=True)`, a numeric string such as `"1234.5"`
@@ -185,6 +197,18 @@ Each release links to full notes on the
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
 
+- **`PointDistanceComparator` on a list field scores the point, not its coordinates.**
+  Upgrade note: scores and counts move for a list-typed single-point field that uses
+  `PointDistanceComparator`. The 1.1.0 notes advised that a `List[float]` point
+  field always scores `0.0`; that has changed. A field holding one point as a list
+  (`List[float]`, `Optional[List[float]]`, `Sequence[float]`, bare `list`,
+  `List[Any]`, an `Any` field holding a list, or a JSON Schema `array` or config
+  `list` field) previously paired coordinates one by one and scored `0.0` even
+  against an identical point, with one count per coordinate. Because
+  `PointDistanceComparator` now implements `scores_as_one_value`, it scores the
+  Euclidean distance and counts one decision, matching a tuple-typed point: one TP
+  or FD, one FN or FA against `None` or `[]`, while `List[List[float]]` remains a
+  list of points ([#735](https://github.com/awslabs/stickler/issues/735)).
 - A decision answer's probability is now read from any real number, not only an
   `int` or a `float`: `np.float32`, `np.float16`, `np.int64`, `np.uint8`,
   `np.longdouble`, `Fraction`, `Decimal` and a 0-d numpy array all count. On
@@ -194,6 +218,15 @@ Each release links to full notes on the
   still refused as that same `AnswerError`, so with `on_invalid="missing"` it is
   counted as a rejected answer
   ([#701](https://github.com/awslabs/stickler/issues/701)).
+- **Tuples and sets inside `List[Any]` (when no comparator is declared) now
+  score with `ExactComparator` instead of the list's inferred text comparator.**
+  Upgrade note: scores and counts move for tuple or set elements inside a
+  `List[Any]` (or other unconfigured list) field. Previously, `[(1, 2)]` against
+  `[(2, 1)]` scored `0.667` (a TP) via `LevenshteinComparator(str(...))`, and
+  equal sets could score below `1.0` depending on `PYTHONHASHSEED`; now
+  `[(1, 2)]` vs `[(2, 1)]` scores `0.0` (an FD), equal sets score `1.0`, and a
+  tuple scores `0.0` against a set or a string element
+  ([#717](https://github.com/awslabs/stickler/issues/717)).
 
 ### Documentation
 
