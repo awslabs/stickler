@@ -444,3 +444,11 @@ Any new feature that needs comparison data **must** integrate into the existing 
 
 - `StructuredModel.compare_with()` and `StructuredModel.compare()` are the public API. Their signatures and return structure must remain backward-compatible.
 - Internal helpers (`ComparisonEngine`, `ComparisonDispatcher`, etc.) are not public API but are used extensively in tests. Changes require updating corresponding test files in `tests/structured_object_evaluator/`.
+- These `StructuredModel` methods are thin wrappers kept for existing callers and tests. New internal code should call the component directly:
+
+| Method | Component |
+|---|---|
+| `compare_recursive` | `ComparisonEngine.compare_recursive` |
+| `_dispatch_field_comparison` | `ComparisonDispatcher.dispatch_field_comparison` |
+| `_add_derived_metrics_to_result` | `DerivedMetricsCalculator.add_derived_metrics_to_result` |
+| `_format_for_evaluator` | `EvaluatorFormatHelper.format_for_evaluator` |
