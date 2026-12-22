@@ -43,6 +43,16 @@ Each release links to full notes on the
   `TypeError`.
 - HTML report results now include rendered image and PDF galleries in
   `sections_included`, so the report summary counts them.
+- **Extra fields on `List[StructuredModel]` elements count as false alarms in
+  root `overall`.** Upgrade note: root `overall.fa` and `overall.fp` rise by one
+  per extra field on a paired list element, including an FD pair below
+  `match_threshold`; `fields.<list>.overall.fa` and `aggregate.fa` stay `0`,
+  matching a single nested model. Previously,
+  `isinstance(gt_val[0].__class__, StructuredModel)` checked whether the class
+  object itself was an instance of `StructuredModel`, which always evaluated to
+  `False`. This bypassed extra field counting on list elements, causing extra
+  fields on models in lists to report `fa = 0`
+  ([#439](https://github.com/awslabs/stickler/issues/439)).
 - **`NumericComparator` matches a difference exactly at its tolerance.**
   Upgrade note: scores move for a difference exactly at the tolerance, which
   now matches. The exact decimal difference was compared against the float's binary value, so
