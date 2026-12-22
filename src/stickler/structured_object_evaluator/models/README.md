@@ -76,6 +76,8 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   `evaluator_format_helper.py` — result shaping. Evaluator-format output
   carries `non_matches` only with `document_non_matches=True`, as the default
   dict does, so a missing key means "not collected" and `[]` "none found".
+  An FD field record honors the dispatcher's `not_comparable` verdict in its
+  reason; only a compared pair gets a threshold-comparison reason.
 
 **Metrics**
 - `derived_metrics_calculator.py`, `aggregate_metrics_calculator.py`,
