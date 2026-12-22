@@ -28,6 +28,10 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Strict clustering keeps generated error IDs separate from real groups.**
+  Upgrade note: scores may decrease when a correctly classified page has a
+  group ID like `ERROR_ROW_0` that previously matched an error ID (#768).
+
 - **Strict clustering in the document packet metrics gives every misclassified
   page its own error id even when the page-level DataFrame's index labels
   repeat.** The id was built from the index label, so pages whose labels repeat
