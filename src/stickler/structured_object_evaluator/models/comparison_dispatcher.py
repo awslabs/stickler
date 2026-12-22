@@ -80,6 +80,22 @@ class ComparisonDispatcher:
             )
         return self._structured_list_comparator
 
+    def moving_fields(self) -> tuple[list[str], list[str]]:
+        """Fields whose score the 1.3.0 rule for absent fields would move.
+
+        First those that move this object's ``compare_with()`` score, then those
+        that move its ``compare()`` score. See ``score_change_notice``.
+        """
+        moving: list[str] = []
+        raw_moving: list[str] = []
+        if self._field_comparator is not None:
+            moving += self._field_comparator.moving_fields
+            raw_moving += self._field_comparator.raw_moving_fields
+        if self._structured_list_comparator is not None:
+            moving += self._structured_list_comparator.moving_fields
+            raw_moving += self._structured_list_comparator.moving_fields
+        return moving, raw_moving
+
     def dispatch_field_comparison(
         self, field_name: str, gt_val: Any, pred_val: Any
     ) -> Dict[str, Any]:

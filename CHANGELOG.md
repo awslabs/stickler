@@ -21,6 +21,21 @@ Each release links to full notes on the
   `token_sort_ratio` and `token_set_ratio`. Python and config values must use
   one of them.
 
+- **`overall_score` will leave out fields absent on both sides from 1.3.0.**
+  Scores do not change in this release. Today such a field counts as 1.0 at full
+  weight, so on ten optional fields with one populated, a prediction that found
+  nothing scores 0.9 and `matched` is `True`. In 1.3.0 it will score 0.0 and
+  `matched` will be `False`. A perfect extraction will still score 1.0, and
+  `accuracy` will still credit correct absence. Before upgrading to 1.3.0,
+  re-check any threshold you apply to `overall_score`, `matched` or
+  `weighted_overall_score`.
+  The first comparison in a process that the new rule would score differently
+  now emits a `FutureWarning`. If you turn warnings into errors, filter it, or
+  each such document fails (the bulk evaluator records it as an error and leaves
+  it out of the metrics):
+  `warnings.filterwarnings("ignore", message="overall_score changes in stickler 1.3.0")`
+  ([#392](https://github.com/awslabs/stickler/issues/392)).
+
 - The Strands Evals snapshot now covers NaN predictions when the expected
   lead has no findable fields. The integration tests pin all five NaN verdicts
   ([#458](https://github.com/awslabs/stickler/issues/458)). Test-only; no
