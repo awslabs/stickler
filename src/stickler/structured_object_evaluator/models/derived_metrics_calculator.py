@@ -198,7 +198,7 @@ class DerivedMetricsCalculator:
 
                         fields_copy[field_name] = field_copy
                     elif self._has_basic_metrics(field_result):
-                        # CRITICAL FIX: Legacy leaf field with basic metrics - wrap in "overall" structure
+                        # Legacy leaf field with basic metrics - wrap in "overall" structure
                         field_copy = field_result.copy()
                         metrics_helper = MetricsHelper()
 

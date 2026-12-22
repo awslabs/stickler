@@ -33,7 +33,7 @@ from stickler.utils.deprecation import warn_once
 
 from .comparable_field import ComparableField, _named_comparator_threshold
 from .comparison_helper import ComparisonHelper, _maybe_absent
-from .configuration_helper import ConfigurationHelper, note_deferred_clip_fields
+from .configuration_helper import ConfigurationHelper
 from .evaluator_format_helper import EvaluatorFormatHelper
 from .null_helper import NullHelper
 from .optional_annotation import (
@@ -516,8 +516,8 @@ class StructuredModel(BaseModel):
     comparison, dispatch, list comparison, confusion-matrix metrics,
     non-match collection, evaluator formatting) now live in dedicated
     components, with thin delegating shims kept on the model for backward
-    compatibility. See ``docs/structured_model_REFACTORING.md`` for the
-    full component map.
+    compatibility. See the Comparison Engine Architecture page of the docs
+    for the full component map.
 
     The delegation pattern works as follows:
     1. StructuredModel maintains the public API (compare, compare_with, compare_field_raw)
@@ -651,11 +651,6 @@ class StructuredModel(BaseModel):
 
     # Default match threshold - can be overridden in subclasses
     match_threshold: ClassVar[float] = 0.7
-
-    # Fields of a class pydantic could not complete at definition, set by
-    # `_install_object_grade_comparators`. A class-level default so the
-    # per-comparison read in `ConfigurationHelper` is a plain attribute lookup.
-    _stickler_deferred_clip_fields: ClassVar[frozenset] = frozenset()
 
     # read per cell of a Hungarian cost matrix, so it is resolved once per class
     _required_match_fields: ClassVar[tuple] = ()
@@ -815,42 +810,27 @@ class StructuredModel(BaseModel):
         which suppressed the substitution and made the round-tripped model raise
         on a field the original scored fine.
 
-        This covered ONLY the singular mapping until #319. The other three
-        shapes were substituted at read time alone, so the exported schema
-        disagreed with the engine for every one of them -- on a plain-model field
-        that divergence was introduced by #319 itself, and on ``List[Dict[...]]``
-        it was inherited. All four now take one path.
+        All four object-grade shapes (a mapping, a plain ``BaseModel``, and a
+        list of either) take this one path (#319) when the annotation has
+        resolved by class definition. A field whose annotation resolves only
+        later, such as a forward reference completed by ``model_rebuild()``,
+        misses it and is substituted at read time by
+        ``ConfigurationHelper.get_comparison_info`` instead.
 
         Nothing the caller stated is overridden: an explicit ``comparator`` or an
         explicit ``clip_under_threshold`` is left exactly as written.
         """
-        # Resolve annotations before testing them. Under `from __future__ import
-        # annotations` (PEP 563) or with a quoted annotation, `__annotations__`
-        # holds the STRING "Dict[str, Any]", which is not a mapping annotation,
-        # so every field was skipped and the substitution silently did nothing --
-        # reintroducing the exact schema/engine divergence this method exists to
-        # prevent, in any module that uses PEP 563.
-        # `model_fields` rather than `__annotations__`: its annotations are
-        # already resolved, so a module using `from __future__ import annotations`
-        # (PEP 563) is handled without special-casing the string form, and its
-        # `FieldInfo` is the object every reader consults.
+        # `model_fields`, not `__annotations__`: under `from __future__ import
+        # annotations` (PEP 563) or a quoted annotation, `__annotations__` holds
+        # the unresolved string "Dict[str, Any]", which the mapping check below
+        # would silently skip, reintroducing the schema/engine divergence this
+        # method exists to prevent. `model_fields`'s annotations are already
+        # resolved, and its `FieldInfo` is the object every reader consults.
         #
-        # A class pydantic could not complete yet holds an unresolved forward
-        # reference, so a `List["Item"]` cannot be recognised below. The fields
-        # pydantic could not resolve (`FieldInfo._complete` is False; a field
-        # without the flag counts as unresolved) are recorded for
-        # `ConfigurationHelper.get_comparison_info`, which applies the
-        # list-of-models clip default to them at read time. Every other field
-        # was settled here, so the read path skips the check (#415).
-        if not cls.__dict__.get("__pydantic_complete__", True):
-            note_deferred_clip_fields(
-                cls,
-                [
-                    name
-                    for name, info in cls.model_fields.items()
-                    if not getattr(info, "_complete", False)
-                ],
-            )
+        # A forward reference (`List["Item"]`) is not visible here. Its clip
+        # default is resolved when the field is read
+        # (`ConfigurationHelper.model_list_clip`), once pydantic has completed
+        # the annotation (#691).
         for field_name, field_info in cls.model_fields.items():
             if field_name == _EXTRA_FIELDS_KEY:
                 continue
@@ -859,12 +839,11 @@ class StructuredModel(BaseModel):
             # built, and caching a False computed from an annotation that has not
             # resolved yet would outlive the annotation becoming readable.
             #
-            # This is the widening #316 deferred to here. It gated the comparator
-            # substitution to the singular mapping and admitted `List[Dict[...]]`
-            # for the clip amendment only, on the grounds that installing the
-            # comparator at definition time changes what `to_json_schema()` exports
-            # for that shape -- which is exactly the reader alignment this branch is
-            # for. All four object-grade shapes now take the one path.
+            # Substituting at definition time, not read time, keeps
+            # `to_json_schema()` in agreement with the engine (#319). The four
+            # object-grade shapes get ANLS* below; `List[StructuredModel]`
+            # takes only the clip default, and a tuple, set or frozenset, or a
+            # list of one, gets ExactComparator.
             if ConfigurationHelper.is_list_of_structured_models(field_info):
                 # `List[StructuredModel]` takes the object-grade clip default
                 # but keeps its own matcher, so only the clip is amended. Written
@@ -1795,7 +1774,7 @@ class StructuredModel(BaseModel):
         from .json_schema_field_converter import JsonSchemaFieldConverter
         from .model_factory import ModelFactory
 
-        # Subtask 4.2: Validate JSON Schema
+        # Validate against the JSON Schema spec before reading any field from it
         try:
             validate_json_schema(schema)
         except Exception as e:
@@ -1809,7 +1788,7 @@ class StructuredModel(BaseModel):
         ):
             raise ValueError("JSON Schema must contain 'properties'")
 
-        # Subtask 4.3: Extract model-level configuration
+        # Model-level metadata lives in x-aws-stickler-* extension keys
         model_name = schema.get("x-aws-stickler-model-name", "DynamicModel")
         match_threshold = schema.get("x-aws-stickler-match-threshold", 0.7)
 
@@ -2053,6 +2032,19 @@ class StructuredModel(BaseModel):
         Returns:
             Similarity score between 0.0 and 1.0
         """
+        return self._compare_with_nested_scores(other, {})
+
+    def _compare_with_nested_scores(
+        self, other: "StructuredModel", nested_scores: Dict[str, float]
+    ) -> float:
+        """Score as :meth:`compare`, reusing nested models already compared.
+
+        Args:
+            other: Another instance of the same model to compare with
+            nested_scores: What ``compare_field_raw`` would return for each
+                nested-model field a traversal has already scored. Other fields
+                are compared here.
+        """
         # We'll calculate the overall weighted score directly instead of using compare_with
         # This ensures that sufficient/necessary field rules don't cause a zero score
         # when at least some fields match
@@ -2095,7 +2087,10 @@ class StructuredModel(BaseModel):
                 weight = info.weight
 
                 # Compare field values WITHOUT applying thresholds
-                field_score = self.compare_field_raw(field_name, other_value)
+                if field_name in nested_scores:
+                    field_score = nested_scores[field_name]
+                else:
+                    field_score = self.compare_field_raw(field_name, other_value)
 
                 # Update total score
                 compared_fields += 1
@@ -2518,18 +2513,15 @@ class StructuredModel(BaseModel):
     ) -> Dict[str, Any]:
         """Comparison metadata to export for a list of models.
 
-        The clip is the one the engine resolves, not the raw attribute: a field
-        whose element class was defined after it (``List["Item"]``) could not
-        be amended at class definition, so its raw attribute still says
-        ``True`` while the engine reads ``False``. Exporting the raw value made
-        a round trip turn clipping on (#415). Only a clip already in the
-        metadata is replaced, so a bare annotation still exports none.
+        The clip is the one read now, not the raw attribute: a field whose
+        element class was defined after it (``List["Item"]``), or a spelling
+        the class-definition amendment does not rewrite, still stores
+        ``True`` while the engine reads ``False``. Exporting the raw value
+        turned clipping on at the round trip (#415, #691). Only a clip already
+        in the metadata is replaced, so a bare annotation still exports none.
         """
         metadata = converter._extract_field_metadata(field_info)
-        if "clip_under_threshold" in metadata:
-            resolved = ConfigurationHelper.get_comparison_info(cls, field_name)
-            metadata["clip_under_threshold"] = resolved.clip_under_threshold
-        return metadata
+        return ConfigurationHelper.apply_model_list_clip(field_info, metadata)
 
     @classmethod
     def _list_export_metadata(
@@ -2546,7 +2538,12 @@ class StructuredModel(BaseModel):
         defaults (#348).
         """
         if not cls._is_mapping_element(element_type):
-            return converter._extract_field_metadata(field_info)
+            # A list of models spelled as ``List[Union[A, B]]`` or
+            # ``Sequence[A]`` exports the clip it scores with, not the raw
+            # ``True``.
+            return ConfigurationHelper.apply_model_list_clip(
+                field_info, converter._extract_field_metadata(field_info)
+            )
         resolved = ConfigurationHelper.get_comparison_info(cls, field_name)
         return {
             "comparator": resolved.comparator,

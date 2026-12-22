@@ -196,7 +196,7 @@ def calculate_ordering_score_per_group(
 
     group_scores: Dict[Any, float] = {}
 
-    for group_id, group_data in data.groupby("group_id"):
+    for group_id, group_data in data.groupby("group_id", observed=True):
         if len(group_data) <= 1:
             group_scores[group_id] = 1.0
             continue

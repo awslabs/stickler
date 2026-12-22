@@ -487,7 +487,7 @@ class Scene(StructuredModel):
     )
 ```
 
-Annotate a single point as a `Tuple`: a `list` or `List[float]` point field always scores 0.0, even against an identical point, because the comparator never sees the whole point. In a Stickler config a single point is `"type": "tuple"`; JSON Schema cannot declare one, and a `Tuple` field exports as `"type": "string"`, so it does not round-trip. A list of points imports and exports in both formats.
+Annotate a single point as a `Tuple` or `List[float]` (or bare `list`): `PointDistanceComparator` implements `scores_as_one_value`, so a list-typed single point is scored whole rather than coordinate by coordinate. A `Tuple` field exports as `"type": "string"` in `to_json_schema()`, while `List[float]` exports as an array of numbers and round-trips through `to_json_schema()` and `to_stickler_config()`. A list of points (`List[List[float]]`) imports and exports in both formats.
 
 Lists, tuples and 1D NumPy arrays of `numbers.Real` coordinates are accepted. A point of the wrong length, a 2D point against a 3D one, and non-numeric (including `Decimal`) or non-finite coordinates score 0.0.
 
@@ -777,8 +777,10 @@ compared by `ExactComparator`, and so is a `NamedTuple` or `AbstractSet` one: 1.
 values are equal, 0.0 otherwise, with no partial credit. A tuple is compared by its printed text, a
 set by membership in any order. A set or numpy array inside a tuple is printed too, so a set's order
 can follow `PYTHONHASHSEED`; declare a comparator if a tuple holds one. Two empty values match; an
-empty value against `None` is a false negative. Members keep their type, so in an untyped `tuple` or
-`set`, `1`, `1.0` and `True` differ; a typed field such as `Tuple[float, float]` converts its
+empty value against `None` is a false negative. Set members compare by their text, keeping the type for non-strings. A string
+subclass with the same text as a plain string can match it. Inside a tuple the printed
+representation of each string is used, including strings in nested sets. In an untyped tuple or set, `1`, `1.0` and
+`True` have different text. A typed field such as `Tuple[float, float]` converts its
 members first, so `(1, 2)` matches `(1.0, 2.0)`.
 
 For tolerance, declare a comparator: [`PointDistanceComparator`](#pointdistancecomparator) for
@@ -789,7 +791,8 @@ the partial credit its strings would get as separate `str` fields: `("Acme Corp"
 `"comparator": "auto"` in a Stickler config picks the same `ExactComparator`. A field typed `Any` or
 `Sequence[int]` that names no comparator compares two tuples, or two sets, the same way, on a nested
 model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
-scores 0.0. A tuple or set inside a `List[Any]` still uses the list's comparator.
+scores 0.0. A tuple or set inside a `List[Any]` (or any list field without a declared comparator)
+uses `ExactComparator` as well, and a tuple scores 0.0 against a set or a string element.
 
 ### Nested models: `StructuredModel` versus plain `BaseModel`
 
