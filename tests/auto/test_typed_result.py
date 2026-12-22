@@ -6,6 +6,8 @@ Regenerate the schema snapshot after an intended change:
 
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, List, Optional
 
@@ -264,16 +266,18 @@ def test_every_field_is_documented(model: type[BaseModel]):
     assert [n for n, f in fields.items() if not f.description] == []
 
 
-def test_docs_page_examples_run(capsys):
+def test_docs_page_examples_run():
+    """Every block runs, prints what the page shows and has the values it claims."""
     page = (DOCS / "results.md").read_text(encoding="utf-8")
-    blocks = re.findall(r"```python\n(.*?)```", page, re.S)
-    scope: dict = {}
-    exec(blocks[0], scope)
-    assert capsys.readouterr().out.strip() in page
-    for block in blocks[1:]:
-        exec(block, scope)
-        for code, value in re.findall(r"^(result.*?)  # (.+)$", block, re.M):
-            assert repr(eval(code, scope)) == value, code
+    script = "\n".join(re.findall(r"```python\n(.*?)```", page, re.S))
+    script, claims = re.subn(
+        r"^(result.*?)  # (.+)$", r"assert (\1) == \2", script, flags=re.M
+    )
+    assert claims == 3
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    report = page.split("print(result)\n```\n\n```text\n")[1].split("\n```")[0]
+    assert done.stdout.startswith(report)
 
 
 if __name__ == "__main__":
