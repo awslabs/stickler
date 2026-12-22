@@ -22,6 +22,7 @@ import warnings
 from decimal import Decimal
 from typing import Any, Dict
 
+import numpy as np
 import pytest
 from pydantic import BaseModel
 
@@ -220,6 +221,24 @@ class TestValuesWithNoJsonForm:
         assert ANLSStarComparator().compare({"v": value}, {"v": value}) == pytest.approx(
             1.0
         )
+
+    @pytest.mark.parametrize(
+        "value,python_value",
+        [(np.int64(3), 3), (np.float32(2.5), 2.5), (np.bool_(True), True)],
+    )
+    def test_a_numpy_scalar_is_scored_as_its_python_value(self, value, python_value):
+        """pydantic has no serializer for these, so they reached the refusal and
+        scored 0.0 against themselves. `numpy.float64` never did, because it
+        subclasses `float`."""
+        c = ANLSStarComparator()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert c.compare({"v": value}, {"v": value}) == pytest.approx(1.0)
+            assert c.compare({"v": value}, {"v": python_value}) == pytest.approx(1.0)
+
+    def test_a_different_numpy_scalar_is_still_a_miss(self):
+        c = ANLSStarComparator()
+        assert c.compare({"v": np.int64(3)}, {"v": np.int64(4)}) == pytest.approx(0.0)
 
     def test_even_an_object_with_a_good_repr_is_refused(self):
         """The refusal keys on JSON-representability, not on repr quality.

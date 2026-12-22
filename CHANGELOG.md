@@ -23,6 +23,11 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`ANLSStarComparator` scores a NumPy scalar as its Python value.** A
+  `numpy.int64`, `numpy.float32` or `numpy.bool_` inside a `Dict[str, Any]`
+  field was refused as having no JSON form, so it warned and scored 0.0
+  against an identical copy. `numpy.float64` already scored, because it
+  subclasses `float`.
 - HTML report results now include rendered image and PDF galleries in
   `sections_included`, so the report summary counts them.
 - **`NumericComparator` matches a difference exactly at its tolerance.**
