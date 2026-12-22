@@ -12,6 +12,7 @@ from typing import (
     Dict,
     ForwardRef,
     Iterable,
+    Iterator,
     List,
     Literal,
     Optional,
@@ -263,6 +264,65 @@ def _annotation_is_list(annotation: Any) -> bool:
     # is the package's single source for a union's non-None arms and returns
     # `()` for a non-union, so this also bottoms out the recursion.
     return any(_annotation_is_list(arg) for arg in union_args(annotation))
+
+
+def _arms(annotation: Any) -> tuple:
+    """The types ``annotation`` allows apart from ``None``, unwrapped."""
+    annotation = unwrap_annotated(_unalias(annotation))
+    return tuple(
+        unwrap_annotated(_unalias(arm))
+        for arm in union_args(annotation) or (annotation,)
+    )
+
+
+def _held_by(annotation: Any, *origins: type) -> Any:
+    """The type a list holds, or a mapping's value type; ``None`` for anything else."""
+    args = get_args(annotation)
+    return args[-1] if args and get_origin(annotation) in origins else None
+
+
+def _is_model(annotation: Any) -> bool:
+    return isinstance(annotation, type) and issubclass(annotation, StructuredModel)
+
+
+def _unreached_models(annotation: Any) -> Iterator[tuple]:
+    """The models ``annotation`` holds where objects are not paired one to one.
+
+    Yields ``(model, where it sits, what happens to its required_match)``.
+    Objects are paired only as the elements of the field's own list. A direct
+    nested model is left out, as ``_collect_required_match_fields`` refuses it,
+    and so are a tuple and a set, whose values match only when they are equal.
+    """
+    arms = _arms(annotation)
+    for arm in arms:
+        if _is_model(arm):
+            if len(arms) > 1:
+                yield arm, "as one arm of a Union", "is ignored there"
+        elif (held := _held_by(arm, list, collections.abc.Sequence)) is not None:
+            elements = _arms(held)
+            for element in elements:
+                if not _is_model(element):
+                    yield from _models_compared_whole(element, "in a nested list")
+                elif not all(map(_is_model, elements)):
+                    yield (
+                        element,
+                        "in a list that can also hold values that are not objects",
+                        "applies only when the first ground truth element that is "
+                        "not None is an object",
+                    )
+        else:
+            yield from _models_compared_whole(arm, "")
+
+
+def _models_compared_whole(annotation: Any, where: str) -> Iterator[tuple]:
+    """The models inside a mapping or an inner list, which is compared as one value."""
+    for arm in _arms(annotation):
+        if _is_model(arm):
+            yield arm, where, "is ignored there"
+        elif (held := _held_by(arm, list, collections.abc.Sequence)) is not None:
+            yield from _models_compared_whole(held, where)
+        elif (held := _held_by(arm, dict, collections.abc.Mapping)) is not None:
+            yield from _models_compared_whole(held, "as a Dict value")
 
 
 def _is_unresolved(annotation: Any) -> bool:
@@ -706,6 +766,34 @@ class StructuredModel(BaseModel):
                     f"is not paired, so the veto would never apply. Move the "
                     f"required field up to this class, or make the field a "
                     f"List[{annotation.__name__}]."
+                )
+
+        cls._warn_unreached_required_match()
+
+    @classmethod
+    def _warn_unreached_required_match(cls) -> None:
+        """Warn for a field holding objects whose ``required_match`` is ignored.
+
+        A warning, where a direct nested model raises, because these shapes are
+        accepted and a class that uses one has to keep loading.
+        """
+        for field_name, field_info in cls.model_fields.items():
+            for model, where, effect in _unreached_models(field_info.annotation):
+                if not model._required_match_fields:
+                    continue
+                identity = _model_identity(cls.__name__, cls.model_fields)
+                warn_once(
+                    "required-match-unreached",
+                    f"{cls.__module__}.{identity}.{field_name}.{model.__name__}.{where}",
+                    f"Field '{field_name}' of {identity} holds {model.__name__} "
+                    f"{where}. {model.__name__} sets required_match on "
+                    f"{list(model._required_match_fields)}, which {effect}. Use "
+                    f"a List[{model.__name__}] field to apply it.",
+                    category=UserWarning,
+                    # As in `warn_if_threshold_is_zero`: the class machinery
+                    # sits at varying depths, so no level reaches the user's
+                    # `class` line. The message names the field instead.
+                    stacklevel=1,
                 )
 
     @classmethod
