@@ -31,7 +31,7 @@ export AWS_DEFAULT_REGION=us-east-1
 ```
 
 !!! warning "A failed embedding falls back to exact match"
-    If an embedding call fails, or scipy is missing, the comparator logs the error and scores the pair by exact string equality, so a paraphrase scores 0.0. Before trusting the scores, check the log for `Semantic embedding comparison failed` and score one known paraphrase pair.
+    If an embedding call fails, or boto3 is missing, the comparator logs the error and scores the pair by exact string equality, so a paraphrase scores 0.0. Before trusting the scores, check the log for `Semantic embedding comparison failed` and score one known paraphrase pair.
 
 ### Configuration
 
@@ -151,8 +151,8 @@ The `LLMComparator` sends both values to a Large Language Model and asks it to d
 1. A prompt is constructed with both values and optional evaluation guidelines using a Jinja2 template.
 2. The prompt is sent to an LLM via the `strands-agents` library and AWS Bedrock.
 3. The LLM is asked for a structured verdict: a single boolean `match` field. `true` scores 1.0 and `false` scores 0.0, whatever text the model adds around it.
-4. If that call fails for any reason but missing AWS credentials or throttling (for example, the model has no tool use), the prompt is sent again with one added line asking for one word, `true` or `false`. The reply is normalized: surrounding whitespace, quotes, backticks and markdown emphasis (`*`, `_`) and any trailing `.` `,` `;` `:` `!` `?` are stripped, and case is ignored. Exactly `true` scores 1.0 and exactly `false` scores 0.0, so `**True**.` and `"false"` are read as verdicts.
-5. Any other text reply, such as `untrue`, `Not true` or `True, they are equivalent.`, scores 0.0 and emits a `UserWarning` showing the start of the reply. It does not raise, so one verbose reply does not stop a bulk run.
+4. If that call fails for any reason but missing AWS credentials or throttling (for example, the model has no tool use), the prompt is sent again with one added line asking for one word, `true` or `false`. Only the reply's text blocks are read, so a reasoning model's reasoning is skipped. The reply is normalized: surrounding whitespace, quotes, backticks and markdown emphasis (`*`, `_`) and any trailing `.` `,` `;` `:` `!` `?` are stripped, and case is ignored. Exactly `true` scores 1.0 and exactly `false` scores 0.0, so `**True**.` and `"false"` are read as verdicts.
+5. Any other text reply, such as `untrue`, `Not true` or `True, they are equivalent.`, scores 0.0 and emits a `UserWarning` showing the start of the reply. It does not raise, so one verbose reply does not stop a bulk run. A text reply with no text block, including one that holds only reasoning, raises `ValueError` from `compare()` and from `compare_with()`.
 
 ### Setup
 
@@ -188,7 +188,7 @@ comparator = LLMComparator(
 )
 ```
 
-Guidelines should only shape the judgment, not the reply format: on the text fallback the model must still answer with one word, and a reply that adds reasoning scores 0.0 with a warning (see step 5 above).
+Guidelines should only shape the judgment, not the reply format: on the text fallback the model must still answer with one word, and a reply whose text adds reasoning scores 0.0 with a warning (see step 5 above).
 
 ### Example
 
@@ -241,8 +241,7 @@ details = comparator.get_comparison_details("St. John's Street", "Saint John's S
 print(details["prompt"])              # The formatted prompt sent to the LLM
 print(details["llm_response"])        # 'true' or 'false' from a structured verdict;
                                       # else the raw text reply, not normalized
-                                      # (the score below comes from a separate call)
-print(details["comparison_result"])   # Final score (1.0 or 0.0)
+print(details["comparison_result"])   # Score of that same reply (1.0 or 0.0)
 ```
 
 ### Cost and Latency

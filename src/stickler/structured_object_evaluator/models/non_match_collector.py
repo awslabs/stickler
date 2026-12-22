@@ -10,6 +10,7 @@ from .comparison_helper import list_pair_is_one_value
 from .non_match_field import NonMatchType
 from .non_matches_helper import NonMatchesHelper
 from .reporting_context import ReportingContext
+from .threshold_helper import ThresholdHelper
 
 if TYPE_CHECKING:
     from .structured_model import StructuredModel
@@ -175,8 +176,8 @@ class NonMatchCollector:
                     }
                     if similarity is not None:
                         info = self.model._get_comparison_info(field_name)
-                        entry["details"]["reason"] = (
-                            f"below threshold ({similarity:.3f} < {info.threshold})"
+                        entry["details"]["reason"] = ThresholdHelper.match_reason(
+                            False, similarity, info.threshold
                         )
                     all_non_matches.append(entry)
 

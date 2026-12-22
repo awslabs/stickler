@@ -10,7 +10,8 @@ turn these values into strings first.
 
 The rule is shared by ``compare_with()`` and ``compare()``: a comparator the
 field declared is always called, and an inferred one sees only the scalar
-types it can be trusted with. Tuples and sets are out of scope (#391).
+types it can be trusted with. Two tuples, or two sets, go to
+``ExactComparator`` under an inferred comparator (#391).
 """
 
 import datetime

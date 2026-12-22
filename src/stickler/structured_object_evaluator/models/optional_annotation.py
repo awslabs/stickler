@@ -6,6 +6,7 @@ Re-exports the shared implementation from
 """
 
 from ...utils.optional_annotation import (
+    annotation_is_nullable,
     is_optional_union,
     is_union,
     union_args,
@@ -14,6 +15,7 @@ from ...utils.optional_annotation import (
 )
 
 __all__ = [
+    "annotation_is_nullable",
     "is_union",
     "union_args",
     "is_optional_union",
