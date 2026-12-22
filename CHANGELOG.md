@@ -36,6 +36,11 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Packet ordering counts only documents present in the data.** Upgrade note:
+  scores can decrease when a categorical `group_id` retains unused categories
+  after filtering. Each absent document previously earned a perfect ordering
+  score. Single-page documents still score 1.0 (#766).
+
 - **Strict clustering in the document packet metrics gives every misclassified
   page its own error id even when the page-level DataFrame's index labels
   repeat.** The id was built from the index label, so pages whose labels repeat
