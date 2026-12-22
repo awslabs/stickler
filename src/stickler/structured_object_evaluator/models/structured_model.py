@@ -2339,7 +2339,7 @@ class StructuredModel(BaseModel):
             # Check if nested StructuredModel - recursively export to maintain full configuration
             if cls._is_structured_model_type(field_type):
                 property_schema = field_type.to_json_schema()
-                metadata = converter._extract_field_metadata(field_info)
+                metadata = cls._export_metadata(field_name)
                 metadata.pop("comparator", None)
                 extensions = converter._build_comparison_extensions(
                     metadata, output_format="json_schema"
@@ -2381,9 +2381,7 @@ class StructuredModel(BaseModel):
                     # Without the factory's `[]`, `default_factory=list`
                     # imported back as None (#360).
                     add_exportable_default(property_schema, field_info)
-                    metadata = cls._model_list_export_metadata(
-                        converter, field_name, field_info
-                    )
+                    metadata = cls._export_metadata(field_name)
                     metadata.pop("comparator", None)
                     # Drop the threshold for the same reason as the comparator:
                     # neither is read for a list of models. Hungarian matching
@@ -2420,11 +2418,8 @@ class StructuredModel(BaseModel):
                     }
                     # As above. A literal default is still not exported here.
                     add_exportable_default(property_schema, field_info)
-                    metadata = cls._list_export_metadata(
-                        converter, field_name, field_info, args[0]
-                    )
                     extensions = converter._build_comparison_extensions(
-                        metadata, output_format="json_schema"
+                        cls._export_metadata(field_name), output_format="json_schema"
                     )
                     property_schema.update(extensions)
                     # The element type above is "string" for a list of lists or
@@ -2462,6 +2457,7 @@ class StructuredModel(BaseModel):
                     field_info,
                     is_nullable=annotation_is_nullable(field_info.annotation),
                     where=f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                    metadata=cls._export_metadata(field_name),
                 )
 
             schema["properties"][field_name] = property_schema
@@ -2492,42 +2488,15 @@ class StructuredModel(BaseModel):
         )
 
     @classmethod
-    def _model_list_export_metadata(
-        cls, converter, field_name: str, field_info
-    ) -> Dict[str, Any]:
-        """Comparison metadata to export for a list of models.
+    def _export_metadata(cls, field_name: str) -> Dict[str, Any]:
+        """The comparison settings an export writes for a field.
 
-        The clip is the one read now, not the raw attribute: a field whose
-        element class was defined after it (``List["Item"]``), or a spelling
-        the class-definition amendment does not rewrite, still stores
-        ``True`` while the engine reads ``False``. Exporting the raw value
-        turned clipping on at the round trip (#415, #691). Only a clip already
-        in the metadata is replaced, so a bare annotation still exports none.
+        They are the ones the engine scores the field with, so the importer
+        rebuilds that field. The attributes stored on the ``FieldInfo`` can
+        differ: a bare annotation stores none, and a field whose annotation
+        resolved after class definition stores the comparator and clip chosen
+        before its type was known.
         """
-        metadata = converter._extract_field_metadata(field_info)
-        return ConfigurationHelper.apply_model_list_clip(field_info, metadata)
-
-    @classmethod
-    def _list_export_metadata(
-        cls, converter, field_name: str, field_info, element_type
-    ) -> Dict[str, Any]:
-        """Comparison metadata to export for a list of scalars or mappings.
-
-        A list of mappings exports what the engine resolves, so each importer
-        rebuilds the field the engine scores. The raw attributes differ from it
-        for a field declared without ``ComparableField`` (none, so importers
-        applied their own defaults) and for a declared field whose annotation
-        resolved after class definition (Levenshtein, which the engine replaces
-        with ANLS* when it reads the field). Scalar lists keep the importer
-        defaults (#348).
-        """
-        if not cls._is_mapping_element(element_type):
-            # A list of models spelled as ``List[Union[A, B]]`` or
-            # ``Sequence[A]`` exports the clip it scores with, not the raw
-            # ``True``.
-            return ConfigurationHelper.apply_model_list_clip(
-                field_info, converter._extract_field_metadata(field_info)
-            )
         resolved = ConfigurationHelper.get_comparison_info(cls, field_name)
         return {
             "comparator": resolved.comparator,
@@ -2783,7 +2752,7 @@ class StructuredModel(BaseModel):
                     field_config["model_name"] = nested_config["model_name"]
                 if nested_config.get("match_threshold") is not None:
                     field_config["match_threshold"] = nested_config["match_threshold"]
-                metadata = converter._extract_field_metadata(field_info)
+                metadata = cls._export_metadata(field_name)
                 metadata.pop("comparator", None)
                 extensions = converter._build_comparison_extensions(
                     metadata, output_format="stickler_config"
@@ -2837,9 +2806,7 @@ class StructuredModel(BaseModel):
                         include_literal=isinstance(literal, list) and not literal,
                         stickler_config=True,
                     )
-                    metadata = cls._model_list_export_metadata(
-                        converter, field_name, field_info
-                    )
+                    metadata = cls._export_metadata(field_name)
                     metadata.pop("comparator", None)
                     extensions = converter._build_comparison_extensions(
                         metadata, output_format="stickler_config"
@@ -2857,7 +2824,10 @@ class StructuredModel(BaseModel):
                     # sees only the element.
                     cls._refuse_scalar_export(field_type)
                     field_config = converter.field_to_stickler_config(
-                        element_type, field_info, where=None
+                        element_type,
+                        field_info,
+                        where=None,
+                        metadata=cls._export_metadata(field_name),
                     )
                     if ConfigurationHelper.is_mapping_annotation(element_type):
                         # Every mapping element is written `Dict`, the spelling
@@ -2870,18 +2840,6 @@ class StructuredModel(BaseModel):
                             if element_is_nullable
                             else "List[Dict]"
                         )
-                        metadata = cls._list_export_metadata(
-                            converter, field_name, field_info, element_type
-                        )
-                        # Replace the raw attributes the converter wrote, so a
-                        # substituted comparator does not keep the old config.
-                        # Updating in place keeps a surviving config's key order.
-                        extensions = converter._build_comparison_extensions(
-                            metadata, output_format="stickler_config"
-                        )
-                        if "comparator_config" not in extensions:
-                            field_config.pop("comparator_config", None)
-                        field_config.update(extensions)
                     elif ConfigurationHelper.is_tuple_annotation(element_type):
                         # Named as the singular field is, so the rebuilt list
                         # keeps the element's length and types.
@@ -2935,6 +2893,7 @@ class StructuredModel(BaseModel):
                     field_type,
                     field_info,
                     where=f"to_stickler_config() field '{cls.__name__}.{field_name}'",
+                    metadata=cls._export_metadata(field_name),
                 )
 
             config["fields"][field_name] = field_config
