@@ -241,7 +241,7 @@ class TestRealisticDeepNesting:
         # Evaluate
         result = gt_org.compare_with(pred_org, evaluator_format=True)
 
-        comparator_calls.assert_at_most(461, "perfect match")
+        comparator_calls.assert_at_most(122, "perfect match")
 
         # Functionality assertions
         assert result["overall"]["anls_score"] == 1.0, (
@@ -275,7 +275,7 @@ class TestRealisticDeepNesting:
                 include_confusion_matrix=True
             )
 
-            comparator_calls.assert_at_most(461, level_name)
+            comparator_calls.assert_at_most(122, level_name)
 
             # Functionality assertions
             assert 0.0 < result["overall"]["anls_score"] < 1.0, (
@@ -301,7 +301,7 @@ class TestRealisticDeepNesting:
             include_confusion_matrix=True
         )
 
-        comparator_calls.assert_at_most(436, "level 6 difference")
+        comparator_calls.assert_at_most(117, "level 6 difference")
 
         # Should have non-matches with deep field paths
         non_matches = result["non_matches"]
@@ -341,7 +341,7 @@ class TestRealisticDeepNesting:
             include_confusion_matrix=True
         )
 
-        comparator_calls.assert_at_most(461, "level 3 difference")
+        comparator_calls.assert_at_most(122, "level 3 difference")
 
         # Should have confusion matrix data
         assert "confusion_matrix" in result, "Expected confusion matrix in result"
@@ -392,7 +392,7 @@ class TestRealisticDeepNesting:
             )
             results.append(result)
 
-        comparator_calls.assert_at_most(2_230, "5 organizations")
+        comparator_calls.assert_at_most(595, "5 organizations")
 
         # Verify all evaluations completed successfully
         assert len(results) == 5, "Not all evaluations completed"
