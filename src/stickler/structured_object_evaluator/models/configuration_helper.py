@@ -122,28 +122,22 @@ class ConfigurationHelper:
                                 )
 
                     # Handle List[StructuredModel] and Optional[List[StructuredModel]] annotations
-                    elif ConfigurationHelper._is_list_structured_model(annotation):
+                    elif structured_class := (
+                        ConfigurationHelper._extract_structured_class_from_list(
+                            annotation
+                        )
+                    ):
                         nested_data = data_copy[field_name]
                         if isinstance(nested_data, list):
-                            # Extract the StructuredModel class from the list type
-                            structured_class = (
-                                ConfigurationHelper._extract_structured_class_from_list(
-                                    annotation
+                            # Non-dict items are kept as-is
+                            data_copy[field_name] = [
+                                ConfigurationHelper._process_nested_structured_data(
+                                    structured_class, item
                                 )
-                            )
-                            if structured_class:
-                                # Process each item in the list
-                                processed_items = []
-                                for item_data in nested_data:
-                                    if isinstance(item_data, dict):
-                                        processed_item = ConfigurationHelper._process_nested_structured_data(
-                                            structured_class, item_data
-                                        )
-                                        processed_items.append(processed_item)
-                                    else:
-                                        # Non-dict items are kept as-is
-                                        processed_items.append(item_data)
-                                data_copy[field_name] = processed_items
+                                if isinstance(item, dict)
+                                else item
+                                for item in nested_data
+                            ]
 
         # Create the model instance
         instance = cls.model_validate(data_copy)
@@ -855,58 +849,16 @@ class ConfigurationHelper:
         Returns:
             True if the field is a List[StructuredModel] or StructuredModel type
         """
-        try:
-            # Get the field annotation
-            annotation = field_info.annotation
-
-            # Import here to avoid circular import
-            from .structured_model import StructuredModel
-
-            # Handle List[SomeType] annotations
-            if get_origin(annotation) is list:
-                args = get_args(annotation)
-                if args:
-                    # Check if List element type is a StructuredModel subclass
-                    element_type = args[0]
-                    if inspect.isclass(element_type) and issubclass(
-                        element_type, StructuredModel
-                    ):
-                        return True
-
-            # Handle Optional[List[SomeType]] annotations, in every spelling.
-            elif is_union(annotation):
-                # Look for List[SomeType] in any arm.
-                for union_arg in union_args(annotation):
-                    if get_origin(union_arg) is list:
-                        list_args = get_args(union_arg)
-                        if list_args:
-                            element_type = list_args[0]
-                            if inspect.isclass(element_type) and issubclass(
-                                element_type, StructuredModel
-                            ):
-                                return True
-
-                # Handle Optional[StructuredModel] (Union[StructuredModel, NoneType]).
-                # Non-required nested object fields are annotated this way (#149); without
-                # this, optional nested objects inside list items are routed down the
-                # non-hierarchical path and lose their nested metric breakdown.
-                #
-                # The spelling does not matter: `Inner | None` reaches here too.
-                # It did not before, so a PEP 604-spelled optional nested object
-                # silently lost exactly the breakdown #149 restored.
-                if ConfigurationHelper._is_optional_structured_model(annotation):
-                    return True
-
-            # Handle direct StructuredModel annotations
-            elif inspect.isclass(annotation):
-                if issubclass(annotation, StructuredModel):
-                    return True
-
-        except (TypeError, AttributeError):
-            # If we can't determine the type, assume it's not structured
-            pass
-
-        return False
+        # An optional nested object counts in every spelling (#149): without it,
+        # one inside a list item is routed down the non-hierarchical path and
+        # loses its nested metric breakdown.
+        annotation = getattr(field_info, "annotation", None)
+        return (
+            ConfigurationHelper._is_structured_model_class(annotation)
+            or ConfigurationHelper._is_optional_structured_model(annotation)
+            or ConfigurationHelper._extract_structured_class_from_list(annotation)
+            is not None
+        )
 
     @staticmethod
     def get_comparison_info(cls, field_name: str) -> "ComparableFieldConfig":
@@ -1184,54 +1136,10 @@ class ConfigurationHelper:
         Returns:
             The StructuredModel class, or None if not found
         """
-        try:
-            from .structured_model import StructuredModel
-
-            for arg in union_args(annotation):
-                if inspect.isclass(arg) and issubclass(arg, StructuredModel):
-                    return arg
-            return None
-        except (TypeError, AttributeError):
-            return None
-
-    @staticmethod
-    def _is_list_structured_model(annotation) -> bool:
-        """Check if annotation is List[StructuredModel] or Optional[List[StructuredModel]].
-
-        Args:
-            annotation: Type annotation to check
-
-        Returns:
-            True if annotation is List[StructuredModel] or Optional[List[StructuredModel]]
-        """
-        try:
-            from .structured_model import StructuredModel
-
-            # Handle direct List[StructuredModel] annotations
-            if get_origin(annotation) is list:
-                args = get_args(annotation)
-                if (
-                    args
-                    and inspect.isclass(args[0])
-                    and issubclass(args[0], StructuredModel)
-                ):
-                    return True
-
-            # Handle Optional[List[StructuredModel]], in every spelling.
-            elif is_union(annotation):
-                for arg in union_args(annotation):
-                    if get_origin(arg) is list:
-                        list_args = get_args(arg)
-                        if (
-                            list_args
-                            and inspect.isclass(list_args[0])
-                            and issubclass(list_args[0], StructuredModel)
-                        ):
-                            return True
-
-            return False
-        except (TypeError, AttributeError):
-            return False
+        for arg in union_args(annotation):
+            if ConfigurationHelper._is_structured_model_class(arg):
+                return arg
+        return None
 
     @staticmethod
     def _extract_structured_class_from_list(annotation):
@@ -1243,34 +1151,11 @@ class ConfigurationHelper:
         Returns:
             The StructuredModel class, or None if not found
         """
-        try:
-            from .structured_model import StructuredModel
-
-            # Handle direct List[StructuredModel]
-            if get_origin(annotation) is list:
-                args = get_args(annotation)
-                if (
-                    args
-                    and inspect.isclass(args[0])
-                    and issubclass(args[0], StructuredModel)
-                ):
-                    return args[0]
-
-            # Handle Optional[List[StructuredModel]], in every spelling.
-            elif is_union(annotation):
-                for arg in union_args(annotation):
-                    if get_origin(arg) is list:
-                        list_args = get_args(arg)
-                        if (
-                            list_args
-                            and inspect.isclass(list_args[0])
-                            and issubclass(list_args[0], StructuredModel)
-                        ):
-                            return list_args[0]
-
-            return None
-        except (TypeError, AttributeError):
-            return None
+        for arm in union_args(annotation) or (annotation,):
+            args = get_args(arm) if get_origin(arm) is list else ()
+            if args and ConfigurationHelper._is_structured_model_class(args[0]):
+                return args[0]
+        return None
 
     @staticmethod
     def _process_nested_structured_data(structured_class, nested_data):

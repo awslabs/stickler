@@ -9,7 +9,6 @@ evaluation are separate: only assigned pairs that meet the element model's
 
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from .comparable_field import ComparableField
 from .comparison_helper import ComparisonHelper
 from .hungarian_helper import HungarianHelper
 from .metrics_helper import MetricsHelper
@@ -82,8 +81,6 @@ class StructuredListComparator:
         (
             object_level_metrics,
             matched_pairs,
-            _matched_gt_indices,
-            _matched_pred_indices,
             verdicts,
         ) = self._calculate_object_level_metrics(gt_list, pred_list, match_threshold)
 
@@ -100,7 +97,6 @@ class StructuredListComparator:
             matched_pairs,
             gt_list,
             pred_list,
-            info,
             matching,
             verdicts=verdicts,
             clip=self._list_clip(field_name),
@@ -119,7 +115,6 @@ class StructuredListComparator:
         # Get field-level details for nested structure (but DON'T aggregate to list level)
         # THRESHOLD-GATED RECURSION: Only generate field details for good matches
         field_details = self._calculate_nested_field_metrics(
-            field_name,
             gt_list,
             pred_list,
             matched_pairs,
@@ -180,7 +175,7 @@ class StructuredListComparator:
             match_threshold: Threshold for considering objects as matches
 
         Returns:
-            Object metrics, pairs, matched GT/prediction indices, and pair verdicts.
+            Object metrics, pairs, and pair verdicts.
         """
         # Use Hungarian matching for OBJECT-LEVEL counts
         hungarian_helper = HungarianHelper()
@@ -221,8 +216,6 @@ class StructuredListComparator:
         return (
             object_level_metrics,
             matched_pairs,
-            matched_gt_indices,
-            matched_pred_indices,
             verdicts,
         )
 
@@ -231,7 +224,6 @@ class StructuredListComparator:
         matched_pairs: List[Any],
         gt_list: List["StructuredModel"],
         pred_list: List["StructuredModel"],
-        info: "ComparableField",
         matching: Dict[str, Any] | None = None,
         verdicts: List[bool] | None = None,
         clip: bool = False,
@@ -241,7 +233,6 @@ class StructuredListComparator:
         Args:
             gt_list: Ground truth list
             pred_list: Predicted list
-            info: Field comparison info
             matching: Side map receiving accepted child traversals when reporting
             verdicts: Per-pair acceptance against the element class's
                 ``match_threshold``, aligned with ``matched_pairs``.
@@ -319,7 +310,6 @@ class StructuredListComparator:
 
     def _calculate_nested_field_metrics(
         self,
-        list_field_name: str,
         gt_list: List["StructuredModel"],
         pred_list: List["StructuredModel"],
         matched_pairs: List,
@@ -332,7 +322,6 @@ class StructuredListComparator:
         unmatched items are treated as atomic units without field-level analysis.
 
         Args:
-            list_field_name: Name of the parent list field
             gt_list: Ground truth list
             pred_list: Predicted list
             matched_pairs: List of (gt_idx, pred_idx, similarity) tuples
@@ -563,13 +552,6 @@ class StructuredListComparator:
         self, pair_results: List[Dict[str, Any]]
     ) -> Dict[str, Any]:
         """Recursively aggregate metrics from multiple pair results - handles arbitrary depth."""
-        if not pair_results:
-            return {
-                "overall": {"tp": 0, "fa": 0, "fd": 0, "fp": 0, "tn": 0, "fn": 0},
-                "fields": {},
-            }
-
-        # Initialize the aggregated result
         aggregated = {
             "overall": {"tp": 0, "fa": 0, "fd": 0, "fp": 0, "tn": 0, "fn": 0},
             "fields": {},
@@ -658,10 +640,7 @@ class StructuredListComparator:
         if "fields" in metrics_dict:
             for field_name, field_data in metrics_dict["fields"].items():
                 if "overall" in field_data:
-                    # Hierarchical structure - add derived and recurse
-                    field_data["overall"]["derived"] = (
-                        metrics_helper.calculate_derived_metrics(field_data["overall"])
-                    )
+                    # Hierarchical structure - the recursion adds its derived metrics
                     self._add_derived_metrics_recursively(field_data)  # RECURSIVE CALL
                 elif "tp" in field_data:
                     # Flat structure with metrics - add derived metrics directly

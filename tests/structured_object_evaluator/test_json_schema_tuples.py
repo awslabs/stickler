@@ -281,6 +281,60 @@ def test_a_key_anywhere_inside_an_element_raises(wrap, key):
         _import({"type": "array", "prefixItems": [wrap(KEYED[key])]})
 
 
+@pytest.mark.parametrize("key", KEYED)
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda ref: ref,
+        lambda ref: {"type": "object", "properties": {"b": ref}},
+        lambda ref: {"type": "array", "items": ref},
+        lambda ref: {"$ref": "#/$defs/Alias"},
+        lambda ref: {"$ref": "#/$defs/Holder"},
+    ],
+    ids=["element", "property", "items", "alias", "nested"],
+)
+def test_a_key_in_a_definition_only_an_element_uses_raises(wrap, key):
+    ref = {"$ref": "#/$defs/D"}
+    definitions = {
+        "D": KEYED[key],
+        "Alias": ref,
+        "Holder": {"type": "object", "properties": {"d": ref, "h": {"$ref": "#/$defs/Holder"}}},
+    }
+    with pytest.raises(ValueError, match="is not read on tuple element .*D"):
+        _import(
+            {"type": "array", "prefixItems": [wrap(ref)]}, **{"$defs": definitions}
+        )
+
+
+def test_a_tuple_under_all_of_in_a_definition_an_element_uses_raises():
+    with pytest.raises(ValueError, match="Unsupported allOf .* fixed-length tuple"):
+        _import(
+            {"type": "array", "prefixItems": [{"$ref": "#/$defs/D"}]},
+            **{"$defs": {"D": {"allOf": [PAIR]}}},
+        )
+
+
+@pytest.mark.parametrize("ref", ["#/properties/c", "#/$defs/Holder/properties/d"])
+def test_a_property_an_element_also_references_keeps_its_keys(ref):
+    """The class is built where the property is, whatever else points at it."""
+    StructuredModel.from_json_schema(
+        {
+            "type": "object",
+            "properties": {
+                "t": {"type": "array", "prefixItems": [{"$ref": ref}]},
+                "c": KEYED["model"],
+                "h": {"$ref": "#/$defs/Holder"},
+            },
+            "$defs": {
+                "Holder": {"type": "object", "properties": {"d": KEYED["model"]}},
+                # Nothing uses this one, so nothing it holds is checked.
+                "Unused": {"type": "array", "prefixItems": [{"$ref": "#/$defs/E"}]},
+                "E": KEYED["model"],
+            },
+        }
+    )
+
+
 def test_a_definition_shared_with_an_element_keeps_its_keys():
     card = {"$ref": "#/$defs/Card"}
     model = _import(
