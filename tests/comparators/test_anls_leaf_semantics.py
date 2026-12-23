@@ -224,7 +224,13 @@ class TestValuesWithNoJsonForm:
 
     @pytest.mark.parametrize(
         "value,python_value",
-        [(np.int64(3), 3), (np.float32(2.5), 2.5), (np.bool_(True), True)],
+        [
+            (np.int64(3), 3),
+            (np.float32(2.5), 2.5),
+            (np.float32(12.99), 12.99),
+            (np.longdouble(1.5), 1.5),
+            (np.bool_(True), True),
+        ],
     )
     def test_a_numpy_scalar_is_scored_as_its_python_value(self, value, python_value):
         """pydantic has no serializer for these, so they reached the refusal and
@@ -238,7 +244,21 @@ class TestValuesWithNoJsonForm:
 
     def test_a_different_numpy_scalar_is_still_a_miss(self):
         c = ANLSStarComparator()
-        assert c.compare({"v": np.int64(3)}, {"v": np.int64(4)}) == pytest.approx(0.0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = c.compare({"v": np.int64(3)}, {"v": np.int64(4)})
+        assert result == pytest.approx(0.0)
+
+    def test_a_numpy_scalar_whose_item_is_still_numpy_is_refused(self):
+        """Where long double is wider than float64, `clongdouble.item()` is
+        another `clongdouble`. Returning it made pydantic call the fallback on
+        it again until `compare()` raised."""
+        value = np.clongdouble(1.5)
+        if not isinstance(value.item(), np.generic):
+            pytest.skip("clongdouble has a Python value on this platform")
+        with pytest.warns(UserWarning, match="no JSON representation"):
+            result = ANLSStarComparator().compare({"v": value}, {"v": value})
+        assert result == pytest.approx(0.0)
 
     def test_even_an_object_with_a_good_repr_is_refused(self):
         """The refusal keys on JSON-representability, not on repr quality.

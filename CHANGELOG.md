@@ -111,8 +111,9 @@ Each release links to full notes on the
 - **`ANLSStarComparator` scores a NumPy scalar as its Python value.** A
   `numpy.int64`, `numpy.float32` or `numpy.bool_` inside a `Dict[str, Any]`
   field was refused as having no JSON form, so it warned and scored 0.0
-  against an identical copy. `numpy.float64` already scored, because it
-  subclasses `float`.
+  against an identical copy. A float32 is read by its shortest decimal, so
+  `numpy.float32(12.99)` matches `12.99`. `numpy.float64` already scored,
+  because it subclasses `float`.
 
 - **An `Any` field holding an empty list against a value that is not a list is
   one `field_comparisons` row, `not comparable`.** A number or a boolean raised

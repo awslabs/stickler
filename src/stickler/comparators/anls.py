@@ -80,8 +80,16 @@ def _jsonable_or_unscoreable(value: Any) -> Any:
     from a wrong extraction. The caller needs to know the difference between "your
     prediction was wrong" and "we could not score this at all".
     """
+    if isinstance(value, np.floating):
+        # `.item()` widens float32(12.99) to 12.989999771118164, which misses
+        # "12.99". `str` gives the shortest text that round-trips.
+        return float(str(value))
     if isinstance(value, np.generic):
-        return value.item()
+        item = value.item()
+        # `clongdouble.item()` can be another NumPy scalar, which would come
+        # straight back here until pydantic gives up.
+        if not isinstance(item, np.generic):
+            return item
     warn_once(
         "anls-unscoreable-value",
         f"{type(value).__module__}.{type(value).__qualname__}",
