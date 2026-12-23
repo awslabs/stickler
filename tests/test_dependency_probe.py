@@ -16,6 +16,7 @@ def test_public_probe_aliases_and_core_fuzzy_exports():
     assert comparators._dependency_available is dependencies._dependency_available
     assert comparators.RAPIDFUZZ_AVAILABLE is True
     assert comparators.Fuzz is comparators.FuzzyComparator
+    assert {"Fuzz", "FuzzyComparator"} <= set(comparators.__all__)
     assert comparators.Fuzz("ratio").compare("abc", "abc") == 1.0
 
 
