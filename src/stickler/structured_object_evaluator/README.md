@@ -202,7 +202,7 @@ document_schema = {
     "properties": {
         "title": {
             "type": "string",
-            "x-aws-stickler-comparator": "FuzzyComparator",  # token-based string matching
+            "x-aws-stickler-comparator": "FuzzyComparator",  # fuzzy string matching
             "x-aws-stickler-threshold": 0.8,                 # require 80% similarity
         },
         "priority": {
@@ -233,6 +233,7 @@ result = gt.compare_with(pred)
 - `x-aws-stickler-threshold`: matching threshold, 0.0 to 1.0 (default: a threshold named on the comparator, in `x-aws-stickler-comparator-config` or by a custom comparator's constructor, else the type default). Whichever the field uses must be a number from 0.0 to 1.0, or the import raises `ValueError` naming the model, the field and the key as written
 - `x-aws-stickler-weight`: field importance weight (default: 1.0)
 - `x-aws-stickler-clip-under-threshold`: clip scores below threshold to 0.0 (boolean, default: true; false on a free-form object, an array of them, or an array of models)
+- `x-aws-stickler-required-match`: `required_match` for this field: a pair of array objects whose field does not meet its threshold is never matched (boolean, default: false). Only on a string, integer, number or boolean property
 
 An object with `properties` is scored field by field, so `x-aws-stickler-comparator` has no effect there and warns; only the threshold the comparator names, in `-comparator-config` or its constructor, is read. The comparator stays installed, as on the Python path, so `explain()` reports what the schema wrote. On an array of models `-comparator-config` is not read and warns; `x-aws-stickler-comparator` is accepted only as `LevenshteinComparator`, and any other raises ([#468](https://github.com/awslabs/stickler/issues/468)). The config path does the same for `comparator` and `comparator_config` on `structured_model`, `optional_structured_model` and `list_structured_model`, except that `comparator` on `list_structured_model` raises.
 
@@ -242,8 +243,9 @@ An object with `properties` is scored field by field, so `x-aws-stickler-compara
 - `x-aws-stickler-match-threshold`: the score at which two objects count as the same object (default: 0.7)
 
 The two sets are not interchangeable, and position matters. A field-level key on
-the root, or an object-level key on a scalar field, is not read, so it is
-rejected rather than dropped. An unrecognized or misspelled `x-aws-stickler-*`
+the root, or an object-level key on a node that generates no class (a scalar, or
+an object with no `properties`, on a property, `items` or an `anyOf`/`oneOf`
+arm), is not read, so it is rejected rather than dropped. An unrecognized or misspelled `x-aws-stickler-*`
 key raises and names the closest valid key for that position; unrelated `x-*`
 extensions from other tooling are left alone. A nested `["object", "null"]` or
 `["object"]` node reads the same keys as an `"object"` one; the root must be
@@ -377,7 +379,9 @@ Available comparators:
 
 - `LevenshteinComparator`: String similarity based on edit distance
 - `ExactComparator`: Exact match comparison
-- `FuzzyComparator`: Token-based fuzzy matching, order-independent
+- `FuzzyComparator`: Fuzzy text matching. Word order matters unless `method` is `"token_sort_ratio"` or `"token_set_ratio"`
+- `NormalizedComparator`: Equality after ignoring case, whitespace and punctuation
+- `ANLSStarComparator`: ANLS* score for dicts and nesting whose keys are not declared
 - `NumericComparator`: Numeric comparison with tolerance
 - `AngleComparator`: Angle comparison with wraparound, such as heading or yaw
 - `DateComparator`: Date comparison across formats

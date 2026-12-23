@@ -6,8 +6,6 @@ with configurable comparison strategies and detailed evaluation metrics.
 """
 
 import importlib as _il
-import importlib.util as _ilu
-import sys as _sys
 
 # Zero-config evaluation of vanilla pydantic models (no StructuredModel
 # subclass or schema required). See stickler/auto/README.md.
@@ -46,6 +44,7 @@ from .structured_object_evaluator import (
     compare_json,
     compare_structured_models,
 )
+from .utils.dependencies import _dependency_available
 
 # Optional comparators are PROBED, not imported.
 #
@@ -58,27 +57,6 @@ from .structured_object_evaluator import (
 # `find_spec` answers "is the dependency installed?" without executing the
 # module, so `__all__` stays accurate while the import is deferred to first
 # attribute access via `__getattr__` below.
-
-def _dependency_available(name: str) -> bool:
-    """Whether an optional dependency can be imported, without importing it.
-
-    Checks ``sys.modules`` before the filesystem so a test that injects a mock
-    (see tests/common/comparators/conftest.py) is treated as available, which
-    ``importlib.util.find_spec`` alone would not do.
-    """
-    module = _sys.modules.get(name, False)
-    if module is not None and module is not False:
-        # Present in sys.modules, including a test-injected mock.
-        return True
-    if module is None:
-        # Explicitly blocked (sys.modules[name] = None), which is how tests
-        # simulate a missing dependency.
-        return False
-    try:
-        return _ilu.find_spec(name) is not None
-    except (ImportError, ValueError):
-        return False
-
 
 # `_HAS_LLM`/`LLM_AVAILABLE` mean "strands-agents is installed", which is what
 # gates both __getattr__ below and __all__, and what

@@ -3,12 +3,18 @@ Data extraction utilities for HTML reporting.
 Centralizes data access patterns that were previously duplicated across multiple modules.
 """
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Union
+import math
+from typing import Any, Dict, List, Mapping, Optional, Union, get_args, get_origin
 
 from stickler.utils.optional_annotation import unwrap_optional
 from stickler.utils.process_evaluation import ProcessEvaluation
 
 logger = logging.getLogger(__name__)
+
+def _is_structured_model(value: Any) -> bool:
+    """Whether ``value`` is a ``StructuredModel`` class, without importing the evaluator."""
+    return isinstance(value, type) and hasattr(value, "_get_comparison_info")
+
 
 class DataExtractor:
     """Centralized data extraction utilities for consistent data access patterns."""
@@ -180,6 +186,40 @@ class DataExtractor:
         
         return None
     
+    @staticmethod
+    def extract_applied_threshold(model_schema: type, field_path: str) -> Optional[float]:
+        """
+        The threshold that decides whether a reported field is a match.
+
+        For a list of ``StructuredModel`` that is the element class's
+        ``match_threshold``. For any other field it is the field's own
+        threshold, including the default of a field that sets none.
+
+        Args:
+            model_schema: StructuredModel class the results came from
+            field_path: Field name as reported, dotted for a nested field
+
+        Returns:
+            Threshold, or None if the path is not a field of the schema
+        """
+        threshold = None
+        model = model_schema
+        for name in str(field_path).split("."):
+            if not _is_structured_model(model) or name not in model.model_fields:
+                return None
+            owner = model
+            model, _ = unwrap_optional(owner.model_fields[name].annotation)
+            is_list = get_origin(model) is list
+            if is_list:
+                model, _ = unwrap_optional(next(iter(get_args(model)), None))
+            if is_list and _is_structured_model(model):
+                threshold = model.match_threshold
+            else:
+                threshold = owner._get_comparison_info(name).threshold
+        if threshold is None or not math.isfinite(threshold):
+            return None
+        return float(threshold)
+
     @staticmethod
     def extract_all_field_thresholds(model_schema: type) -> Dict[str, float]:
         """

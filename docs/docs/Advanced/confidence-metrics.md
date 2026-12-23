@@ -76,11 +76,11 @@ Rich values work with nested objects and arrays:
 ### Creating Models with Confidence Data
 
 ```python
-from stickler import StructuredModel, ComparableField
+from stickler import ComparableField, NumericComparator, StructuredModel
 
 class Product(StructuredModel):
     name: str = ComparableField()
-    price: float = ComparableField()
+    price: float = ComparableField(comparator=NumericComparator())
     sku: str = ComparableField()
 
 ground_truth = Product(name="Widget Pro", price=29.99, sku="ABC123")

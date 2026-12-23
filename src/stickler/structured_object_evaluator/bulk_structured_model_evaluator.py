@@ -432,8 +432,13 @@ class BulkStructuredModelEvaluator:
             return None
         # `raw` has the keys `evaluate()` gives it, plus the non-matches.
         raw = dict(comparison_result)
-        rows = raw.pop("field_comparisons", [])
         from stickler.auto import EvalResult
+        from stickler.auto.facade import _reportable
+
+        # Without the excluded fields of a plain model, as in `evaluate()`.
+        rows = _reportable(raw.pop("field_comparisons", []))
+        if raw.get("non_matches"):
+            raw["non_matches"] = _reportable(raw["non_matches"])
 
         return EvalResult(
             raw,

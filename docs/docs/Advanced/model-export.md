@@ -32,8 +32,12 @@ A `Dict` field exports as `{"type": "object"}`, with `additionalProperties` for 
 type, and as `"Dict[str, int]"` in a Stickler config (`"dict"` when a key or value type has no config
 name). Through JSON Schema it re-imports as `dict`, so the value type is not enforced. A
 `default_factory` of `list`, `dict` or `set` on a list or mapping field exports as the value it
-produces (`[]`, `{}`, a set as a list) and re-imports as that default. Any other factory, or one on
-a field exported as a scalar such as `Set[str]`, exports no default and re-imports as `None`.
+produces (`[]`, `{}`, a set as a list) and re-imports as that default. Any other factory, one that
+does not fit the field (`dict` on a list), or one on a field exported as a scalar such as `Set[str]`,
+exports no default and re-imports as `None`. So does a literal list, set or mapping default that does
+not fit the exported type. `to_stickler_config()` writes other literal defaults, except as described below.
+`to_json_schema()` writes one only on a list or mapping field, and only when JSON can hold it; a
+literal on any other field, such as `count: int = 3`, re-imports as `None`.
 
 A `Tuple` of `str`, `int`, `float`, `bool`, `Any` or such tuples exports to a Stickler config as
 its typing string (`"Tuple[float, float, float, float]"`, `"Tuple[int, ...]"`,
@@ -180,8 +184,28 @@ configuration even where those were left at their defaults, and the root carries
 threshold. `price` has no `x-aws-stickler-comparator-config` only because
 `NumericComparator()` was constructed with no arguments to record. Fields declared `Optional` export
 as `{"type": ["string", "null"]}`; see [Optional fields and `null`](dynamic-models.md#optional-fields-and-null).
-Re-importing an export preserves comparison settings. A field that is not required (a bare `T`
-without `default=...`) is currently re-imported as nullable `Optional[T]`.
+Re-importing an export preserves comparison settings. They are the ones the field is scored with, so a
+bare annotation (`name: str`) is written with the defaults it
+[resolves to](../Getting-Started/thresholds-and-metrics.md#precedence-in-one-line), not left for the
+importer's own defaults. A field that is not required is currently re-imported as nullable `Optional[T]`.
+
+### Which fields are required
+
+Pass `default=...` to make a `ComparableField()` required. With no default, a missing field is `None`
+and scores as missing, and `to_json_schema()` leaves the field out of `required`:
+
+```python
+class Doc(StructuredModel):
+    a: str = ComparableField()
+    b: str = ComparableField(default=...)
+
+Doc.to_json_schema()["required"]      # ['b']
+Doc.model_json_schema()["required"]   # ['a', 'b']
+```
+
+`model_json_schema()`, the schema an agent framework sends to a model, goes by the annotation
+instead: every field that is not `Optional` and has no default other than `None` is required. A bare
+annotation such as `name: str` is required in both schemas.
 
 ## to_stickler_config()
 
@@ -319,10 +343,10 @@ assert r1.overall_score == r2.overall_score
 config = Product.to_stickler_config()
 Reconstructed = StructuredModel.model_from_json(config)
 
-# Comparison behavior is identical, except for `required_match`
+# Comparison behavior is identical
 ```
 
-`required_match` is not exported. `to_json_schema()` and `to_stickler_config()` drop it, and the reconstructed model pairs list objects without the veto, so scores and counts can differ from the original.
+A field that sets `required_match` exports it as `"x-aws-stickler-required-match": true` or `"required_match": true`. Other fields leave the key out.
 
 ## Saving and Loading
 
