@@ -150,9 +150,9 @@ The `LLMComparator` sends both values to a Large Language Model and asks it to d
 
 1. A prompt is constructed with both values and optional evaluation guidelines using a Jinja2 template.
 2. The prompt is sent to an LLM via the `strands-agents` library and AWS Bedrock.
-3. The LLM is asked to reply with one word, `true` or `false`.
-4. Only the reply's text blocks are read, so a reasoning model's reasoning is skipped. The reply is normalized: surrounding whitespace, quotes, backticks and markdown emphasis (`*`, `_`) and any trailing `.` `,` `;` `:` `!` `?` are stripped, and case is ignored. Exactly `true` scores 1.0 and exactly `false` scores 0.0, so `**True**.` and `"false"` are read as verdicts.
-5. Any other reply, such as `untrue`, `Not true` or `True, they are equivalent.`, scores 0.0 and emits a `UserWarning` showing the start of the reply. It does not raise, so one verbose reply does not stop a bulk run. A reply with no text block, including one that holds only reasoning, raises `ValueError` from `compare()` and from `compare_with()`.
+3. The LLM is asked for a structured verdict: a single boolean `match` field. `true` scores 1.0 and `false` scores 0.0, whatever text the model adds around it.
+4. If that call fails for any reason but missing AWS credentials or throttling (for example, the model has no tool use), the prompt is sent again with one added line asking for one word, `true` or `false`. Only the reply's text blocks are read, so a reasoning model's reasoning is skipped. The reply is normalized: surrounding whitespace, quotes, backticks and markdown emphasis (`*`, `_`) and any trailing `.` `,` `;` `:` `!` `?` are stripped, and case is ignored. Exactly `true` scores 1.0 and exactly `false` scores 0.0, so `**True**.` and `"false"` are read as verdicts.
+5. Any other text reply, such as `untrue`, `Not true` or `True, they are equivalent.`, scores 0.0 and emits a `UserWarning` showing the start of the reply. It does not raise, so one verbose reply does not stop a bulk run. A text reply with no text block, including one that holds only reasoning, raises `ValueError` from `compare()` and from `compare_with()`.
 
 ### Setup
 
@@ -188,7 +188,7 @@ comparator = LLMComparator(
 )
 ```
 
-Guidelines should only shape the judgment, not the reply format: the model must still answer with one word, and a reply whose text adds reasoning scores 0.0 with a warning (see step 5 above).
+Guidelines should only shape the judgment, not the reply format: on the text fallback the model must still answer with one word, and a reply whose text adds reasoning scores 0.0 with a warning (see step 5 above).
 
 ### Example
 
@@ -239,13 +239,14 @@ comparator = LLMComparator(
 
 details = comparator.get_comparison_details("St. John's Street", "Saint John's St")
 print(details["prompt"])              # The formatted prompt sent to the LLM
-print(details["llm_response"])        # Raw reply, not normalized
+print(details["llm_response"])        # 'true' or 'false' from a structured verdict;
+                                      # else the raw text reply, not normalized
 print(details["comparison_result"])   # Score of that same reply (1.0 or 0.0)
 ```
 
 ### Cost and Latency
 
-- **Latency:** Highest of all comparators. Each comparison requires a full LLM inference call (typically 1--5 seconds depending on the model).
+- **Latency:** Highest of all comparators. Each comparison requires a full LLM inference call (typically 1--5 seconds depending on the model), and can take 2 or 3: one more if the model answers in text and `strands-agents` asks again for the structured verdict, and one more for the text fallback.
 - **Cost:** Bedrock LLM charges apply per input and output token. Costs vary significantly by model. See [AWS Bedrock pricing](https://aws.amazon.com/bedrock/pricing/).
 - **Tip:** Use LLMComparator selectively -- only on fields where simpler comparators cannot capture the required logic. Combine with cheaper comparators for other fields.
 
