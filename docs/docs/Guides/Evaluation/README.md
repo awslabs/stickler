@@ -13,6 +13,8 @@ Stickler gives you fine-grained control over how every field in your structured 
 
 Inference and JSON Schema infer differently, not as two steps of one workflow — see [Choosing a Configuration Path](../../Getting-Started/choosing-a-configuration-path.md).
 
+Both work with `stickler.evaluate(gt, pred)`: a `StructuredModel` is scored exactly as you configured it. It returns a typed result you can print, query by field and save. See [Result Objects](../../API-Reference/results.md).
+
 !!! tip "Evaluating a test set?"
     If you need to evaluate many document pairs (not just one), use **`BulkStructuredModelEvaluator`** — it handles streaming aggregation, progress reporting, and metrics export. See the [Bulk Evaluation](bulk-evaluation.md) guide.
 
@@ -95,6 +97,8 @@ class Det(StructuredModel):
 
 In a `List[Det]`, a `Det` with `cls="tote"` against one with `cls="pallet"` and the same `x` counts as one FN plus one FA, and the list scores `0.0`. Without `required_match` the pair is a TP and the list scores `0.5`.
 
+The veto does not apply to a `Det` held in a `Union` arm, a `Dict` value or a nested list, and applies only sometimes in a list that mixes `Det` with other values. A class with such a field warns when it is defined.
+
 - A required field that is not at or above its resolved threshold (the field's `threshold`, else one named on the comparator, else `0.5`) vetoes the pair before the Hungarian assignment. A threshold of `0.0` never vetoes a pair whose values are both present.
 - A veto takes priority over similarity: the assignment keeps as many allowed pairs as it can, even at lower scores. Mark every field that identifies an object as required. A field that is not required can be traded off by the matcher, so similar objects may be paired with each other.
 - An object left with no allowed partner counts as a False Negative (ground truth) or a False Alarm (prediction), never as a False Discovery, and adds nothing to the list score. The two objects of a vetoed pair can still pair with others: with `label` required, `[a, b]` against `[b, a]` is 2 TP.
@@ -102,7 +106,7 @@ In a `List[Det]`, a `Det` with `cls="tote"` against one with `cls="pallet"` and 
 - When the two objects have different classes, a field required by either class can veto the pair, whichever of them is the ground truth. Each required field is scored ground truth first, as the field itself is.
 - Only `str`, `int`, `float` and `bool` fields (optionally `Optional`) may be required, and a class may not hold a nested `StructuredModel` field whose class has required fields. Both raise `ValueError` when the class is defined, or, for a nested class defined further down, when the class is rebuilt, at the latest on its first instantiation. Only a direct, `Optional` or `Annotated` nested field is checked; one reached through a `Dict` or a `Union` is not, and its required fields are ignored.
 - The veto applies where objects are paired in a `List[StructuredModel]`. A single nested object has no pairing step, so it is not vetoed. Neither are the objects in a `List[List[Det]]`, which compares each inner list as one value. A list that mixes objects with primitives is paired as objects, with the veto, only when the ground truth list's first element that is not `None` is an object.
-- The setting is Python only: `to_json_schema()` and `to_stickler_config()` do not write it, and `model_from_json()` and `from_json_schema()` do not read it.
+- In a JSON Schema the key is `x-aws-stickler-required-match`, and in a Stickler config it is `required_match`. Both exports write it and both imports read it, with the same field rules.
 
 ### Example Model
 
@@ -218,6 +222,7 @@ Add these extensions to any property in your JSON Schema to control comparison b
 | `x-aws-stickler-threshold` | number (0.0--1.0) | see below | Match classification cutoff. Read on a scalar, an object, and an array of scalars. **Ignored on an array of models** -- an array whose `items` declare `properties` -- where pairing is gated by the element class's `x-aws-stickler-match-threshold`, and a declared value from 0.0 to 1.0 other than 0.5 warns there (in Python, `ComparableField(threshold=...)` on a `List[StructuredModel]` raises `ValueError`); any other value raises, naming `x-aws-stickler-match-threshold`. Read, not ignored, on an array of free-form `{"type": "object"}` items |
 | `x-aws-stickler-weight` | number (> 0.0) | 1.0 | Field importance multiplier |
 | `x-aws-stickler-clip-under-threshold` | boolean | `true`; `false` on a free-form object, an array of them, or an array of models | Zero out scores below threshold. An inferred property takes it from inference (see below) |
+| `x-aws-stickler-required-match` | boolean | `false` | `required_match` for this property, with the same field rules. See [How Each Parameter Affects Scoring](#how-each-parameter-affects-scoring) |
 | `x-aws-stickler-model-name` | string | `"DynamicModel"` | Name of the generated Python class (root level) |
 | `x-aws-stickler-match-threshold` | number (0.0--1.0) | 0.7 | Model-level matching threshold for Hungarian algorithm (root level) |
 | `x-aws-stickler-infer-unspecified` | boolean | `false` | Infer a comparator, threshold, weight and clip setting for any property that names none, using the same rules `stickler.evaluate()` uses (root level) |

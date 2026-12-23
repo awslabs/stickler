@@ -32,26 +32,7 @@
     options:
       heading_level: 3
 
-::: stickler.auto.facade.EvalResult
-    options:
-      heading_level: 3
-
-## EvalResult attributes
-
-Set in `__init__` from the raw comparison dict, so they do not appear in the generated signature
-above:
-
-| Attribute | Type | Value |
-| --- | --- | --- |
-| `overall_score` | `float` | Weighted average of all field scores |
-| `field_scores` | `dict[str, float]` | Per-field score, after threshold clipping |
-| `precision` | `float` | `cm_precision` from the overall confusion matrix |
-| `recall` | `float` | `cm_recall` |
-| `f1` | `float` | `cm_f1` |
-| `accuracy` | `float` | `cm_accuracy` |
-| `matched` | `bool` | `overall_score >= match_threshold` (see [Meeting a Threshold](../Getting-Started/thresholds-and-metrics.md#meeting-a-threshold)). A convenience roll-up, not a per-field guarantee: individual fields can be below their thresholds while `matched` is `True`. Read `field_scores` or the confusion matrix for that. |
-| `confusion_matrix` | `dict` | The full confusion-matrix subtree |
-| `raw` | `dict` | The unmodified `compare_with()` result |
+`evaluate()` returns an `EvalResult`. See [Result Objects](results.md).
 
 ## Auditing the inferred config
 
@@ -67,12 +48,21 @@ result.explain()["invoice_id"]
  'threshold': 1.0,
  'weight': 1.0,
  'clip_under_threshold': True,
+ 'required_match': False,
  'source': 'name-token',
  'why': ['type:str -> LevenshteinComparator@0.7',
          'name-token:invoice_id -> ExactComparator@1.0'],
  'score': 0.0,
  'raw_similarity': 0.0}
 ```
+
+When a field with some similarity still scores `0.0`, the entry also has a `verdict` naming the
+threshold that caused it, such as `'raw 0.56 < threshold 0.85 -> clipped to 0.0'`. A list of models
+is not clipped at its own `threshold`, so its verdict names what did apply: the items' own field
+thresholds, or their `match_threshold` when the list sets `clip_under_threshold`.
+
+`required_match` is `True` only for a `StructuredModel` field that sets it
+([Evaluation](../Guides/Evaluation/README.md#how-each-parameter-affects-scoring)). It is never inferred.
 
 `why` is the ordered trail: the type signal fired first, then the name token overrode it. Calling
 `explain()` on the `EvalSpec` instead omits `score` and `raw_similarity`, since no pair has been

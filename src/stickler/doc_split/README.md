@@ -26,7 +26,7 @@ Continuous clustering + ordering metrics from the DocSplit paper.
 
 | Metric | What it measures |
 |--------|-----------------|
-| V-measure | Homogeneity × completeness of page clustering |
+| V-measure | Harmonic mean of homogeneity and completeness of page clustering |
 | Rand Index | Pairwise clustering similarity |
 | Kendall's Tau | Page ordering correlation per document group |
 | Packet Score | α · S_clustering + β · S_ordering |

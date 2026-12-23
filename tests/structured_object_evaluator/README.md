@@ -14,4 +14,7 @@ threshold or `match_threshold` that is not a number from 0.0 to 1.0 raises on
 the class, config and schema paths, forward references included, with one
 message, and that a `Decimal`, `Fraction` or numpy number in range loads as a
 `float`.
+To check that a comparison does no extra work, bound its comparator calls with the
+`comparator_calls` fixture in `conftest.py`, not its duration: a time limit fails on
+a busy runner.
 See `../README.md` for general test conventions.

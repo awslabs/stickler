@@ -14,9 +14,11 @@ import stickler
 
 result = stickler.evaluate(ground_truth, prediction)
 
-print(result.overall_score)   # weighted similarity in [0, 1]
-print(result.f1)              # precision/recall/F1 are right there too
-print(result.field_scores)    # per-field breakdown
+print(result)                 # verdict, what failed and why, every field
+
+result.overall_score          # weighted similarity in [0, 1]
+result.f1                     # precision, recall and accuracy too
+result.failures               # each wrong value: expected, predicted, reason
 ```
 
 That's the whole integration. `ground_truth` and `prediction` are ordinary Pydantic instances of the same model.
@@ -86,17 +88,34 @@ prediction = Invoice(
 
 result = stickler.evaluate(ground_truth, prediction)
 
-print(f"Overall: {result.overall_score:.3f}")   # 0.857
-print(f"F1:      {result.f1:.3f}")               # 0.933
-print(result.field_scores)
+print(result)
 ```
 
 ```text
-Overall: 0.857
-F1:      0.933
-{'invoice_id': 1.0, 'vendor_name': 0.0, 'invoice_date': 1.0,
- 'total_amount': 1.0, 'priority': 1.0, 'notes': 1.0, 'line_items': 0.996}
+EvalResult: matched
+  overall_score 0.857 (match_threshold 0.7)
+  precision 0.875  recall 1.000  f1 0.933  (tp 7, fd 1, fa 0, fn 0, tn 0)
+
+  failures: 1
+    vendor_name: below threshold (0.562 < 0.85)
+      expected 'Acme Corporation'
+      got      'Acme Corp'
+
+  field          score     f1   tp  fd  fa  fn  tn
+  invoice_id     1.000  1.000    1   0   0   0   0
+  vendor_name    0.000  0.000    0   1   0   0   0
+  invoice_date   1.000  1.000    1   0   0   0   0
+  total_amount   1.000  1.000    1   0   0   0   0
+  priority       1.000  1.000    1   0   0   0   0
+  notes          1.000  1.000    1   0   0   0   0
+  line_items     0.996  1.000    2   0   0   0   0
+    sku              -  1.000    2   0   0   0   0
+    description      -  1.000    2   0   0   0   0
+    quantity         -  1.000    2   0   0   0   0
+    unit_price       -  1.000    2   0   0   0   0
 ```
+
+Inside a list, a field has counts but no score of its own, so `score` shows `-`.
 
 Notice what happened with **zero configuration**:
 
@@ -107,6 +126,23 @@ Notice what happened with **zero configuration**:
 - `notes` ("Net 30 payment terms" vs "net 30 terms") matched with **fuzzy** text matching, so reworded free text still counts.
 - `line_items` scored **0.996** even though the list was reordered. Stickler pairs list elements optimally (Hungarian matching) rather than comparing by position.
 - `vendor_name` scored **0.0**, and that's the interesting one. Read on.
+
+## Use the result in code
+
+`print` is for reading. Everything it shows is a typed attribute, and the shape is the same for every document:
+
+```python
+result.matched                       # True: overall_score is at least 0.7
+result["vendor_name"].threshold_applied_score   # 0.0
+result["line_items.sku"].f1          # 1.0, one field across every list item
+
+for row in result.failures:
+    print(row.expected_key, row.expected_value, row.actual_value, row.reason)
+
+saved = result.model_dump_json()     # stickler.EvalResult.model_validate_json(saved) loads it
+```
+
+See [Result Objects](../API-Reference/results.md) for every attribute, and for recipes such as gating a build or loading results into pandas.
 
 ## Every decision is inspectable
 
@@ -222,6 +258,7 @@ By default every field weighs the same (`weight=1.0`), because business-critical
 ## Next steps
 
 - **Deciding between inference and JSON Schema?** See [Choosing a Configuration Path](choosing-a-configuration-path.md).
+- **Reading or saving a result?** See [Result Objects](../API-Reference/results.md).
 - **Understanding thresholds and metrics?** See [Thresholds and Metrics](thresholds-and-metrics.md).
 - **Evaluating a Strands agent?** See [Evaluating a Strands Agent](../Guides/Use-Cases/evaluate-strands-agent.md).
 - **Scoring a whole test set?** See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md).

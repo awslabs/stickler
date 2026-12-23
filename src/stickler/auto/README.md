@@ -10,7 +10,9 @@ import stickler
 pred = agent.structured_output(Invoice, "Extract the invoice: ...")
 result = stickler.evaluate(ground_truth, pred)
 result.overall_score, result.precision, result.recall, result.f1, result.field_scores
-result.explain()   # per-field {comparator, threshold, weight, source, why}
+print(result)      # verdict, failures with reasons, every field
+result.failures, result["billing.city"].f1
+result.explain()   # per-field {comparator, threshold, weight, clip_under_threshold, required_match, source, why}
 ```
 
 ## Why it exists
@@ -18,10 +20,9 @@ result.explain()   # per-field {comparator, threshold, weight, source, why}
 The two pre-existing entry points lose information from real pydantic models:
 
 - `StructuredModel.from_json_schema(Model.model_json_schema())` supports
-  nullable `Optional` schemas, but not general multi-type unions, and silently
-  degrades enums and `datetime` to bare strings. It also enforces the schema's
-  `required` list at construction, so it rejects a prediction that omits such a
-  field instead of scoring the miss
+  nullable `Optional` schemas, but not general multi-type unions. It also
+  enforces the schema's `required` list at construction, so it rejects a
+  prediction that omits such a field instead of scoring the miss
   ([#214](https://github.com/awslabs/stickler/issues/214)) — and a shape-only
   schema carries no comparison configuration, so the rebuilt model gets default
   thresholds, weights and comparators.
@@ -35,7 +36,9 @@ and infers a real per-field comparator, so "unconfigured" already means
 
 ## Architecture
 
-Three modules, one pipeline:
+Three modules, one pipeline. The types inside `EvalResult` (`FieldResult`,
+`FieldComparison`, `Counts`), the code that builds them from a `compare_with()` dict,
+and the metric formula are in `stickler/results.py`:
 
 | Module | Responsibility |
 |---|---|
@@ -57,11 +60,17 @@ by design.
 
 Pipeline: `model_fields` → infer `InferredSpec` per field → `ComparableField`
 tuples → `create_model_from_fields` (cached) → `from_json(model_dump(mode="json"))`
-for gt & pred → `compare_with(include_confusion_matrix=True)` → `EvalResult`.
+for gt & pred → `compare_with(include_confusion_matrix=True, document_field_comparisons=True)` →
+`EvalResult`. The rows are typed as `field_comparisons` and removed from `raw`.
 
-A single `compare_with(include_confusion_matrix=True, add_derived_metrics=True)`
-call yields both `field_scores`/`overall_score` **and** precision/recall/f1/accuracy
+That single call yields both `field_scores`/`overall_score` **and** precision/recall/f1/accuracy
 (under `confusion_matrix.overall.derived.cm_*`), so no second comparison is needed.
+
+`EvalResult.fields` holds every path in `explain()`, plus paths found only in the
+data (a model inside an `Any` field). The docstring under each field is the source for
+the API reference and the JSON Schema snapshot,
+`docs/docs/API-Reference/eval-result.schema.json`. After an intended change, run
+`python tests/auto/test_typed_result.py` to update the snapshot.
 
 ## Inference precedence (per field, first match wins)
 
@@ -123,9 +132,8 @@ Every decision is recorded in `InferredSpec.provenance` and surfaced by
   `weight_hints=True`.
 - **Semantic / BERT / LLM are never auto-selected.** They need embeddings/creds
   and would surprise as a silent default.
-- **Unavailable comparators degrade.** If `rapidfuzz` (Fuzzy) or
-  `python-dateutil` (Date) is missing, the field falls back to Levenshtein/Exact
-  and the degrade is recorded in provenance.
+- **Unavailable comparators degrade.** If a comparator cannot be constructed,
+  the field falls back to Levenshtein/Exact and the degrade is recorded in provenance.
 
 ## Wire-form normalization
 

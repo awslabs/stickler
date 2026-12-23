@@ -56,7 +56,6 @@ from ..comparators.structured import StructuredModelComparator
 from ..structured_object_evaluator.models.comparable_field import ComparableField
 from ..structured_object_evaluator.models.comparator_registry import (
     create_comparator,
-    get_global_registry,
 )
 from ..structured_object_evaluator.models.model_factory import ModelFactory
 from ..structured_object_evaluator.models.structured_model import StructuredModel
@@ -163,14 +162,12 @@ def specs_for(
         structured_model_for(
             cls, weight_hints=weight_hints, match_threshold=match_threshold
         )
-    registry = get_global_registry()
     result: Dict[str, InferredSpec] = {}
     _collect_specs(
         cls,
         "",
         weight_hints,
         match_threshold,
-        registry,
         result,
         set(),
     )
@@ -194,7 +191,6 @@ def _collect_specs(
     prefix: str,
     weight_hints: bool,
     match_threshold: float,
-    registry,
     result: Dict[str, InferredSpec],
     _visiting: set,
 ) -> None:
@@ -211,23 +207,7 @@ def _collect_specs(
             kind = _field_kind(annotation)
             if is_structured:
                 info = cls._get_comparison_info(name)
-                comparator = getattr(info, "comparator", None)
-                if kind == "model":
-                    comp_name = (
-                        type(comparator).__name__
-                        if comparator
-                        else "StructuredModelComparator"
-                    )
-                elif kind == "model_list":
-                    comp_name = (
-                        type(comparator).__name__
-                        if comparator
-                        else "Hungarian (per-element StructuredModel)"
-                    )
-                else:
-                    comp_name = (
-                        type(comparator).__name__ if comparator else "default"
-                    )
+                comp_name = type(info.comparator).__name__
                 # A config-driven field whose parameters were inferred carries the
                 # reasoning that produced them. Reporting every such field as
                 # "explicit" claimed the author chose values they never wrote,
@@ -239,6 +219,7 @@ def _collect_specs(
                     threshold=info.threshold,
                     weight=info.weight,
                     clip_under_threshold=info.clip_under_threshold,
+                    required_match=name in cls._required_match_fields,
                     provenance=list(inferred_trail)
                     if inferred_trail
                     else ["explicit: configured on the StructuredModel class"],
@@ -249,7 +230,6 @@ def _collect_specs(
                         f"{path}.",
                         weight_hints,
                         match_threshold,
-                        registry,
                         result,
                         _visiting,
                     )
@@ -260,7 +240,6 @@ def _collect_specs(
                         f"{path}.",
                         weight_hints,
                         match_threshold,
-                        registry,
                         result,
                         _visiting,
                     )
@@ -276,7 +255,6 @@ def _collect_specs(
                     f"{path}.",
                     weight_hints,
                     match_threshold,
-                    registry,
                     result,
                     _visiting,
                 )
@@ -292,7 +270,6 @@ def _collect_specs(
                     f"{path}.",
                     weight_hints,
                     match_threshold,
-                    registry,
                     result,
                     _visiting,
                 )
@@ -300,9 +277,7 @@ def _collect_specs(
                 # Report the element spec (the same one _field_definition
                 # installs) so the audit trail matches the built model.
                 element, _ = unwrap_optional(_list_element(annotation))
-                spec = _primitive_spec(
-                    name, element, weight_hints, registry, match_threshold
-                )
+                spec = _primitive_spec(name, element, weight_hints, match_threshold)
                 spec.provenance.insert(0, "list: spec applies to each element")
                 result[path] = spec
             else:
@@ -310,7 +285,6 @@ def _collect_specs(
                     name,
                     field_info,
                     weight_hints=weight_hints,
-                    registry=registry,
                     match_threshold=match_threshold,
                 )
     finally:
@@ -394,7 +368,6 @@ def _build(
         )
     _building.add(cls)
     try:
-        registry = get_global_registry()
         field_definitions: Dict[str, Tuple[Any, Any]] = {}
 
         for name, field_info in cls.model_fields.items():
@@ -410,7 +383,6 @@ def _build(
                 field_info,
                 weight_hints=weight_hints,
                 match_threshold=match_threshold,
-                registry=registry,
                 _building=_building,
                 # The class name anchors the path, so a refusal one level down
                 # reads `Holder.pt` rather than a bare `pt`. It goes deeper than
@@ -443,7 +415,6 @@ def _field_definition(
     *,
     weight_hints: bool,
     match_threshold: float,
-    registry,
     _building: set,
     _path: str = "",
 ) -> Tuple[Any, Any]:
@@ -511,9 +482,7 @@ def _field_definition(
 
     if kind == "primitive_list":
         element, element_optional = unwrap_optional(_list_element(annotation))
-        spec = _primitive_spec(
-            name, element, weight_hints, registry, match_threshold
-        )
+        spec = _primitive_spec(name, element, weight_hints, match_threshold)
         wire = _scalar_wire_type(element)
         element_type = Optional[wire] if element_optional else wire
         list_type = List[element_type]
@@ -527,7 +496,6 @@ def _field_definition(
         name,
         field_info,
         weight_hints=weight_hints,
-        registry=registry,
         match_threshold=match_threshold,
     )
     wire = _scalar_wire_type(annotation)
@@ -568,7 +536,6 @@ def _primitive_spec(
     name: str,
     element: Any,
     weight_hints: bool,
-    registry,
     match_threshold: Optional[float] = None,
 ) -> InferredSpec:
     """Infer a spec for the *element* type of a primitive list."""
@@ -577,7 +544,6 @@ def _primitive_spec(
         name,
         dummy,
         weight_hints=weight_hints,
-        registry=registry,
         match_threshold=match_threshold,
     )
 
@@ -717,7 +683,7 @@ def _valid_identifier(name: str) -> str:
     cleaned = "".join(ch if (ch.isalnum() or ch == "_") else "_" for ch in name)
     if not cleaned or not cleaned[0].isalpha() and cleaned[0] != "_":
         cleaned = f"M_{cleaned}"
-    return cleaned or "DynamicModelEval"
+    return cleaned
 
 
 def _cache_key(weight_hints: bool, match_threshold: float) -> Tuple:
