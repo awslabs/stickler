@@ -132,9 +132,8 @@ Every decision is recorded in `InferredSpec.provenance` and surfaced by
   `weight_hints=True`.
 - **Semantic / BERT / LLM are never auto-selected.** They need embeddings/creds
   and would surprise as a silent default.
-- **Unavailable comparators degrade.** If `rapidfuzz` (Fuzzy) or
-  `python-dateutil` (Date) is missing, the field falls back to Levenshtein/Exact
-  and the degrade is recorded in provenance.
+- **Unavailable comparators degrade.** If a comparator cannot be constructed,
+  the field falls back to Levenshtein/Exact and the degrade is recorded in provenance.
 
 ## Wire-form normalization
 
