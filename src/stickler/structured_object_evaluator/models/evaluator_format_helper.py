@@ -247,6 +247,11 @@ class EvaluatorFormatHelper:
         """
         items_metrics = []
 
+        # An `Any` field can hold a list on one side and something else on the
+        # other. There are no item pairs to report then.
+        if not isinstance(gt_list, list) or not isinstance(pred_list, list):
+            return items_metrics
+
         if not gt_list or not pred_list:
             return items_metrics
 

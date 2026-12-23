@@ -15,6 +15,7 @@ from .aggregate_metrics_calculator import AggregateMetricsCalculator
 from .derived_metrics_calculator import DerivedMetricsCalculator
 from .null_helper import NullHelper
 from .reporting_context import ReportingContext
+from .score_change_notice import ScoreChange
 
 if TYPE_CHECKING:
     from .confidence import ConfidenceMetric
@@ -79,6 +80,11 @@ class ComparisonEngine:
         self._dispatcher = None
         self._non_match_collector = None
         self._field_comparison_collector = None
+
+        # Whether the 1.3.0 rule for absent fields would move this object's
+        # compare_with() score, and its compare() score. See score_change_notice.
+        self.score_moves = False
+        self.raw_moves = False
 
     @property
     def dispatcher(self):
@@ -206,6 +212,7 @@ class ComparisonEngine:
         total_weight = 0.0
         scored_fields = 0
         unasked_fields = 0
+        change = ScoreChange()
 
         for field_name in self.model.__class__.model_fields:
             if field_name == "extra_fields":
@@ -241,9 +248,11 @@ class ComparisonEngine:
                 threshold_applied_score = field_result["threshold_applied_score"]
                 total_score += threshold_applied_score * weight
                 total_weight += weight
+                change.add(field_result, threshold_applied_score, weight)
 
         if _nested_scores is not None:
             _nested_scores.update(dispatcher.field_comparator.nested_scores)
+        self._note_score_change(change, dispatcher, result["fields"])
 
         # Handle hallucinated fields (extra fields) as False Alarms
         extra_fields_fa = self._count_extra_fields_as_false_alarms(other)
@@ -253,11 +262,23 @@ class ComparisonEngine:
         # Calculate overall similarity score from percolated scores
         if total_weight > 0:
             result["overall"]["similarity_score"] = total_score / total_weight
-        elif unasked_fields and not scored_fields:
-            # Only unasked decisions: nothing disagreed, as compare() also says.
+        elif not scored_fields and (unasked_fields or not result["fields"]):
+            # Only unasked decisions, or no fields: nothing disagreed, as
+            # compare() also says.
             result["overall"]["similarity_score"] = 1.0
 
         return result
+
+    def _note_score_change(
+        self, change: ScoreChange, dispatcher: Any, fields: Dict[str, Any]
+    ) -> None:
+        """Set ``score_moves`` and ``raw_moves`` from the finished traversal."""
+        moving_fields, raw_moving_fields = dispatcher.moving_fields()
+        self.raw_moves = any(fields[name]["weight"] > 0 for name in raw_moving_fields)
+        self.score_moves = change.moves() or any(
+            fields[name]["weight"] > 0 and fields[name]["threshold_applied_score"] > 0
+            for name in moving_fields
+        )
 
     def compare_with(
         self,
@@ -357,6 +378,7 @@ class ComparisonEngine:
         # Extract overall metrics
         overall_result = recursive_result["overall"]
         overall_score = overall_result.get("similarity_score", 0.0)
+        self.unclipped_score = self._unclipped_score(recursive_result)
 
         # Build basic result structure
         result = {
@@ -548,6 +570,27 @@ class ComparisonEngine:
         
 
         return result
+
+    def _unclipped_score(self, recursive_result: Dict[str, Any]) -> float:
+        """``overall_score`` with no field clipped.
+
+        The same weighted mean, over each field's ``raw_similarity_score``. Not
+        :meth:`StructuredModel.compare`, which leaves out a field absent on both
+        sides and so can fall below ``overall_score``.
+        """
+        total_score = total_weight = 0.0
+        for field_name, field_result in recursive_result["fields"].items():
+            if getattr(self.model, field_name) is None and self._is_decision_field(
+                field_name
+            ):
+                continue
+            if "similarity_score" in field_result and "weight" in field_result:
+                weight = field_result["weight"]
+                total_score += field_result["raw_similarity_score"] * weight
+                total_weight += weight
+        if total_weight > 0:
+            return total_score / total_weight
+        return recursive_result["overall"]["similarity_score"]
 
     def _aggregate_to_overall(self, field_result: dict, overall: dict) -> None:
         """Simple aggregation to overall metrics.

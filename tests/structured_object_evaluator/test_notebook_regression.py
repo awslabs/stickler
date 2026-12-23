@@ -160,9 +160,6 @@ def test_notebook_attributes_name_tp_count():
 
 
 if __name__ == "__main__":
-    print("\n" + "=" * 50)
-
-    # Then run the actual test that should fail
     try:
         test_notebook_attributes_name_tp_count()
         print("✓ Test passed - regression is fixed!")

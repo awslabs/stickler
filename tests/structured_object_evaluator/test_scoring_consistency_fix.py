@@ -148,7 +148,6 @@ class TestScoringConsistencyFix:
             "Difference calculation should produce a valid result"
         )
 
-
     def test_expected_behavior_after_fix(self):
         """Test what we expect to happen after the scoring fix is applied."""
 

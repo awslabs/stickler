@@ -1,6 +1,7 @@
 """Typed parts of an evaluation result, and the one metric formula behind them.
 
-``EvalResult`` (``stickler.auto.facade``) is built from these. The docstring under
+``EvalResult`` (``stickler.auto.facade``) and ``ProcessEvaluation``
+(``stickler.utils.process_evaluation``) are built from these. The docstring under
 each field is its documentation everywhere: the API reference, the JSON Schema
 (``use_attribute_docstrings``) and editor tooltips.
 
@@ -9,8 +10,19 @@ Imports nothing from ``stickler``, so any module can use it without a cycle.
 
 from __future__ import annotations
 
+import difflib
 import re
-from typing import Any, Collection, Dict, List, Literal, Mapping, Optional
+from typing import (
+    Any,
+    Collection,
+    Dict,
+    Iterable,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Union,
+)
 
 from pydantic import BaseModel, ConfigDict, computed_field, field_serializer
 from pydantic_core import to_jsonable_python
@@ -75,6 +87,22 @@ class _Rates:
     def accuracy(self) -> float:
         """``(tp + tn) / (tp + tn + fp + fn)``. 0.0 when there are no counts."""
         return self._rate("cm_accuracy")
+
+
+class _ByPath:
+    """``result[path]`` and ``path in result`` over ``fields``."""
+
+    def __getitem__(self, path: str) -> Any:
+        """``fields[path]``, suggesting the closest path when there is none."""
+        try:
+            return self.fields[path]
+        except KeyError:
+            close = difflib.get_close_matches(str(path), self.fields, n=1)
+            hint = f" Did you mean {close[0]!r}?" if close else ""
+            raise KeyError(f"no field {path!r}.{hint}") from None
+
+    def __contains__(self, path: object) -> bool:
+        return path in self.fields
 
 
 class Counts(_Rates, BaseModel):
@@ -184,6 +212,85 @@ class FieldComparison(BaseModel):
         return to_jsonable_python(value, fallback=repr)
 
 
+class FieldMetrics(_Rates, BaseModel):
+    """One field's totals over every document in a bulk run.
+
+    ``precision``, ``recall``, ``f1`` and ``accuracy`` read ``overall``.
+    """
+
+    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
+
+    path: str
+    """Dotted path without list positions: ``line_items.description`` covers that
+    field in every item of every document."""
+    overall: Counts = Counts()
+    """Counts summed over the documents, by the rules of ``FieldResult.overall``.
+    All zero when no document had the field."""
+    mean_score: Optional[float] = None
+    """Mean of the field's score over the documents that scored it. ``None`` when none
+    did, and for a value inside a list. For an object or list inside a list, each
+    document contributes only its first matched item."""
+
+    def _rate_counts(self) -> Counts:
+        return self.overall
+
+
+class DocumentSummary(_Rates, BaseModel):
+    """One document's line in a bulk run.
+
+    ``precision``, ``recall``, ``f1`` and ``accuracy`` read ``overall``.
+    """
+
+    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
+
+    doc_id: Union[str, int]
+    """The id passed to ``update()``, or ``doc_<n>`` when there was none."""
+    overall_score: Optional[float] = None
+    """The document's ``overall_score``. ``None`` when it has no finite score."""
+    matched: Optional[bool] = None
+    """Whether ``overall_score`` meets the schema's ``match_threshold``. ``None``
+    without a score or a ``target_schema``."""
+    overall: Counts = Counts()
+    """The document's counts, as in ``EvalResult.overall``."""
+
+    def _rate_counts(self) -> Counts:
+        return self.overall
+
+
+def counts_from_metrics(metrics: Optional[Mapping[str, Any]]) -> Counts:
+    """``Counts`` from a bulk ``metrics`` or ``field_metrics`` entry.
+
+    An entry with ``fp`` but no ``fd``/``fa`` split, which only hand-written ones
+    have, counts the unexplained ``fp`` as ``fd`` so the rates still agree.
+    """
+    metrics = metrics or {}
+    counts = {
+        key: int(metrics[key])
+        for key in ("tp", "fp", "fd", "fa", "fn", "tn")
+        if isinstance(metrics.get(key), (int, float))
+    }
+    unsplit = counts.pop("fp", 0) - counts.get("fd", 0) - counts.get("fa", 0)
+    if unsplit > 0:
+        counts["fd"] = counts.get("fd", 0) + unsplit
+    return Counts(**counts)
+
+
+def build_field_metrics(
+    paths: Iterable[str], field_metrics: Mapping[str, Mapping[str, Any]]
+) -> Dict[str, FieldMetrics]:
+    """Type each ``field_metrics`` entry. A path without one gets zero counts."""
+    out = {}
+    for path in paths:
+        entry = field_metrics.get(path)
+        entry = entry if isinstance(entry, Mapping) else {}
+        out[path] = FieldMetrics(
+            path=path,
+            overall=counts_from_metrics(entry),
+            mean_score=entry.get("mean_score"),
+        )
+    return out
+
+
 def build_field_comparisons(rows: List[Mapping[str, Any]]) -> List[FieldComparison]:
     """Type ``compare_with()``'s ``field_comparisons`` rows."""
     return [
@@ -193,6 +300,20 @@ def build_field_comparisons(rows: List[Mapping[str, Any]]) -> List[FieldComparis
         )
         for row in rows
     ]
+
+
+def _ancestors(path: str) -> List[str]:
+    parts = path.split(".")
+    return [".".join(parts[:i]) for i in range(1, len(parts))]
+
+
+def merge_paths(schema: Collection[str], data: Iterable[str]) -> List[str]:
+    """Schema paths in order, with each path found only in the data after its parent."""
+    paths = list(dict.fromkeys([*schema, *data]))
+    if len(paths) > len(schema):
+        position = {path: i for i, path in enumerate(paths)}
+        paths.sort(key=lambda p: [position.get(a, -1) for a in [*_ancestors(p), p]])
+    return paths
 
 
 def build_fields(
@@ -218,23 +339,11 @@ def build_fields(
 
     walk(raw.get("confusion_matrix") or {}, "")
 
-    def ancestors(path: str) -> List[str]:
-        parts = path.split(".")
-        return [".".join(parts[:i]) for i in range(1, len(parts))]
-
-    paths = list(
-        dict.fromkeys([*schema, *nodes, *(c.schema_path for c in comparisons)])
-    )
-    if len(paths) > len(schema):
-        # Keep a path found only in the data next to its parent.
-        position = {path: i for i, path in enumerate(paths)}
-        paths.sort(key=lambda p: [position.get(a, -1) for a in [*ancestors(p), p]])
-
     fields = {}
-    for path in paths:
+    for path in merge_paths(schema, [*nodes, *(c.schema_path for c in comparisons)]):
         node = nodes.get(path, {})
         overall = Counts._of(node.get("overall"))
-        in_list = any(schema.get(a, {}).get("kind") == "list" for a in ancestors(path))
+        in_list = any(schema.get(a, {}).get("kind") == "list" for a in _ancestors(path))
         # The engine scores an unasked decision but counts nothing for it, and gives
         # an object inside a list the score of the first pair only.
         unasked = path in decisions and overall == Counts()
@@ -270,6 +379,57 @@ def _partly_wrong(result: Any) -> List[str]:
     ]
 
 
+def _rates_line(result: Any) -> str:
+    c = result.overall
+    return (
+        f"  precision {result.precision:.3f}  recall {result.recall:.3f}  "
+        f"f1 {result.f1:.3f}  (tp {c.tp}, fd {c.fd}, fa {c.fa}, fn {c.fn}, tn {c.tn})"
+    )
+
+
+def _field_table(fields: Mapping[str, Any], heading: str, score: str) -> List[str]:
+    """One row per field, indented by depth. ``score`` names the attribute shown."""
+    labels = {p: "  " * p.count(".") + p.rsplit(".", 1)[-1] for p in fields}
+    width = max([len(label) for label in labels.values()] + [5])
+    rows = [(labels[p], getattr(f, score), f.f1, f.overall) for p, f in fields.items()]
+    # Wide enough for the largest count, and never narrower than for one document.
+    n = max([len(str(v)) for *_, c in rows for v in (c.tp, c.fd, c.fa, c.fn, c.tn)] + [3])
+    lines = [
+        f"  {'field':{width}}  {heading:>5}     f1  "
+        + " ".join(f"{key:>{n}}" for key in ("tp", "fd", "fa", "fn", "tn"))
+    ]
+    for label, value, f1, c in rows:
+        shown = "-" if value is None else f"{value:.3f}"
+        counts = " ".join(f"{v:>{n}}" for v in (c.tp, c.fd, c.fa, c.fn, c.tn))
+        lines.append(f"  {label:{width}}  {shown:>5}  {f1:.3f}  {counts}")
+    return lines
+
+
+def render_bulk(result: Any, max_documents: int = 5) -> str:
+    """The text ``print(ProcessEvaluation)`` shows: totals, worst documents, fields."""
+    count = result.document_count or 0
+    title = f"ProcessEvaluation: {count} document{'' if count == 1 else 's'}"
+    if result.errors:
+        title += f", {len(result.errors)} errors (see result.errors)"
+    lines = [
+        title,
+        f"  weighted_overall_score {result.weighted_overall_score:.3f}",
+        _rates_line(result),
+    ]
+    worst = sorted(
+        (d for d in result.documents or () if d.overall_score is not None and d.overall_score < 1),
+        key=lambda d: d.overall_score,
+    )
+    if worst:
+        shown = worst[:max_documents]
+        width = max(len(str(d.doc_id)) for d in shown)
+        lines += ["", "  lowest scores:"]
+        lines += [f"    {d.doc_id!s:{width}}  {d.overall_score:.3f}" for d in shown]
+        if len(worst) > max_documents:
+            lines.append(f"    ... {len(worst) - max_documents} more below 1.0")
+    return "\n".join([*lines, "", *_field_table(result.fields, "mean", "mean_score")])
+
+
 def render(result: Any, max_failures: int = 10) -> str:
     """The text ``print(EvalResult)`` shows: verdict, failures, then every field."""
 
@@ -277,17 +437,12 @@ def render(result: Any, max_failures: int = 10) -> str:
         text = repr(to_jsonable_python(value, fallback=repr))
         return text if len(text) <= 60 else text[:57] + "..."
 
-    def number(value: Optional[float]) -> str:
-        return "-" if value is None else f"{value:.3f}"
-
-    c = result.overall
     title = "EvalResult" if result.doc_id is None else f"EvalResult {result.doc_id}"
     lines = [
         f"{title}: {'matched' if result.matched else 'not matched'}",
         f"  overall_score {result.overall_score:.3f} "
         f"(match_threshold {result.match_threshold:g})",
-        f"  precision {result.precision:.3f}  recall {result.recall:.3f}  "
-        f"f1 {result.f1:.3f}  (tp {c.tp}, fd {c.fd}, fa {c.fa}, fn {c.fn}, tn {c.tn})",
+        _rates_line(result),
         "",
     ]
     failures = result.failures
@@ -310,13 +465,6 @@ def render(result: Any, max_failures: int = 10) -> str:
             "See result.non_matches"
         )
 
-    labels = {p: "  " * p.count(".") + p.rsplit(".", 1)[-1] for p in result.fields}
-    width = max([len(label) for label in labels.values()] + [5])
-    lines += ["", f"  {'field':{width}}  score     f1   tp  fd  fa  fn  tn"]
-    for path, field in result.fields.items():
-        c = field.overall
-        lines.append(
-            f"  {labels[path]:{width}}  {number(field.threshold_applied_score):>5}  "
-            f"{field.f1:.3f}  {c.tp:>3} {c.fd:>3} {c.fa:>3} {c.fn:>3} {c.tn:>3}"
-        )
-    return "\n".join(lines)
+    return "\n".join(
+        [*lines, "", *_field_table(result.fields, "score", "threshold_applied_score")]
+    )

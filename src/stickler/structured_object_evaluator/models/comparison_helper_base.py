@@ -79,8 +79,7 @@ class ComparisonHelperBase(ABC):
                 )
                 matched_pairs_with_scores = hungarian_info["matched_pairs"]
             else:
-                # Direct helper calls use the scoring matcher, but do not emit
-                # selected-pair warnings a second time.
+                # Direct helper calls use the scoring matcher.
                 matched_pairs_with_scores = _match_non_structured_lists(
                     gt_list, pred_list, comparator, threshold=match_threshold
                 )

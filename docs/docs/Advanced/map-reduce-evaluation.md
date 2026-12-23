@@ -37,9 +37,7 @@ for doc_id, gt_json, pred_json in your_dataset:
 ## Reduce Step
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator
 
 evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
 
@@ -52,7 +50,7 @@ with open("results.jsonl") as f:
         )
 
 result = evaluator.compute()
-print(f"F1: {result.metrics['cm_f1']:.3f}")
+print(f"F1: {result.f1:.3f}")
 print(f"AUROC: {result.confidence_metrics['overall']['auroc']['value']}")
 print(f"Coverage: {result.confidence_metrics['coverage']}")
 ```

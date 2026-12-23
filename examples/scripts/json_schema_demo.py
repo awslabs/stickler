@@ -11,6 +11,7 @@ Key Features:
 - Full evaluation with confusion matrices and metrics
 """
 
+import stickler
 from stickler import StructuredModel
 
 
@@ -59,11 +60,11 @@ def basic_json_schema_example():
     prediction = Product(**prediction_json)
     
     # Compare
-    result = ground_truth.compare_with(prediction)
+    result = stickler.evaluate(ground_truth, prediction)
     
-    print(f"\nOverall Score: {result['overall_score']:.3f}")
+    print(f"\nOverall Score: {result.overall_score:.3f}")
     print("\nField Scores:")
-    for field, score in result['field_scores'].items():
+    for field, score in result.field_scores.items():
         print(f"  {field}: {score:.3f}")
     
     print("\n")
@@ -135,22 +136,17 @@ def nested_json_schema_example():
     prediction = Invoice(**prediction_json)
     
     # Compare with detailed metrics
-    result = ground_truth.compare_with(
-        prediction,
-        include_confusion_matrix=True
-    )
+    result = stickler.evaluate(ground_truth, prediction)
     
-    print(f"\nOverall Score: {result['overall_score']:.3f}")
-    print(f"\nCustomer Score: {result['field_scores']['customer']:.3f}")
-    print(f"Items Score: {result['field_scores']['items']:.3f}")
+    print(f"\nOverall Score: {result.overall_score:.3f}")
+    print(f"\nCustomer Score: {result.field_scores['customer']:.3f}")
+    print(f"Items Score: {result.field_scores['items']:.3f}")
     
     # Show confusion matrix summary
-    if 'confusion_matrix' in result:
-        cm = result['confusion_matrix']['overall']
-        print("\nOverall Confusion Matrix:")
-        print(f"  True Positives: {cm.get('true_positives', cm.get('tp', 0))}")
-        print(f"  False Positives: {cm.get('false_positives', cm.get('fp', 0))}")
-        print(f"  False Negatives: {cm.get('false_negatives', cm.get('fn', 0))}")
+    print("\nOverall Confusion Matrix:")
+    print(f"  True Positives: {result.overall.tp}")
+    print(f"  False Positives: {result.overall.fp}")
+    print(f"  False Negatives: {result.overall.fn}")
     
     print("\n")
 
@@ -210,11 +206,11 @@ def custom_extensions_example():
     prediction = Document(**prediction_json)
     
     # Compare
-    result = ground_truth.compare_with(prediction)
+    result = stickler.evaluate(ground_truth, prediction)
     
-    print(f"\nOverall Score: {result['overall_score']:.3f}")
+    print(f"\nOverall Score: {result.overall_score:.3f}")
     print("\nField Scores:")
-    for field, score in result['field_scores'].items():
+    for field, score in result.field_scores.items():
         print(f"  {field}: {score:.3f}")
     
     print("\nNote: The 'title' field uses fuzzy matching, so the typo")
@@ -313,16 +309,13 @@ def real_world_api_schema_example():
     prediction = APIResponse(**prediction_json)
     
     # Compare with full metrics
-    result = ground_truth.compare_with(
-        prediction,
-        include_confusion_matrix=True
-    )
+    result = stickler.evaluate(ground_truth, prediction)
     
-    print(f"\nOverall Score: {result['overall_score']:.3f}")
+    print(f"\nOverall Score: {result.overall_score:.3f}")
     print("\nTop-level Field Scores:")
     for field in ['status', 'data', 'metadata']:
-        if field in result['field_scores']:
-            print(f"  {field}: {result['field_scores'][field]:.3f}")
+        if field in result.field_scores:
+            print(f"  {field}: {result.field_scores[field]:.3f}")
     
     print("\nNote: The 'data' field score reflects differences in nested")
     print("profile.age and missing permissions array item.")
@@ -470,25 +463,20 @@ def advanced_extensions_and_refs_example():
     prediction = ECommerceOrder(**prediction_json)
     
     # Compare with detailed metrics
-    result = ground_truth.compare_with(
-        prediction,
-        include_confusion_matrix=True
-    )
+    result = stickler.evaluate(ground_truth, prediction)
     
-    print(f"\nOverall Score: {result['overall_score']:.3f}")
+    print(f"\nOverall Score: {result.overall_score:.3f}")
     
     print("\nTop-level Field Scores:")
     for field in ['order_id', 'customer', 'shipping_address', 'total_amount', 'items']:
-        if field in result['field_scores']:
-            print(f"  {field}: {result['field_scores'][field]:.3f}")
+        if field in result.field_scores:
+            print(f"  {field}: {result.field_scores[field]:.3f}")
     
     # Show confusion matrix summary
-    if 'confusion_matrix' in result:
-        cm = result['confusion_matrix']['overall']
-        print("\nOverall Confusion Matrix:")
-        print(f"  True Positives: {cm.get('true_positives', cm.get('tp', 0))}")
-        print(f"  False Positives: {cm.get('false_positives', cm.get('fp', 0))}")
-        print(f"  False Negatives: {cm.get('false_negatives', cm.get('fn', 0))}")
+    print("\nOverall Confusion Matrix:")
+    print(f"  True Positives: {result.overall.tp}")
+    print(f"  False Positives: {result.overall.fp}")
+    print(f"  False Negatives: {result.overall.fn}")
 
 
 def main():
@@ -518,7 +506,7 @@ Key Takeaways:
    - x-aws-stickler-weight: Adjust field importance in scoring
    Keys are matched exactly and validated per position, so a misspelling
    raises and names the closest valid key instead of being dropped.
-4. Full compatibility with compare_with() for evaluation and metrics
+4. Works with stickler.evaluate() for evaluation and metrics
 5. Works seamlessly with existing StructuredModel features
 
 For more information, see the README documentation.

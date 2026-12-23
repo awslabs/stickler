@@ -48,6 +48,7 @@ result.explain()["invoice_id"]
  'threshold': 1.0,
  'weight': 1.0,
  'clip_under_threshold': True,
+ 'required_match': False,
  'source': 'name-token',
  'why': ['type:str -> LevenshteinComparator@0.7',
          'name-token:invoice_id -> ExactComparator@1.0'],
@@ -55,9 +56,34 @@ result.explain()["invoice_id"]
  'raw_similarity': 0.0}
 ```
 
+When a field with some similarity still scores `0.0`, the entry also has a `verdict` naming the
+threshold that caused it, such as `'raw 0.56 < threshold 0.85 -> clipped to 0.0'`. A list of models
+is not clipped at its own `threshold`, so its verdict names what did apply: the items' own field
+thresholds, or their `match_threshold` when the list sets `clip_under_threshold`.
+
+`required_match` is `True` only for a `StructuredModel` field that sets it
+([Evaluation](../Guides/Evaluation/README.md#how-each-parameter-affects-scoring)). It is never inferred.
+
 `why` is the ordered trail: the type signal fired first, then the name token overrode it. Calling
 `explain()` on the `EvalSpec` instead omits `score` and `raw_similarity`, since no pair has been
 scored yet — use it to review the configuration before running a dataset.
+
+## Excluded fields
+
+A plain model's `Field(exclude=True)` is not evaluated, at any depth. It is outside the model's
+output, like a reasoning trace or an internal note, so it is not scored, not listed by `explain()`,
+and its value does not reach `non_matches` or a report.
+
+- **`exclude_if`** is decided per value. A value it keeps is scored, and a value it omits is absent,
+  like `None`.
+- **A nested model whose fields are all excluded** is scored only on whether it is present.
+- **A `StructuredModel`**, given directly or as a field or list of a plain model, is used as
+  configured: its excluded fields are compared, as in `compare_with()`, and a mismatch shows their
+  values.
+- **`StructuredModel.from_pydantic()`** keeps an excluded field. `model_dump()` omits it, so in rows
+  built from dumps it is absent on both sides, which scores 1.0, or raises if it is required.
+
+To score an excluded field, evaluate a `StructuredModel` that declares it.
 
 ## Inference
 
