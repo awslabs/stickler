@@ -43,6 +43,14 @@ Each release links to full notes on the
   Existing attributes keep their values. `Counts`, `FieldResult` and
   `FieldComparison` are exported from `stickler`
   ([#728](https://github.com/awslabs/stickler/issues/728)).
+- **`BulkStructuredModelEvaluator` returns typed results too.** `compute()` has
+  `overall`, `fields`, `f1`, `weighted_overall_score` and `result["billing.city"]`
+  lookup beside the existing dicts, whose values are unchanged, and
+  `print(result)` shows a report. `update()` returns the document's `EvalResult`
+  (it returned `None`), and `keep_documents=True` adds one summary per document
+  as `result.documents`. `BulkStructuredModelEvaluator`, `FieldMetrics` and
+  `DocumentSummary` are exported from `stickler`
+  ([#728](https://github.com/awslabs/stickler/issues/728)).
 
 - **Bulk results are typed too.** `BulkStructuredModelEvaluator.compute()` returns
   a `ProcessEvaluation` with `overall`, `fields`, `weighted_overall_score`,
