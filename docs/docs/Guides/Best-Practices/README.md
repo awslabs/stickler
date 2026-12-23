@@ -216,7 +216,7 @@ class FlatInvoice(StructuredModel):
     invoice_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)
     vendor_name: str = ComparableField(comparator=LevenshteinComparator(), weight=1.5)
     vendor_address: str = ComparableField(comparator=LevenshteinComparator(), weight=1.0)
-    total_amount: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=2.5)
+    total_amount: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=2.5)
 ```
 
 ### Use nested models for naturally hierarchical data
@@ -228,7 +228,7 @@ class LineItem(StructuredModel):
     match_threshold = 0.7  # Minimum similarity for Hungarian pairing
 
     description: str = ComparableField(comparator=FuzzyComparator(), weight=1.0)
-    amount: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=1.5)
+    amount: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=1.5)
 
 class Invoice(StructuredModel):
     invoice_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)

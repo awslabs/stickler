@@ -95,5 +95,5 @@ metrics = evaluator.compute().accumulator_metrics["bbox_map_metrics"]
 Single-document sanity check: `gt.compare_with(pred, add_bbox_metrics=True)` nests
 the same structure under the `bbox_metrics` result key.
 
-See the [Bounding Box mAP Metrics](../../../../../../docs/docs/Advanced/bbox-map-metrics.md)
+See the [Bounding Box mAP Metrics](../../../../../docs/docs/Advanced/bbox-map-metrics.md)
 docs page for the full guide.

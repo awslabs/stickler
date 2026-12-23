@@ -107,9 +107,14 @@ The `x-aws-stickler-*` extensions control comparison behavior on each property:
 | `x-aws-stickler-threshold` | Match threshold (0.0--1.0). Read on a scalar, an object, and an array of scalars; **ignored on an array of models** -- an array whose `items` declare `properties` -- where the element class's `x-aws-stickler-match-threshold` is the gate. Read, not ignored, on an array of free-form `{"type": "object"}` items, which become `List[dict]` | `0.8` |
 | `x-aws-stickler-weight` | Field importance weight | `2.0` |
 | `x-aws-stickler-clip-under-threshold` | Zero out scores below threshold. Defaults to `false` on a free-form object or an array of them, so a comparator such as `ANLSStarComparator` keeps its partial credit; the default `ExactComparator` scores each object `0.0` or `1.0`, so clipping does not change them. Also defaults to `false` on an array of models, where `true` scores an item below the element class's `x-aws-stickler-match-threshold` `0.0` | `true` |
+| `x-aws-stickler-required-match` | Veto the pair when objects in an array are matched and this property does not meet its threshold. See [`required_match`](../Guides/Evaluation/README.md#how-each-parameter-affects-scoring). Defaults to `false` | `true` |
 | `x-aws-stickler-model-name` | Class name (object-level) | `"Invoice"` |
 | `x-aws-stickler-match-threshold` | Hungarian match threshold (object-level) | `0.75` |
 | `x-aws-stickler-infer-unspecified` | Infer comparators for properties that name none (object-level). See [Inferring unspecified fields](#inferring-unspecified-fields) | `true` |
+
+The object-level keys configure the class an object with `properties` generates. On anything
+else, such as a free-form `{"type": "object"}`, a mapping, a scalar or an `allOf`, on a property,
+`items` or an `anyOf`/`oneOf` arm, they raise.
 
 A nested object typed `["object", "null"]` or `["object"]` reads the same keys as one
 typed `"object"`.
@@ -193,6 +198,7 @@ choice, while field names never do:
 | `const` | ExactComparator | 1.0 |
 | `array` (objects) | Hungarian matching | 0.5, pairing elements at 0.7 |
 | `array` (primitives) | the element's row, applied per element | the element's |
+| `array` with `prefixItems` | ExactComparator, on the whole array | 1.0 |
 | `object` | Recursive comparison | 0.7 |
 | `object` with no `properties` | ExactComparator | 1.0 |
 
@@ -202,6 +208,14 @@ parser maps to a distinct Python type: `date`, `date-time`, `time`, `uri` and
 `ExactComparator` at 1.0, the fallback for a type with no row of its own -- **not**
 the `string` row. Every other `format`, `email` and `ipv4` among them, is parsed as
 plain `str` and does fall to the `string` row.
+
+An array with `prefixItems` and no `items` (or `"items": false`) is a fixed-length tuple:
+`{"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}]}` builds
+`Tuple[float, float]`. Every element is required, whatever `minItems` says, and a `maxItems` other
+than the number of `prefixItems` raises. The tuple is compared as one value, so extensions go on the
+property, and one anywhere inside an element raises. An object inside a tuple is read as `dict`. A
+tuple as an `allOf` arm raises. With an `items` schema beside it, `prefixItems` is ignored and the
+array is a list of `items`.
 
 These defaults are **not** the same as the ones `stickler.evaluate()` infers, which
 are tuned per type: a `number` gets `0.95` there rather than `0.5`. See
@@ -371,7 +385,8 @@ Person = StructuredModel.model_from_json(person_config)
     "weight": 1.0,
     "required": true,
     "default": null,
-    "clip_under_threshold": true
+    "clip_under_threshold": true,
+    "required_match": false
 }
 ```
 
