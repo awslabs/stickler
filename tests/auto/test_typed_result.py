@@ -300,6 +300,15 @@ def test_dict_to_attribute_table_is_correct():
     script = "\n".join(
         [
             re.search(r"## Example\n\n```python\n(.*?)```", page, re.S)[1],
+            # The page's own pair has equal values in several columns, so a row
+            # naming the wrong one would pass. Here they all differ.
+            "home = Address(street='12 Main Street', city='Boston')",
+            "items = [Item(description=d, quantity=1) for d in ('cable', 'lamp', 'desk', 'pen')]",
+            "expected = Invoice(vendor='Acme Corporation', billing=home, items=items)",
+            "predicted = Invoice(vendor='Acme Inc', items=items[:3],",
+            "    billing=home.model_copy(update={'city': 'Denver'}))",
+            "result = stickler.evaluate(expected, predicted)",
+            "assert len({result.f1, result.precision, result.recall}) == 3",
             "cls = stickler.StructuredModel.from_pydantic(Invoice)",
             "raw = cls(**expected.model_dump()).compare_with(cls(**predicted.model_dump()),",
             "    include_confusion_matrix=True, document_field_comparisons=True)",

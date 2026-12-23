@@ -90,7 +90,7 @@ When evaluating structured outputs:
    to see what failed, and read result.failures in code
 5. Use BulkStructuredModelEvaluator for batch processing
 6. Call gt.compare_with(pred, ...) only for confidence metrics,
-   bounding-box metrics or map/reduce
+   bounding-box metrics, recall_with_fd or map/reduce
 ```
 
 These instructions give an AI agent enough context to use Stickler effectively without needing to read the full documentation.

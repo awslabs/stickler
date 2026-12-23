@@ -99,7 +99,7 @@ print(f"Line Items: {result.field_scores['line_items']:.3f}")  # 0.926 - Hungari
 print(result)  # verdict, what failed and why, every field
 ```
 
-`evaluate()` is the call to start with, for plain Pydantic models and `StructuredModel`s alike. For confidence metrics, bounding-box metrics or map/reduce, use `compare_with()`: see [Which call do I use?](https://awslabs.github.io/stickler/Guides/Evaluation/#which-call-do-i-use)
+`evaluate()` is the call to start with, for plain Pydantic models and `StructuredModel`s alike. For confidence metrics, bounding-box metrics, `recall_with_fd` or map/reduce, use `compare_with()`: see [Which call do I use?](https://awslabs.github.io/stickler/Guides/Evaluation/#which-call-do-i-use)
 
 ### Requirements
 - Python 3.10 or later
