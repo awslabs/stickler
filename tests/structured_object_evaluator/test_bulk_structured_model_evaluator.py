@@ -1674,3 +1674,136 @@ class TestLegacyStateMigration:
         cov = result.confidence_metrics["coverage"]
         assert cov["fields_with_confidence"] == 3
         assert cov["fields_total"] == 4
+
+
+class TestDeterministicFieldMetricsOrder:
+    """field_metrics must preserve first-seen key order regardless of PYTHONHASHSEED (#781)."""
+
+    def test_field_metrics_preserves_first_seen_order_non_alphabetical(self):
+        evaluator = BulkStructuredModelEvaluator()
+        comparison = {
+            "confusion_matrix": {
+                "overall": {"tp": 4, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                "fields": {
+                    "zeta": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "alpha": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "middle": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "beta": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "score_only_z": {"threshold_applied_score": 0.9},
+                    "score_only_a": {"threshold_applied_score": 0.5},
+                },
+            }
+        }
+
+        evaluator.update_from_comparison_result(comparison, doc_id="doc_0")
+        result = evaluator.compute()
+
+        expected = ["zeta", "alpha", "middle", "beta", "score_only_z", "score_only_a"]
+        actual = list(result.field_metrics.keys())
+        assert actual == expected
+        assert actual != sorted(expected)
+        assert result.field_metrics["score_only_z"]["mean_score"] == 0.9
+        assert result.field_metrics["score_only_a"]["mean_score"] == 0.5
+
+    def test_field_metrics_order_stable_across_pythonhashseed(self):
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        repo_src = str(Path(__file__).resolve().parents[2] / "src")
+        script = (
+            "import json\n"
+            "from stickler.comparators.exact import ExactComparator\n"
+            "from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (\n"
+            "    BulkStructuredModelEvaluator,\n"
+            ")\n"
+            "from stickler.structured_object_evaluator.models.comparable_field import ComparableField\n"
+            "from stickler.structured_object_evaluator.models.structured_model import StructuredModel\n"
+            "class M(StructuredModel):\n"
+            "    f0: str = ComparableField(comparator=ExactComparator(), threshold=1.0)\n"
+            "    f1: str = ComparableField(comparator=ExactComparator(), threshold=1.0)\n"
+            "    f2: str = ComparableField(comparator=ExactComparator(), threshold=1.0)\n"
+            "    f3: str = ComparableField(comparator=ExactComparator(), threshold=1.0)\n"
+            "    f4: str = ComparableField(comparator=ExactComparator(), threshold=1.0)\n"
+            "    f5: str = ComparableField(comparator=ExactComparator(), threshold=1.0)\n"
+            "ev = BulkStructuredModelEvaluator(target_schema=M)\n"
+            "doc = M(f0='a', f1='b', f2='c', f3='d', f4='e', f5='f')\n"
+            "ev.update(doc, doc, doc_id='doc_0')\n"
+            "print(json.dumps(list(ev.compute().field_metrics.keys())))\n"
+        )
+
+        orders = []
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": repo_src}
+            proc = subprocess.run(
+                [sys.executable, "-c", script],
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            orders.append(json.loads(proc.stdout.strip()))
+
+        assert orders[0] == orders[1]
+        assert orders[0] == ["f0", "f1", "f2", "f3", "f4", "f5"]
+
+    def test_field_metrics_first_seen_order_on_incremental_updates_and_merge(self):
+        ev1 = BulkStructuredModelEvaluator()
+        ev1.update_from_comparison_result(
+            {
+                "confusion_matrix": {
+                    "overall": {"tp": 2, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "fields": {
+                        "z_first": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                        "m_second": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    },
+                }
+            },
+            doc_id="doc_1",
+        )
+        ev1.update_from_comparison_result(
+            {
+                "confusion_matrix": {
+                    "overall": {"tp": 2, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "fields": {
+                        "m_second": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                        "a_third": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    },
+                }
+            },
+            doc_id="doc_2",
+        )
+        assert list(ev1.get_current_metrics().field_metrics.keys()) == [
+            "z_first",
+            "m_second",
+            "a_third",
+        ]
+
+        ev2 = BulkStructuredModelEvaluator()
+        ev2.update_from_comparison_result(
+            {
+                "confusion_matrix": {
+                    "overall": {"tp": 3, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "fields": {
+                        "a_third": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                        "b_fourth": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                        "z_first": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    },
+                }
+            },
+            doc_id="doc_3",
+        )
+
+        ev1.merge_state(ev2.get_state())
+        result = ev1.compute()
+        assert list(result.field_metrics.keys()) == [
+            "z_first",
+            "m_second",
+            "a_third",
+            "b_fourth",
+        ]
+        assert result.field_metrics["z_first"]["tp"] == 2
+        assert result.field_metrics["m_second"]["tp"] == 2
+        assert result.field_metrics["a_third"]["tp"] == 2
+        assert result.field_metrics["b_fourth"]["tp"] == 1
