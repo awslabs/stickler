@@ -142,6 +142,14 @@ Each release links to full notes on the
   a float between 0.0 and 1.0. Scores such as 1.5 now raise `ValueError`
   beyond a rounding allowance of `1e-6`. Semantic and BERT comparators
   now clip scores to this interval, including negative cosine similarities.
+- **`raw_similarity_score` on a `List[StructuredModel]` is unclipped inside each
+  item, and `explain()` says why such a list scored 0.0.** It averaged each
+  item's `overall_score`, whose fields were already clipped at their own
+  thresholds: `banana` against `banxxx` at a field threshold of 0.9 reported
+  `0.0` and now reports `0.5`. `explain()` gives the list a `verdict` naming
+  the thresholds that applied. Upgrade note: `raw_similarity_score`, and
+  `raw_similarity` in `explain()`, can rise on these lists. Scores and counts
+  do not change ([#437](https://github.com/awslabs/stickler/issues/437)).
 - **`LLMComparator` no longer raises `KeyError: 'text'` when the reply does not
   start with a text block**, as with a reasoning model that sends
   `reasoningContent` first. The verdict is read from the reply's text blocks; a

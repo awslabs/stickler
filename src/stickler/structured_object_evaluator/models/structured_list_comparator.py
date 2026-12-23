@@ -250,17 +250,18 @@ class StructuredListComparator:
 
         Returns:
             ``(score, raw_score)``, each between 0.0 and 1.0. ``score`` is the
-            field's score. ``raw_score`` is the same coverage-scaled mean with
-            no pair clipped, and is reported as ``raw_similarity_score`` only.
-            Each pair's score is the item's own ``overall_score``, which has
-            already clipped the item's fields, so ``raw_score`` is unclipped at
-            the list level only (#437).
+            field's score, from each item's own ``overall_score``.
+            ``raw_score`` is the same coverage-scaled mean with no pair, and no
+            field of an item, clipped. It is reported as
+            ``raw_similarity_score`` only. An item whose class overrides
+            ``compare_with()`` reports one score, which counts in both.
         """
         from .comparison_engine import ComparisonEngine
         from .structured_model import StructuredModel
 
         # Reuse the already-matched pairs instead of re-running Hungarian matching.
         threshold_corrected_pairs = []
+        unclipped_pairs = []
         moved_pairs: List[bool] = []
         for pair_index, (gt_idx, pred_idx, raw_score) in enumerate(matched_pairs):
             if gt_idx < len(gt_list) and pred_idx < len(pred_list):
@@ -277,19 +278,23 @@ class StructuredListComparator:
                     individual_result = engine.compare_with(
                         pred_item, _report_context=child_context
                     )
+                    unclipped_score = engine.unclipped_score
                     moved_pairs.append(engine.score_moves)
                 else:
                     # Preserve custom compare_with overrides, which may not
                     # expose an internal traversal for report reuse.
                     individual_result = gt_item.compare_with(pred_item)
+                    unclipped_score = individual_result["overall_score"]
                     moved_pairs.append(False)
                 threshold_applied_score = individual_result["overall_score"]
+                unclipped_pairs.append((gt_idx, pred_idx, unclipped_score))
 
                 threshold_corrected_pairs.append(
                     (gt_idx, pred_idx, threshold_applied_score)
                 )
             else:
                 threshold_corrected_pairs.append((gt_idx, pred_idx, raw_score))
+                unclipped_pairs.append((gt_idx, pred_idx, raw_score))
                 moved_pairs.append(False)
         
         # Feeds the score only: counts come from `verdicts` (the element
@@ -299,7 +304,9 @@ class StructuredListComparator:
         match_result = ComparisonHelper.unordered_list_metrics(
             threshold_corrected_pairs, gt_list, pred_list, classification_threshold
         )
-        raw_score = match_result.get("raw_overall_score", 0.0)
+        raw_score = ComparisonHelper.unordered_list_metrics(
+            unclipped_pairs, gt_list, pred_list, classification_threshold
+        ).get("raw_overall_score", 0.0)
 
         # `clip_under_threshold` on the list field: a pair the element class's
         # `match_threshold` rejected (an FD, per `verdicts`) contributes 0.0
