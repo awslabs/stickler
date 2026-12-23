@@ -278,10 +278,17 @@ misconfiguration to notice.
 misbehaves. This is one broken value rather than a "low thresholds are risky"
 heuristic, which is why the warning fires only for `0.0`.
 
-What is genuinely invariant at `0.0` is that **no false discovery can ever be
-reported**, since FD means "compared and scored below threshold" and nothing
-scores below `0.0`. Perfect precision and recall are *not* invariant, and it is
-worth knowing why, because it is easy to over-claim here. Unmatched items are not
+What is genuinely invariant at `0.0` is that **no compared pair can be a
+false discovery**, since FD means "compared and scored below threshold" and
+nothing scores below `0.0`. One kind of pair is still an FD at `0.0`, as at
+every threshold: a pair the field cannot compare, such as a scalar against
+a list or a dict, or two objects the field cannot score as one. The confusion
+matrix counts one FD without applying the threshold. For a top-level or
+nested-model field, the `field_comparisons` row reports `match: False` with
+reason `not comparable`, except for empty or all-`None` lists, which follow
+the separate unmatched-item reporting path.
+Perfect precision and recall are *not* invariant either, and it is worth
+knowing why, because it is easy to over-claim here. Unmatched items are not
 subject to any threshold, so:
 
 - 2 ground-truth objects against 3 predictions still yields an FA, giving
@@ -311,6 +318,15 @@ does not emit one per document.
 ## Sparse Objects
 
 Worth knowing if your objects are mostly empty most of the time.
+
+!!! warning "Changes in 1.3.0"
+
+    From 1.3.0, a field absent on both sides carries no weight in `overall_score`.
+    The first comparison this would affect emits a `FutureWarning`. Before
+    upgrading, re-check any threshold you apply to `overall_score`, `matched` or
+    `weighted_overall_score`: in the ten-field example below, `overall_score` goes
+    from `0.9` to `0.0` and `matched` becomes `False`. A perfect extraction still
+    scores `1.0`, and `accuracy` still credits correct absence.
 
 A field absent on **both** sides scores `1.0` and carries its full weight. That is
 the right call on its own terms: a value the model correctly left blank is a value
@@ -454,7 +470,7 @@ Accuracy  = (TP + TN) / Total   = 5 / 7           = 0.714
 Recall (with FD) = TP / (TP + FN + FD) = 5 / (5 + 1 + 1) = 0.714
 ```
 
-These counts are `confusion_matrix["aggregate"]`, the leaves. `result.f1` and bulk `cm_f1` read `confusion_matrix["overall"]`, which counts this example's top-level fields and list pairs: TP 3, FD 2, FN 1, F1 0.667. See [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate).
+These counts are `result.aggregate`, the leaves (`confusion_matrix["aggregate"]` in the dictionary). `result.f1` and bulk `cm_f1` read `overall`, which counts this example's top-level fields and list pairs: TP 3, FD 2, FN 1, F1 0.667. See [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate).
 
 ---
 

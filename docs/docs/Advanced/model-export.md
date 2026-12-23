@@ -83,7 +83,30 @@ schema = Product.to_json_schema()
 }
 ```
 
-The export is complete, not minimal: every field carries its weight, clip flag, and comparator configuration even where those were left at their defaults, and the root carries its match threshold. `price` has no `x-aws-stickler-comparator-config` only because `NumericComparator()` was constructed with no arguments to record. See [Optional fields and `null`](dynamic-models.md#optional-fields-and-null) for how `Optional` and required fields export and re-import.
+The export is complete, not minimal: every field carries its weight, clip flag, and comparator
+configuration even where those were left at their defaults, and the root carries its match
+threshold. `price` has no `x-aws-stickler-comparator-config` only because
+`NumericComparator()` was constructed with no arguments to record. See
+[Optional fields and `null`](dynamic-models.md#optional-fields-and-null) for how `Optional` and
+required fields export and re-import.
+
+### Which fields are required
+
+Pass `default=...` to make a `ComparableField()` required. With no default, a missing field is `None`
+and scores as missing, and `to_json_schema()` leaves the field out of `required`:
+
+```python
+class Doc(StructuredModel):
+    a: str = ComparableField()
+    b: str = ComparableField(default=...)
+
+Doc.to_json_schema()["required"]      # ['b']
+Doc.model_json_schema()["required"]   # ['a', 'b']
+```
+
+`model_json_schema()`, the schema an agent framework sends to a model, goes by the annotation
+instead: every field that is not `Optional` and has no default other than `None` is required. A bare
+annotation such as `name: str` is required in both schemas.
 
 ## to_stickler_config()
 
@@ -183,16 +206,16 @@ Not every Python type or field option survives export and re-import unchanged:
 
 | Field type or option | JSON Schema export | Config export | Re-imports as | Scores the same? |
 |---|---|---|---|---|
-| `required_match` on a field | Dropped | Dropped | Field without `required_match` | No: list pairs are not vetoed |
 | Plain `BaseModel` or `List[BaseModel]` | `{"type": "object"}` | `"dict"` or `"List[dict]"` | `dict` or `List[dict]` without field coercion | Yes, except inside a nested list |
 | `List[Dict[str, T]]` / `List[Mapping[...]]` | `{"type": "object"}` items | `"List[Dict]"` (from `from_pydantic()`: `"List[Any]"`) | `List[dict]` / `List[Dict]` (JSON Schema rejects non-mappings) | Yes, when inputs are mappings |
 | `Dict[K, V]` | `{"type": "object"}` with `additionalProperties` | `"Dict[K, V]"` or `"dict"` | `dict` (JSON Schema) or `Dict` (config) | Yes, without value coercion in JSON Schema |
-| `Tuple[...]` / `List[Tuple[...]]` | `"string"` (warns) | Typing string for scalar/nested tuples, else `"tuple"` | `str` (JSON Schema) or `Tuple` (config; `...` only as 2nd of 2 args) | Config: yes. JSON Schema: rejects tuples |
+| Fixed-length `Tuple[...]` (e.g. `Tuple[float, float]`) | `array` with `prefixItems`, `minItems`, `maxItems` | Typing string for scalar/nested tuples, else `"tuple"` | `Tuple` (models/mappings inside become `dict`) | Yes |
+| Variable-length `Tuple[int, ...]`, bare `tuple`, or `Tuple[Decimal, int]` | `"string"` (warns) | `"Tuple[int, ...]"` or `"tuple"` | `str` (JSON Schema) or `Tuple` (config; `...` only as 2nd of 2 args) | Config: yes. JSON Schema: rejects tuples |
 | `List[List[T]]` | Nested arrays | `"List[List]"` | Nested list without inner element type | Yes for primitives; plain models become `dict` |
 | `Union` with a model arm, or `List[List[StructuredModel]]` | Raises `ValueError` | Raises `ValueError` | Cannot export (declare one model type, wrap the inner list in its own `StructuredModel`, or omit the field) | N/A |
-| `List[Union[int, str]]` (built-in scalars) | `"string"` items | `"List[Union[int, str]]"` | `List[str]` (JSON Schema) or `List[Union[int, str]]` (config) | Config: yes (`union_mode` resets to smart). JSON Schema: rejects non-strings |
-| Other `Union` without a model arm (`List[Union[Dict, str]]`) | `"string"` items | `"List[Union]"` (re-import rejects) | `List[str]` (JSON Schema) | No |
-| Unmapped scalar types (`Decimal`, `UUID`, `date`, `datetime`, `Set`, `bytes`, `IntEnum`, `Any`, `Union[int, str]`) | `"string"` (warns) | `"str"` (warns; `List[Decimal]` etc. warn and fail on re-import) | `str` (rejects values that are not strings) | No: non-strings are rejected; `Union` of string enums compares values instead of enum names |
+| `Union` / `List[Union[int, str]]` (built-in scalars) | `type` list or `anyOf` (e.g. `["integer", "string"]`) | `"List[Union[int, str]]"` (scalar `Union[int, str]` exports as `"str"`, warns) | `Union[int, str]` / `List[Union[int, str]]` (`union_mode` resets to smart) | Yes (except scalar `Union` in config) |
+| `Union` with tuple arm, unmapped arm, or `List[Model]` arm (`List[Union[Dict, str]]`) | `"string"` (warns) | `"List[Union]"` (re-import rejects) | `str` / `List[str]` (JSON Schema) | No |
+| Unmapped scalar types (`Decimal`, `UUID`, `date`, `datetime`, `Set`, `bytes`, `IntEnum`, `Any`) | `"string"` (warns) | `"str"` (warns; `List[Decimal]` etc. warn and fail on re-import) | `str` (rejects values that are not strings) | No: non-strings are rejected; `Union` of string enums compares values instead of enum names |
 | `Optional` with empty `[]` or `{}` default | Dict: nullable; List: `{"type": "array", "default": []}` (no `null`) | Omits empty default | JSON Schema list: `[]`; Config: nullable with `None` default (`model_dump(mode="json")` shows `null`) | Yes (`None` scores like `[]` or `{}`) |
 | `Optional` with non-empty default (`[1]`, `""`) | String: nullable; List: no `null` | Writes default without nullable flag | Config: non-nullable (rejects `None`) | Config: no on `None` |
 | `List[Model]` with non-empty literal, tuple, or custom `default_factory` | Omits default | Omits default | `Optional` with `None` default | Yes |
@@ -213,7 +236,7 @@ assert FromSchema.to_json_schema()["properties"] == Product.to_json_schema()["pr
 assert FromConfig.to_stickler_config()["fields"] == Product.to_stickler_config()["fields"]
 ```
 
-`required_match` is not exported: `to_json_schema()` and `to_stickler_config()` drop it, so a reconstructed model pairs list objects without the veto.
+A field that sets `required_match` exports it as `"x-aws-stickler-required-match": true` or `"required_match": true`. Other fields leave the key out.
 
 ## Saving and Loading
 
