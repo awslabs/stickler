@@ -5,6 +5,7 @@ drops them. A field the eval model declares but cannot read is blank on both
 sides, and blank against blank is a perfect match.
 """
 
+import json
 from typing import Any, Dict, List, Optional, Union
 
 import pytest
@@ -81,6 +82,78 @@ class TestSerializeByAlias:
         gt, wrong = Holder(doc=gt, docs=[gt]), Holder(doc=wrong, docs=[wrong])
         assert stickler.evaluate(gt, gt).overall_score == 1.0
         assert stickler.evaluate(gt, wrong).overall_score == 0.0
+
+    @pytest.mark.parametrize("serialize_by_alias", [True, False])
+    @pytest.mark.parametrize("populate_by_name", [True, False])
+    def test_a_subclass_instance_is_compared_as_the_declared_class(
+        self, serialize_by_alias, populate_by_name
+    ):
+        class Address(StructuredModel):
+            model_config = ConfigDict(
+                alias_generator=to_camel,
+                populate_by_name=populate_by_name,
+                serialize_by_alias=serialize_by_alias,
+            )
+            zip_code: Optional[str] = ComparableField(default=None)
+
+        class USAddress(Address):
+            plus_four: Optional[str] = ComparableField(default=None)
+
+        class Customer(BaseModel):
+            address: Optional[Address] = None
+            addresses: List[Address] = []
+
+        def held(address):
+            return Customer(address=address, addresses=[address])
+
+        gt, note, wrong = (
+            USAddress(**{"zipCode": code, "plusFour": four})
+            for code, four in (("10001", "1"), ("10001", "2"), ("99999", "1"))
+        )
+        base = Address(**{"zipCode": "10001"})
+        for other in (gt, note, base):
+            for pair in ((held(gt), held(other)), (held(other), held(gt))):
+                assert stickler.evaluate(*pair).field_scores == {
+                    "address": 1.0,
+                    "addresses": 1.0,
+                }
+        assert stickler.evaluate(held(gt), held(wrong)).field_scores == {
+            "address": 0.0,
+            "addresses": 0.0,
+        }
+        assert stickler.evaluate(gt, base).field_scores == {"zip_code": 1.0}
+        assert stickler.evaluate(base, wrong).field_scores == {"zip_code": 0.0}
+
+    def test_a_subclass_only_field_counts_as_extra(self):
+        class Base(StructuredModel):
+            name: str = ComparableField()
+
+        class Sub(Base):
+            note: str = "n"
+
+        overall = stickler.evaluate(Base(name="a"), Sub(name="a")).confusion_matrix[
+            "overall"
+        ]
+        assert (overall["tp"], overall["fa"]) == (1, 1)
+
+    def test_raw_stays_plain_json(self):
+        class Line(StructuredModel):
+            sku: str = ComparableField()
+
+        class Order(BaseModel):
+            line: Line
+            lines: List[Line]
+
+        line = Line(sku="a")
+        for doc, dumped in (
+            (line, {"sku": "a"}),
+            (
+                Order(line=line, lines=[line]),
+                {"line": {"sku": "a"}, "lines": [{"sku": "a"}]},
+            ),
+        ):
+            raw = json.loads(json.dumps(stickler.evaluate(doc, doc).raw))
+            assert raw["prediction_raw"] == dumped
 
     def test_a_serialization_alias_is_not_followed(self):
         class Code(StructuredModel):
@@ -163,12 +236,6 @@ class TestExcludedFieldsOfAPlainModel:
         for doc in (full, Out(answer="a")):
             result = stickler.evaluate(doc, doc)
             assert (result.overall_score, counts(result)) == (1.0, CLEAN)
-            model = StructuredModel.from_pydantic(Out)
-            row = model.from_json(doc.model_dump())
-            overall = row.compare_with(row, include_confusion_matrix=True)[
-                "confusion_matrix"
-            ]["overall"]
-            assert (overall["fa"], overall["fd"], overall["fn"]) == (0, 0, 0)
         missing = stickler.evaluate(full, Out(answer="a", traces=full.traces))
         assert missing.field_scores["trace"] == 0.0
 
@@ -187,6 +254,35 @@ class TestExcludedFieldsOfAPlainModel:
 
         result = stickler.evaluate(Lead(), Lead())
         assert (result.overall_score, counts(result)) == (1.0, CLEAN)
+
+
+class TestFromPydanticKeepsAnExcludedField:
+    """Its caller supplies the data, which may hold the field."""
+
+    def test_one_is_declared_and_scored(self):
+        model = StructuredModel.from_pydantic(Answer)
+        assert "reasoning" in model.model_fields
+        gt, wrong = ({"value": "42", "reasoning": r} for r in ("because", "x"))
+        gt, wrong = model.from_json(gt), model.from_json(wrong)
+        assert gt.compare_with(gt)["overall_score"] == 1.0
+        assert gt.compare_with(wrong)["field_scores"]["reasoning"] < 1.0
+        # Neither entry point is served the other's cached class.
+        assert "reasoning" not in stickler.eval_for(Answer).explain()
+        assert StructuredModel.from_pydantic(Answer) is model
+
+    def test_a_nested_model_with_nothing_else_round_trips(self):
+        class Out(BaseModel):
+            answer: str
+            trace: Optional[Trace] = None
+
+        model = StructuredModel.from_pydantic(Out)
+        for rebuilt in (
+            StructuredModel.model_from_json(model.to_stickler_config()),
+            StructuredModel.from_json_schema(model.to_json_schema()),
+        ):
+            row = rebuilt.from_json({"answer": "a", "trace": {"steps": "x"}})
+            assert row.trace.steps == "x"
+            assert row.compare_with(row)["overall_score"] == 1.0
 
 
 class TestExcludeIf:
@@ -214,6 +310,17 @@ class TestExcludeIf:
         assert note("alpha", "zzzzz") == (0.0, {**CLEAN, "fd": 1})
         assert note("alpha", "omit") == (0.0, {**CLEAN, "fn": 1})
         assert note("omit", "omit") == (1.0, CLEAN)
+
+    def test_an_omitted_value_is_not_reported(self, doc):
+        class Holder(StructuredModel):
+            doc: Optional[BaseModel] = ComparableField(default=None)
+
+        gt, pred = doc("omit"), doc("zzzzz")
+        gt.name = "b"
+        result = stickler.evaluate(Holder(doc=gt), Holder(doc=pred))
+        assert result.non_matches and result.field_comparisons
+        for reported in (str(result.non_matches), repr(result.field_comparisons)):
+            assert "zzzzz" in reported and "omit" not in reported
 
 
 class TestExcludedFieldsOfAStructuredModel:

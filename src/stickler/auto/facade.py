@@ -402,6 +402,8 @@ class EvalSpec:
         )
         # Typed on the result; `raw` keeps the keys it has always had.
         rows = _reportable(raw.pop("field_comparisons", []))
+        if "prediction_raw" not in raw:  # a StructuredModel compared directly
+            raw["prediction_raw"] = _dump(pred)
         # `gt`/`pred` are retained so `EvalResult.non_matches` can be computed on
         # demand. Passing `document_non_matches=True` here instead would put the
         # cost on every caller: measured on a 40-item document it is ~25ms ->
@@ -418,9 +420,23 @@ class EvalSpec:
 
     def _to_eval_model(self, instance: BaseModel) -> StructuredModel:
         """The instance to compare: a ``StructuredModel`` itself, else its shadow."""
-        if type(instance) is self.eval_model:
+        cls = self.eval_model
+        if type(instance) is cls:
             return instance
-        return self.eval_model.from_json(_dump(instance, self.source_cls))
+        dumped = _dump(instance)
+        if isinstance(instance, cls):
+            declared = _as_declared(instance, cls)
+            # What only the subclass declares counts as an extra field.
+            declared.__pydantic_extra__ = {
+                name: v for name, v in dumped.items() if name not in cls.model_fields
+            }
+            return declared
+        model = cls.from_json(
+            _keep_structured_models(instance, dumped, self.source_cls)
+        )
+        # Reported as `prediction_raw`, which stays plain JSON.
+        object.__setattr__(model, "__stickler_raw_json__", dumped)
+        return model
 
     def _coerce(self, value: Union[BaseModel, Dict[str, Any]]) -> BaseModel:
         if isinstance(value, BaseModel):
@@ -505,6 +521,7 @@ def eval_for(
         cls,
         weight_hints=weight_hints,
         match_threshold=resolved,
+        leave_out_excluded=True,
     )
     # Checked by the builder above, so this only converts: `matched` and
     # `explain()` then read the float the model was built with, not the
@@ -558,28 +575,24 @@ def evaluate(
     return spec.evaluate(ground_truth, prediction, doc_id=doc_id)
 
 
-def _dump(instance: BaseModel, source_cls: Type[BaseModel]) -> Dict[str, Any]:
+def _dump(instance: BaseModel) -> Dict[str, Any]:
     """Normalize a pydantic instance to its JSON wire form.
 
     ``mode="json"`` is required: it turns ``date``/``datetime`` into ISO
     strings and enums into their values, matching the wire types the inferred
-    comparators expect.
-
-    A plain model is keyed by field name, because its shadow declares no
-    aliases. A ``StructuredModel`` in it is passed as the instance: a dump
-    follows serialization settings, which are not part of how it is compared.
+    comparators expect. The keys are field names, because a shadow declares no
+    aliases.
     """
-    if issubclass(source_cls, StructuredModel):
-        return instance.model_dump(mode="json")
-    dumped = instance.model_dump(mode="json", by_alias=False)
-    return _keep_structured_models(instance, dumped, source_cls)
+    return instance.model_dump(mode="json", by_alias=False)
 
 
 def _keep_structured_models(value: Any, dumped: Any, cls: Type[BaseModel]) -> Any:
-    """Replace the dump of each ``StructuredModel`` in ``value`` by the instance.
+    """``dumped`` with each ``StructuredModel`` in ``value`` as the instance.
 
-    ``cls`` is the class the enclosing field declares. Only the fields the
-    shadow gives a ``StructuredModel`` type are followed.
+    A dump follows serialization settings, which are not part of how a
+    ``StructuredModel`` is compared. ``cls`` is the class the enclosing field
+    declares. Only the fields the shadow gives a ``StructuredModel`` type are
+    followed.
     """
     if isinstance(value, list) and isinstance(dumped, list):
         if len(value) != len(dumped):  # a custom serializer
@@ -588,14 +601,32 @@ def _keep_structured_models(value: Any, dumped: Any, cls: Type[BaseModel]) -> An
     if not isinstance(value, BaseModel) or not isinstance(dumped, dict):
         return dumped
     if issubclass(cls, StructuredModel):
-        return value if type(value) is cls else dumped
+        return _as_declared(value, cls) if isinstance(value, cls) else dumped
+    kept = dict(dumped)
     for name, field in cls.model_fields.items():
         child = mirrored_model(field.annotation)
         if child is not None and name in dumped:
-            dumped[name] = _keep_structured_models(
+            kept[name] = _keep_structured_models(
                 getattr(value, name), dumped[name], child
             )
-    return dumped
+    return kept
+
+
+def _as_declared(value: StructuredModel, cls: Type[StructuredModel]) -> StructuredModel:
+    """``value`` as an instance of ``cls``, the class it is compared as.
+
+    A field that only a subclass declares is dropped. Nothing is dumped and read
+    back, so aliases cannot blank a value.
+    """
+    if type(value) is cls:
+        return value
+    declared = cls.model_construct(
+        _fields_set=value.model_fields_set & cls.model_fields.keys()
+    )
+    for name in cls.model_fields:
+        declared.__dict__[name] = getattr(value, name)
+    declared.__pydantic_extra__ = dict(value.__pydantic_extra__ or {})
+    return declared
 
 
 def _reportable(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

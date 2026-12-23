@@ -26,7 +26,7 @@ structurally and cannot do that with a JSON blob. The normalization still runs,
 so both dump modes agree for a ``Dict[date, X]``.
 
 Results are cached in a ``WeakKeyDictionary`` keyed on
-``(cls, weight_hints, match_threshold)`` so repeated ``evaluate`` calls in a loop are cheap without pinning user classes in memory.
+``(cls, weight_hints, match_threshold, leave_out_excluded)`` so repeated ``evaluate`` calls in a loop are cheap without pinning user classes in memory.
 ``match_threshold`` is keyed as the ``float`` it is converted to, so equal values share an entry.
 """
 
@@ -91,6 +91,7 @@ def structured_model_for(
     *,
     weight_hints: bool = False,
     match_threshold: float = 0.7,
+    leave_out_excluded: bool = False,
 ) -> Type[StructuredModel]:
     """Return a ``StructuredModel`` subclass mirroring ``cls`` with inferred config.
 
@@ -101,6 +102,10 @@ def structured_model_for(
             field name to score it under.
         weight_hints: Enable name-token weight heuristics (default off).
         match_threshold: Overall match threshold for the generated model.
+        leave_out_excluded: Do not mirror a plain model's ``Field(exclude=True)``,
+            at any depth. ``evaluate()`` and ``eval_for()`` set this, because they
+            read a dump that lacks the field. ``from_pydantic()`` does not: its
+            caller supplies the data, which may hold the field.
 
     Returns:
         A cached ``StructuredModel`` subclass whose fields carry inferred
@@ -113,7 +118,7 @@ def structured_model_for(
     from_a_bool = isinstance(match_threshold, bool)
     match_threshold = _runtime_match_threshold(match_threshold)
 
-    key = _cache_key(weight_hints, match_threshold)
+    key = _cache_key(weight_hints, match_threshold, leave_out_excluded)
     per_class = _CACHE.get(cls)
     if per_class is not None and key in per_class:
         return per_class[key]
@@ -123,6 +128,7 @@ def structured_model_for(
             cls,
             weight_hints=weight_hints,
             match_threshold=match_threshold,
+            leave_out_excluded=leave_out_excluded,
             _building=set(),
         )
 
@@ -161,7 +167,10 @@ def specs_for(
     ):
         # Cached, so this is free when the builder already ran (#423).
         structured_model_for(
-            cls, weight_hints=weight_hints, match_threshold=match_threshold
+            cls,
+            weight_hints=weight_hints,
+            match_threshold=match_threshold,
+            leave_out_excluded=True,
         )
     registry = get_global_registry()
     result: Dict[str, InferredSpec] = {}
@@ -360,6 +369,7 @@ def _build(
     *,
     weight_hints: bool,
     match_threshold: float,
+    leave_out_excluded: bool,
     _building: set,
     _path: str = "",
 ) -> Type[StructuredModel]:
@@ -402,7 +412,7 @@ def _build(
         for name, field_info in cls.model_fields.items():
             # The author keeps it out of the model's output, so it is not graded
             # and its value does not reach a report.
-            if field_info.exclude:
+            if leave_out_excluded and field_info.exclude:
                 continue
             if name in _RESERVED_FIELD_NAMES:
                 raise TypeError(
@@ -415,6 +425,7 @@ def _build(
                 name,
                 field_info,
                 weight_hints=weight_hints,
+                leave_out_excluded=leave_out_excluded,
                 match_threshold=match_threshold,
                 registry=registry,
                 _building=_building,
@@ -428,9 +439,10 @@ def _build(
         # A nested model whose fields are all excluded still says whether it is
         # present, so only the class the caller passed needs a field.
         if not field_definitions and not (_path and cls.model_fields):
+            outside = " outside Field(exclude=True)" if cls.model_fields else ""
             raise TypeError(
                 f"evaluate() needs at least one field to score; "
-                f"{cls.__name__} defines none outside Field(exclude=True)."
+                f"{cls.__name__} defines none{outside}."
             )
 
         model_name = _valid_identifier(f"{cls.__name__}Eval")
@@ -456,6 +468,7 @@ def _field_definition(
     field_info: FieldInfo,
     *,
     weight_hints: bool,
+    leave_out_excluded: bool,
     match_threshold: float,
     registry,
     _building: set,
@@ -477,7 +490,9 @@ def _field_definition(
     # An omitted optional field materializes as None after model_dump, so the
     # shadow must accept None whenever the source annotation does OR the field
     # can be absent. Any admits None by definition.
-    required = field_info.is_required() and not _has_exclude_if(field_info)
+    required = field_info.is_required() and not (
+        leave_out_excluded and _has_exclude_if(field_info)
+    )
     nullable = was_optional or not required or annotation is Any
 
     if kind == "model":
@@ -485,6 +500,7 @@ def _field_definition(
             annotation,
             weight_hints=weight_hints,
             match_threshold=match_threshold,
+            leave_out_excluded=leave_out_excluded,
             _building=_building,
             _path=_path,
         )
@@ -510,6 +526,7 @@ def _field_definition(
             element,
             weight_hints=weight_hints,
             match_threshold=match_threshold,
+            leave_out_excluded=leave_out_excluded,
             _building=_building,
             # `[]` marks the element rather than the field: the two reach the
             # builder through different branches, so a refusal should say which.
@@ -558,6 +575,7 @@ def _shadow_for(
     *,
     weight_hints: bool,
     match_threshold: float,
+    leave_out_excluded: bool,
     _building: set,
     _path: str = "",
 ) -> Type[StructuredModel]:
@@ -574,6 +592,7 @@ def _shadow_for(
         annotation,
         weight_hints=weight_hints,
         match_threshold=match_threshold,
+        leave_out_excluded=leave_out_excluded,
         _building=_building,
         _path=_path,
     )
@@ -756,5 +775,7 @@ def _valid_identifier(name: str) -> str:
     return cleaned or "DynamicModelEval"
 
 
-def _cache_key(weight_hints: bool, match_threshold: float) -> Tuple:
-    return (weight_hints, match_threshold)
+def _cache_key(
+    weight_hints: bool, match_threshold: float, leave_out_excluded: bool
+) -> Tuple:
+    return (weight_hints, match_threshold, leave_out_excluded)

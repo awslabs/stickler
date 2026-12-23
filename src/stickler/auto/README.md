@@ -44,7 +44,7 @@ and the metric formula are in `stickler/results.py`:
 |---|---|
 | `inference.py` | `infer_field_config(name, field_info)` → `InferredSpec`. Pure. The type table, name-token table, Optional-unwrap, and the comparator availability gate. |
 | `builder.py` | `structured_model_for(cls)` → a cached `StructuredModel` subclass. Walks `model_fields`, recurses into nested models / lists, delegates class creation to `ModelFactory.create_model_from_fields`. |
-| `facade.py` | `evaluate`, `eval_for`, `EvalSpec`, `EvalResult`. Normalizes instances via `model_dump(mode="json")`, runs `compare_with`, flattens the result. |
+| `facade.py` | `evaluate`, `eval_for`, `EvalSpec`, `EvalResult`. Turns a plain model into its shadow (see "Wire-form normalization") and leaves a `StructuredModel` as it is, runs `compare_with`, flattens the result. |
 
 The builder is also exposed as **`StructuredModel.from_pydantic(cls)`**,
 sibling to `from_json_schema()` / `model_from_json()`. That is the
@@ -143,10 +143,11 @@ by field name, since the shadow declares no aliases, and passes a
 `StructuredModel` inside it as the live instance. A `StructuredModel` given to
 `evaluate()` is not dumped at all. Serialization settings (aliases, `exclude`)
 therefore cannot hide one of its fields. An instance of a subclass of the
-declared `StructuredModel` is still dumped.
+declared `StructuredModel` is compared as the declared class (`_as_declared`).
 
-The builder leaves out a plain model's `Field(exclude=True)`, so the shadow
-never declares a field the dump lacks.
+For `evaluate()` and `eval_for()` the builder leaves out a plain model's
+`Field(exclude=True)` (`leave_out_excluded`), so the shadow never declares a
+field the dump lacks. `from_pydantic()` keeps it: its caller supplies the data.
 
 Instances are normalized before comparison: `date`/`datetime` become ISO
 strings and enums become their values, matching the wire types the inferred

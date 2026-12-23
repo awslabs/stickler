@@ -68,8 +68,11 @@ and its value does not reach `non_matches` or a report.
 - **`exclude_if`** is decided per value. A value it keeps is scored, and a value it omits is absent,
   like `None`.
 - **A nested model whose fields are all excluded** is scored only on whether it is present.
-- **A `StructuredModel`** is used as configured, so its excluded fields are compared, as in
-  `compare_with()`, and a mismatch shows their values.
+- **A `StructuredModel`**, given directly or as a field or list of a plain model, is used as
+  configured: its excluded fields are compared, as in `compare_with()`, and a mismatch shows their
+  values.
+- **`StructuredModel.from_pydantic()`** keeps an excluded field. `model_dump()` omits it, so in rows
+  built from dumps it is absent on both sides, which scores 1.0, or raises if it is required.
 
 To score an excluded field, evaluate a `StructuredModel` that declares it.
 

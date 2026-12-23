@@ -243,10 +243,9 @@ Each release links to full notes on the
   no longer in `field_scores` or `explain()`, so averages move, and a model with
   no other field raises `TypeError`. A nested one is scored on whether it is
   present, so `compare_with()` now scores two models with no fields 1.0, as
-  `compare()` does. In a model built by `from_pydantic()`, a key
-  for it in the data counts as an extra field. An excluded field of a
-  `StructuredModel` is now compared, as `compare_with()` always did, so a
-  mismatch lowers the score and shows both values in `non_matches`. See
+  `compare()` does. `StructuredModel.from_pydantic()` is unchanged. An excluded
+  field of a `StructuredModel` is now compared, as `compare_with()` always did,
+  so a mismatch lowers the score and shows both values in `non_matches`. See
   [Excluded fields](https://awslabs.github.io/stickler/API-Reference/auto/#excluded-fields)
   ([#379](https://github.com/awslabs/stickler/issues/379)).
 - **`PointDistanceComparator` on a list field scores the point, not its coordinates.**
