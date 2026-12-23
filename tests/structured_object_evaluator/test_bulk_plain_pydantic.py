@@ -186,3 +186,84 @@ def test_a_nested_structured_model_scores_as_in_evaluate():
     metrics = bulk.compute().metrics
     assert {k: metrics[k] for k in ("tp", "fd")} == {k: expected[k] for k in ("tp", "fd")}
     assert metrics["fd"] == 1
+
+
+@pytest.mark.parametrize("serialize_by_alias", [False, True])
+def test_an_alias_on_the_structured_schema_does_not_blank_a_field(serialize_by_alias):
+    class Doc(BaseModel):
+        model_config = ConfigDict(serialize_by_alias=serialize_by_alias)
+        vendor: str = Field(alias="vendorName")
+
+    class DocEval(StructuredModel):
+        vendor: str = ComparableField(alias="vendorName")
+
+    for vendor, tp, fd in (("Acme", 1, 0), ("Zzzz", 0, 1)):
+        bulk = BulkStructuredModelEvaluator(target_schema=DocEval)
+        bulk.update(Doc(vendorName="Acme"), Doc(vendorName=vendor))
+        result = bulk.compute()
+        assert result.errors == []
+        assert {k: result.metrics[k] for k in ("tp", "fd", "fa", "tn")} == {
+            "tp": tp,
+            "fd": fd,
+            "fa": 0,
+            "tn": 0,
+        }
+
+
+def test_a_nested_structured_model_keeps_its_aliased_and_excluded_fields():
+    class Party(StructuredModel):
+        name: str = ComparableField(alias="partyName")
+        token: Optional[str] = ComparableField(default=None, exclude=True)
+
+    class Doc(BaseModel):
+        party: Party
+
+    def doc(name, token):
+        return Doc(party=Party(partyName=name, token=token))
+
+    for pred in (doc("a", "t"), doc("a", "zzz"), doc("zzz", "t")):
+        bulk = BulkStructuredModelEvaluator(target_schema=StructuredModel.from_pydantic(Doc))
+        result = bulk.update(doc("a", "t"), pred)
+        expected = stickler.evaluate(doc("a", "t"), pred)
+        assert result.confusion_matrix == expected.confusion_matrix
+        assert result.field_scores == expected.field_scores
+
+
+def test_two_documents_of_a_class_unrelated_to_a_plain_schema_raise():
+    bulk = BulkStructuredModelEvaluator(target_schema=Invoice)
+    reply = Reply(output=_invoice())
+    with pytest.raises(TypeError, match="Reply.*Invoice"):
+        bulk.update(reply, reply)
+
+
+def test_update_returns_what_evaluate_returns():
+    gt, pred = _invoice(), _invoice()
+    pred.vendor_name = "Globex"
+    result = BulkStructuredModelEvaluator(target_schema=Invoice).update(gt, pred)
+    expected = stickler.evaluate(gt, pred)
+    assert result.failures == expected.failures != []
+    assert result.non_matches == expected.non_matches
+
+
+@pytest.mark.parametrize("alias", [None, "vendorName"])
+def test_a_value_with_a_confidence_is_unwrapped(alias):
+    class Answer(BaseModel):
+        value: str
+        confidence: float
+
+    class Doc(BaseModel):
+        vendor: Answer
+
+    class DocEval(StructuredModel):
+        vendor: str = ComparableField(alias=alias)
+
+    def doc(value, confidence):
+        return Doc(vendor=Answer(value=value, confidence=confidence))
+
+    bulk = BulkStructuredModelEvaluator(target_schema=DocEval)
+    bulk.update(doc("Acme", 1.0), doc("Acme", 0.9))
+    bulk.update(doc("Acme", 1.0), doc("Zzzz", 0.2))
+    result = bulk.compute()
+    assert result.errors == []
+    assert (result.metrics["tp"], result.metrics["fd"]) == (1, 1)
+    assert result.confidence_metrics["overall"]["auroc"]["value"] == 1.0

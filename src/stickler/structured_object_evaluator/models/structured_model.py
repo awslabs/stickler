@@ -8,6 +8,7 @@ import collections.abc
 from typing import (
     Annotated,
     Any,
+    Callable,
     ClassVar,
     Dict,
     ForwardRef,
@@ -1525,6 +1526,35 @@ class StructuredModel(BaseModel):
     )
 
     @classmethod
+    def _from_rich_json(
+        cls,
+        json_data: Dict[str, Any],
+        build: Callable[[Dict[str, Any]], "StructuredModel"],
+    ) -> "StructuredModel":
+        """``build`` the instance from unwrapped values, and attach their metadata."""
+        # A System One answer on a decision field becomes a rich value: the
+        # predicted answer plus its probability. The answer object itself
+        # stays in __stickler_raw_json__ for the decision metrics.
+        from stickler.decisions.normalize import answers_to_rich_values
+
+        rich_data = answers_to_rich_values(cls, json_data)
+        # Only process rich values on the top-level call
+        processed_data, confidences, extras = RichValueHelper.process_rich_values(
+            rich_data
+        )
+        instance = build(processed_data)
+        if confidences:
+            object.__setattr__(
+                instance, "__stickler_field_confidences__", confidences
+            )
+        if extras:
+            object.__setattr__(instance, "__stickler_field_extras__", extras)
+        # Unconditional so map/reduce aggregation works when confidence
+        # scores are added later; matches the Rich Value Pattern doc.
+        object.__setattr__(instance, "__stickler_raw_json__", json_data)
+        return instance
+
+    @classmethod
     def from_json(
         cls,
         json_data: Dict[str, Any],
@@ -1577,26 +1607,9 @@ class StructuredModel(BaseModel):
             process_rich_values = True
 
         if process_rich_values:
-            # A System One answer on a decision field becomes a rich value: the
-            # predicted answer plus its probability. The answer object itself
-            # stays in __stickler_raw_json__ for the decision metrics.
-            from stickler.decisions.normalize import answers_to_rich_values
-
-            rich_data = answers_to_rich_values(cls, json_data)
-            # Only process rich values on the top-level call
-            processed_data, confidences, extras = RichValueHelper.process_rich_values(
-                rich_data
+            instance = cls._from_rich_json(
+                json_data, lambda data: ConfigurationHelper.from_json(cls, data)
             )
-            instance = ConfigurationHelper.from_json(cls, processed_data)
-            if confidences:
-                object.__setattr__(
-                    instance, "__stickler_field_confidences__", confidences
-                )
-            if extras:
-                object.__setattr__(instance, "__stickler_field_extras__", extras)
-            # Unconditional so map/reduce aggregation works when confidence
-            # scores are added later; matches the Rich Value Pattern doc.
-            object.__setattr__(instance, "__stickler_raw_json__", json_data)
         else:
             # Skip rich value processing for recursive calls
             instance = ConfigurationHelper.from_json(cls, json_data)
