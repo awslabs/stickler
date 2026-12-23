@@ -403,7 +403,7 @@ class EvalSpec:
         # Typed on the result; `raw` keeps the keys it has always had.
         rows = _reportable(raw.pop("field_comparisons", []))
         if "prediction_raw" not in raw:  # a StructuredModel compared directly
-            raw["prediction_raw"] = _dump(pred)
+            raw["prediction_raw"] = pred.model_dump(mode="json")
         # `gt`/`pred` are retained so `EvalResult.non_matches` can be computed on
         # demand. Passing `document_non_matches=True` here instead would put the
         # cost on every caller: measured on a 40-item document it is ~25ms ->
@@ -419,10 +419,10 @@ class EvalSpec:
         )
 
     def _to_eval_model(self, instance: BaseModel) -> StructuredModel:
-        """The instance to compare: a ``StructuredModel`` itself, else its shadow."""
+        """The instance to compare: a copy of a ``StructuredModel``, else its shadow."""
         cls = self.eval_model
         if type(instance) is cls:
-            return instance
+            return _as_declared(instance, cls)
         dumped = _dump(instance)
         if isinstance(instance, cls):
             declared = _as_declared(instance, cls)
@@ -587,7 +587,7 @@ def _dump(instance: BaseModel) -> Dict[str, Any]:
 
 
 def _keep_structured_models(value: Any, dumped: Any, cls: Type[BaseModel]) -> Any:
-    """``dumped`` with each ``StructuredModel`` in ``value`` as the instance.
+    """``dumped`` with each ``StructuredModel`` in ``value`` as a copy of it.
 
     A dump follows serialization settings, which are not part of how a
     ``StructuredModel`` is compared. ``cls`` is the class the enclosing field
@@ -613,11 +613,13 @@ def _keep_structured_models(value: Any, dumped: Any, cls: Type[BaseModel]) -> An
 
 
 def _as_declared(value: StructuredModel, cls: Type[StructuredModel]) -> StructuredModel:
-    """``value`` as an instance of ``cls``, the class it is compared as.
+    """A copy of ``value`` as an instance of ``cls``, the class it is compared as.
 
-    A field that only a subclass declares is dropped. Nothing is dumped and read
+    A copy, because ``EvalResult.non_matches`` is computed when first read, and
+    must not see what the caller did to ``value`` after ``evaluate()``. A field that only a subclass declares is dropped. Nothing is dumped and read
     back, so aliases cannot blank a value.
     """
+    value = value.model_copy(deep=True)
     if type(value) is cls:
         return value
     declared = cls.model_construct(

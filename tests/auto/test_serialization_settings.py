@@ -155,6 +155,32 @@ class TestSerializeByAlias:
             raw = json.loads(json.dumps(stickler.evaluate(doc, doc).raw))
             assert raw["prediction_raw"] == dumped
 
+    @pytest.mark.parametrize("nested", [False, True])
+    @pytest.mark.parametrize("subclass", [False, True])
+    def test_a_later_change_does_not_reach_the_result(self, subclass, nested):
+        class Line(StructuredModel):
+            sku: Optional[str] = ComparableField(default=None)
+            tags: Dict[str, str] = ComparableField(default_factory=dict)
+
+        class SubLine(Line):
+            pass
+
+        class Order(BaseModel):
+            line: Line
+            lines: List[Line]
+
+        def doc(sku):
+            line = (SubLine if subclass else Line)(sku=sku, tags={"k": sku})
+            return line, Order(line=line, lines=[line]) if nested else line
+
+        (_, gt), (line, pred) = doc("A"), doc("B")
+        gt = Line(sku="A", tags={"k": "A"}) if subclass and not nested else gt
+        expected = stickler.evaluate(gt, pred).non_matches
+        result = stickler.evaluate(gt, pred)
+        line.sku = "A"
+        line.tags["k"] = "A"
+        assert result.non_matches == expected != []
+
     def test_a_serialization_alias_is_not_followed(self):
         class Code(StructuredModel):
             model_config = ConfigDict(serialize_by_alias=True)
@@ -310,6 +336,10 @@ class TestExcludeIf:
         assert note("alpha", "zzzzz") == (0.0, {**CLEAN, "fd": 1})
         assert note("alpha", "omit") == (0.0, {**CLEAN, "fn": 1})
         assert note("omit", "omit") == (1.0, CLEAN)
+
+    def test_from_pydantic_keeps_a_required_one_required(self, doc):
+        model = StructuredModel.from_pydantic(type(doc("a")))
+        assert model.model_fields["note"].is_required()
 
     def test_an_omitted_value_is_not_reported(self, doc):
         class Holder(StructuredModel):

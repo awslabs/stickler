@@ -44,7 +44,7 @@ and the metric formula are in `stickler/results.py`:
 |---|---|
 | `inference.py` | `infer_field_config(name, field_info)` → `InferredSpec`. Pure. The type table, name-token table, Optional-unwrap, and the comparator availability gate. |
 | `builder.py` | `structured_model_for(cls)` → a cached `StructuredModel` subclass. Walks `model_fields`, recurses into nested models / lists, delegates class creation to `ModelFactory.create_model_from_fields`. |
-| `facade.py` | `evaluate`, `eval_for`, `EvalSpec`, `EvalResult`. Turns a plain model into its shadow (see "Wire-form normalization") and leaves a `StructuredModel` as it is, runs `compare_with`, flattens the result. |
+| `facade.py` | `evaluate`, `eval_for`, `EvalSpec`, `EvalResult`. Turns a plain model into its shadow (see "Wire-form normalization") and copies a `StructuredModel` as it is, runs `compare_with`, flattens the result. |
 
 The builder is also exposed as **`StructuredModel.from_pydantic(cls)`**,
 sibling to `from_json_schema()` / `model_from_json()`. That is the
@@ -140,8 +140,8 @@ Every decision is recorded in `InferredSpec.provenance` and surfaced by
 
 `_dump` in `facade.py` turns a plain model into what its shadow reads. It dumps
 by field name, since the shadow declares no aliases, and passes a
-`StructuredModel` inside it as the live instance. A `StructuredModel` given to
-`evaluate()` is not dumped at all. Serialization settings (aliases, `exclude`)
+`StructuredModel` inside it as a copy. A `StructuredModel` given to `evaluate()`
+is copied, not dumped. Serialization settings (aliases, `exclude`)
 therefore cannot hide one of its fields. An instance of a subclass of the
 declared `StructuredModel` is compared as the declared class (`_as_declared`).
 
