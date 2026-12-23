@@ -252,6 +252,20 @@ Each release links to full notes on the
   change. A `List[Any]` or `Sequence[Any]` that holds models still reports
   `True`, because the annotation cannot say what the list will hold
   ([#691](https://github.com/awslabs/stickler/issues/691)).
+- **`to_json_schema()` and `to_stickler_config()` write the comparator,
+  threshold, weight and clip each field is scored with, including on a bare
+  annotation.** Upgrade note: scores can move for a model rebuilt from a new
+  export, to those of the original. A bare `name: str` exported no settings, so
+  `from_json_schema()` rebuilt it at the importer's 0.5 threshold rather than
+  the class's `match_threshold`, a bare `number: float` was rebuilt with
+  `NumericComparator` rather than `LevenshteinComparator`, a bare nested model
+  at 0.7 rather than 0.9, and `model_from_json()` raised because the field named
+  no comparator. A plain-model field, or a list of them, whose type is defined
+  after its class exported `LevenshteinComparator` with clipping on, while it is
+  scored with `ANLSStarComparator` and clipping off. An export of a bare field
+  now names a comparator, so adding `x-aws-stickler-infer-unspecified` to it no
+  longer infers one for that field
+  ([#435](https://github.com/awslabs/stickler/issues/435)).
 - **`NumericComparator` reads a number in scientific notation.** Upgrade note:
   scores move for values in scientific notation: `"1.5e3"` against `"1500"`
   goes from 0.0 to 1.0, and against `"1.53"` from 1.0 to 0.0. The `E` was

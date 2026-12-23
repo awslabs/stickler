@@ -313,6 +313,7 @@ class JsonSchemaFieldConverter:
         field_info: FieldInfo,
         is_nullable: bool = False,
         where: str = "field_to_property()",
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Convert Pydantic field to JSON Schema property.
 
@@ -326,6 +327,9 @@ class JsonSchemaFieldConverter:
                 list-form ``["X", "null"]`` type so nullability round-trips.
             where: The model and field a warning names, as the exporter
                 passes them.
+            metadata: The comparison settings to write, as the exporter
+                resolves them. Read off ``field_info`` when not given, which
+                has none for a bare annotation.
 
         Returns:
             JSON Schema property dict with x-aws-stickler-* extensions
@@ -388,9 +392,10 @@ class JsonSchemaFieldConverter:
         # Extract metadata and build extensions using consolidated helper.
         # ``Sequence[Model]`` is exported as a scalar; its clip is still the
         # list-of-models default (#691).
-        metadata = ConfigurationHelper.apply_model_list_clip(
-            field_info, self._extract_field_metadata(field_info)
-        )
+        if metadata is None:
+            metadata = ConfigurationHelper.apply_model_list_clip(
+                field_info, self._extract_field_metadata(field_info)
+            )
         extensions = self._build_comparison_extensions(
             metadata, output_format="json_schema"
         )
@@ -419,6 +424,7 @@ class JsonSchemaFieldConverter:
         field_type: Type,
         field_info: FieldInfo,
         where: Optional[str] = "field_to_stickler_config()",
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Convert Pydantic field to Stickler config format.
 
@@ -431,6 +437,7 @@ class JsonSchemaFieldConverter:
             where: The model and field a warning names, as the exporter
                 passes them. None when the caller writes the type itself, as
                 the list branch of ``to_stickler_config()`` does for an element.
+            metadata: As in :meth:`field_to_property`.
 
         Returns:
             Stickler field config dict with type, comparator, threshold, etc.
@@ -467,9 +474,10 @@ class JsonSchemaFieldConverter:
         # Extract metadata and build extensions using consolidated helper.
         # As in field_to_property(): a ``Sequence[Model]`` is written as a
         # scalar, and its clip is the list-of-models default (#691).
-        metadata = ConfigurationHelper.apply_model_list_clip(
-            field_info, self._extract_field_metadata(field_info)
-        )
+        if metadata is None:
+            metadata = ConfigurationHelper.apply_model_list_clip(
+                field_info, self._extract_field_metadata(field_info)
+            )
         extensions = self._build_comparison_extensions(
             metadata, output_format="stickler_config"
         )
