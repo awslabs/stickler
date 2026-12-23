@@ -164,6 +164,11 @@ Each release links to full notes on the
   the threshold (`0.7996 < 0.8`, not `0.800 < 0.8`). Every row with the same
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
+- **`print_confusion_matrix()` shows each field's counts for a standard
+  `compare_with()` result.** Every field row printed zeros, and sorting by a
+  metric such as `sort_by="f1"` raised `KeyError: 'derived'`. Evaluator-format
+  and bulk results already printed correctly
+  ([#779](https://github.com/awslabs/stickler/issues/779)).
 - **`accept_or_escalate` raises `ValueError` for a `taus` entry or a
   `target_accuracy` that is NaN or outside [0, 1].** Upgrade note: a call that
   passed one of these on 1.1.0 now raises instead of reporting. A NaN or a
