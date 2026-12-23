@@ -458,18 +458,3 @@ class TestRealisticDeepNesting:
         print(f"✅ Stress test passed: {duration:.2f}s total")
         print(f"   Average per evaluation: {avg_time:.3f}s")
         print(f"   All {len(results)} evaluations completed successfully")
-
-
-def test_integration():
-    """Quick integration test."""
-    test_instance = TestRealisticDeepNesting()
-
-    # Run key tests
-    test_instance.test_perfect_match_6_levels_with_timeout()
-    test_instance.test_deep_field_paths_with_timeout()
-
-    print("✅ Realistic deep nesting integration test passed!")
-
-
-if __name__ == "__main__":
-    test_integration()

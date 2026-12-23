@@ -148,22 +148,6 @@ class TestScoringConsistencyFix:
             "Difference calculation should produce a valid result"
         )
 
-    def test_raw_vs_threshold_applied_scores_on_same_data(self):
-        """Direct test showing raw vs threshold-applied scoring difference."""
-        print("\n=== RAW VS THRESHOLD-APPLIED SCORES ===")
-
-        for i, (gt, pred) in enumerate(zip(self.gt_invoices, self.pred_invoices)):
-            # Raw score (what .compare() returns)
-            raw_score = gt.compare(pred)
-
-            # Threshold-applied score (what .compare_with() returns)
-            threshold_result = gt.compare_with(pred)
-            threshold_score = threshold_result["overall_score"]
-
-            print(f"  Invoice {i + 1}:")
-            print(f"    Raw score:       {raw_score:.3f}")
-            print(f"    Threshold score: {threshold_score:.3f}")
-            print(f"    Difference:      {abs(raw_score - threshold_score):.3f}")
 
         # The fix ensures list comparison uses threshold scores, not raw scores
 
@@ -242,7 +226,6 @@ if __name__ == "__main__":
     test_instance.test_individual_invoice_scores_with_thresholds()
 
     print("\n📊 Testing raw vs threshold-applied scores...")
-    test_instance.test_raw_vs_threshold_applied_scores_on_same_data()
 
     print("\n📊 Testing list vs individual comparison...")
     difference = test_instance.test_list_comparison_before_fix_demonstration()
