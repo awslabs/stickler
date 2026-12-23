@@ -75,6 +75,14 @@ Each release links to full notes on the
   `warnings.filterwarnings("ignore", message="overall_score changes in stickler 1.3.0")`
   ([#392](https://github.com/awslabs/stickler/issues/392)).
 
+- **`ReportConfig.image_thumbnail_size` and `generate_report(model_schema=)` now
+  change the HTML report.** Both were accepted and had no visible effect.
+  `image_thumbnail_size` limits the width of document images, and
+  `model_schema` shows each field's threshold beside its F1 score.
+  Upgrade note: `image_thumbnail_size` now defaults to `None` (full width)
+  instead of `200`, so images keep their size unless you set it. A report that
+  already sets either option looks different
+  ([#784](https://github.com/awslabs/stickler/issues/784)).
 - The Strands Evals snapshot now covers NaN predictions when the expected
   lead has no findable fields. The integration tests pin all five NaN verdicts
   ([#458](https://github.com/awslabs/stickler/issues/458)). Test-only; no
