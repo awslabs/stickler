@@ -46,9 +46,7 @@ DEFAULT_LEAF_THRESHOLD = 0.5
 
 # Verdict threshold: at what overall ANLS* score does a mapping count as a match.
 #
-# 0.7 rather than BaseComparator's 0.5 because a mapping is judged as an object,
-# and it preserves the value the dict branch of `ConfigurationHelper` already
-# supplied before the comparator carried its own.
+# The same value as BaseComparator's default.
 DEFAULT_VERDICT_THRESHOLD = 0.7
 
 # Marker for a value with no JSON representation, which is outside this
@@ -198,8 +196,7 @@ class ANLSStarComparator(BaseComparator):
             comparator: the score at or above which a field using this comparator
             counts as a match, unless the field states its own via
             ``ComparableField(threshold=...)``. Default
-            ``DEFAULT_VERDICT_THRESHOLD``, 0.7, rather than ``BaseComparator``'s
-            0.5, because a mapping is judged as an object.
+            ``DEFAULT_VERDICT_THRESHOLD``, 0.7.
         leaf_threshold: Tau, the per-leaf cutoff below which a leaf's string
             similarity is discarded as noise (default
             ``DEFAULT_LEAF_THRESHOLD``, 0.5).

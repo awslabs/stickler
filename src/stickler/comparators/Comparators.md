@@ -76,9 +76,9 @@ comparator = LevenshteinComparator(normalize=True, threshold=0.7)
 ```python
 comparator = FuzzyComparator(method="ratio", normalize=True, threshold=0.7)
 ```
-- Advanced string matching using thefuzz library
+- Advanced string matching using the RapidFuzz library
 - Multiple matching methods:
-  - `ratio`: Standard Levenshtein distance ratio
+  - `ratio`: Indel similarity (insertions and deletions only)
   - `partial_ratio`: Partial string matching
   - `token_sort_ratio`: Token-based matching with sorting
   - `token_set_ratio`: Token-based matching with set operations
@@ -108,22 +108,19 @@ comparator = SemanticComparator(
 - Default: Titan embedding model
 - Cosine similarity between embeddings
 - Support for custom embedding functions
-- Requires BedrockClient or custom embedding function
+- Requires boto3 (the `semantic` extra) and Bedrock access, or a custom embedding function
 
 #### LLM Comparator
 ```python
 comparator = LLMComparator(
-    prompt=prompt_template,
-    model_id=model_id,
-    temp=0.5,
-    threshold=0.5
+    model="us.amazon.nova-lite-v1:0",
+    eval_guidelines="Consider street abbreviations equivalent",
 )
 ```
 - Uses LLM to determine semantic equivalence
-- Customizable prompt templates
-- Configurable temperature
+- `model` is required: a Bedrock model ID or a strands `Model` instance
+- `eval_guidelines` adds domain rules to the prompt
 - Binary output: 1.0 only when the normalized reply is exactly `true`; any other reply scores 0.0 (with a `UserWarning` unless it is exactly `false`)
-- Note: Implementation in progress
 
 ### 4. Structured Data Comparators
 
@@ -159,10 +156,12 @@ comparator = PointDistanceComparator(max_distance=10.0, threshold=0.5)
 - Accepts lists, tuples and 1D NumPy arrays of `numbers.Real` coordinates
 - Wrong length, mismatched dimensions, and non-numeric (including `Decimal`)
   or non-finite coordinates score 0.0
-- Annotate a single point field as a `Tuple`: a `List[float]` point field
-  always scores 0.0, even against an identical point
-- A `Tuple` field exports as a string type, so a single point field does not
-  round-trip through `to_json_schema()` or `to_stickler_config()`
+- Annotate a single point field as a `Tuple` or `List[float]` (or bare `list`):
+  `PointDistanceComparator` implements `scores_as_one_value`, so a list-typed
+  single point is scored whole rather than coordinate by coordinate
+- Both round-trip through `to_json_schema()` and `to_stickler_config()`, except
+  a variable-length `Tuple[float, ...]`, which `to_json_schema()` writes as a
+  string
 
 ## Best Practices
 
@@ -204,7 +203,7 @@ comparator = PointDistanceComparator(max_distance=10.0, threshold=0.5)
 from stickler.comparators import ExactComparator
 
 comparator = ExactComparator(case_sensitive=False)
-score = comparator.compare("Hello, world!", "hello world")  # Returns 1.0
+score = comparator.compare("Hello, world!", "hello, world!")  # Returns 1.0
 ```
 
 ### Fuzzy Matching

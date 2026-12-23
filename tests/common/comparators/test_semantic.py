@@ -187,6 +187,23 @@ def test_zero_vector_similarity_is_nan_through_the_comparator():
     assert math.isnan(score)
 
 
+def test_a_negative_cosine_similarity_is_clipped_to_zero():
+    """A comparator's score is documented as 0.0 to 1.0, and the list solvers
+    reject anything outside it, so opposite vectors score 0.0 rather than -1.0.
+    """
+    vectors = {"a": [1.0, -2.0, 3.0], "b": [-1.0, 2.0, -3.0], "c": [1.0, 1.0, 3.0]}
+    comparator = SemanticComparator(embedding_function=lambda s: vectors[s])
+
+    assert comparator.compare("a", "b") == 0.0
+    # A similarity inside the range is left alone: identical, and partly aligned
+    # (a and c: cosine 8 / sqrt(14 * 11), about 0.64).
+    assert comparator.compare("a", "a") == pytest.approx(1.0)
+    assert comparator.compare("a", "c") == pytest.approx(
+        1 - _cosine_distance(vectors["a"], vectors["c"])
+    )
+    assert 0.0 < comparator.compare("a", "c") < 1.0
+
+
 def test_known_values_without_scipy():
     """Hand-computed values, so the formula is checked even where scipy is absent."""
     assert _cosine_distance([1, 0, 0], [0, 1, 0]) == 1.0
@@ -304,16 +321,19 @@ def _similarity_in_longdouble(x, y):
 def test_longdouble_similarity_rounds_once():
     """The vectors from #700: 1 - distance must not round to float64 first."""
     x, y = _longdouble_pair(np.random.default_rng(20261201))
-    comparator = SemanticComparator(
-        embedding_function={"x": x, "y": y}.__getitem__, threshold=0.0
-    )
-
-    score = comparator.compare("x", "y")
-
+    score = _cosine_similarity(x, y)
     assert type(score) is float
     assert score == _similarity_in_longdouble(x, y)
     # Rounding the distance first gives a different float64 for this pair.
     assert score != 1 - _cosine_distance(x, y)
+
+    # The original pair has negative similarity. Flip one vector to also
+    # exercise the precision of the positive score through the comparator.
+    comparator = SemanticComparator(
+        embedding_function={"x": x, "y": y, "-y": -y}.__getitem__, threshold=0.0
+    )
+    assert comparator.compare("x", "y") == 0.0
+    assert comparator.compare("x", "-y") == _similarity_in_longdouble(x, -y)
 
 
 @_needs_wide_longdouble
