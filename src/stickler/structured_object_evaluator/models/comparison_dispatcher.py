@@ -80,6 +80,22 @@ class ComparisonDispatcher:
             )
         return self._structured_list_comparator
 
+    def moving_fields(self) -> tuple[list[str], list[str]]:
+        """Fields whose score the 1.3.0 rule for absent fields would move.
+
+        First those that move this object's ``compare_with()`` score, then those
+        that move its ``compare()`` score. See ``score_change_notice``.
+        """
+        moving: list[str] = []
+        raw_moving: list[str] = []
+        if self._field_comparator is not None:
+            moving += self._field_comparator.moving_fields
+            raw_moving += self._field_comparator.raw_moving_fields
+        if self._structured_list_comparator is not None:
+            moving += self._structured_list_comparator.moving_fields
+            raw_moving += self._structured_list_comparator.raw_moving_fields
+        return moving, raw_moving
+
     def dispatch_field_comparison(
         self, field_name: str, gt_val: Any, pred_val: Any
     ) -> Dict[str, Any]:
@@ -279,6 +295,9 @@ class ComparisonDispatcher:
         """One false discovery, scoring 0.0: the pair cannot be compared.
 
         Object-pair refusals and mismatched types share this result shape.
+        ``not_comparable`` marks it, so a reader of the field result does not
+        take the 0.0 for a compared score, which a threshold of 0.0 would
+        accept as a match (#509).
         """
         return {
             "overall": {"tp": 0, "fa": 0, "fd": 1, "fp": 1, "tn": 0, "fn": 0},
@@ -287,6 +306,7 @@ class ComparisonDispatcher:
             "similarity_score": 0.0,
             "threshold_applied_score": 0.0,
             "weight": weight,
+            "not_comparable": True,
         }
 
     def handle_list_field_dispatch(
@@ -325,22 +345,21 @@ class ComparisonDispatcher:
             case (True, False):
                 # CASE 2: GT=None/empty, Pred=populated list → False Alarm
                 # The prediction has data that shouldn't be there
-                # Use ResultHelper for list-specific handling with counts
                 # Only present elements count: a None element is absent (#386).
-                pred_list = (
-                    NullHelper.present(pred_val) if isinstance(pred_val, list) else []
+                # A value that is not a list counts once.
+                count = (
+                    len(NullHelper.present(pred_val))
+                    if isinstance(pred_val, list)
+                    else 1
                 )
-                gt_len = 0
-                pred_len = len(pred_list) if pred_list else 1
-                return ResultHelper.create_empty_list_result(gt_len, pred_len, weight)
+                return ResultHelper.create_false_alarm_result(weight, count)
             case (False, True):
                 # CASE 3: GT=populated list, Pred=None/empty → False Negative
                 # The prediction is missing data that should be there
-                # Use ResultHelper for list-specific handling with counts
-                gt_list = NullHelper.present(gt_val) if isinstance(gt_val, list) else []
-                gt_len = len(gt_list) if gt_list else 1
-                pred_len = 0
-                return ResultHelper.create_empty_list_result(gt_len, pred_len, weight)
+                count = (
+                    len(NullHelper.present(gt_val)) if isinstance(gt_val, list) else 1
+                )
+                return ResultHelper.create_false_negative_result(weight, count)
             case _:
                 # CASE 4: Both non-null and non-empty
                 # Return None to signal that we should continue to type-based dispatch

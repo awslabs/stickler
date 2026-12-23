@@ -442,6 +442,36 @@ class TestStructuredModelPassthrough:
         p_keys = set(stickler.eval_for(POrder).explain().keys())
         assert s_keys == p_keys == {"order_id", "items", "items.sku"}
 
+    def test_explain_reports_required_match_for_each_field(self):
+        class Det(StructuredModel):
+            label: str = ComparableField(threshold=1.0, required_match=True)
+            x: float = ComparableField()
+
+        class Frame(StructuredModel):
+            frame_id: str = ComparableField()
+            dets: List[Det] = ComparableField()
+
+        class PlainFrame(BaseModel):
+            dets: List[Det]
+
+        frame = Frame(frame_id="f", dets=[Det(label="a", x=1.0)])
+        for explained in (
+            stickler.eval_for(Frame).explain(),
+            stickler.evaluate(frame, frame).explain(),
+        ):
+            assert {p: e["required_match"] for p, e in explained.items()} == {
+                "frame_id": False,
+                "dets": False,
+                "dets.label": True,
+                "dets.x": False,
+            }
+        plain = stickler.eval_for(PlainFrame).explain()
+        assert {p: e["required_match"] for p, e in plain.items()} == {
+            "dets": False,
+            "dets.label": True,
+            "dets.x": False,
+        }
+
     def test_explain_single_nested_structured_model(self):
         from stickler.comparators.exact import ExactComparator
 

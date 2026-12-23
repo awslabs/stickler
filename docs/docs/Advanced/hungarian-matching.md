@@ -50,13 +50,10 @@ can still be paired with someone else. This holds identically for a one-item lis
 one; see `tests/common/algorithms/test_hungarian_path_parity.py`.
 
 `HungarianMatcher.calculate_metrics` returns these same four counts if you call
-it directly. Before
-[#231](https://github.com/awslabs/stickler/issues/231) it did not have an `fd`
-key and reported every low score pair in `fn` as well, which contradicted the
-rule above. `tests/common/algorithms/test_hungarian_fd_contract.py` now pins the
-agreement. Its `recall` key, however, follows the `recall_with_fd=True` row of
-the table below rather than the default, so do not recompute it from the `fn` in
-the same dict.
+it directly (matching the contract in
+`tests/common/algorithms/test_hungarian_fd_contract.py`). Its `recall` key,
+however, follows the `recall_with_fd=True` row of the table below rather than
+the default, so do not recompute it from the `fn` in the same dict.
 
 ### FD and recall
 
@@ -85,14 +82,12 @@ opposite directions:
 | move | numerator | denominator | default recall |
 |---|---|---|---|
 | TP → FD (raise `match_threshold`) | `-1` | `-1` | falls, or stays equal |
-| FN → FD (what changed for 1-vs-1 lists) | unchanged | `-1` | **rises** |
+| FN → FD (reclassify unmatched as below-threshold pair) | unchanged | `-1` | **rises** |
 
 Raising `match_threshold` moves pairs from TP to FD, which lowers both default
 recall and precision. The move that *raises* default recall is reclassifying an
 unmatched item (FN) as a matched-but-below-threshold pair (FD), because that
-drops a denominator term while leaving the numerator alone. That is the change
-1-vs-1 lists saw in
-[#224](https://github.com/awslabs/stickler/issues/224).
+drops a denominator term while leaving the numerator alone.
 
 Either way an FD is invisible to default recall, which is the reason to set
 `recall_with_fd=True` if you track recall over time.
@@ -109,7 +104,9 @@ class Transaction(StructuredModel):
     description: str = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.7, weight=2.0
     )
-    amount: float = ComparableField(threshold=0.9, weight=1.0)
+    amount: float = ComparableField(
+        comparator=NumericComparator(), threshold=0.9, weight=1.0
+    )
 
     match_threshold = 0.8  # Controls Hungarian recursion gating
 
@@ -143,30 +140,30 @@ class Account(StructuredModel):
 | GT | Pred | Similarity | >= 0.8? |
 |----|------|-----------|---------|
 | GT[0] | Pred[0] | 0.860 | Yes |
-| GT[0] | Pred[1] | 0.137 | No |
-| GT[0] | Pred[2] | 0.154 | No |
-| GT[1] | Pred[0] | 0.130 | No |
-| GT[1] | Pred[1] | 0.572 | No |
-| GT[1] | Pred[2] | 0.135 | No |
-| GT[2] | Pred[0] | 0.097 | No |
-| GT[2] | Pred[1] | 0.056 | No |
-| GT[2] | Pred[2] | 0.124 | No |
+| GT[0] | Pred[1] | 0.070 | No |
+| GT[0] | Pred[2] | 0.088 | No |
+| GT[1] | Pred[0] | 0.103 | No |
+| GT[1] | Pred[1] | 0.544 | No |
+| GT[1] | Pred[2] | 0.051 | No |
+| GT[2] | Pred[0] | 0.030 | No |
+| GT[2] | Pred[1] | 0.022 | No |
+| GT[2] | Pred[2] | 0.091 | No |
 
 ### Step 2: Optimal Assignment
 
 The Hungarian algorithm produces:
 
 - GT[0] -> Pred[0]: 0.860
-- GT[1] -> Pred[1]: 0.572
-- GT[2] -> Pred[2]: 0.124
+- GT[1] -> Pred[1]: 0.544
+- GT[2] -> Pred[2]: 0.091
 
 ### Step 3: Classification
 
 | Pair | Similarity | vs. threshold (0.8) | Classification | Nested analysis |
 |------|-----------|---------------------|---------------|----------------|
 | GT[0] -> Pred[0] | 0.860 | Above | **TP** | Yes |
-| GT[1] -> Pred[1] | 0.572 | Below | **FD** | No |
-| GT[2] -> Pred[2] | 0.124 | Below | **FD** | No |
+| GT[1] -> Pred[1] | 0.544 | Below | **FD** | No |
+| GT[2] -> Pred[2] | 0.091 | Below | **FD** | No |
 
 **Result:** TP=1, FD=2, FN=0, FA=0
 
@@ -179,8 +176,8 @@ The list's score is the sum of the pair scores over the longer list's length ([S
 | Pair | Pairing similarity | Pair score |
 |------|-------------------|-----------|
 | GT[0] -> Pred[0] | 0.860 | 0.667 (`description` 0.579 is below 0.7, so it contributes 0.0) |
-| GT[1] -> Pred[1] | 0.572 | 0.500 |
-| GT[2] -> Pred[2] | 0.124 | 0.000 |
+| GT[1] -> Pred[1] | 0.544 | 0.500 |
+| GT[2] -> Pred[2] | 0.091 | 0.000 |
 
 `field_scores["transactions"]` = (0.667 + 0.5 + 0.0) / 3 = **0.3889**, and the account scores (2 x 1.0 + 3 x 0.3889) / 5 = 0.6333.
 
@@ -197,24 +194,20 @@ pred = Account(account_id="ACC-1", transactions=[
     Transaction(transaction_id="TXN-002", description="Online purchase", amount=89.99),
     Transaction(transaction_id="TXN-004", description="Restaurant", amount=23.45),
 ])
-result = gt.compare_with(pred, include_confusion_matrix=True)
-result["confusion_matrix"]["fields"]["transactions"]
+result = stickler.evaluate(gt, pred)
+for path in ("transactions", "transactions.transaction_id", "transactions.description", "transactions.amount"):
+    counts = result[path].overall
+    print(f"{path:28}", {k: getattr(counts, k) for k in ("tp", "fd", "fa", "fn")})
 ```
 
-With other keys left out, the counts are:
-
-```json
-{
-  "overall": { "tp": 1, "fd": 2, "fa": 0, "fn": 0, "fp": 2 },
-  "fields": {
-    "transaction_id": { "overall": { "tp": 1, "fd": 0, "fa": 0, "fn": 0 } },
-    "description":    { "overall": { "tp": 0, "fd": 1, "fa": 0, "fn": 0 } },
-    "amount":         { "overall": { "tp": 1, "fd": 0, "fa": 0, "fn": 0 } }
-  }
-}
+```text
+transactions                 {'tp': 1, 'fd': 2, 'fa': 0, 'fn': 0}
+transactions.transaction_id  {'tp': 1, 'fd': 0, 'fa': 0, 'fn': 0}
+transactions.description     {'tp': 0, 'fd': 1, 'fa': 0, 'fn': 0}
+transactions.amount          {'tp': 1, 'fd': 0, 'fa': 0, 'fn': 0}
 ```
 
-The `fields` counts come only from the TP pair (GT[0] -> Pred[0]). A TP pair can still hold a failing leaf: the pair cleared `match_threshold`, and its `description` (0.579) did not clear its own `threshold` of 0.7.
+The field counts come only from the TP pair (GT[0] -> Pred[0]). A TP pair can still hold a failing leaf: the pair cleared `match_threshold`, and its `description` (0.579) did not clear its own `threshold` of 0.7.
 
 ## Key Architectural Principles
 

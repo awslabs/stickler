@@ -85,7 +85,6 @@ class SemanticComparator(BaseComparator):
 
     Attributes:
         SIMILARITY_FUNCTIONS: Dictionary of similarity functions
-        bc: BedrockClient instance
         model_id: Model ID to use for embeddings
         embedding_function: Function to generate embeddings
         sim_function: Name of the similarity function to use
@@ -112,7 +111,7 @@ class SemanticComparator(BaseComparator):
             threshold: Similarity threshold (0.0-1.0)
 
         Raises:
-            ImportError: If BedrockClient is not available and no embedding_function is provided
+            KeyError: If ``sim_function`` is not in :attr:`SIMILARITY_FUNCTIONS`
         """
         super().__init__(threshold=threshold)
 
@@ -143,7 +142,9 @@ class SemanticComparator(BaseComparator):
         """
         try:
             x, y = self.embedding_function(str1), self.embedding_function(str2)
-            return self.similarity_function(x, y)
+            # Keep the signed cosine at full precision until the comparator
+            # maps it to the score range expected by the list solvers.
+            return float(np.clip(self.similarity_function(x, y), 0.0, 1.0))
         except Exception:
             logger.exception(
                 "Semantic embedding comparison failed; falling back to string equality",
