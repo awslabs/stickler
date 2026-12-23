@@ -67,10 +67,15 @@ class EvaluatorFormatHelper:
                 confusion_matrix["overall"]["derived"], overall_score
             )
         elif EvaluatorFormatHelper._has_decisions(overall_counts):
+            # The same counts, read before the confusion matrix is built, so a
+            # node with a TP, FP or FN gets the same precision and recall with
+            # or without include_confusion_matrix. A TN-only node does not
+            # (#434).
             overall_metrics = EvaluatorFormatHelper._metrics_from_counts(
                 overall_counts, overall_score, recall_with_fd
             )
         else:
+            # Fallback to binary conversion if no confusion matrix
             metrics_helper = MetricsHelper()
             overall_metrics = metrics_helper.convert_score_to_binary_metrics(
                 overall_score

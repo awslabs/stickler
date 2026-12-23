@@ -165,7 +165,7 @@ class Invoice(StructuredModel):
 result = stickler.evaluate(ground_truth, prediction)
 
 print(result)                           # verdict, what failed and why, every field
-print(result.overall_score)             # weighted average of the field scores
+print(result.overall_score)             # weighted average of the field scores (or None if nothing was scored)
 print(result["total_amount"].overall)   # counts for one field
 for row in result.failures:
     print(row.expected_key, row.expected_value, row.actual_value, row.reason)

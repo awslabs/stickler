@@ -159,82 +159,81 @@ class HungarianHelper:
             ]
             return matched_pairs, unscored_flags
 
-        with defer_pair_warnings():
-            n_gt = len(gt_list)
-            n_pred = len(pred_list)
-            sim_matrix = [
-                [self.hungarian._score(gt_list[i], pred_list[j]) for j in range(n_pred)]
-                for i in range(n_gt)
-            ]
+        n_gt = len(gt_list)
+        n_pred = len(pred_list)
+        sim_matrix = [
+            [self.hungarian._score(gt_list[i], pred_list[j]) for j in range(n_pred)]
+            for i in range(n_gt)
+        ]
 
-            asked_vals = [
-                sim_matrix[i][j] for i in scorable_gt_indices for j in range(n_pred)
-            ]
-            unasked_vals = [
-                sim_matrix[i][j] for i in unscored_gt_indices for j in range(n_pred)
-            ]
+        asked_vals = [
+            sim_matrix[i][j] for i in scorable_gt_indices for j in range(n_pred)
+        ]
+        unasked_vals = [
+            sim_matrix[i][j] for i in unscored_gt_indices for j in range(n_pred)
+        ]
 
-            # Round asked values so floating-point noise (e.g. 1e-16) does not
-            # collapse `scale` below float precision in `cost_matrix`.
-            distinct_asked = sorted({round(v, 9) for v in asked_vals})
-            min_pos_diff = (
-                min(b - a for a, b in zip(distinct_asked, distinct_asked[1:]))
-                if len(distinct_asked) >= 2
-                else 1.0
-            )
+        # Round asked values so floating-point noise (e.g. 1e-16) does not
+        # collapse `scale` below float precision in `cost_matrix`.
+        distinct_asked = sorted({round(v, 9) for v in asked_vals})
+        min_pos_diff = (
+            min(b - a for a, b in zip(distinct_asked, distinct_asked[1:]))
+            if len(distinct_asked) >= 2
+            else 1.0
+        )
 
-            asked_min = min(asked_vals)
-            unasked_min = min(unasked_vals)
-            unasked_max = max(unasked_vals)
-            unasked_span = max(1.0, unasked_max - unasked_min)
+        asked_min = min(asked_vals)
+        unasked_min = min(unasked_vals)
+        unasked_max = max(unasked_vals)
+        unasked_span = max(1.0, unasked_max - unasked_min)
 
-            # Scale unasked rows so their combined spread is at most half of
-            # the smallest positive asked difference, and shift asked rows so
-            # even the lowest asked score beats all unasked rows combined.
-            scale = min(
-                1e-6,
-                min_pos_diff / (2.0 * len(unscored_gt_indices) * unasked_span),
-            )
-            max_unasked_contrib = len(unscored_gt_indices) * unasked_span * scale
-            asked_bonus = max_unasked_contrib - asked_min + 1.0
+        # Scale unasked rows so their combined spread is at most half of
+        # the smallest positive asked difference, and shift asked rows so
+        # even the lowest asked score beats all unasked rows combined.
+        scale = min(
+            1e-6,
+            min_pos_diff / (2.0 * len(unscored_gt_indices) * unasked_span),
+        )
+        max_unasked_contrib = len(unscored_gt_indices) * unasked_span * scale
+        asked_bonus = max_unasked_contrib - asked_min + 1.0
 
-            adj_matrix = []
-            for i in range(n_gt):
-                if unscored_flags[i]:
-                    row = [
-                        (sim_matrix[i][j] - unasked_min) * scale for j in range(n_pred)
-                    ]
-                else:
-                    row = [sim_matrix[i][j] + asked_bonus for j in range(n_pred)]
-                adj_matrix.append(row)
+        adj_matrix = []
+        for i in range(n_gt):
+            if unscored_flags[i]:
+                row = [
+                    (sim_matrix[i][j] - unasked_min) * scale for j in range(n_pred)
+                ]
+            else:
+                row = [sim_matrix[i][j] + asked_bonus for j in range(n_pred)]
+            adj_matrix.append(row)
 
-            max_adj = max(val for row in adj_matrix for val in row)
-            cost_matrix = [[max_adj - val for val in row] for row in adj_matrix]
+        max_adj = max(val for row in adj_matrix for val in row)
+        cost_matrix = [[max_adj - val for val in row] for row in adj_matrix]
 
-            excluded_pairs = set()
-            if self.hungarian.is_pair_excluded is not None:
-                for i, gt_item in enumerate(gt_list):
-                    for j, pred_item in enumerate(pred_list):
-                        if self.hungarian.is_pair_excluded(gt_item, pred_item):
-                            excluded_pairs.add((i, j))
-                if excluded_pairs:
-                    allowed = [
-                        cost_matrix[i][j]
-                        for i in range(n_gt)
-                        for j in range(n_pred)
-                        if (i, j) not in excluded_pairs
-                    ]
-                    highest = max(allowed, default=0.0)
-                    spread = highest - min(allowed, default=0.0)
-                    excluded_cost = highest + min(n_gt, n_pred) * spread + 1.0
-                    for i, j in excluded_pairs:
-                        cost_matrix[i][j] = excluded_cost
+        excluded_pairs = set()
+        if self.hungarian.is_pair_excluded is not None:
+            for i, gt_item in enumerate(gt_list):
+                for j, pred_item in enumerate(pred_list):
+                    if self.hungarian.is_pair_excluded(gt_item, pred_item):
+                        excluded_pairs.add((i, j))
+            if excluded_pairs:
+                allowed = [
+                    cost_matrix[i][j]
+                    for i in range(n_gt)
+                    for j in range(n_pred)
+                    if (i, j) not in excluded_pairs
+                ]
+                highest = max(allowed, default=0.0)
+                spread = highest - min(allowed, default=0.0)
+                excluded_cost = highest + min(n_gt, n_pred) * spread + 1.0
+                for i, j in excluded_pairs:
+                    cost_matrix[i][j] = excluded_cost
 
-            matched_indices = [
-                pair
-                for pair in _MUNKRES.compute(cost_matrix)
-                if tuple(pair) not in excluded_pairs
-            ]
+        matched_indices = [
+            pair
+            for pair in _MUNKRES.compute(cost_matrix)
+            if tuple(pair) not in excluded_pairs
+        ]
 
         matched_pairs = [(i, j, sim_matrix[i][j]) for i, j in matched_indices]
         matched_pairs.sort(key=lambda pair: (pair[0], pair[1]))

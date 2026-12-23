@@ -254,3 +254,27 @@ def test_document_with_only_nested_unasked_decisions_scores_none():
     assert eval_result.overall_score is None
     assert eval_result.field_scores == {}
     assert eval_result.matched is False
+
+
+def test_list_item_any_field_with_unasked_model_of_different_class_does_not_raise():
+    from typing import Any
+
+    class ActionA(StructuredModel):
+        urgent: Optional[bool] = Noul()
+
+    class ActionB(StructuredModel):
+        url: Optional[str] = ComparableField(default=None)
+
+    class Item(StructuredModel):
+        name: Optional[str] = ComparableField(default=None)
+        action: Any = ComparableField(default=None)
+
+    class DocWithAny(StructuredModel):
+        items: Optional[List[Item]] = ComparableField(default=None)
+
+    gt = DocWithAny(items=[Item(name="x", action=ActionA())])
+    pred = DocWithAny(items=[Item(name="x", action=ActionB(url="u"))])
+
+    result = gt.compare_with(pred, include_confusion_matrix=True)
+    assert result["overall_score"] == pytest.approx(1.0)
+    assert result["field_scores"] == {"items": pytest.approx(1.0)}

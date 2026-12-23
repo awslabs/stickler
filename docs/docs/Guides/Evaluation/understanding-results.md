@@ -40,9 +40,9 @@ result = ground_truth.compare_with(prediction)
 }
 ```
 
-### `overall_score` (float)
+### `overall_score` (`float | None`)
 
-A weighted average of all field scores, ranging from 0.0 to 1.0. Calculated as:
+A weighted average of all field scores, ranging from 0.0 to 1.0, or `None` when no field was scored (for example, a decision model whose gold fields are all unasked `None`). Calculated as:
 
 ```
 overall_score = sum(field_score * field_weight) / sum(field_weights)

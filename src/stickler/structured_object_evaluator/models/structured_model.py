@@ -2034,7 +2034,9 @@ class StructuredModel(BaseModel):
             field_name=field_name,
         )
 
-    def compare_field_raw(self, field_name: str, other_value: Any) -> float:
+    def compare_field_raw(
+        self, field_name: str, other_value: Any
+    ) -> Optional[float]:
         """Compare a single field with a value WITHOUT applying thresholds.
 
         This version is used by the compare method to get raw similarity scores.
@@ -2044,7 +2046,9 @@ class StructuredModel(BaseModel):
             other_value: Value to compare with
 
         Returns:
-            Raw similarity score between 0.0 and 1.0 without threshold filtering
+            Raw similarity score between 0.0 and 1.0 without threshold filtering,
+            or ``None`` when the field has no scorable content (for example, a
+            nested model or list with only unasked decisions).
         """
         # Get our field value
         my_value = getattr(self, field_name)

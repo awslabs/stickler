@@ -275,9 +275,16 @@
       "title": "Doc Id"
     },
     "overall_score": {
-      "description": "Weighted mean of ``field_scores``, from 0.0 to 1.0.",
-      "title": "Overall Score",
-      "type": "number"
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Weighted mean of ``field_scores``, from 0.0 to 1.0, or ``None`` when no field was scored.",
+      "title": "Overall Score"
     },
     "match_threshold": {
       "description": "The ``overall_score`` at or above which the document matches.",
@@ -285,33 +292,61 @@
       "type": "number"
     },
     "matched": {
-      "description": "Whether ``overall_score`` meets ``match_threshold``. Not a promise about every\nfield: check ``failures`` for that.",
+      "description": "Whether ``overall_score`` meets ``match_threshold`` (``False`` when ``overall_score`` is ``None``). Not a promise about every\nfield: check ``failures`` for that.",
       "title": "Matched",
       "type": "boolean"
     },
     "precision": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
       "default": 0.0,
-      "description": "``tp / (tp + fp)`` over ``overall``.",
-      "title": "Precision",
-      "type": "number"
+      "description": "``tp / (tp + fp)`` over ``overall``, or ``None`` when ``overall_score`` is ``None``.",
+      "title": "Precision"
     },
     "recall": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
       "default": 0.0,
-      "description": "``tp / (tp + fn)`` over ``overall``. A wrong value does not lower it, only a\nmissing one does.",
-      "title": "Recall",
-      "type": "number"
+      "description": "``tp / (tp + fn)`` over ``overall``, or ``None`` when ``overall_score`` is ``None``. A wrong value does not lower it, only a\nmissing one does.",
+      "title": "Recall"
     },
     "f1": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
       "default": 0.0,
-      "description": "Harmonic mean of ``precision`` and ``recall``.",
-      "title": "F1",
-      "type": "number"
+      "description": "Harmonic mean of ``precision`` and ``recall``, or ``None`` when ``overall_score`` is ``None``.",
+      "title": "F1"
     },
     "accuracy": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
       "default": 0.0,
-      "description": "``(tp + tn) / (tp + tn + fp + fn)`` over ``overall``.",
-      "title": "Accuracy",
-      "type": "number"
+      "description": "``(tp + tn) / (tp + tn + fp + fn)`` over ``overall``, or ``None`` when ``overall_score`` is ``None``.",
+      "title": "Accuracy"
     },
     "field_scores": {
       "additionalProperties": {

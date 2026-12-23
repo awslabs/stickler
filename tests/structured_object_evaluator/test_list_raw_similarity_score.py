@@ -369,6 +369,31 @@ def test_unasked_list_with_extra_pred_item_scores_zero_in_compare():
     assert gt.compare_with(pred)["overall_score"] == pytest.approx(0.0)
 
 
+def test_unasked_row_preference_never_overrides_asked_score_difference():
+    """An unasked row's preference must stay below the smallest asked difference."""
+    from stickler.structured_object_evaluator.models.hungarian_helper import (
+        HungarianHelper,
+    )
+
+    class Group(StructuredModel):
+        w1: Optional[bool] = Noul(weight=0.1)
+        w2: Optional[bool] = Noul(weight=0.2)
+        w3: Optional[bool] = Noul(weight=0.7)
+        items: Optional[List[DecisionItem]] = ComparableField(default=None)
+
+    asked = Group(w1=True, w2=True, w3=True)
+    unasked = Group(items=[DecisionItem()])
+    # pred0 gives asked=0.1, unasked=1.0; pred1 gives asked=0.2, unasked=0.0
+    pred0 = Group(w1=True, items=[DecisionItem()])
+    pred1 = Group(w2=True, items=[DecisionItem(urgent=True, intent="ask")])
+
+    pairs, _ = HungarianHelper().get_scorable_first_matching_info(
+        [asked, unasked], [pred0, pred1]
+    )
+    pair_map = {gt_idx: pred_idx for gt_idx, pred_idx, _ in pairs}
+    assert pair_map[0] == 1
+
+
 def test_outer_list_tie_break_survives_float_rounding_in_asked_scores():
     """Tie-break scale must not collapse when asked similarities differ by ~1e-16."""
 

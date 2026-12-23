@@ -16,7 +16,7 @@ result = stickler.evaluate(ground_truth, prediction)
 
 print(result)                 # verdict, what failed and why, every field
 
-result.overall_score          # weighted similarity in [0, 1]
+result.overall_score          # weighted similarity in [0, 1] (or None if nothing was scored)
 result.f1                     # precision, recall and accuracy too
 result.failures               # each wrong value: expected, predicted, reason
 ```
