@@ -32,9 +32,8 @@ StructuredModel
 │       ├── AggregateMetricsCalculator  # Aggregate metrics
 │       └── DerivedMetricsCalculator    # Precision, recall, F1, accuracy
 │
-├── ComparisonHelper          # List metrics & Hungarian integration
-│   └── ThresholdHelper       # Threshold comparison logic
-└── MetricsHelper             # Also used directly for score→metrics conversion
+└── ComparisonHelper          # List metrics & Hungarian integration
+    └── ThresholdHelper       # Threshold comparison logic
 ```
 
 ### File Path Reference
@@ -100,16 +99,16 @@ Two tracking variables accumulate during traversal:
 After the field loop completes:
 
 ```python
-# See: comparison_engine.py:176-178
+# See: comparison_engine.py, ComparisonEngine._compare_recursive
 overall_score = total_score / total_weight  # Weighted average
 ```
 
 ### Extra Field Handling
 
-After the main loop, `_count_extra_fields_as_false_alarms()` recursively checks the prediction for hallucinated fields (via `__pydantic_extra__`) and adds them as False Alarms. This catches fields the prediction invented that don't exist in the ground truth schema.
+After the main loop, `_count_extra_fields_as_false_alarms()` recursively checks the prediction for hallucinated fields (via `__pydantic_extra__`), reusing the pairs already matched by list comparisons across all nesting levels, and adds them as False Alarms. This catches fields the prediction invented that don't exist in the ground truth schema.
 
 ```python
-# See: comparison_engine.py:175-178
+# See: comparison_engine.py, ComparisonEngine._compare_recursive
 extra_fields_fa = self._count_extra_fields_as_false_alarms(other)
 result["overall"]["fa"] += extra_fields_fa
 result["overall"]["fp"] += extra_fields_fa
@@ -180,7 +179,7 @@ match (gt_effectively_null, pred_effectively_null):
 Handles two cases:
 
 - **Primitives** (`compare_primitive_with_scores`): Uses the field's configured `BaseComparator` (e.g., Levenshtein, exact match) to produce a similarity score, then applies threshold and weight.
-- **Nested StructuredModel** (`compare_structured_field`): Recursively calls `compare_recursive` on the nested model, wrapping the result with the parent field's weight and threshold.
+- **Nested StructuredModel** (`compare_structured_field`): Recursively calls `compare_recursive` on the nested model, wrapping the result with the parent field's weight and threshold. The object's own score follows `compare()`, which reuses the scores that traversal already computed for deeper models.
 
 ### PrimitiveListComparator
 
@@ -240,7 +239,7 @@ Every field comparison produces three score variants:
 
 | Score | Description |
 |-------|-------------|
-| `raw_similarity_score` | Unclipped score (0.0–1.0). On a list node it is the coverage-scaled mean of the matched pairs' unclipped scores, `sum(pair scores) / max(len(gt), len(pred))`, which is what `compare()` returns for the field. On a `List[StructuredModel]` each pair's score is the item's own `overall_score`, so it is still clipped inside each item. No score or count reads it. `EvalResult.explain()` shows it (`raw_similarity`, `verdict`) for each top-level field. On a scalar field it also decides `match` in `field_comparisons`, the label confidence metrics score against, and gives an FD non-match record its similarity and reason (see [Score](../../Advanced/classification-logic.md#list-contract)) |
+| `raw_similarity_score` | Unclipped score (0.0–1.0). On a list node it is the coverage-scaled mean of the matched pairs' unclipped scores, `sum(pair scores) / max(len(gt), len(pred))`, which is what `compare()` returns for the field. On a `List[StructuredModel]` each pair's score is the item's own `overall_score`, so it is still clipped inside each item. No score or count reads it. `EvalResult.explain()` shows it (`raw_similarity`, `verdict`) for each top-level field. On a scalar field it also decides `match` in `field_comparisons`, the label confidence metrics score against, unless the pair cannot be compared, in which case the row is not a match whatever the score and threshold (see [Score](../../Advanced/classification-logic.md#list-contract)). It also gives an FD non-match record its similarity. Its reason is `not comparable` when the dispatcher refused the pair; otherwise it describes the threshold comparison |
 | `similarity_score` | Maintained for API compatibility. Equal to `raw_similarity_score` on a scalar or nested model, and to `threshold_applied_score` on a list node |
 | `threshold_applied_score` | Raw score with `clip_under_threshold` applied (0.0 if below threshold and clipping is enabled). The score: `field_scores` and `overall_score` read it |
 
@@ -256,7 +255,7 @@ Weights are configured per-field via `ComparableField` metadata. Default weight 
 
 ### `clip_under_threshold`
 
-When enabled on a field, a score below the threshold contributes 0.0 instead of its partial similarity. On a `StructuredModel` declared in Python it is on by default, except on dict and plain-model fields, lists of them, and lists of `StructuredModel`. For a few spellings of a list of models `explain()` still reports `True` when it is unset, a [known gap](../../Advanced/classification-logic.md#list-contract). JSON Schema and the zero-config path have their own defaults ([JSON Schema](../../Guides/Evaluation/README.md#extension-reference), [zero-config](../../API-Reference/auto.md#inference)). It holds for every field kind; the layer that applies it differs.
+When enabled on a field, a score below the threshold contributes 0.0 instead of its partial similarity. On a `StructuredModel` declared in Python it is on by default, except on dict and plain-model fields, lists of them, and lists of `StructuredModel` (whatever the spelling, including `List[Union[A, B]]`, `Sequence[A]`, `List[Optional[A]]` and `List[Annotated[A, ...]]`). On a zero-config `List[BaseModel]`, and on a `List[Any]` or `Sequence[Any]` that holds models, `explain()` still reports `True` when it is unset, a [known gap](../../Advanced/classification-logic.md#list-contract). JSON Schema and the zero-config path have their own defaults ([JSON Schema](../../Guides/Evaluation/README.md#extension-reference), [zero-config](../../API-Reference/auto.md#inference)). It holds for every field kind; the layer that applies it differs.
 
 For a primitive or a single nested `StructuredModel`, `FieldComparator` clips when producing `threshold_applied_score`, and the engine's percolation loop uses the already-clipped score:
 
@@ -445,3 +444,11 @@ Any new feature that needs comparison data **must** integrate into the existing 
 
 - `StructuredModel.compare_with()` and `StructuredModel.compare()` are the public API. Their signatures and return structure must remain backward-compatible.
 - Internal helpers (`ComparisonEngine`, `ComparisonDispatcher`, etc.) are not public API but are used extensively in tests. Changes require updating corresponding test files in `tests/structured_object_evaluator/`.
+- These `StructuredModel` methods are thin wrappers kept for existing callers and tests. New internal code should call the component directly:
+
+| Method | Component |
+|---|---|
+| `compare_recursive` | `ComparisonEngine.compare_recursive` |
+| `_dispatch_field_comparison` | `ComparisonDispatcher.dispatch_field_comparison` |
+| `_add_derived_metrics_to_result` | `DerivedMetricsCalculator.add_derived_metrics_to_result` |
+| `_format_for_evaluator` | `EvaluatorFormatHelper.format_for_evaluator` |

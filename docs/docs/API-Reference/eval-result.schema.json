@@ -1,0 +1,375 @@
+{
+  "$defs": {
+    "Counts": {
+      "description": "Confusion counts, with precision, recall, F1 and accuracy as properties.",
+      "properties": {
+        "tp": {
+          "default": 0,
+          "description": "True positives: a value was expected and the prediction met the threshold.",
+          "title": "Tp",
+          "type": "integer"
+        },
+        "fd": {
+          "default": 0,
+          "description": "False discoveries: a value was expected and the prediction was wrong.",
+          "title": "Fd",
+          "type": "integer"
+        },
+        "fa": {
+          "default": 0,
+          "description": "False alarms: nothing was expected and the prediction had a value.",
+          "title": "Fa",
+          "type": "integer"
+        },
+        "fn": {
+          "default": 0,
+          "description": "False negatives: a value was expected and the prediction had none.",
+          "title": "Fn",
+          "type": "integer"
+        },
+        "tn": {
+          "default": 0,
+          "description": "True negatives: nothing was expected and nothing was predicted.",
+          "title": "Tn",
+          "type": "integer"
+        },
+        "fp": {
+          "description": "False positives: ``fd + fa``.",
+          "readOnly": true,
+          "title": "Fp",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fp"
+      ],
+      "title": "Counts",
+      "type": "object"
+    },
+    "FieldComparison": {
+      "description": "One expected value next to the value it was compared with.",
+      "properties": {
+        "schema_path": {
+          "description": "Key into ``EvalResult.fields``: ``expected_key`` without list positions.",
+          "title": "Schema Path",
+          "type": "string"
+        },
+        "expected_key": {
+          "description": "Where the value is in the ground truth, such as ``line_items[4]``. Positions\nare empty (``line_items[]``) for an extra predicted item.",
+          "title": "Expected Key",
+          "type": "string"
+        },
+        "expected_value": {
+          "description": "The ground truth value. ``None`` when there is none.",
+          "title": "Expected Value"
+        },
+        "actual_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the value is in the prediction. List items are paired by similarity, so\nthe position can differ from ``expected_key``. ``None`` when nothing was\npaired.",
+          "title": "Actual Key"
+        },
+        "actual_value": {
+          "description": "The predicted value. ``None`` when there is none.",
+          "title": "Actual Value"
+        },
+        "match": {
+          "description": "Whether the pair matched. Two absent values match.",
+          "title": "Match",
+          "type": "boolean"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Similarity from 0.0 to 1.0 before the threshold is applied. Inside a list item\nit is the score after.",
+          "title": "Score"
+        },
+        "weighted_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The score after the threshold, times the field's weight. A list item's row\nleaves out the list's weight.",
+          "title": "Weighted Score"
+        },
+        "reason": {
+          "default": "",
+          "description": "Why it matched or not, such as ``below threshold (0.733 < 0.8)``.",
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_path",
+        "expected_key",
+        "match"
+      ],
+      "title": "FieldComparison",
+      "type": "object"
+    },
+    "FieldResult": {
+      "description": "One field's result in one document.\n\n``precision``, ``recall``, ``f1`` and ``accuracy`` read ``overall``.",
+      "properties": {
+        "path": {
+          "description": "Dotted path without list positions: ``line_items.description`` covers that\nfield in every item.",
+          "title": "Path",
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "value",
+                "object",
+                "list"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the model declares at this path. ``None`` when the path was found only in\nthe data, such as inside a field typed ``Any``.",
+          "title": "Kind"
+        },
+        "comparator": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Class name of the comparator. ``None`` when ``kind`` is ``None``.",
+          "title": "Comparator"
+        },
+        "threshold": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Similarity at or above which the field matches. ``None`` when ``kind`` is\n``None``.",
+          "title": "Threshold"
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The field's share of its parent's score, relative to its siblings. ``None``\nwhen ``kind`` is ``None``.",
+          "title": "Weight"
+        },
+        "raw_similarity_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Similarity from 0.0 to 1.0 before the threshold is applied. ``None`` in the\nsame cases as ``threshold_applied_score``.",
+          "title": "Raw Similarity Score"
+        },
+        "threshold_applied_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The score that counts toward ``overall_score``: the raw similarity, or 0.0 when\nit is below ``threshold`` and the field clips. ``None`` when the field has no\nscore in this document: it is inside a list (read the counts instead), its parent\nwas not compared, or it is a decision question that was not asked.",
+          "title": "Threshold Applied Score"
+        },
+        "overall": {
+          "$ref": "#/$defs/Counts",
+          "default": {
+            "tp": 0,
+            "fd": 0,
+            "fa": 0,
+            "fn": 0,
+            "tn": 0,
+            "fp": 0
+          },
+          "description": "Counts at this level. A value counts once, an object counts once as a whole,\nand a list counts its items. Inside a list, counts cover matched items only.\nAll zero when the field was not compared."
+        },
+        "aggregate": {
+          "$ref": "#/$defs/Counts",
+          "default": {
+            "tp": 0,
+            "fd": 0,
+            "fa": 0,
+            "fn": 0,
+            "tn": 0,
+            "fp": 0
+          },
+          "description": "Counts of the values underneath this field. Same as ``overall`` for a value."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "FieldResult",
+      "type": "object"
+    }
+  },
+  "description": "The result of evaluating one document.\n\nEvery attribute is always present, whatever the data holds. ``print(result)``\nshows the verdict, what failed and every field. ``result[\"billing.city\"]`` is\nshort for ``result.fields[\"billing.city\"]``.\n\n``model_dump_json()`` saves it and ``EvalResult.model_validate_json()`` loads it\nback. A loaded result has every field listed here, but ``raw``,\n``confusion_matrix``, ``non_matches`` and ``explain()`` need the original\ncomparison and raise ``AttributeError``.\n\nTwo results are equal only when they are the same object. Compare\n``model_dump()`` to compare contents.",
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "description": "Version of this shape. Changes only when a field is removed or changes\nmeaning.",
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "doc_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The id passed to ``evaluate()``, if any.",
+      "title": "Doc Id"
+    },
+    "overall_score": {
+      "description": "Weighted mean of ``field_scores``, from 0.0 to 1.0.",
+      "title": "Overall Score",
+      "type": "number"
+    },
+    "match_threshold": {
+      "description": "The ``overall_score`` at or above which the document matches.",
+      "title": "Match Threshold",
+      "type": "number"
+    },
+    "matched": {
+      "description": "Whether ``overall_score`` meets ``match_threshold``. Not a promise about every\nfield: check ``failures`` for that.",
+      "title": "Matched",
+      "type": "boolean"
+    },
+    "precision": {
+      "default": 0.0,
+      "description": "``tp / (tp + fp)`` over ``overall``.",
+      "title": "Precision",
+      "type": "number"
+    },
+    "recall": {
+      "default": 0.0,
+      "description": "``tp / (tp + fn)`` over ``overall``. A wrong value does not lower it, only a\nmissing one does.",
+      "title": "Recall",
+      "type": "number"
+    },
+    "f1": {
+      "default": 0.0,
+      "description": "Harmonic mean of ``precision`` and ``recall``.",
+      "title": "F1",
+      "type": "number"
+    },
+    "accuracy": {
+      "default": 0.0,
+      "description": "``(tp + tn) / (tp + tn + fp + fn)`` over ``overall``.",
+      "title": "Accuracy",
+      "type": "number"
+    },
+    "field_scores": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "default": {},
+      "description": "Top-level field name to its score after the threshold. Leaves out a decision\nquestion that was not asked.",
+      "title": "Field Scores",
+      "type": "object"
+    },
+    "overall": {
+      "$ref": "#/$defs/Counts",
+      "default": {
+        "tp": 0,
+        "fd": 0,
+        "fa": 0,
+        "fn": 0,
+        "tn": 0,
+        "fp": 0
+      },
+      "description": "Counts over the top-level fields, where a list counts its items. Also counts\none ``fa`` for each predicted key the model does not declare."
+    },
+    "aggregate": {
+      "$ref": "#/$defs/Counts",
+      "default": {
+        "tp": 0,
+        "fd": 0,
+        "fa": 0,
+        "fn": 0,
+        "tn": 0,
+        "fp": 0
+      },
+      "description": "Counts over the individual values at every depth. Inside a list, covers matched\nitems only."
+    },
+    "fields": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FieldResult"
+      },
+      "default": {},
+      "description": "Dotted path to that field's result. Holds every path the model declares, even\nwhen this document has no data there, plus any path found only in the data.",
+      "title": "Fields",
+      "type": "object"
+    },
+    "field_comparisons": {
+      "default": [],
+      "description": "Each expected value next to the value it was compared with. A nested object or\nlist inside a list item is one row, not one per value.",
+      "items": {
+        "$ref": "#/$defs/FieldComparison"
+      },
+      "title": "Field Comparisons",
+      "type": "array"
+    }
+  },
+  "required": [
+    "overall_score",
+    "match_threshold",
+    "matched"
+  ],
+  "title": "EvalResult",
+  "type": "object"
+}

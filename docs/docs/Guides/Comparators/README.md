@@ -142,7 +142,7 @@ class Contact(StructuredModel):
 
 ### NumericComparator
 
-Extracts numeric values from strings or numbers and compares them with configurable tolerance. Handles currency symbols, commas, and accounting notation (e.g., `(123)` for negative values). Returns 1.0 if the numbers match within tolerance, 0.0 otherwise.
+Extracts numeric values from strings or numbers and compares them with configurable tolerance. Handles currency symbols, commas, and accounting notation (e.g., `(123)` for negative values). A value that is exactly a number in scientific notation, such as `"1.5E+3"` or a `Decimal` that `str()` writes that way, reads as that number when its exponent has at most five digits. Returns 1.0 if the difference is at most the tolerance, 0.0 otherwise.
 
 String values may use decimal digits in other scripts: `"١٬٢٥٠٫٥٠"` reads 1250.50, as `"1,250.50"` does. A value whose digits are all outside ASCII reads as no number unless it holds one unambiguous number. A value that also has ASCII digits reads its ASCII number and ignores its other-script digits (`"1,250.00 (١٬٢٥٠٫٠٠)"` reads 1250.00), but a number whose digits switch script, such as `"١٢٥٠.50"`, reads as no number unless it is the same amount written twice. A minus sign such as U+2212 marks a negative when it opens the value or follows a currency symbol (`"−1250"`, `"$−1250"`), as do accounting parentheses that are fullwidth or have spaces around them (`"（1250）"`, `" (1250) "`); `"(-1250)"` reads -1250. A compact form such as `"١٫٣ ألف"` reads the number shown (1.3), as `"1.3K"` does; one with a CJK numeral (`"１２万円"`) reads as no number. A `number` or `integer` field built by `from_json_schema()`, or a `float` or `int` field built by `model_from_json()`, keeps a string it cannot read as written, so `"١٬٢٥٠٫٥٠"` reaches the comparator ([details](../../Advanced/dynamic-models.md#a-string-a-numeric-field-cannot-read)). On a class you write yourself, declare the field `str`: a `float`, `int` or `Decimal` field there rejects `"١٬٢٥٠٫٥٠"` before the comparator runs.
 
@@ -164,8 +164,8 @@ class Invoice(StructuredModel):
 | Parameter | Default | Description |
 |---|---|---|
 | `threshold` | `1.0` | Similarity threshold for binary classification |
-| `relative_tolerance` | `0.0` | Relative tolerance (e.g., `0.1` = 10%) |
-| `absolute_tolerance` | `0.0` | Absolute tolerance (e.g., `0.01` for cents) |
+| `relative_tolerance` | `0.0` | Largest relative difference that still matches (e.g., `0.1` = 10%) |
+| `absolute_tolerance` | `0.0` | Largest absolute difference that still matches (e.g., `0.01` for cents) |
 | `tolerance` | `None` | Alias for `absolute_tolerance` (backward compatibility) |
 
 ---
@@ -487,7 +487,7 @@ class Scene(StructuredModel):
     )
 ```
 
-Annotate a single point as a `Tuple`: a `list` or `List[float]` point field always scores 0.0, even against an identical point, because the comparator never sees the whole point. In a Stickler config a single point is `"type": "tuple"`; JSON Schema cannot declare one, and a `Tuple` field exports as `"type": "string"`, so it does not round-trip. A list of points imports and exports in both formats.
+Annotate a single point as a `Tuple` or `List[float]` (or bare `list`): `PointDistanceComparator` implements `scores_as_one_value`, so a list-typed single point is scored whole rather than coordinate by coordinate. A `Tuple` field exports as `"type": "string"` in `to_json_schema()`, while `List[float]` exports as an array of numbers and round-trips through `to_json_schema()` and `to_stickler_config()`. A list of points (`List[List[float]]`) imports and exports in both formats.
 
 Lists, tuples and 1D NumPy arrays of `numbers.Real` coordinates are accepted. A point of the wrong length, a 2D point against a 3D one, and non-numeric (including `Decimal`) or non-finite coordinates score 0.0.
 
@@ -777,8 +777,10 @@ compared by `ExactComparator`, and so is a `NamedTuple` or `AbstractSet` one: 1.
 values are equal, 0.0 otherwise, with no partial credit. A tuple is compared by its printed text, a
 set by membership in any order. A set or numpy array inside a tuple is printed too, so a set's order
 can follow `PYTHONHASHSEED`; declare a comparator if a tuple holds one. Two empty values match; an
-empty value against `None` is a false negative. Members keep their type, so in an untyped `tuple` or
-`set`, `1`, `1.0` and `True` differ; a typed field such as `Tuple[float, float]` converts its
+empty value against `None` is a false negative. Set members compare by their text, keeping the type for non-strings. A string
+subclass with the same text as a plain string can match it. Inside a tuple the printed
+representation of each string is used, including strings in nested sets. In an untyped tuple or set, `1`, `1.0` and
+`True` have different text. A typed field such as `Tuple[float, float]` converts its
 members first, so `(1, 2)` matches `(1.0, 2.0)`.
 
 For tolerance, declare a comparator: [`PointDistanceComparator`](#pointdistancecomparator) for
@@ -788,9 +790,10 @@ the partial credit its strings would get as separate `str` fields: `("Acme Corp"
 
 `"comparator": "auto"` in a Stickler config picks the same `ExactComparator`. A field typed `Any` or
 `Sequence[int]` that names no comparator compares two tuples, or two sets, the same way, on a nested
-model and in a list-of-models item too. With no comparator named, a tuple against a set scores 0.0.
-A tuple or set against a list scores 0.0 from `compare()` and `compare_with()` alike, even with a
-comparator named. A tuple or set inside a `List[Any]` still uses the list's comparator.
+model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
+scores 0.0. A tuple or set against a list scores 0.0 from `compare()` and `compare_with()` alike,
+even with a comparator named. Inside a `List[Any]`, a tuple or set uses `ExactComparator` if no
+comparator is declared; a tuple scores 0.0 against a set or a string element.
 
 ### Nested models: `StructuredModel` versus plain `BaseModel`
 
@@ -821,7 +824,7 @@ about it. See
 [Classification Logic](../../Advanced/classification-logic.md#objects-of-different-classes)
 for the full statement.
 
-**What this release enforces**, for a plain `pydantic.BaseModel` and for the
+**Where this is enforced**, for a plain `pydantic.BaseModel` and for the
 elements of a list of them:
 
 ```python
@@ -838,11 +841,9 @@ unaffected and keep their per-field breakdown.
 !!! warning "Two `StructuredModel` classes are not covered yet"
 
     `Pet` against `Cat` scores `0.0` with `fd=1` when both are plain
-    `BaseModel`s, and `1.0` with `tp=1` when both are `StructuredModel`s. The
-    second is the older behaviour rather than a deliberate exception; the rule is
-    the same for both and the code has caught up on one half so far. Tracked in
-    [#327](https://github.com/awslabs/stickler/issues/327). Annotate the field with
-    a single model type if you need the guarantee today.
+    `BaseModel`s, and `1.0` with `tp=1` when both are `StructuredModel`s.
+    This is a current gap rather than a deliberate exception; annotate the field
+    with a single model type if you need the guarantee today.
 
 The class is part of the value's identity, not incidental to it. A correctly
 annotated field never sees this, because pydantic refuses a `Dog` for an
@@ -955,9 +956,8 @@ is honoured while a bare `YourComparator()` leaves the field on its own default.
 
 A comparator that declares a concrete default instead (`threshold: float = 1.0`)
 still works, and warns once. Stickler cannot then tell your default from a caller's
-value, so it treats a threshold equal to your default as unset -- the pre-0.8
-behaviour -- rather than silently making the field stricter than either of you asked
-for.
+value, so it treats a threshold equal to your default as unset rather than
+silently making the field stricter than either of you asked for.
 
 !!! warning "Pass `threshold` straight through; do not resolve your default first"
 
@@ -1004,7 +1004,7 @@ The policy lives in `BaseComparator.compare` and nowhere else. You don't write a
 !!! warning "Implement `_compare`, not `compare`"
     Overriding `compare` directly bypasses the `None` policy and reintroduces exactly the divergence this design prevents. Implement `_compare`.
 
-    A subclass of `BaseComparator` that does not implement `_compare` raises `TypeError` at construction. A subclass of a *concrete* comparator that supplies `compare` inherits `_compare` through the MRO, so it constructs — and emits a `UserWarning` at class definition, because its `compare` shadows the template method and can skip the `None` policy. If you are overriding `compare` deliberately, define `_compare` as well and the warning goes quiet ([#215](https://github.com/awslabs/stickler/issues/215)).
+    A subclass of `BaseComparator` that does not implement `_compare` raises `TypeError` at construction. A subclass of a *concrete* comparator that supplies `compare` inherits `_compare` through the MRO, so it constructs — and emits a `UserWarning` at class definition, because its `compare` shadows the template method and can skip the `None` policy. If you are overriding `compare` deliberately, define `_compare` as well and the warning goes quiet.
 
 ### Example: Custom RegexComparator
 

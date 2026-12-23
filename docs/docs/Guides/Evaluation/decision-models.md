@@ -51,6 +51,8 @@ Decision fields mix freely with ordinary `ComparableField`s. `to_json_schema()` 
 "urgent": {"type": "bool", "decision": {"type": "noul", "on_invalid": "missing"}}
 ```
 
+In a JSON Schema, a decision property's `type` must likewise import as its answer type (`string`, `integer` or `boolean`, alone or with `null`), so an `enum`, a `const` or a `format` such as `date-time` makes `from_json_schema()` raise `ValueError`.
+
 ## Gold labels
 
 | Type | Gold value |
@@ -86,7 +88,7 @@ The predicted side of `Triage.from_json(...)` is a System One answer object per 
 
 - **Only `probabilities` (Choice, Score) or `noul` is read.** `choice`, `score`, `confidence` and `legend` may be present and are ignored. The predicted answer is the argmax, in question order on ties; a Noul is yes when `noul >= 0.5`.
 - **Confidence is the probability of the predicted answer**: the top value in `probabilities`, or `max(p, 1 - p)` for a Noul. An answer's own `confidence` field measures how peaked the distribution is, not P(correct), so it is never used. The same value feeds `res.confidence_metrics`.
-- **Score keys** may be level numbers (`"0"`) or level names (`"low"`). A key of ASCII digits is always a level number, so a level may be named after a number only if it is its own position: `Score(["2", "1", "0"])` raises.
+- **Score keys** may be level numbers (`"0"`) or level names (`"low"`). A key of ASCII digits is always a level number, so a level may be named after a number only if it is its own position: `Score(["2", "1", "0"])` raises. Level names must be unique, as Choice options must be: `Score(["low", "low", "high"])` raises.
 - **A prediction must be an answer object.** A bare value such as `{"queue": "billing"}` has no probabilities to score, so the bulk evaluator rejects it (`AnswerError`, recorded in `res.errors`) rather than scoring it as a certain answer. With `on_invalid="missing"` it counts as rejected instead (see below).
 
 `stickler.decisions.AnswerError` (a `ValueError`) is raised by `from_json` when an answer cannot be scored against its question:
@@ -185,7 +187,7 @@ urgent  (n=4, AURC=0.062)
 - `aurc` runs over every asked decision, with missing answers accepted last as errors, so a model cannot improve it by not answering;
 - `aurc_answered` is the standard selective-prediction AURC over answered decisions only. The two are equal when nothing is missing.
 
-`ops.fields[name]` holds the same numbers (`rows`, `aurc`, `aurc_answered`, `coverage_at_target`, `tau_at_target`); `ops.to_dict()` is JSON-serialisable. `taus` may be a dict of field to thresholds. `pool=True` pools all fields into one entry, and `fields=[...]` selects some.
+`ops.fields[name]` holds the same numbers (`rows`, `aurc`, `aurc_answered`, `coverage_at_target`, `tau_at_target`); `ops.to_dict()` is JSON-serialisable. `taus` may be a dict of field to thresholds. Each threshold, and `target_accuracy`, must be in [0, 1]; NaN or a value outside raises `ValueError`. `pool=True` pools all fields into one entry, and `fields=[...]` selects some.
 
 Stickler measures at the thresholds you give it; it does not choose one. A `tau_at_target` read off the run it is reported on is optimistic, so pick it on a dev run and report it on a held-out test run:
 
