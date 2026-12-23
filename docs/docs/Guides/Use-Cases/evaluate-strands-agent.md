@@ -44,7 +44,7 @@ import stickler
 prediction = agent(prompt, structured_output_model=Invoice).structured_output  # your agent, unchanged
 result = stickler.evaluate(ground_truth, prediction)     # <-- the entire integration
 
-print(result.overall_score, result.f1, result.field_scores)
+print(result)     # verdict, what failed and why, every field
 ```
 
 `ground_truth` is your labeled expected output (same `Invoice` type). Everything else is inferred from the model: which comparator each field gets, sensible thresholds, and order-independent list matching. See [Ultra Quick Start](../../Getting-Started/ultra-quick-start.md) for how that inference works.
@@ -108,11 +108,14 @@ ground_truth = Invoice(
 
 # 4. Score it.
 result = stickler.evaluate(ground_truth, prediction)
-print(f"Overall: {result.overall_score:.3f}")
-print(f"F1:      {result.f1:.3f}")
-for field, score in result.field_scores.items():
-    print(f"  {field:14} {score:.3f}")
+print(result)
+
+# Or handle each wrong value in code:
+for row in result.failures:
+    print(row.expected_key, row.expected_value, row.actual_value, row.reason)
 ```
+
+[Result Objects](../../API-Reference/results.md) lists every attribute, and shows how to save a result as JSON or gate a build on it.
 
 ## Scoring a whole evaluation set
 
@@ -155,7 +158,7 @@ ordinary `StructuredModel`, you can export its inferred config
 (`to_stickler_config()`), edit any comparator or threshold, and rebuild, no
 zero-config-specific API needed. For a closer look at any single pair,
 `stickler.evaluate(expected, prediction)` returns the per-document
-[`EvalResult`](#defending-the-numbers).
+[`EvalResult`](../../API-Reference/results.md).
 
 ## Defending the numbers
 
@@ -178,6 +181,7 @@ Because `StructuredModel` extends `pydantic.BaseModel`, the class that carries y
 ```python
 from typing import List, Optional
 
+import stickler
 from stickler import (
     ComparableField,
     ExactComparator,
@@ -207,8 +211,8 @@ class Invoice(StructuredModel):
 prediction = agent(prompt, structured_output_model=Invoice).structured_output
 
 # ...and the evaluation, with your configured comparators.
-result = ground_truth.compare_with(prediction)
-print(result["overall_score"], result["field_scores"])
+result = stickler.evaluate(ground_truth, prediction)
+print(result)
 ```
 
 The schema the agent receives is clean: `invoice_id`, `amount`, and `line_items` are `required` exactly as a plain `BaseModel` twin would declare them, no comparison metadata rides along, and `description` / `examples` / `alias` reach the model, where they genuinely help extraction. Requiredness in the schema follows your annotations — `notes: Optional[str]` is optional, everything else is required — while evaluation stays tolerant: a prediction that omits a field still constructs and scores, it just scores as missing.

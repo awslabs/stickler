@@ -516,8 +516,8 @@ class StructuredModel(BaseModel):
     comparison, dispatch, list comparison, confusion-matrix metrics,
     non-match collection, evaluator formatting) now live in dedicated
     components, with thin delegating shims kept on the model for backward
-    compatibility. See ``docs/structured_model_REFACTORING.md`` for the
-    full component map.
+    compatibility. See the Comparison Engine Architecture page of the docs
+    for the full component map.
 
     The delegation pattern works as follows:
     1. StructuredModel maintains the public API (compare, compare_with, compare_field_raw)
@@ -587,7 +587,6 @@ class StructuredModel(BaseModel):
     - ComparisonHelper: Comparison utility methods
     - EvaluatorFormatHelper: Output formatting for evaluators
     - NonMatchesHelper: Non-match collection utilities
-    - FieldHelper: Field type and null checking utilities
 
     Benefits of Delegation Pattern:
     --------------------------------
@@ -2032,6 +2031,19 @@ class StructuredModel(BaseModel):
         Returns:
             Similarity score between 0.0 and 1.0
         """
+        return self._compare_with_nested_scores(other, {})
+
+    def _compare_with_nested_scores(
+        self, other: "StructuredModel", nested_scores: Dict[str, float]
+    ) -> float:
+        """Score as :meth:`compare`, reusing nested models already compared.
+
+        Args:
+            other: Another instance of the same model to compare with
+            nested_scores: What ``compare_field_raw`` would return for each
+                nested-model field a traversal has already scored. Other fields
+                are compared here.
+        """
         # We'll calculate the overall weighted score directly instead of using compare_with
         # This ensures that sufficient/necessary field rules don't cause a zero score
         # when at least some fields match
@@ -2074,7 +2086,10 @@ class StructuredModel(BaseModel):
                 weight = info.weight
 
                 # Compare field values WITHOUT applying thresholds
-                field_score = self.compare_field_raw(field_name, other_value)
+                if field_name in nested_scores:
+                    field_score = nested_scores[field_name]
+                else:
+                    field_score = self.compare_field_raw(field_name, other_value)
 
                 # Update total score
                 compared_fields += 1

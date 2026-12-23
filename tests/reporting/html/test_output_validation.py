@@ -293,6 +293,11 @@ class TestHTMLOutputValidation:
             f.write("fake pdf content")
         
         document_files = {'test_doc': pdf_path}
+
+        # The viewer markup is only written when per-document results are given.
+        jsonl_path = os.path.join(self.temp_dir, "results.jsonl")
+        with open(jsonl_path, 'w') as f:
+            f.write('{"doc_id": "test_doc"}\n')
         
         output_path = os.path.join(self.temp_dir, "pdf_gallery_test.html")
         config = ReportConfig(document_file_type='pdf')
@@ -301,7 +306,8 @@ class TestHTMLOutputValidation:
             evaluation_results=individual_results,
             output_path=output_path,
             config=config,
-            document_files=document_files
+            document_files=document_files,
+            individual_results_jsonl_path=jsonl_path
         )
         
         assert result.success is True

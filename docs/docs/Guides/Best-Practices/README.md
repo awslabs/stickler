@@ -157,9 +157,20 @@ For very large datasets, use `update_batch()` to process groups of document pair
 
 ## Debugging Tips
 
+### Start with `print(result)`
+
+```python
+result = stickler.evaluate(ground_truth, prediction)
+
+print(result)                # what failed and why, then every field
+result.explain()["vendor"]   # the comparator and threshold behind one score
+```
+
+This works for plain Pydantic models and configured `StructuredModel` classes, and shows most problems without any flags. See [Result Objects](../../API-Reference/results.md).
+
 ### Enable detailed output flags
 
-Stickler provides several flags to expose what is happening during evaluation:
+When you call `compare_with()` directly, Stickler provides several flags to expose what is happening during evaluation:
 
 - **`document_non_matches=True`** -- Lists every field that did not match: scalars, nested leaves and list items.
 - **`document_field_comparisons=True`** -- Shows individual field comparison results for each pair. Reveals which specific fields are dragging scores down.
@@ -177,9 +188,9 @@ result = ground_truth.compare_with(
 ### Debugging workflow
 
 1. **Check overall score first.** If it is unexpectedly low, proceed to field-level analysis.
-2. **Inspect `field_scores`** to find which fields have low scores.
-3. **Enable `document_field_comparisons`** to see the raw similarity values for problem fields.
-4. **Enable `document_non_matches`** to list every field that did not match: scalars, nested leaves and list items.
+2. **Read `result.failures`** for each wrong value, with its raw similarity and the reason. With `compare_with()`, enable `document_field_comparisons`.
+3. **Look up the field**, such as `result["line_items.price"]`, to see its threshold and its counts across every list item.
+4. **Read `result.non_matches`** when a list item matched but something nested inside it is wrong. With `compare_with()`, enable `document_non_matches`.
 5. **Check comparator and threshold** for the problem field. A common mistake is using `ExactComparator` where `LevenshteinComparator` would be appropriate, or setting a threshold too high for the natural variation in your data.
 
 ### Common mistakes

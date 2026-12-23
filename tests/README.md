@@ -28,7 +28,7 @@ pytest tests/structured_object_evaluator/
 pytest tests/structured_object_evaluator/test_comparators.py
 
 # Run specific test
-pytest tests/structured_object_evaluator/test_comparators.py::test_exact_match
+pytest tests/structured_object_evaluator/test_comparators.py::TestLevenshteinComparator::test_exact_match
 
 # Run tests matching pattern
 pytest tests/ -k "levenshtein"
@@ -103,4 +103,4 @@ def test_model_comparison():
 
 ## Full Documentation
 
-See the [Testing Guide](../docs/docs/Contributing/testing-guide.md) for comprehensive testing best practices.
+See the [Testing Guide](../docs/docs/Getting-Started/Contributing/testing-guide.md) for comprehensive testing best practices.
