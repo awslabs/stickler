@@ -109,6 +109,7 @@ class StructuredListComparator:
             matched_pairs,
             gt_list,
             pred_list,
+            info,
             matching,
             verdicts=verdicts,
             clip=self._list_clip(field_name),
@@ -263,6 +264,7 @@ class StructuredListComparator:
         matched_pairs: List[Any],
         gt_list: List["StructuredModel"],
         pred_list: List["StructuredModel"],
+        info: "ComparableField",
         matching: Dict[str, Any] | None = None,
         verdicts: List[bool] | None = None,
         clip: bool = False,
@@ -272,6 +274,7 @@ class StructuredListComparator:
         Args:
             gt_list: Ground truth list
             pred_list: Predicted list
+            info: Field comparison info
             matching: Side map receiving accepted child traversals when reporting
             verdicts: Per-pair acceptance against the element class's
                 ``match_threshold``, aligned with ``matched_pairs``.
