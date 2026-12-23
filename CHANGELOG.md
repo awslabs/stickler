@@ -356,6 +356,16 @@ Each release links to full notes on the
   now names a comparator, so adding `x-aws-stickler-infer-unspecified` to it no
   longer infers one for that field
   ([#435](https://github.com/awslabs/stickler/issues/435)).
+- **A default on a list or mapping field survives repeated exports, and one
+  that does not fit the exported type is left out.** Upgrade note: a model
+  rebuilt from a new `to_json_schema()` export holds the original's default when
+  a document omits such a field, where it held `None`. `to_json_schema()` wrote
+  a `default_factory` default but not a literal one, which is what the first
+  re-import turns it into, so `default_factory=list` gave `[]` after one round
+  trip and `None` after two. `default_factory=dict` on a `List[str]` exported
+  `"default": {}`, and `Set[str] = ComparableField(default={"a"})` exported a
+  list default on a `"str"` field; both now export no default and re-import as
+  `None` ([#435](https://github.com/awslabs/stickler/issues/435)).
 - **`NumericComparator` reads a number in scientific notation.** Upgrade note:
   scores move for values in scientific notation: `"1.5e3"` against `"1500"`
   goes from 0.0 to 1.0, and against `"1.53"` from 1.0 to 0.0. The `E` was
@@ -372,6 +382,22 @@ Each release links to full notes on the
   in an `Any` field and a bare `HungarianMatcher` also warned about pairs the
   matching discarded, which used up the field's one warning before a real
   mismatch arrived ([#433](https://github.com/awslabs/stickler/issues/433)).
+- **`evaluate()` and `eval_for()` read every field they score, whatever the
+  model's aliases.** Under `serialize_by_alias=True` a required field raised
+  `ValidationError` and an optional one scored 1.0 against any value. An aliased
+  `StructuredModel` could do the same. Upgrade note: scores fall where such a
+  field was wrong ([#378](https://github.com/awslabs/stickler/issues/378)).
+- **`evaluate()` and `eval_for()` leave out a plain model's
+  `Field(exclude=True)`.** It was listed as compared and scored 1.0 against any
+  value, or raised `ValidationError` when required. Upgrade note: the field is
+  no longer in `field_scores` or `explain()`, so averages move, and a model with
+  no other field raises `TypeError`. A nested one is scored on whether it is
+  present, so `compare_with()` now scores two models with no fields 1.0, as
+  `compare()` does. `StructuredModel.from_pydantic()` is unchanged. An excluded
+  field of a `StructuredModel` is now compared, as `compare_with()` always did,
+  so a mismatch lowers the score and shows both values in `non_matches`. See
+  [Excluded fields](https://awslabs.github.io/stickler/API-Reference/auto/#excluded-fields)
+  ([#379](https://github.com/awslabs/stickler/issues/379)).
 - **`PointDistanceComparator` on a list field scores the point, not its coordinates.**
   Upgrade note: scores and counts move for a list-typed single-point field that uses
   `PointDistanceComparator`. The 1.1.0 notes advised that a `List[float]` point

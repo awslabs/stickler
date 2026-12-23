@@ -238,10 +238,15 @@ comparator = LLMComparator(
 )
 
 details = comparator.get_comparison_details("St. John's Street", "Saint John's St")
-print(details["prompt"])              # The formatted prompt sent to the LLM
-print(details["llm_response"])        # Raw reply, not normalized
-print(details["comparison_result"])   # Score of that same reply (1.0 or 0.0)
+if "error" in details:
+    print(details["error"])               # The call failed, for example no Bedrock access
+else:
+    print(details["prompt"])              # The formatted prompt sent to the LLM
+    print(details["llm_response"])        # Raw reply, not normalized
+    print(details["comparison_result"])   # Score of that same reply (1.0 or 0.0)
 ```
+
+When the call fails, `details` holds only `error` and `comparison_result`.
 
 ### Cost and Latency
 

@@ -4,6 +4,86 @@ Comparators are the algorithms that determine how similar two field values are. 
 
 ---
 
+## Which Comparator Should I Use?
+
+Start from what the field holds. For a list of values, choose for one element.
+
+```mermaid
+flowchart LR
+    start{"What does<br/>the field hold?"}
+
+    start -->|"ID, code, category,<br/>true or false"| id{"Ignore case, spaces<br/>and punctuation?"}
+    id -->|No| Exact["ExactComparator"]
+    id -->|Yes| Normalized["NormalizedComparator"]
+
+    start -->|"Number"| num{"Is it an angle?"}
+    num -->|No| Numeric["NumericComparator"]
+    num -->|Yes| Angle["AngleComparator"]
+
+    start -->|"Date"| Date["DateComparator"]
+    start -->|"Phone number"| Phone["PhoneComparator"]
+
+    start -->|"Text"| text{"Which difference<br/>is acceptable?"}
+    text -->|"Typos"| Levenshtein["LevenshteinComparator"]
+    text -->|"Word order"| Fuzzy["FuzzyComparator<br/>method=token_sort_ratio"]
+    text -->|"Different words,<br/>same meaning"| meaning{"How should meaning<br/>be judged?"}
+    meaning -->|"Embeddings<br/>on Bedrock"| Semantic["SemanticComparator"]
+    meaning -->|"A local model"| BERT["BERTComparator"]
+    meaning -->|"Rules you write<br/>for an LLM"| LLM["LLMComparator"]
+
+    start -->|"Position"| pos{"Box or point?"}
+    pos -->|Box| BBox["BBoxIoUComparator"]
+    pos -->|Point| Point["PointDistanceComparator"]
+
+    start -->|"Object"| obj{"Do you know<br/>its keys?"}
+    obj -->|Yes| Nested["Nested StructuredModel,<br/>no comparator needed"]
+    obj -->|No| ANLS["ANLSStarComparator"]
+```
+
+The same choices as a table:
+
+| The field holds | Use |
+|---|---|
+| ID, code, category, true or false | [`ExactComparator`](#exactcomparator) |
+| The same, ignoring case, spaces and punctuation | [`NormalizedComparator`](#normalizedcomparator) |
+| Amount, count or measurement | [`NumericComparator`](#numericcomparator), with a tolerance if close is good enough |
+| Angle | [`AngleComparator`](#anglecomparator) |
+| Date | [`DateComparator`](date-comparator.md) |
+| Phone number | [`PhoneComparator`](../../API-Reference/comparators.md#stickler.comparators.phone.PhoneComparator) |
+| Text that may contain typos | [`LevenshteinComparator`](#levenshteincomparator) |
+| Text whose words may be reordered | [`FuzzyComparator(method="token_sort_ratio")`](#fuzzycomparator) |
+| Text that may be reworded | [`SemanticComparator`](#semanticcomparator) (Bedrock embeddings) or [`BERTComparator`](#bertcomparator) (local model) |
+| Text judged by rules you write | [`LLMComparator`](#llmcomparator) |
+| Bounding box | [`BBoxIoUComparator`](#bboxioucomparator) |
+| 2D or 3D point | [`PointDistanceComparator`](#pointdistancecomparator) |
+| Object with known keys | A nested `StructuredModel`, which needs no comparator |
+| Object with unknown keys | [`ANLSStarComparator`](#anlsstarcomparator) |
+
+A number field needs `NumericComparator`: `ComparableField()` compares text by default, so `29.99` against `99.99` scores 0.8.
+
+If you have a Pydantic model, [`stickler.evaluate()`](../../Getting-Started/ultra-quick-start.md) chooses for you, and `result.explain()` shows each choice.
+
+### Compare speed and cost
+
+| Comparator | Best For | Speed | Needs AWS? | Score Type |
+|---|---|---|---|---|
+| [**ExactComparator**](#exactcomparator) | IDs, codes, booleans | Instant | No | Binary (0.0 or 1.0) |
+| [**NormalizedComparator**](#normalizedcomparator) | Text where formatting differences are noise | Instant | No | Binary (0.0 or 1.0) |
+| [**LevenshteinComparator**](#levenshteincomparator) | Names, addresses, text with typos | Instant | No | Continuous (0.0--1.0) |
+| [**NumericComparator**](#numericcomparator) | Prices, quantities, measurements | Instant | No | Binary (0.0 or 1.0) |
+| [**AngleComparator**](#anglecomparator) | Heading, yaw, orientation | Instant | No | Binary (0.0 or 1.0) |
+| [**DateComparator**](date-comparator.md) | Date fields with mixed formats, partial dates, ranges | Instant | No | Continuous (0.0--1.0) |
+| [**PhoneComparator**](../../API-Reference/comparators.md#stickler.comparators.phone.PhoneComparator) | Phone numbers in any format | Instant | No | Binary (0.0 or 1.0) |
+| [**FuzzyComparator**](#fuzzycomparator) | Flexible text, descriptions, reordered tokens | Fast | No | Continuous (0.0--1.0) |
+| [**BBoxIoUComparator**](#bboxioucomparator) | Bounding boxes, spatial localization | Instant | No | Continuous (0.0--1.0) |
+| [**PointDistanceComparator**](#pointdistancecomparator) | 2D or 3D positions, keypoints | Instant | No | Continuous (0.0--1.0) |
+| [**ANLSStarComparator**](#anlsstarcomparator) | Dicts and nested structures whose keys you do not declare | Moderate | No | Continuous (0.0--1.0) |
+| [**SemanticComparator**](#semanticcomparator) | Meaning-based text similarity | Moderate | Yes (Bedrock) | Continuous (0.0--1.0) |
+| [**BERTComparator**](#bertcomparator) | Contextual semantic similarity | Moderate | No (runs locally) | Continuous (0.0--1.0) |
+| [**LLMComparator**](#llmcomparator) | Complex semantic evaluation with reasoning | Slow | Yes (Bedrock) | Binary (0.0 or 1.0) |
+
+---
+
 ## Where the threshold comes from
 
 Every comparator below except [`LLMComparator`](#llmcomparator) takes a `threshold`, and it can also be set on the field. Both spellings gate the same thing, TP vs FD classification and score clipping:
@@ -34,26 +114,6 @@ ValueError: Invalid threshold for field 'vendor' of model 'Invoice': ComparableF
 A comparator threshold the field overrides is not checked. See [Valid Threshold Values](../../Getting-Started/thresholds-and-metrics.md#valid-threshold-values).
 
 See [Thresholds and Metrics](../../Getting-Started/thresholds-and-metrics.md) for how this interacts with model and runtime match thresholds.
-
----
-
-## Which Comparator Should I Use?
-
-| Comparator | Best For | Speed | Needs AWS? | Score Type |
-|---|---|---|---|---|
-| [**ExactComparator**](#exactcomparator) | IDs, codes, booleans | Instant | No | Binary (0.0 or 1.0) |
-| [**NormalizedComparator**](#normalizedcomparator) | Text where formatting differences are noise | Instant | No | Binary (0.0 or 1.0) |
-| [**LevenshteinComparator**](#levenshteincomparator) | Names, addresses, text with typos | Instant | No | Continuous (0.0--1.0) |
-| [**NumericComparator**](#numericcomparator) | Prices, quantities, measurements | Instant | No | Binary (0.0 or 1.0) |
-| [**AngleComparator**](#anglecomparator) | Heading, yaw, orientation | Instant | No | Binary (0.0 or 1.0) |
-| [**DateComparator**](date-comparator.md) | Date fields with mixed formats, partial dates, ranges | Instant | No | Continuous (0.0--1.0) |
-| [**FuzzyComparator**](#fuzzycomparator) | Flexible text, descriptions, reordered tokens | Fast | No | Continuous (0.0--1.0) |
-| [**BBoxIoUComparator**](#bboxioucomparator) | Bounding boxes, spatial localization | Instant | No | Continuous (0.0--1.0) |
-| [**PointDistanceComparator**](#pointdistancecomparator) | 2D or 3D positions, keypoints | Instant | No | Continuous (0.0--1.0) |
-| [**ANLSStarComparator**](#anlsstarcomparator) | Dicts and nested structures whose keys you do not declare | Moderate | No | Continuous (0.0--1.0) |
-| [**SemanticComparator**](#semanticcomparator) | Meaning-based text similarity | Moderate | Yes (Bedrock) | Continuous (0.0--1.0) |
-| [**BERTComparator**](#bertcomparator) | Contextual semantic similarity | Moderate | No (runs locally) | Continuous (0.0--1.0) |
-| [**LLMComparator**](#llmcomparator) | Complex semantic evaluation with reasoning | Slow | Yes (Bedrock) | Binary (0.0 or 1.0) |
 
 ---
 
@@ -1038,6 +1098,23 @@ class PhoneRecord(StructuredModel):
         comparator=RegexComparator(),
         threshold=1.0
     )
+```
+
+### Use it from JSON
+
+A JSON Schema or Stickler config names comparators as strings. Register yours before loading one that uses it, or the import raises `Unknown comparator`:
+
+```python
+from stickler.structured_object_evaluator.models.comparator_registry import register_comparator
+
+register_comparator("RegexComparator", RegexComparator)
+
+PhoneRecord = StructuredModel.from_json_schema({
+    "type": "object",
+    "properties": {
+        "phone": {"type": "string", "x-aws-stickler-comparator": "RegexComparator"}
+    },
+})
 ```
 
 ---

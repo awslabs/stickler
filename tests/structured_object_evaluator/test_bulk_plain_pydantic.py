@@ -5,10 +5,10 @@ import json
 from typing import List, Optional
 
 import pytest
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 import stickler
-from stickler import StructuredModel
+from stickler import ComparableField, StructuredModel
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
 )
@@ -144,3 +144,45 @@ def test_dataframe_rows_follow_the_plain_class():
     assert result.errors == []
     assert result.document_count == 2
     assert (result.metrics["tp"], result.metrics["fd"]) == (3, 1)
+
+
+@pytest.mark.parametrize("derived", [False, True])
+def test_a_serialization_alias_does_not_blank_a_field(derived):
+    class Doc(BaseModel):
+        model_config = ConfigDict(serialize_by_alias=True)
+        vendor: Optional[str] = Field(default=None, alias="vendorName")
+
+    schema = StructuredModel.from_pydantic(Doc) if derived else Doc
+    bulk = BulkStructuredModelEvaluator(target_schema=schema)
+    bulk.update(Doc(vendorName="Acme"), Doc(vendorName="Zzzz"))
+    assert (bulk.compute().metrics["fd"], bulk.compute().metrics["tn"]) == (1, 0)
+
+
+def test_an_excluded_field_is_left_out():
+    class Doc(BaseModel):
+        value: str
+        reasoning: str = Field(exclude=True)
+
+    bulk = BulkStructuredModelEvaluator(target_schema=Doc)
+    bulk.update(Doc(value="a", reasoning="x"), Doc(value="a", reasoning="y"))
+    result = bulk.compute()
+    assert result.errors == []
+    assert result.metrics["cm_f1"] == 1.0
+    assert "reasoning" not in result.field_metrics
+
+
+def test_a_nested_structured_model_scores_as_in_evaluate():
+    class Party(StructuredModel):
+        name: str = ComparableField()
+        token: Optional[str] = ComparableField(default=None, exclude=True)
+
+    class Doc(BaseModel):
+        party: Party
+
+    gt, pred = (Doc(party=Party(name="a", token=t)) for t in ("abc", "xyz"))
+    bulk = BulkStructuredModelEvaluator(target_schema=Doc)
+    bulk.update(gt, pred)
+    expected = stickler.evaluate(gt, pred).confusion_matrix["overall"]
+    metrics = bulk.compute().metrics
+    assert {k: metrics[k] for k in ("tp", "fd")} == {k: expected[k] for k in ("tp", "fd")}
+    assert metrics["fd"] == 1

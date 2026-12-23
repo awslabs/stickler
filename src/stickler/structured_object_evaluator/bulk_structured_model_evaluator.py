@@ -229,7 +229,8 @@ class BulkStructuredModelEvaluator:
             # Imported here: stickler.auto imports this package.
             from stickler.auto import eval_for
 
-            target_schema = eval_for(target_schema).eval_model
+            self._source_spec = eval_for(target_schema)
+            target_schema = self._source_spec.eval_model
         self.target_schema = target_schema
         self.verbose = verbose
         self.document_non_matches = document_non_matches
@@ -384,10 +385,18 @@ class BulkStructuredModelEvaluator:
                 )
 
     def _to_structured(self, value: Any) -> Any:
-        """Convert a plain pydantic instance to ``target_schema``."""
+        """Convert a plain pydantic instance to ``target_schema``.
+
+        As ``evaluate()`` does, so the two score a document alike.
+        """
         if value is None or hasattr(value, "compare_with"):
             return value
-        return self.target_schema.from_json(value.model_dump(mode="json"))
+        if self._source_class is not None:
+            return self._source_spec._to_eval_model(value)
+        # By field name: a serialization alias would read back as a blank field.
+        return self.target_schema.from_json(
+            value.model_dump(mode="json", by_alias=False)
+        )
 
     def update(
         self,

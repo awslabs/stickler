@@ -26,7 +26,7 @@ structurally and cannot do that with a JSON blob. The normalization still runs,
 so both dump modes agree for a ``Dict[date, X]``.
 
 Results are cached in a ``WeakKeyDictionary`` keyed on
-``(cls, weight_hints, match_threshold)`` so repeated ``evaluate`` calls in a loop are cheap without pinning user classes in memory.
+``(cls, weight_hints, match_threshold, leave_out_excluded)`` so repeated ``evaluate`` calls in a loop are cheap without pinning user classes in memory.
 ``match_threshold`` is keyed as the ``float`` it is converted to, so equal values share an entry.
 """
 
@@ -90,6 +90,7 @@ def structured_model_for(
     *,
     weight_hints: bool = False,
     match_threshold: float = 0.7,
+    leave_out_excluded: bool = False,
 ) -> Type[StructuredModel]:
     """Return a ``StructuredModel`` subclass mirroring ``cls`` with inferred config.
 
@@ -100,6 +101,10 @@ def structured_model_for(
             field name to score it under.
         weight_hints: Enable name-token weight heuristics (default off).
         match_threshold: Overall match threshold for the generated model.
+        leave_out_excluded: Do not mirror a plain model's ``Field(exclude=True)``,
+            at any depth. ``evaluate()`` and ``eval_for()`` set this, because they
+            read a dump that lacks the field. ``from_pydantic()`` does not: its
+            caller supplies the data, which may hold the field.
 
     Returns:
         A cached ``StructuredModel`` subclass whose fields carry inferred
@@ -112,7 +117,7 @@ def structured_model_for(
     from_a_bool = isinstance(match_threshold, bool)
     match_threshold = _runtime_match_threshold(match_threshold)
 
-    key = _cache_key(weight_hints, match_threshold)
+    key = _cache_key(weight_hints, match_threshold, leave_out_excluded)
     per_class = _CACHE.get(cls)
     if per_class is not None and key in per_class:
         return per_class[key]
@@ -122,6 +127,7 @@ def structured_model_for(
             cls,
             weight_hints=weight_hints,
             match_threshold=match_threshold,
+            leave_out_excluded=leave_out_excluded,
             _building=set(),
         )
 
@@ -160,7 +166,10 @@ def specs_for(
     ):
         # Cached, so this is free when the builder already ran (#423).
         structured_model_for(
-            cls, weight_hints=weight_hints, match_threshold=match_threshold
+            cls,
+            weight_hints=weight_hints,
+            match_threshold=match_threshold,
+            leave_out_excluded=True,
         )
     result: Dict[str, InferredSpec] = {}
     _collect_specs(
@@ -201,6 +210,8 @@ def _collect_specs(
         is_structured = isinstance(cls, type) and issubclass(cls, StructuredModel)
         for name, field_info in cls.model_fields.items():
             if name in _RESERVED_FIELD_NAMES:
+                continue
+            if not is_structured and field_info.exclude:
                 continue
             path = f"{prefix}{name}"
             annotation, _ = unwrap_optional(field_info.annotation)
@@ -332,6 +343,7 @@ def _build(
     *,
     weight_hints: bool,
     match_threshold: float,
+    leave_out_excluded: bool,
     _building: set,
     _path: str = "",
 ) -> Type[StructuredModel]:
@@ -371,6 +383,10 @@ def _build(
         field_definitions: Dict[str, Tuple[Any, Any]] = {}
 
         for name, field_info in cls.model_fields.items():
+            # The author keeps it out of the model's output, so it is not graded
+            # and its value does not reach a report.
+            if leave_out_excluded and field_info.exclude:
+                continue
             if name in _RESERVED_FIELD_NAMES:
                 raise TypeError(
                     f"evaluate() cannot mirror field {cls.__name__}.{name}: "
@@ -382,6 +398,7 @@ def _build(
                 name,
                 field_info,
                 weight_hints=weight_hints,
+                leave_out_excluded=leave_out_excluded,
                 match_threshold=match_threshold,
                 _building=_building,
                 # The class name anchors the path, so a refusal one level down
@@ -391,13 +408,22 @@ def _build(
                 _path=f"{_path}.{name}" if _path else f"{cls.__name__}.{name}",
             )
 
-        if not field_definitions:
+        # A nested model whose fields are all excluded still says whether it is
+        # present, so only the class the caller passed needs a field.
+        if not field_definitions and not (_path and cls.model_fields):
+            outside = " outside Field(exclude=True)" if cls.model_fields else ""
             raise TypeError(
                 f"evaluate() needs at least one field to score; "
-                f"{cls.__name__} defines none."
+                f"{cls.__name__} defines none{outside}."
             )
 
         model_name = _valid_identifier(f"{cls.__name__}Eval")
+        if not field_definitions:
+            return type(
+                model_name,
+                (StructuredModel,),
+                {"__module__": __name__, "match_threshold": match_threshold},
+            )
         shadow = ModelFactory.create_model_from_fields(
             model_name=model_name,
             field_definitions=field_definitions,
@@ -414,6 +440,7 @@ def _field_definition(
     field_info: FieldInfo,
     *,
     weight_hints: bool,
+    leave_out_excluded: bool,
     match_threshold: float,
     _building: set,
     _path: str = "",
@@ -434,13 +461,17 @@ def _field_definition(
     # An omitted optional field materializes as None after model_dump, so the
     # shadow must accept None whenever the source annotation does OR the field
     # can be absent. Any admits None by definition.
-    nullable = was_optional or not field_info.is_required() or annotation is Any
+    required = field_info.is_required() and not (
+        leave_out_excluded and _has_exclude_if(field_info)
+    )
+    nullable = was_optional or not required or annotation is Any
 
     if kind == "model":
         child = _shadow_for(
             annotation,
             weight_hints=weight_hints,
             match_threshold=match_threshold,
+            leave_out_excluded=leave_out_excluded,
             _building=_building,
             _path=_path,
         )
@@ -466,6 +497,7 @@ def _field_definition(
             element,
             weight_hints=weight_hints,
             match_threshold=match_threshold,
+            leave_out_excluded=leave_out_excluded,
             _building=_building,
             # `[]` marks the element rather than the field: the two reach the
             # builder through different branches, so a refusal should say which.
@@ -499,7 +531,7 @@ def _field_definition(
         match_threshold=match_threshold,
     )
     wire = _scalar_wire_type(annotation)
-    default = ... if field_info.is_required() else None
+    default = ... if required else None
     return (
         Optional[wire] if nullable else wire,
         _comparable_from_spec(spec, default=default),
@@ -511,6 +543,7 @@ def _shadow_for(
     *,
     weight_hints: bool,
     match_threshold: float,
+    leave_out_excluded: bool,
     _building: set,
     _path: str = "",
 ) -> Type[StructuredModel]:
@@ -527,6 +560,7 @@ def _shadow_for(
         annotation,
         weight_hints=weight_hints,
         match_threshold=match_threshold,
+        leave_out_excluded=leave_out_excluded,
         _building=_building,
         _path=_path,
     )
@@ -575,6 +609,27 @@ def _field_kind(annotation: Any) -> str:
             return "model_list"
         return "primitive_list"
     return "primitive"
+
+
+def mirrored_model(annotation: Any) -> Optional[Type[BaseModel]]:
+    """The model class the shadow types a field with, itself or per list element."""
+    annotation, _ = unwrap_optional(annotation)
+    kind = _field_kind(annotation)
+    if kind == "model_list":
+        annotation, _ = unwrap_optional(_list_element(annotation))
+    return annotation if kind in ("model", "model_list") else None
+
+
+def is_left_out(field_info: FieldInfo, value: Any) -> bool:
+    """Whether pydantic leaves this value of a plain model's field out of a dump."""
+    if field_info.exclude:
+        return True
+    return _has_exclude_if(field_info) and bool(field_info.exclude_if(value))
+
+
+def _has_exclude_if(field_info: FieldInfo) -> bool:
+    """Whether a value can be left out of the dump. pydantic 2.12 added this."""
+    return getattr(field_info, "exclude_if", None) is not None
 
 
 def _list_element(annotation: Any) -> Any:
@@ -686,5 +741,7 @@ def _valid_identifier(name: str) -> str:
     return cleaned
 
 
-def _cache_key(weight_hints: bool, match_threshold: float) -> Tuple:
-    return (weight_hints, match_threshold)
+def _cache_key(
+    weight_hints: bool, match_threshold: float, leave_out_excluded: bool
+) -> Tuple:
+    return (weight_hints, match_threshold, leave_out_excluded)

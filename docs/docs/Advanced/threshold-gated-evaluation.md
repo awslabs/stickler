@@ -65,7 +65,13 @@ For each matched pair, compare the similarity score against `StructuredModel.mat
 ## Code Example
 
 ```python
-from stickler import StructuredModel, ComparableField, LevenshteinComparator, ExactComparator
+from stickler import (
+    ComparableField,
+    ExactComparator,
+    LevenshteinComparator,
+    NumericComparator,
+    StructuredModel,
+)
 from typing import List
 
 class Product(StructuredModel):
@@ -75,7 +81,9 @@ class Product(StructuredModel):
     name: str = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.7, weight=2.0
     )
-    price: float = ComparableField(threshold=0.9, weight=1.0)
+    price: float = ComparableField(
+        comparator=NumericComparator(), threshold=0.9, weight=1.0
+    )
 
     match_threshold = 0.8  # Gates recursive evaluation
 
@@ -121,7 +129,7 @@ result = gt.compare_with(pred, include_confusion_matrix=True, document_non_match
 **GT:** `Product("PROD-002", "Mouse", 29.99)`
 **Pred:** `Product("PROD-002", "Different Product", 99.99)`
 
-- Similarity: `(3 * 1.0 + 2 * 0.118 + 1 * 0.8) / 6`, about `0.6725`
+- Similarity: `(3 * 1.0 + 2 * 0.118 + 1 * 0.0) / 6`, about `0.5392`
 - Classification: **FD**
 - No nested field analysis -- the objects are too dissimilar for field-level breakdown to be useful.
 
@@ -130,12 +138,12 @@ result = gt.compare_with(pred, include_confusion_matrix=True, document_non_match
 **GT:** `Product("PROD-003", "Cable", 14.99)`
 **Pred:** `Product("PROD-004", "New Product", 19.99)`
 
-- Similarity: `0.1333`
+- Similarity: `0.0`
 - Classification: **FD**, with no nested analysis
 
 Once `None` elements are removed, Hungarian matching pairs every item when both
 lists have the same length, so these two are paired even though they share
-almost nothing. An item is left unmatched only when one list is longer: without
+nothing. An item is left unmatched only when one list is longer: without
 `New Product` in Pred, `Cable` would be an **FN**, and without `Cable` in GT,
 `New Product` would be an **FA**.
 Neither is broken down into fields.
@@ -160,8 +168,8 @@ left out and scores rounded to four places:
   } } },
   "non_matches": [
     { "field_path": "products[0].name", "non_match_type": "false_discovery", "similarity_score": 0.4 },
-    { "field_path": "products[1]", "non_match_type": "false_discovery", "similarity_score": 0.6725 },
-    { "field_path": "products[2]", "non_match_type": "false_discovery", "similarity_score": 0.1333 }
+    { "field_path": "products[1]", "non_match_type": "false_discovery", "similarity_score": 0.5392 },
+    { "field_path": "products[2]", "non_match_type": "false_discovery", "similarity_score": 0.0 }
   ]
 }
 ```
