@@ -59,6 +59,7 @@ ACCEPTED_FIELD_CONFIG_KEYS = frozenset(
         "threshold",
         "weight",
         "clip_under_threshold",
+        "required_match",
         "default",
         "required",
         "description",
@@ -481,6 +482,8 @@ class FieldConverter:
         }
         if field_config.get("description"):
             kwargs["description"] = field_config["description"]
+        if "required_match" in field_config:
+            kwargs["required_match"] = field_config["required_match"]
         try:
             field = _decision_field(
                 spec,
@@ -732,6 +735,7 @@ class FieldConverter:
             weight=weight,
             default=default,
             clip_under_threshold=clip_under_threshold,
+            required_match=field_config.get("required_match", False),
             alias=alias,
             description=description,
             examples=examples,
@@ -966,6 +970,7 @@ class FieldConverter:
             weight=weight,
             default=default,
             clip_under_threshold=clip_under_threshold,
+            required_match=field_config.get("required_match", False),
             alias=alias,
             description=description,
             examples=examples,
@@ -1148,7 +1153,7 @@ class FieldConverter:
                 )
 
         # Validate boolean parameters
-        boolean_params = ["required", "clip_under_threshold"]
+        boolean_params = ["required", "clip_under_threshold", "required_match"]
         for param in boolean_params:
             if param in field_config:
                 value = field_config[param]

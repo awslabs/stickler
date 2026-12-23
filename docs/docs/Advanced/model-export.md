@@ -184,7 +184,10 @@ configuration even where those were left at their defaults, and the root carries
 threshold. `price` has no `x-aws-stickler-comparator-config` only because
 `NumericComparator()` was constructed with no arguments to record. Fields declared `Optional` export
 as `{"type": ["string", "null"]}`; see [Optional fields and `null`](dynamic-models.md#optional-fields-and-null).
-Re-importing an export preserves comparison settings. A field that is not required (a bare `T`
+Re-importing an export preserves comparison settings. They are the ones the field is scored with, so a
+bare annotation (`name: str`) is written with the defaults it
+[resolves to](../Getting-Started/thresholds-and-metrics.md#precedence-in-one-line), not left for the
+importer's own defaults. A field that is not required (a bare `T`
 without `default=...`) is currently re-imported as nullable `Optional[T]`.
 
 ## to_stickler_config()
@@ -321,10 +324,10 @@ assert r1["overall_score"] == r2["overall_score"]
 config = Product.to_stickler_config()
 Reconstructed = StructuredModel.model_from_json(config)
 
-# Comparison behavior is identical, except for `required_match`
+# Comparison behavior is identical
 ```
 
-`required_match` is not exported. `to_json_schema()` and `to_stickler_config()` drop it, and the reconstructed model pairs list objects without the veto, so scores and counts can differ from the original.
+A field that sets `required_match` exports it as `"x-aws-stickler-required-match": true` or `"required_match": true`. Other fields leave the key out.
 
 ## Saving and Loading
 

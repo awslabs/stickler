@@ -1290,23 +1290,11 @@ class TestTheExportedConfigurationMatchesTheEngine:
         assert result["field_scores"]["kid"] == pytest.approx(1.0)
         assert result["confusion_matrix"]["overall"]["tp"] == 1
 
-    def test_a_deferred_annotation_is_the_one_shape_the_schema_cannot_report(self):
-        """The limitation, pinned so it cannot widen or vanish unnoticed.
+    def test_a_deferred_annotation_exports_what_the_engine_scores_with(self):
+        """The export reads the comparator after the forward reference resolves.
 
-        The definition-time pass is what keeps `to_json_schema()` honest, and it
-        runs once, while the class is being built. A forward reference is not
-        resolved yet at that point, so the field's metadata is never amended and
-        the exported schema keeps the scalar default even though the engine scores
-        with ANLS*.
-
-        `dev` behaves identically for a deferred MAPPING annotation, so this is
-        the pre-existing cost of substituting at definition time rather than
-        something this change introduced; what changed is that all four
-        object-grade shapes now share it instead of three of them being wrong in
-        the resolved case too. Re-running the pass after `model_rebuild()` is the
-        fix, and it needs pydantic's private `_parent_namespace_depth` to be
-        compensated for the extra stack frame or local forward references stop
-        resolving at all. Tracked separately rather than smuggled in here.
+        The definition-time pass cannot amend such a field: its type is not
+        known while the class is being built.
         """
 
         class Doc(StructuredModel):
@@ -1319,7 +1307,7 @@ class TestTheExportedConfigurationMatchesTheEngine:
         engine = Doc._get_comparison_info("kid")
         prop = Doc.to_json_schema()["properties"]["kid"]
         assert type(engine.comparator).__name__ == "ANLSStarComparator"
-        assert prop["x-aws-stickler-comparator"] == "LevenshteinComparator"
+        assert prop["x-aws-stickler-comparator"] == "ANLSStarComparator"
 
 
 class TestTheFieldConfigurationIsLookedUpOnce:
