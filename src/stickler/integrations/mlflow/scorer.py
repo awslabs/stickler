@@ -15,7 +15,7 @@ per-field aggregate would be silently dropped.
 import json
 from typing import Any, List, Optional, Type, Union
 
-from pydantic import BaseModel, PrivateAttr
+from pydantic import BaseModel, PrivateAttr, ValidationError
 
 try:
     from mlflow.entities.assessment import Feedback
@@ -38,8 +38,10 @@ class SticklerScorer(Scorer):
             subclass (comparators inferred) or a ``StructuredModel``
             subclass (used as configured). The evaluation spec is built
             once here, not per row.
-        name: Scorer name MLflow shows for this scorer. The per-field
-            ``Feedback`` names are always ``stickler/<field>`` regardless.
+        name: Scorer name MLflow shows for this scorer. It also prefixes
+            every ``Feedback`` name (``<name>/<field>``), so two scorers
+            in one ``evaluate`` call keep separate metrics. The default
+            keeps the ``stickler/<field>`` names.
         expectation_key: Which key of ``expectations`` holds the ground
             truth. Leave unset when ``expectations`` is the ground-truth
             dict itself, as in a dataset ``expectations`` column. Set it
@@ -53,12 +55,21 @@ class SticklerScorer(Scorer):
             ``description``, ``timeout``, ...).
 
     Each row returns one numeric ``Feedback`` per top-level field
-    (``stickler/<field>``), plus ``stickler/overall``,
-    ``stickler/precision``, ``stickler/recall`` and ``stickler/f1``. The
+    (``<name>/<field>``), plus ``<name>/overall``,
+    ``<name>/precision``, ``<name>/recall`` and ``<name>/f1``. The
     overall feedback carries the confusion-matrix rollup as JSON in its
     ``confusion_matrix`` metadata. No pass/fail ``matched`` feedback is
     emitted: an empty prediction can clear the match threshold on a
     sparse schema while recall is 0.
+
+    A prediction that fails validation (a missing field, a wrong type,
+    a raw JSON string instead of a dict) scores 0.0 on every field and
+    on overall/precision/recall/f1, with the validation error in the
+    overall feedback's rationale and ``error`` metadata. It must not
+    raise: MLflow averages only the rows that scored, so raising would
+    drop the broken row from every mean and inflate the metrics. An
+    invalid ground truth still raises, so dataset errors are not masked
+    as model failures.
 
     ``field_scores`` covers top-level fields only, so a nested
     ``address: Address`` field scores as ``stickler/address``, not
@@ -96,14 +107,22 @@ class SticklerScorer(Scorer):
         expectations: Optional[dict] = None,
     ) -> List[Feedback]:
         ground_truth = self._ground_truth(expectations)
-        result = self._spec.evaluate(ground_truth, outputs)
+        # Validate the prediction on its own, before scoring. A broken
+        # prediction scores 0 (see class docstring); validating here,
+        # rather than catching errors from spec.evaluate, keeps an
+        # invalid ground truth raising instead of scoring 0 too.
+        try:
+            prediction = self._validate_prediction(outputs)
+        except (ValidationError, TypeError) as exc:
+            return self._zero_feedback(exc)
+        result = self._spec.evaluate(ground_truth, prediction)
         feedback = [
-            Feedback(name=f"stickler/{field}", value=score)
+            Feedback(name=f"{self.name}/{field}", value=score)
             for field, score in result.field_scores.items()
         ]
         feedback.append(
             Feedback(
-                name="stickler/overall",
+                name=f"{self.name}/overall",
                 value=result.overall_score,
                 metadata={
                     # Only the rollup: the full matrix grows with list
@@ -115,9 +134,54 @@ class SticklerScorer(Scorer):
                 },
             )
         )
-        feedback.append(Feedback(name="stickler/precision", value=result.precision))
-        feedback.append(Feedback(name="stickler/recall", value=result.recall))
-        feedback.append(Feedback(name="stickler/f1", value=result.f1))
+        feedback.append(Feedback(name=f"{self.name}/precision", value=result.precision))
+        feedback.append(Feedback(name=f"{self.name}/recall", value=result.recall))
+        feedback.append(Feedback(name=f"{self.name}/f1", value=result.f1))
+        return feedback
+
+    def _validate_prediction(self, outputs: Any) -> BaseModel:
+        """Coerce ``outputs`` the way ``EvalSpec.evaluate`` would.
+
+        Mirrors ``EvalSpec._coerce``: a model instance passes, a dict is
+        validated into the source class, anything else is a TypeError.
+        The result is then re-validated from its dumped form:
+        ``StructuredModel`` fields default to ``None`` without
+        validation, so a prediction missing a field passes the first
+        pass and only fails when ``spec.evaluate`` rebuilds it -- which
+        would raise out of the scorer and drop the row from MLflow's
+        means, the exact failure this validation exists to prevent.
+        """
+        if isinstance(outputs, BaseModel):
+            prediction = outputs
+        elif isinstance(outputs, dict):
+            prediction = self._spec.source_cls.model_validate(outputs)
+        else:
+            raise TypeError(
+                f"expected a {self._spec.source_cls.__name__} instance or a "
+                f"dict, got {type(outputs).__name__}"
+            )
+        return self._spec.source_cls.model_validate(prediction.model_dump())
+
+    def _zero_feedback(self, exc: Exception) -> List[Feedback]:
+        """0.0 for every field and derived metric, error attached."""
+        summary = f"prediction failed validation: {exc}"
+        feedback = [
+            Feedback(name=f"{self.name}/{field}", value=0.0)
+            # exclude=True drops StructuredModel's internal
+            # extra_fields, which field_scores never reports.
+            for field, info in self._spec.source_cls.model_fields.items()
+            if not info.exclude
+        ]
+        feedback.append(
+            Feedback(
+                name=f"{self.name}/overall",
+                value=0.0,
+                rationale=summary,
+                metadata={"error": summary},
+            )
+        )
+        for metric in ("precision", "recall", "f1"):
+            feedback.append(Feedback(name=f"{self.name}/{metric}", value=0.0))
         return feedback
 
     def _ground_truth(self, expectations: Optional[dict]) -> Any:

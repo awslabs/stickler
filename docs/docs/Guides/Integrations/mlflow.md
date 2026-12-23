@@ -46,7 +46,18 @@ is needed for this in-process path.
 One numeric `Feedback` per top-level field (`stickler/<field>`), plus
 `stickler/overall`, `stickler/precision`, `stickler/recall` and
 `stickler/f1`. The overall feedback carries the confusion-matrix rollup
-as JSON in its `confusion_matrix` metadata.
+as JSON in its `confusion_matrix` metadata. The scorer's `name`
+prefixes every feedback name, so two scorers in one `evaluate` call
+keep separate metrics; the default name keeps the `stickler/...` names
+above.
+
+A prediction that fails validation — a missing field, a wrong type, or
+a raw JSON string instead of a dict — scores 0 on every field and on
+overall/precision/recall/f1, with the validation error in the overall
+feedback's rationale. It does not raise: MLflow averages only the rows
+that scored, so raising would drop the broken row from every mean and
+inflate the metrics. An invalid ground truth still raises, so dataset
+errors are not masked as model failures.
 
 Field scores are top-level only: a nested `address: Address` field
 scores as `stickler/address`, not `stickler/address.city`. Per-field
@@ -66,6 +77,11 @@ passes it keyed by expectation name. Name that key:
 ```python
 SticklerScorer(model=Invoice, expectation_key="expected_invoice")
 ```
+
+MLflow rejects an expectation whose value is `None`, so a ground truth
+with absent fields cannot be logged field by field. Nest the whole
+ground truth under one key and name it with `expectation_key`, as
+above.
 
 ## Limits
 

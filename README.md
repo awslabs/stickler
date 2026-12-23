@@ -26,8 +26,8 @@ That installs the comparison engine and confidence calibration, which is everyth
 | `[bert]` | evaluate, torch, bert-score | `BERTComparator` (BERTScore similarity) |
 | `[docsplit]` | pandas | Document packet splitting metrics |
 | `[reporting]` | pandas | Passing a DataFrame as `ProcessEvaluation.matrix` (HTML reports need no extra) |
-| `[mlflow]` | mlflow-skinny, pandas | `SticklerScorer` for `mlflow.genai.evaluate` |
-| `[all]` | all of the above except the ML stack | Convenience |
+| `[mlflow]` | mlflow | `SticklerScorer` for `mlflow.genai.evaluate` |
+| `[all]` | all of the above except the ML stack and `[mlflow]` | Convenience |
 
 Importing a feature without its extra raises an error naming the extra to install.
 

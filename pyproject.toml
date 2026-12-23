@@ -62,6 +62,9 @@ dev = [
     # tests/common/comparators/test_semantic.py.
     "jinja2>=3.1.6,<3.2.0",
     "pandas>=2.1.1,<3.0.0",
+    # Kept in sync with the test group: contract tests for
+    # integrations/mlflow.
+    "mlflow>=3.4,<4.0.0",
     "scipy>=1.12.0,<2.0.0",
     "scikit-learn>=1.7.2,<2.0.0",
     "ruff>=0.14.10",
@@ -113,12 +116,14 @@ reporting = [
 ]
 mlflow = [
     # SticklerScorer subclasses mlflow.genai.scorers.Scorer and returns a
-    # list[Feedback]; both are MLflow 3.x APIs. mlflow-skinny is enough
-    # for the scorer and for mlflow.genai.evaluate, but the evaluate
-    # harness imports pandas, which skinny does not pull in, so pandas is
-    # declared here rather than assuming a full mlflow install.
-    "mlflow-skinny>=3.0,<4.0.0",
-    "pandas>=2.1.1,<3.0.0",
+    # list[Feedback]; both are MLflow 3.x APIs. Full mlflow, not
+    # mlflow-skinny: skinny ships neither sqlalchemy nor alembic, so it
+    # cannot run mlflow.genai.evaluate on MLflow's default sqlite
+    # tracking URI, and the guide example crashes for a new user.
+    # Floor measured against full mlflow: 3.3.2 crashes inside the
+    # evaluate harness, 3.4.0 is the first release where the contract
+    # tests and the guide example both pass.
+    "mlflow>=3.4,<4.0.0",
 ]
 # Everything except `bert`, whose ML stack (torch, transformers) is large
 # enough that pulling it in unasked is a surprise. Written as self-referential
@@ -168,9 +173,9 @@ test = [
     # Used by examples/notebooks/Review_Efficiency_Exploration.ipynb.
     "matplotlib>=3.8.0",
     # Contract tests for integrations/mlflow; without it CI always skips
-    # them. pandas (below) is what mlflow.genai.evaluate's harness needs
-    # on top of mlflow-skinny.
-    "mlflow-skinny>=3.0,<4.0.0",
+    # them. Full mlflow, matching the [mlflow] extra, so CI tests what
+    # the extra installs.
+    "mlflow>=3.4,<4.0.0",
     # The suite exercises every optional module; scipy and scikit-learn also
     # serve as development metric oracles for tests/test_statistics.py and
     # tests/common/comparators/test_semantic.py.

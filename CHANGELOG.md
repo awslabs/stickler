@@ -29,8 +29,10 @@ Each release links to full notes on the
   `SticklerScorer(model=Invoice)` in `mlflow.genai.evaluate` grades
   structured output field by field: one numeric Feedback per top-level
   field plus overall/precision/recall/f1, so each field gets its own
-  metric and `result_df` column. In-process only; `.register()` needs
-  an upstream MLflow allowlist change.
+  metric and `result_df` column. A prediction that fails validation
+  scores 0 on every field instead of dropping out of the means.
+  In-process only; `.register()` needs an upstream MLflow allowlist
+  change.
 
 ### Changed
 
