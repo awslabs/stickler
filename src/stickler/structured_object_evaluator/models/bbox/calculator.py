@@ -94,8 +94,7 @@ class BBoxObservation(BaseModel):
     confidence: Optional[float] = None
 
 
-# Backwards-compatible alias; observations are the unit accumulated per field.
-BBoxPair = BBoxObservation
+# Observations are the unit accumulated per field.
 BBoxObservations = List[BBoxObservation]
 KeyedBBoxPairs = Dict[str, BBoxObservations]
 

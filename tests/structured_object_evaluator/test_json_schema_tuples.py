@@ -66,6 +66,12 @@ def _annotation(model):
         ),
         (Tuple[Plain, int], (Plain(a="x"), 1), (Plain(a="y"), 1), Tuple[dict, int]),
         (Tuple[Card, int], (Card(a="x"), 1), (Card(a="y"), 1), Tuple[dict, int]),
+        (
+            Tuple[Optional[Card], int],
+            (None, 1),
+            (Card(a="y"), 1),
+            Tuple[Optional[dict], int],
+        ),
     ],
 )
 def test_a_tuple_field_round_trips_with_its_type_and_scores(
@@ -92,6 +98,14 @@ def test_a_tuple_field_round_trips_with_its_type_and_scores(
 
     assert score(rebuilt, gt, pred) == score(Holder, gt, pred) < 1.0
     assert score(rebuilt, gt, gt) == score(Holder, gt, gt) == 1.0
+
+
+def test_the_export_fixes_the_length():
+    class Holder(StructuredModel):
+        value: Tuple[float, int] = ComparableField(default=...)
+
+    exported = Holder.to_json_schema()["properties"]["value"]
+    assert (exported["minItems"], exported["maxItems"]) == (2, 2)
 
 
 def test_a_tuple_keeps_its_comparator():
@@ -232,6 +246,81 @@ def test_field_keys_description_and_default_are_read():
 def test_a_tuple_schema_that_cannot_be_read_raises(prop, message):
     with pytest.raises(ValueError, match=message):
         _import(prop)
+
+
+KEYED = {
+    "field": {
+        "type": "object",
+        "properties": {
+            "a": {"type": "string", "x-aws-stickler-comparator": "ExactComparator"}
+        },
+    },
+    "model": {
+        "type": "object",
+        "properties": {"a": {"type": "string"}},
+        "x-aws-stickler-match-threshold": 0.9,
+    },
+}
+
+
+@pytest.mark.parametrize("key", KEYED)
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda node: {"type": "object", "properties": {"b": node}},
+        lambda node: {"type": "array", "items": node},
+        lambda node: {"anyOf": [node, {"type": "null"}]},
+        lambda node: {"allOf": [node]},
+        lambda node: {"type": "array", "prefixItems": [node]},
+    ],
+    ids=["property", "items", "anyOf", "allOf", "tuple"],
+)
+def test_a_key_anywhere_inside_an_element_raises(wrap, key):
+    """An object inside a tuple is a ``dict``, so nothing there reads a key."""
+    with pytest.raises(ValueError, match="is not read on tuple element"):
+        _import({"type": "array", "prefixItems": [wrap(KEYED[key])]})
+
+
+def test_a_definition_shared_with_an_element_keeps_its_keys():
+    card = {"$ref": "#/$defs/Card"}
+    model = _import(
+        {
+            "type": "object",
+            "properties": {"c": card, "t": {"type": "array", "prefixItems": [card]}},
+            "required": ["t"],
+        },
+        **{"$defs": {"Card": KEYED["model"]}},
+    )
+    fields = _annotation(model).model_fields
+    assert fields["t"].annotation == Tuple[dict]
+    assert "0.9" in json.dumps(model.to_json_schema())
+
+
+@pytest.mark.parametrize(
+    "arm",
+    [
+        PAIR,
+        {"$ref": "#/$defs/Pair"},
+        {"$ref": "#/$defs/Alias"},
+        {**PAIR, "type": ["array", "null"]},
+        {"anyOf": [PAIR, {"type": "null"}]},
+    ],
+    ids=["inline", "ref", "alias", "nullable", "anyOf"],
+)
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda node: node,
+        lambda node: {"type": "array", "items": node},
+        lambda node: {"type": "array", "prefixItems": [node]},
+    ],
+    ids=["property", "items", "tuple"],
+)
+def test_a_tuple_under_all_of_raises(wrap, arm):
+    """The arms merge into an object, which would reject every array."""
+    definitions = {"Pair": PAIR, "Alias": {"$ref": "#/$defs/Pair"}}
+    with pytest.raises(ValueError, match="Unsupported allOf .* fixed-length tuple"):
+        _import(wrap({"allOf": [arm], "description": "x"}), **{"$defs": definitions})
 
 
 def test_a_property_named_prefix_items_is_a_name():

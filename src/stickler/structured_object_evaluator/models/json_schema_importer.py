@@ -371,6 +371,20 @@ def _check_tuple_schema(node: Dict[str, Any], path: str) -> None:
     )
 
 
+def _names_a_tuple(schema: Any, node: Any, seen: Tuple[int, ...] = ()) -> bool:
+    """Whether a node is a tuple, itself, through its `$ref`, or in an arm."""
+    end = _ref_end(schema, node["$ref"]) if "$ref" in node else node
+    if not isinstance(end, dict) or id(end) in seen:
+        return False
+    return _is_tuple_schema(end) or any(
+        _names_a_tuple(schema, arm, (*seen, id(end)))
+        for keyword in _COMBINERS
+        if isinstance(end.get(keyword), list)
+        for arm in end[keyword]
+        if isinstance(arm, dict)
+    )
+
+
 def _resolve_local_ref(
     schema: Any, ref: Any
 ) -> Tuple[Any, Tuple[str, ...], Optional[Tuple[str, ...]], Any]:
@@ -1062,9 +1076,6 @@ class JsonSchemaImporter:
                 ]
             return dict if in_tuple else annotation
         origin, args = get_origin(annotation), get_args(annotation)
-        if origin is Annotated:
-            inner = cls._restore_tuples(args[0], in_tuple)
-            return annotation if inner is args[0] else Annotated[(inner, *args[1:])]
         if origin not in (list, set) and not is_union(annotation):
             return annotation
         restored = tuple(cls._restore_tuples(arg, in_tuple) for arg in args)
@@ -1726,19 +1737,32 @@ class JsonSchemaImporter:
             reads: bool = True,
             position: str = "schema",
             shapes: bool = True,
+            in_tuple: bool = False,
         ) -> None:
             # `position` is what the node is, as `_position_after` reads it,
             # whatever scope the walk reads it with. With `shapes` False the
             # node's own shape (`patternProperties`, a keyword beside a
-            # combiner) is not checked, only its keys and contents.
+            # combiner) is not checked, only its keys and contents. `in_tuple`
+            # marks a tuple element and all it holds: the tuple is compared
+            # whole, so no key is read there.
             if isinstance(node, list):
                 item = "value" if position == "value" else "schema"
                 for index, value in enumerate(node):
-                    walk(value, f"{path}[{index}]", scope, built, reads, item)
+                    walk(
+                        value,
+                        f"{path}[{index}]",
+                        scope,
+                        built,
+                        reads,
+                        item,
+                        in_tuple=in_tuple,
+                    )
                 return
             if not isinstance(node, dict):
                 return
 
+            if in_tuple and scope is not None:
+                scope = "tuple_element"
             if scope is not None:
                 _reject_unknown_extensions(node, path or "(root)", scope=scope)
 
@@ -1848,12 +1872,26 @@ class JsonSchemaImporter:
                             "field_or_model" if _is_object_schema(child) else "field",
                             built,
                             position=_position_after(inside, name),
+                            in_tuple=in_tuple,
                         )
                     continue
                 if key == "allOf" and isinstance(value, list):
                     # The arms are merged into one `AllOfModel`, so no arm, and
                     # nothing an arm `$ref`s, has its model keys read here.
                     for index, arm in enumerate(value):
+                        # The arms are merged as objects, so the field would be
+                        # an object that rejects every array.
+                        if (
+                            (built or in_tuple)
+                            and isinstance(arm, dict)
+                            and _names_a_tuple(schema, arm)
+                        ):
+                            raise ValueError(
+                                f"Unsupported allOf for field '{path or '(root)'}': "
+                                f"arm {index} is a fixed-length tuple, which cannot "
+                                "be merged. Write the tuple, or a '$ref' to it, in "
+                                "place of the 'allOf'."
+                            )
                         if built:
                             merged.append(
                                 (
@@ -1871,6 +1909,7 @@ class JsonSchemaImporter:
                             built,
                             reads=False,
                             position=_position_after(inside, index),
+                            in_tuple=in_tuple,
                         )
                     continue
                 # Named in the path, so an error under `not` or `then` points
@@ -1895,7 +1934,14 @@ class JsonSchemaImporter:
                     # it is still walked, as before, rather than skipped.
                     child_path = path
                     child_scope, child_built = "model", built
-                walk(value, child_path, child_scope, child_built, position=inside)
+                walk(
+                    value,
+                    child_path,
+                    child_scope,
+                    child_built,
+                    position=inside,
+                    in_tuple=in_tuple or child_scope == "tuple_element",
+                )
 
         def own_keys(pointer: Tuple[str, ...], body: Any) -> None:
             """Check a property or `items` target under an `x-*` key, which the
