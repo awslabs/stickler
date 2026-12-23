@@ -88,6 +88,7 @@ from stickler import (
     ComparableField,
     ExactComparator,
     LevenshteinComparator,
+    NumericComparator,
     StructuredModel,
 )
 
@@ -188,6 +189,8 @@ pred = Account(account_id="ACC-1", transactions=[
     Transaction(transaction_id="TXN-002", description="Online purchase", amount=89.99),
     Transaction(transaction_id="TXN-004", description="Restaurant", amount=23.45),
 ])
+import stickler
+
 result = stickler.evaluate(gt, pred)
 for path in ("transactions", "transactions.transaction_id", "transactions.description", "transactions.amount"):
     counts = result[path].overall

@@ -217,7 +217,7 @@ Not every Python type or field option survives export and re-import unchanged:
 | `Union` with tuple arm, unmapped arm, or `List[Model]` arm (`List[Union[Dict, str]]`) | `"string"` (warns) | `"List[Union]"` (re-import rejects) | `str` / `List[str]` (JSON Schema) | No |
 | Unmapped scalar types (`Decimal`, `UUID`, `date`, `datetime`, `Set`, `bytes`, `IntEnum`, `Any`) | `"string"` (warns) | `"str"` (warns; `List[Decimal]` etc. warn and fail on re-import) | `str` (rejects values that are not strings) | No: non-strings are rejected; `Union` of string enums compares values instead of enum names |
 | `Optional` with empty `[]` or `{}` default | Dict: nullable; List: `{"type": "array", "default": []}` (no `null`) | Omits empty default | JSON Schema list: `[]`; Config: nullable with `None` default (`model_dump(mode="json")` shows `null`) | Yes (`None` scores like `[]` or `{}`) |
-| `Optional` with non-empty default (`[1]`, `""`) | String: nullable; List: no `null` | Writes default without nullable flag | Config: non-nullable (rejects `None`) | Config: no on `None` |
+| `Optional` with non-empty default (`[1]`, `""`) | Drops default (String: nullable; List: no `null`) | Writes default without nullable flag | JSON Schema: `None` default; Config: non-nullable (rejects `None`) | Config: no on `None` |
 | `List[Model]` with non-empty literal, tuple, or custom `default_factory` | Omits default | Omits default | `Optional` with `None` default | Yes |
 | `default_factory` other than `list`, `dict`, or `set` (or on scalar-exported `Set`) | Omits default | Omits default | `None` default | Depends on whether `None` is expected |
 
