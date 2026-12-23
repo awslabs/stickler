@@ -310,6 +310,33 @@ class TestStrictClusteringErrorIds:
         _page("invoice", "inv-01", 2, "form", "inv-01", 2),
     ]
 
+    def test_real_group_cannot_match_a_generated_error_id(self):
+        df = pd.DataFrame(
+            [
+                _page("a", "a", 1, "z", "x", 1),
+                _page("a", "a", 2, "a", "ERROR_ROW_0", 2),
+            ],
+            index=[11, 11],
+        )
+
+        assert calculate_clustering_score(df, strict_clustering=True) == (0, 0, 0)
+
+    def test_multiple_reserved_ids_keep_correct_predictions_intact(self):
+        df = pd.DataFrame(
+            [
+                _page("a", "a", 1, "z", "x", 1),
+                _page("a", "a", 2, "z", "x", 2),
+                _page("a", "a", 3, "a", "ERROR_ROW_0", 3),
+                _page("a", "a", 4, "a", "ERROR_ROW_1", 4),
+                _page("a", "a", 5, "a", "ERROR_ROW_5", 5),
+            ]
+        )
+
+        _, pred_ids = create_composite_group_ids(df, strict_clustering=True)
+
+        assert pred_ids.is_unique
+        assert list(pred_ids.iloc[2:]) == list(df["group_id_predicted"].iloc[2:])
+
     def test_distinct_error_ids_with_a_range_index(self):
         df = pd.DataFrame(self.BOTH_WRONG)
 
@@ -426,6 +453,22 @@ class TestCalculateOrderingScore:
         scores = calculate_ordering_score_per_group(df)
         avg = calculate_average_ordering_score(scores)
         assert avg == pytest.approx(-1.0, abs=1e-4)
+
+    @pytest.mark.parametrize("strict", [False, True])
+    def test_unused_categories_do_not_count_as_single_page_groups(self, strict):
+        df = pd.DataFrame(
+            [
+                _page("invoice", "A", 1, "invoice", "A", 2),
+                _page("invoice", "A", 2, "invoice", "A", 1),
+            ]
+        )
+        expected = evaluate_packet(df, strict_clustering=strict)
+        df["group_id"] = pd.Categorical(df["group_id"], categories=list("ABCD"))
+
+        result = evaluate_packet(df, strict_clustering=strict)
+
+        assert result["group_ordering_scores"] == {"A": pytest.approx(-1.0)}
+        assert result == expected
 
     def test_single_page_groups_score_perfect(self):
         """Single-page groups should receive a perfect ordering score of 1.0."""

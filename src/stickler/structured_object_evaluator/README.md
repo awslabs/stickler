@@ -53,7 +53,7 @@ class Person(StructuredModel):
         threshold=0.7,
         weight=2.0  # Name is twice as important as other fields
     )
-    age: int = Field()  # Regular field, not comparable
+    age: int = Field()  # Plain field, compared with the defaults
     address: Address  # Nested structured model
 ```
 
@@ -408,7 +408,7 @@ This architecture prioritizes correctness of the core comparison logic while kee
 
 ## Examples
 
-See the [examples](../../../examples/key_information_evaluation/structured_object_evaluator) directory for complete examples.
+See the [examples](../../../examples/) directory for complete examples.
 
 ## Known Limitations
 

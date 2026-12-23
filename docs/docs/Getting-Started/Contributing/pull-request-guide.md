@@ -211,7 +211,7 @@ Every PR triggers these GitHub Actions:
 | Workflow | Purpose | Blocking |
 |----------|---------|----------|
 | `run_pytest.yaml` | Run tests with coverage | Yes |
-| `lint.yaml` | Ruff linting | No (warnings shown) |
+| `lint.yaml` | Ruff linting | Yes |
 | `security.yaml` | Bandit + ASH security scan | Yes |
 
 ### Handling CI Failures

@@ -119,8 +119,18 @@ def create_composite_group_ids(
             # The ids are stringified together with the error ids: a Series mixing
             # ints and strings cannot be sorted, which the metrics have to do.
             values = [str(value) for value in group_id_predicted_eval]
+            # A real group may already have the generated name. Allocate
+            # replacements above the range of row positions, once per frame.
+            reserved = {
+                value for value, wrong in zip(values, misclassified) if not wrong
+            }
+            next_id = len(values)
             for position in np.flatnonzero(misclassified):
-                values[int(position)] = f"ERROR_ROW_{int(position)}"
+                error_id = f"ERROR_ROW_{int(position)}"
+                while error_id in reserved:
+                    error_id = f"ERROR_ROW_{next_id}"
+                    next_id += 1
+                values[int(position)] = error_id
             group_id_predicted_eval = pd.Series(
                 values, index=data.index, name=group_id_predicted_eval.name
             )
@@ -186,7 +196,7 @@ def calculate_ordering_score_per_group(
 
     group_scores: Dict[Any, float] = {}
 
-    for group_id, group_data in data.groupby("group_id"):
+    for group_id, group_data in data.groupby("group_id", observed=True):
         if len(group_data) <= 1:
             group_scores[group_id] = 1.0
             continue
