@@ -129,9 +129,10 @@ def _exported_type_holds(
     and a mapping fits a mapping or a plain model, which is written as one.
     Any other annotation is written as a scalar (``Set[str]`` as ``"str"``).
     Written where it does not fit, the default rebuilds a field that holds a
-    value it would reject. ``to_json_schema()`` has no tuple type and writes
-    one as a string, so with ``json_schema`` a list fits only a list, and its
-    elements are checked too.
+    value it would reject. With ``json_schema`` a list fits only a list, and its
+    elements are checked too: a tuple's default is not written there. Neither is
+    one inside a list with no item type (``List[List]``), because
+    ``to_json_schema()`` writes that inner list as a string.
     """
     inner = ConfigurationHelper.strip_annotation_wrappers(annotation)
     if isinstance(value, dict):
@@ -140,8 +141,11 @@ def _exported_type_holds(
         ) or ConfigurationHelper.is_plain_model_annotation(inner)
     if isinstance(value, (list, tuple)):
         if get_origin(inner) is list:
-            return not json_schema or all(
-                _exported_type_holds(get_args(inner)[0], item, json_schema=True)
+            if not json_schema:
+                return True
+            item_types = get_args(inner)
+            return bool(item_types) and all(
+                _exported_type_holds(item_types[0], item, json_schema=True)
                 for item in value
             )
         return not json_schema and ConfigurationHelper.is_tuple_annotation(inner)

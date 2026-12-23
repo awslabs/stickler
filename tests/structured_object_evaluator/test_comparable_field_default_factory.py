@@ -521,8 +521,21 @@ def test_the_config_still_writes_a_default_its_type_holds(
         (List[Tuple[int, int]], [(1, 2)]),
         (List[Decimal], [Decimal("1")]),
         (List[Sub], [Sub(sku="a")]),
+        # `List` with no item type is written as a string.
+        (List[List], [["a"]]),
+        (List[List], [[]]),
+        (Optional[List[List]], [["a"]]),
+        (List[List[List]], [[["a"]]]),
     ],
-    ids=["tuples-written-as-strings", "not-json", "model-instances"],
+    ids=[
+        "tuples",
+        "not-json",
+        "model-instances",
+        "untyped-inner-list",
+        "untyped-inner-list-empty",
+        "optional-untyped-inner-list",
+        "untyped-innermost-list",
+    ],
 )
 @pytest.mark.filterwarnings("ignore:.*has no export type:UserWarning")
 def test_a_literal_the_json_schema_cannot_hold_is_not_written(annotation, default):
