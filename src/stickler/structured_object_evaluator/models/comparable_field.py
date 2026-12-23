@@ -417,10 +417,4 @@ def _reconstruct_comparator_from_type(
     return LevenshteinComparator()
 
 
-# Backward compatibility: Keep some legacy helper functions if needed by existing code
-def add_comparison_schema(schema: Dict[str, Any], info: Dict[str, Any]) -> None:
-    """Add comparison info to a schema."""
-    schema["x-comparison"] = info
-
-
 __all__ = ["ComparableField"]

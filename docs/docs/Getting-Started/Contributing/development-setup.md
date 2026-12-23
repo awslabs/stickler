@@ -111,7 +111,6 @@ stickler/
 │   ├── __init__.py
 │   ├── structured_object_evaluator/ # Core evaluation engine
 │   │   ├── models/                  # StructuredModel, ComparableField
-│   │   ├── evaluators/              # Evaluation logic
 │   │   └── ...
 │   ├── comparators/                 # Comparison algorithms
 │   │   ├── base.py                  # BaseComparator

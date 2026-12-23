@@ -252,7 +252,7 @@ result = ground_truth.compare_with(prediction)
 - Production-ready JSON-based evaluation pipeline
 - Full Pydantic compatibility with comparison capabilities
 
-See [`examples/scripts/json_to_evaluation_demo.py`](examples/scripts/json_to_evaluation_demo.py) for a complete working example and [`docs/StructuredModel_Dynamic_Creation.md`](docs/StructuredModel_Dynamic_Creation.md) for comprehensive documentation.
+See [`examples/scripts/json_to_evaluation_demo.py`](examples/scripts/json_to_evaluation_demo.py) for a complete working example and [Dynamic Model Creation](https://awslabs.github.io/stickler/Advanced/dynamic-models/) for the full reference.
 
 ## JSON Schema Extensions: `x-aws-stickler-*` Complete Reference
 
@@ -370,8 +370,8 @@ ValueError: Invalid threshold for field 'total_amount' of model 'Invoice': the f
 ```
 
 **How Threshold Works:**
-- Similarity score **≥ threshold** → Classified as **MATCH** (True Positive or True Negative)
-- Similarity score **< threshold** → Classified as **NO MATCH** (False Positive or False Negative)
+- Similarity score **≥ threshold** → Classified as **MATCH** (True Positive)
+- Similarity score **< threshold** → Classified as **NO MATCH** (False Discovery, which also counts as a False Positive)
 
 **Threshold Selection Guide:**
 
@@ -696,7 +696,7 @@ Every extension, its default, and the default threshold for each field position 
 ### Additional Resources
 
 - **Complete examples**: [`examples/scripts/json_schema_demo.py`](examples/scripts/json_schema_demo.py)
-- **Dynamic model creation**: [`docs/StructuredModel_Dynamic_Creation.md`](docs/StructuredModel_Dynamic_Creation.md)
+- **Dynamic model creation**: [Dynamic Model Creation](https://awslabs.github.io/stickler/Advanced/dynamic-models/)
 - **Comparator details**: [`src/stickler/comparators/Comparators.md`](src/stickler/comparators/Comparators.md)
 
 ## Use cases
