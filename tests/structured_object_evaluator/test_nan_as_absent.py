@@ -14,7 +14,6 @@ import pytest
 from stickler.comparators.levenshtein import LevenshteinComparator
 from stickler.comparators.numeric import NumericComparator
 from stickler.structured_object_evaluator.models.comparable_field import ComparableField
-from stickler.structured_object_evaluator.models.field_helper import FieldHelper
 from stickler.structured_object_evaluator.models.null_helper import NullHelper
 from stickler.structured_object_evaluator.models.structured_model import StructuredModel
 
@@ -94,7 +93,6 @@ def test_null_predicates_agree_on_nan():
     assert not NullHelper.is_nan(0.0)
     assert not NullHelper.is_nan("nan")
     assert NullHelper.is_effectively_null_for_primitives(NAN)
-    assert FieldHelper.is_null_value(NAN)
 
 
 @pytest.mark.parametrize("nested", [False, True])

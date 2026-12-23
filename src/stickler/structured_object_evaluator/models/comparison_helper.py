@@ -41,11 +41,8 @@ class _ClassGatedComparator(BaseComparator):
     rule is not applied to it. See #327 for whether a refused element should
     pair at all.
 
-    Warnings are replayed against the matcher's chosen pairs rather than raised from
-    inside `_compare`: the matcher probes every cell of the cost matrix, including pairs
-    it never selects, and `warn_once` only fires once per field for the process's life
-    so warning from a probe-and-discarded cell could silence the real warning for a pair
-    the matcher actually picks.
+    The matcher holds the gate's warnings back and emits those of the pairs it
+    keeps; see `stickler.utils.pair_warnings`.
     """
 
     def __init__(self, inner: BaseComparator, model_cls=None, field_name: str = ""):
@@ -68,34 +65,17 @@ class _ClassGatedComparator(BaseComparator):
         """
         return _is_plain_model(gt_val) or _is_plain_model(pred_val)
 
-    def _refuses(self, gt_val: Any, pred_val: Any, *, warn: bool) -> bool:
+    def _refuses(self, gt_val: Any, pred_val: Any) -> bool:
         from .configuration_helper import ConfigurationHelper
 
         return not ConfigurationHelper.can_compare_object_pair(
-            self._model_cls, self._field_name, self._inner, gt_val, pred_val, warn=warn
+            self._model_cls, self._field_name, self._inner, gt_val, pred_val
         )
 
     def _compare(self, str1: Any, str2: Any) -> float:
-        if self._judges(str1, str2) and self._refuses(str1, str2, warn=False):
+        if self._judges(str1, str2) and self._refuses(str1, str2):
             return 0.0
         return self._inner.compare(str1, str2)
-
-    def warn_for_selected(
-        self, gt_list: List[Any], pred_list: List[Any], matched_pairs: List[Any]
-    ) -> None:
-        """Emit the gate's warnings for the pairs the matcher selected.
-
-        Replays the gate rather than recording verdicts during probing: the
-        verdict is a pure function of the pair, so a replay cannot disagree with
-        what scoring did, while a cache keyed on `id()` can be wrong the moment a
-        list holds two equal-but-distinct objects.
-        """
-        for gt_idx, pred_idx, *_ in matched_pairs:
-            if not (0 <= gt_idx < len(gt_list) and 0 <= pred_idx < len(pred_list)):
-                continue
-            gt_val, pred_val = gt_list[gt_idx], pred_list[pred_idx]
-            if self._judges(gt_val, pred_val):
-                self._refuses(gt_val, pred_val, warn=True)
 
 
 def _is_plain_model(value: Any) -> bool:
@@ -170,7 +150,6 @@ def _match_non_structured_lists(
     *,
     model_cls=None,
     field_name: str = "",
-    warn_selected: bool = False,
     threshold: Optional[float] = None,
 ) -> List[tuple]:
     """Use the same raw-value matcher and class gate for scoring and direct reports."""
@@ -180,9 +159,9 @@ def _match_non_structured_lists(
     pred_indices = NullHelper.present_indices(pred_list)
     gt_list = [gt_list[i] for i in gt_indices]
     pred_list = [pred_list[i] for i in pred_indices]
-    element_comparator = gate = comparator
+    element_comparator = comparator
     if _holds_a_plain_model(gt_list) or _holds_a_plain_model(pred_list):
-        element_comparator = gate = _ClassGatedComparator(
+        element_comparator = _ClassGatedComparator(
             comparator, model_cls=model_cls, field_name=field_name
         )
     if (
@@ -196,8 +175,6 @@ def _match_non_structured_lists(
     )
     matcher._tie_break_threshold = threshold
     pairs = matcher.calculate_metrics(gt_list, pred_list)["matched_pairs"]
-    if warn_selected and isinstance(gate, _ClassGatedComparator):
-        gate.warn_for_selected(gt_list, pred_list, pairs)
     return [(gt_indices[i], pred_indices[j], score) for i, j, score in pairs]
 
 
@@ -541,7 +518,7 @@ class ComparisonHelper:
 
             matched_pairs = _match_non_structured_lists(
                 gt_list, pred_list, comparator,
-                model_cls=model_cls, field_name=field_name, warn_selected=True,
+                model_cls=model_cls, field_name=field_name,
                 threshold=threshold,
             )
 
