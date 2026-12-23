@@ -16,6 +16,8 @@ import time
 from collections import Counter, defaultdict
 from typing import IO, Any, Callable, Dict, List, Optional, Tuple, Type, Union
 
+from pydantic import BaseModel
+
 from stickler.results import derived_metrics
 from stickler.structured_object_evaluator.models.confidence import (
     ConfidenceMetric,
@@ -117,6 +119,15 @@ def _jsonl_line(record: Dict[str, Any], default: Callable[[Any], Any] = str) -> 
         return json.dumps(_replace_non_finite(record), default=default)
 
 
+def _is_plain_model_class(cls: Any) -> bool:
+    """Whether ``cls`` is a pydantic class that is not a StructuredModel."""
+    return (
+        isinstance(cls, type)
+        and issubclass(cls, BaseModel)
+        and not issubclass(cls, StructuredModel)
+    )
+
+
 def _join_path(prefix: str, name: str) -> str:
     return f"{prefix}.{name}" if prefix else name
 
@@ -174,7 +185,7 @@ class BulkStructuredModelEvaluator:
 
     def __init__(
         self,
-        target_schema: Optional[Type[StructuredModel]] = None,
+        target_schema: Optional[Type[BaseModel]] = None,
         verbose: bool = False,
         document_non_matches: bool = True,
         elide_errors: bool = False,
@@ -186,7 +197,8 @@ class BulkStructuredModelEvaluator:
         Initialize the stateful bulk evaluator.
 
         Args:
-            target_schema: Optional StructuredModel class for validation and processing.
+            target_schema: Optional StructuredModel class, or a plain pydantic class, whose
+                comparators are then inferred as ``stickler.evaluate()`` infers them.
                 Required for update() and evaluate_dataframe(). Not required when using
                 update_from_comparison_result() with pre-computed results.
             verbose: Whether to print detailed progress information
@@ -209,6 +221,12 @@ class BulkStructuredModelEvaluator:
                 "Pass either `accumulators` or `confidence_metrics`, not both."
             )
 
+        self._schema_name = target_schema.__name__ if target_schema else "unknown"
+        if _is_plain_model_class(target_schema):
+            # Imported here: stickler.auto imports this package.
+            from stickler.auto import eval_for
+
+            target_schema = eval_for(target_schema).eval_model
         self.target_schema = target_schema
         self.verbose = verbose
         self.document_non_matches = document_non_matches
@@ -250,8 +268,6 @@ class BulkStructuredModelEvaluator:
 
         # Initialize state
         self.reset()
-
-        self._schema_name = target_schema.__name__ if target_schema else "unknown"
 
         if self.verbose:
             print(f"Initialized BulkStructuredModelEvaluator for {self._schema_name}")
@@ -320,10 +336,39 @@ class BulkStructuredModelEvaluator:
         if self.verbose:
             print("Reset evaluator state")
 
+    def _check_input(self, name: str, value: Any) -> None:
+        """Raise for an input no document could be scored from.
+
+        A caller's mistake, unlike a document that fails to compare, would
+        otherwise be recorded for every document and read as a score of 0.0.
+        ``None`` is a missing document, not a mistake.
+        """
+        if value is None or hasattr(value, "compare_with"):
+            return
+        if not isinstance(value, BaseModel):
+            raise TypeError(
+                f"{name} must be a pydantic model instance, got "
+                f"{type(value).__name__}. Build one first, for example with "
+                f"{self._schema_name if self.target_schema else 'YourModel'}"
+                f".model_validate(data)."
+            )
+        if self.target_schema is None:
+            raise TypeError(
+                f"{name} is a plain pydantic {type(value).__name__}, which needs a "
+                f"schema to be scored. Pass "
+                f"BulkStructuredModelEvaluator(target_schema={type(value).__name__})."
+            )
+
+    def _to_structured(self, value: Any) -> Any:
+        """Convert a plain pydantic instance to ``target_schema``."""
+        if value is None or hasattr(value, "compare_with"):
+            return value
+        return self.target_schema.from_json(value.model_dump(mode="json"))
+
     def update(
         self,
-        gt_model: StructuredModel,
-        pred_model: StructuredModel,
+        gt_model: BaseModel,
+        pred_model: BaseModel,
         doc_id: Optional[str] = None,
     ) -> None:
         """
@@ -333,17 +378,23 @@ class BulkStructuredModelEvaluator:
         to JSONL, then delegates accumulation to update_from_comparison_result().
 
         Args:
-            gt_model: Ground truth StructuredModel instance
-            pred_model: Predicted StructuredModel instance
+            gt_model: Ground truth instance, a StructuredModel or a plain pydantic model
+            pred_model: Predicted instance, a StructuredModel or a plain pydantic model
             doc_id: Optional document identifier for error tracking
+
+        Raises:
+            TypeError: If either input is not a pydantic model (or ``None``), or is a
+                plain one and the evaluator has no ``target_schema``.
         """
+        self._check_input("gt_model", gt_model)
+        self._check_input("pred_model", pred_model)
         given_doc_id = doc_id
         if doc_id is None:
             doc_id = f"doc_{self._processed_count}"
 
         try:
-            comparison_result = gt_model.compare_with(
-                pred_model,
+            comparison_result = self._to_structured(gt_model).compare_with(
+                self._to_structured(pred_model),
                 include_confusion_matrix=True,
                 document_non_matches=self.document_non_matches,
                 document_field_comparisons=True,

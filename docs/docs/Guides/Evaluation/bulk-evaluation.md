@@ -76,7 +76,9 @@ json_dataset = [
 evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
 ```
 
-The `target_schema` argument accepts any `StructuredModel` subclass. The evaluator uses it to validate inputs and label output metrics.
+The `target_schema` argument accepts a `StructuredModel` subclass or a plain Pydantic class. For a plain class, comparators and thresholds are inferred as [`stickler.evaluate()`](../../Getting-Started/ultra-quick-start.md) infers them, and you pass your ordinary instances to `update()`.
+
+Passing anything else to `update()`, such as a dict, raises `TypeError`.
 
 ---
 
@@ -107,7 +109,7 @@ The `update()` method accepts an optional `doc_id` string for tracking errors an
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `target_schema` | `Type[StructuredModel]` | `None` | The StructuredModel class for validation. Required when using `update()`. |
+| `target_schema` | `Type[BaseModel]` | `None` | The `StructuredModel` or plain Pydantic class to score. Required when using `update()`. |
 | `verbose` | `bool` | `False` | Print progress information (every 1,000 documents and at completion). |
 | `document_non_matches` | `bool` | `True` | Track detailed non-match information for every failed field. |
 | `elide_errors` | `bool` | `False` | When `True`, skip documents that raise errors silently. When `False`, record the error and count a false negative. |

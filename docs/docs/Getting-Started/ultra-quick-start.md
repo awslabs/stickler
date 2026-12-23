@@ -214,26 +214,26 @@ result = spec.evaluate(ground_truth, prediction)
 result = stickler.evaluate(ground_truth, prediction, weight_hints=True)
 ```
 
-Scoring a whole dataset? The same inference is available as a regular
-`StructuredModel` constructor, so the standard
-[Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) pattern applies
-exactly as documented:
+Scoring a whole dataset? Give the same objects to the
+[bulk evaluator](../Guides/Evaluation/bulk-evaluation.md), which infers the same configuration:
 
 ```python
-from stickler import StructuredModel
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
 )
 
-InvoiceEval = StructuredModel.from_pydantic(Invoice)   # same inference as evaluate()
-
-evaluator = BulkStructuredModelEvaluator(target_schema=InvoiceEval)
-for gt, pred in dataset:
-    evaluator.update(
-        InvoiceEval.from_json(gt.model_dump()),
-        InvoiceEval.from_json(pred.model_dump()),
-    )
+evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+for gt, pred in [(ground_truth, prediction)]:   # your dataset
+    evaluator.update(gt, pred)
 print(evaluator.compute().metrics["cm_f1"])   # corpus-level F1
+```
+
+To change an inferred choice, build the class it would use:
+
+```python
+from stickler import StructuredModel
+
+InvoiceEval = StructuredModel.from_pydantic(Invoice)   # same inference as evaluate()
 ```
 
 `InvoiceEval` is an ordinary `StructuredModel` subclass: if you disagree with

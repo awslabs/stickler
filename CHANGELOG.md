@@ -14,6 +14,14 @@ Each release links to full notes on the
 
 ### Added
 
+- **`BulkStructuredModelEvaluator` accepts plain Pydantic objects.** Pass a
+  plain class as `target_schema` and ordinary instances to `update()`; they
+  score as `stickler.evaluate()` scores them. Upgrade note: plain instances
+  were recorded as errors and reported as F1 0.0. An input that is not a
+  Pydantic model or `None`, such as a dict, now raises `TypeError` instead of
+  being recorded as an error
+  ([#828](https://github.com/awslabs/stickler/issues/828)).
+
 - **A union field round-trips through JSON Schema.** `to_json_schema()` writes
   `Union[int, str]` as `"type": ["integer", "string"]` and a union with a
   mapping or list arm as `anyOf`, on its own and as a list element at any
