@@ -157,9 +157,9 @@ comparator = PointDistanceComparator(max_distance=10.0, threshold=0.5)
 - Annotate a single point field as a `Tuple` or `List[float]` (or bare `list`):
   `PointDistanceComparator` implements `scores_as_one_value`, so a list-typed
   single point is scored whole rather than coordinate by coordinate
-- Both round-trip through `to_stickler_config()`. In `to_json_schema()` a
-  `Tuple` field exports as `"type": "string"` and does not round-trip;
-  `List[float]` exports as an array of numbers and does
+- Both round-trip through `to_json_schema()` and `to_stickler_config()`, except
+  a variable-length `Tuple[float, ...]`, which `to_json_schema()` writes as a
+  string
 
 ## Best Practices
 

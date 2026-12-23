@@ -17,6 +17,7 @@ from typing import (
     List,
     Literal,
     Optional,
+    Set,
     Tuple,
     Type,
     Union,
@@ -79,6 +80,10 @@ _JSON_DEFAULTS = {
 }
 
 _PRESERVED_EXAMPLES_KEY = "x-aws-stickler-internal-examples"
+
+# Marks an object that stands in for a `prefixItems` array while the schema
+# library parses it. See `_tuple_as_object`.
+_TUPLE_KEY = "x-aws-stickler-internal-tuple"
 
 # The value every released `to_json_schema()` wrote for
 # `x-aws-stickler-threshold` on a `List[StructuredModel]` property. It could
@@ -282,6 +287,15 @@ def _reject_unknown_extensions(
             ("object definition with 'properties'", _KNOWN_MODEL_EXTENSIONS),
         )
         where = f"definition '{field_path}'"
+    elif scope == "tuple_element":
+        # A tuple is compared whole, so nothing configures one of its elements.
+        accepted = frozenset()
+        suggestible = frozenset()
+        misplaced = (
+            ("property that holds the tuple", _DOCUMENTED_FIELD_EXTENSIONS),
+            ("object of a property or an array's 'items'", _KNOWN_MODEL_EXTENSIONS),
+        )
+        where = f"tuple element '{field_path}'"
     elif scope == "field_or_model":
         # An object-typed property honours both sets, so there is no misplacement
         # to report and nothing to route elsewhere.
@@ -322,6 +336,53 @@ def _reject_unknown_extensions(
             "configuration to fall back while its correctly-spelled siblings "
             f"were honoured. Valid keys here: {valid_here}."
         )
+
+
+def _is_tuple_schema(node: Any) -> bool:
+    """Whether an array node is read as a fixed-length tuple.
+
+    It has ``prefixItems`` and no ``items`` schema. With one, further elements
+    are allowed, and it is read as a list of ``items``.
+    """
+    return (
+        isinstance(node, dict)
+        and isinstance(node.get("prefixItems"), list)
+        and node.get("items", False) is False
+    )
+
+
+def _check_tuple_schema(node: Dict[str, Any], path: str) -> None:
+    """Raise for a tuple node that does not give one schema per element.
+
+    A missing ``maxItems`` is read as the number of ``prefixItems``.
+    """
+    items = node["prefixItems"]
+    count = len(items)
+    if not items or not all(isinstance(item, dict) for item in items):
+        problem = "it needs one schema object per element"
+    elif node.get("maxItems", count) != count or node.get("minItems", 0) > count:
+        problem = f"'minItems' or 'maxItems' disagrees with its {count} elements"
+    else:
+        return
+    location = f" at '{path}'" if path else ""
+    raise ValueError(
+        f"The prefixItems array{location} cannot be read as a fixed-length "
+        f"tuple: {problem}."
+    )
+
+
+def _names_a_tuple(schema: Any, node: Any, seen: Tuple[int, ...] = ()) -> bool:
+    """Whether a node is a tuple, itself, through its `$ref`, or in an arm."""
+    end = _ref_end(schema, node["$ref"]) if "$ref" in node else node
+    if not isinstance(end, dict) or id(end) in seen:
+        return False
+    return _is_tuple_schema(end) or any(
+        _names_a_tuple(schema, arm, (*seen, id(end)))
+        for keyword in _COMBINERS
+        if isinstance(end.get(keyword), list)
+        for arm in end[keyword]
+        if isinstance(arm, dict)
+    )
 
 
 def _resolve_local_ref(
@@ -784,6 +845,7 @@ class JsonSchemaImporter:
         field_path: str,
         building: set[Type[BaseModel]],
     ) -> Tuple[Type, Any]:
+        field_info = self._restore_tuple_field(field_info)
         decision = self._decision_field(field_info, field_path)
         if decision is not None:
             return decision
@@ -977,6 +1039,70 @@ class JsonSchemaImporter:
             Optional[evaluation_annotation] if nullable else evaluation_annotation
         )
         return final_type, comparison_field
+
+    @staticmethod
+    def _tuple_as_object(node: Dict[str, Any]) -> Dict[str, Any]:
+        """A `prefixItems` array as an object with one property per position.
+
+        The schema library has no tuple type, but it parses an object's
+        properties, with their `$ref`s and combiners, as it parses any other.
+        :meth:`_restore_tuples` turns the class it builds into the tuple.
+        """
+        names = [f"item_{index}" for index in range(len(node["prefixItems"]))]
+        array_keywords = {"prefixItems", "items", "minItems", "maxItems", "uniqueItems"}
+        return {
+            **{key: value for key, value in node.items() if key not in array_keywords},
+            "type": "object",
+            "properties": dict(zip(names, node["prefixItems"])),
+            "required": names,
+            _TUPLE_KEY: True,
+        }
+
+    @classmethod
+    def _restore_tuples(cls, annotation: Any, in_tuple: bool = False) -> Any:
+        """Replace every stand-in class in ``annotation`` with its tuple.
+
+        A tuple is compared whole, so an object inside one is read as ``dict``
+        rather than as a class whose settings nothing would use.
+        """
+        if cls._is_model(annotation):
+            extra = annotation.model_config.get("json_schema_extra")
+            if isinstance(extra, dict) and _TUPLE_KEY in extra:
+                return Tuple[
+                    tuple(
+                        cls._restore_tuples(field.annotation, in_tuple=True)
+                        for field in annotation.model_fields.values()
+                    )
+                ]
+            return dict if in_tuple else annotation
+        origin, args = get_origin(annotation), get_args(annotation)
+        if origin not in (list, set) and not is_union(annotation):
+            return annotation
+        restored = tuple(cls._restore_tuples(arg, in_tuple) for arg in args)
+        if all(new is old for new, old in zip(restored, args)):
+            return annotation
+        if origin is list:
+            return List[restored]
+        return Set[restored] if origin is set else Union[restored]
+
+    def _restore_tuple_field(self, field_info: FieldInfo) -> FieldInfo:
+        """``field_info`` with the tuples its schema names, or unchanged."""
+        annotation = self._restore_tuples(field_info.annotation)
+        if annotation is field_info.annotation:
+            return field_info
+        from .field_converter import _tuple_default
+
+        restored = copy(field_info)
+        restored.annotation = annotation
+        restored.default = _tuple_default(field_info.default, annotation)
+        if isinstance(field_info.json_schema_extra, dict):
+            stand_in = {"properties", "required", _TUPLE_KEY}
+            restored.json_schema_extra = {
+                key: value
+                for key, value in field_info.json_schema_extra.items()
+                if key not in stand_in
+            }
+        return restored
 
     @staticmethod
     def _auto_on_container_error(
@@ -1488,7 +1614,10 @@ class JsonSchemaImporter:
                     if value == "null" and not scalar:
                         return {"type": "null"}
                     if value != "object":
-                        return {**deepcopy(non_metadata), "type": value}
+                        typed = {**deepcopy(non_metadata), "type": value}
+                        if value == "array" and _is_tuple_schema(typed):
+                            return cls._tuple_as_object(typed)
+                        return typed
                     # An arm `type` beside a `$ref` makes the parser merge the
                     # two into a new class. A property typed `"object"` builds
                     # the referenced class, so the arm keeps only the `$ref`.
@@ -1497,6 +1626,8 @@ class JsonSchemaImporter:
 
                 metadata["anyOf"] = [arm(value) for value in raw_type]
                 prepared = metadata
+            elif raw_type in ("array", None) and _is_tuple_schema(prepared):
+                prepared = cls._tuple_as_object(prepared)
 
             return prepared
 
@@ -1603,19 +1734,32 @@ class JsonSchemaImporter:
             reads: bool = True,
             position: str = "schema",
             shapes: bool = True,
+            in_tuple: bool = False,
         ) -> None:
             # `position` is what the node is, as `_position_after` reads it,
             # whatever scope the walk reads it with. With `shapes` False the
             # node's own shape (`patternProperties`, a keyword beside a
-            # combiner) is not checked, only its keys and contents.
+            # combiner) is not checked, only its keys and contents. `in_tuple`
+            # marks a tuple element and all it holds: the tuple is compared
+            # whole, so no key is read there.
             if isinstance(node, list):
                 item = "value" if position == "value" else "schema"
                 for index, value in enumerate(node):
-                    walk(value, f"{path}[{index}]", scope, built, reads, item)
+                    walk(
+                        value,
+                        f"{path}[{index}]",
+                        scope,
+                        built,
+                        reads,
+                        item,
+                        in_tuple=in_tuple,
+                    )
                 return
             if not isinstance(node, dict):
                 return
 
+            if in_tuple and scope is not None:
+                scope = "tuple_element"
             if scope is not None:
                 _reject_unknown_extensions(node, path or "(root)", scope=scope)
 
@@ -1674,10 +1818,15 @@ class JsonSchemaImporter:
                     f"StructuredModel fields{location}. Define explicit properties instead."
                 )
 
+            if shapes and _is_tuple_schema(node):
+                _check_tuple_schema(node, path)
+
             combiners = [keyword for keyword in _COMBINERS if keyword in node]
             if shapes and combiners:
                 allowed = set(_ANNOTATION_KEYWORDS)
                 allowed.update({"$defs", "definitions"})
+                # Written by `to_json_schema()` beside any type, `anyOf` too.
+                allowed.add("alias")
                 allowed.update(combiners)
                 allowed.update(
                     key
@@ -1720,12 +1869,26 @@ class JsonSchemaImporter:
                             "field_or_model" if _is_object_schema(child) else "field",
                             built,
                             position=_position_after(inside, name),
+                            in_tuple=in_tuple,
                         )
                     continue
                 if key == "allOf" and isinstance(value, list):
                     # The arms are merged into one `AllOfModel`, so no arm, and
                     # nothing an arm `$ref`s, has its model keys read here.
                     for index, arm in enumerate(value):
+                        # The arms are merged as objects, so the field would be
+                        # an object that rejects every array.
+                        if (
+                            (built or in_tuple)
+                            and isinstance(arm, dict)
+                            and _names_a_tuple(schema, arm)
+                        ):
+                            raise ValueError(
+                                f"Unsupported allOf for field '{path or '(root)'}': "
+                                f"arm {index} is a fixed-length tuple, which cannot "
+                                "be merged. Write the tuple, or a '$ref' to it, in "
+                                "place of the 'allOf'."
+                            )
                         if built:
                             merged.append(
                                 (
@@ -1743,6 +1906,7 @@ class JsonSchemaImporter:
                             built,
                             reads=False,
                             position=_position_after(inside, index),
+                            in_tuple=in_tuple,
                         )
                     continue
                 # Named in the path, so an error under `not` or `then` points
@@ -1760,12 +1924,21 @@ class JsonSchemaImporter:
                     # configure is the array itself, one level up. Only the element
                     # class's own settings are read.
                     child_scope, child_built = "model", built
+                elif key == "prefixItems" and _is_tuple_schema(node):
+                    child_scope = "tuple_element"
                 elif key in _COMBINERS or key in ("$defs", "definitions"):
                     # A `$defs` that is not a mapping is not a set of definitions;
                     # it is still walked, as before, rather than skipped.
                     child_path = path
                     child_scope, child_built = "model", built
-                walk(value, child_path, child_scope, child_built, position=inside)
+                walk(
+                    value,
+                    child_path,
+                    child_scope,
+                    child_built,
+                    position=inside,
+                    in_tuple=in_tuple or child_scope == "tuple_element",
+                )
 
         def own_keys(pointer: Tuple[str, ...], body: Any) -> None:
             """Check a property or `items` target under an `x-*` key, which the
@@ -1982,6 +2155,11 @@ class JsonSchemaImporter:
             args = get_args(annotation)
             element = cls._evaluation_annotation(args[0] if args else Any)
             return List[element]
+
+        if origin is tuple:
+            return Tuple[
+                tuple(cls._evaluation_annotation(arg) for arg in get_args(annotation))
+            ]
 
         if isinstance(annotation, type) and issubclass(annotation, Enum):
             return cls._evaluation_annotation(

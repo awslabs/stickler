@@ -312,6 +312,9 @@ non-primitive with its own entry, at `NumericComparator` `0.5`.
   *accepted*, and builds a `string` field at `ExactComparator` `1.0` — almost certainly not what
   the schema meant. Declare the nullable form `{"type": ["string", "null"]}` instead.
 - Complex types: `object`, `array`
+- Fixed-length tuples: an `array` with `prefixItems` and no `items`. The schema library has no
+  tuple type, so `_tuple_as_object` hands it an object with one property per element and
+  `_restore_tuples` turns the class it builds into `Tuple[...]`
 - Nested objects and arrays of objects
 - Required fields via `required` array
 - Optional fields (not in `required` array)
