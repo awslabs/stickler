@@ -8,7 +8,7 @@ This page is for AI agents that use Stickler to evaluate structured output: choo
 
 ## If you have a Pydantic model, use `stickler.evaluate`
 
-`stickler.evaluate(gt, pred)` takes two instances of the same Pydantic class and needs no configuration. Call `.explain()` on the result to see the comparator, threshold and score chosen for each field, then tune only the fields that need it. See [Choosing a Configuration Path](../../Getting-Started/choosing-a-configuration-path.md).
+`stickler.evaluate(gt, pred)` takes two instances of the same Pydantic class and needs no configuration. Call `.explain()` on the result to see the comparator, threshold and score chosen for each field, then tune only the fields that need it. The result has the same typed attributes for every document: read `result.failures` for what went wrong, `result["path.to.field"]` for one field, and `result.model_dump_json()` for a machine-readable copy ([JSON Schema](../../API-Reference/eval-result.schema.json)). See [Result Objects](../../API-Reference/results.md). See [Choosing a Configuration Path](../../Getting-Started/choosing-a-configuration-path.md).
 
 ## Generating a JSON Schema config
 
@@ -59,10 +59,10 @@ AI agents that scrape documentation (e.g., for RAG pipelines or context retrieva
 
 When an AI agent needs to evaluate structured output from a GenAI system:
 
-1. If the output already has a Pydantic model, call `stickler.evaluate(gt, pred)` and read `.explain()`
+1. If the output already has a Pydantic model, call `stickler.evaluate(gt, pred)`, then read `.failures` and `.explain()`
 2. Otherwise define a `StructuredModel` matching the expected output schema, choosing comparators by field semantics (IDs get Exact, text gets Levenshtein, numbers get Numeric)
 3. Set thresholds and weights based on business impact
-4. Call `compare_with()` for individual comparisons or use `BulkStructuredModelEvaluator` for batch processing
+4. Call `stickler.evaluate(gt, pred)` for one pair or use `BulkStructuredModelEvaluator` for batch processing
 
 ### Building automated evaluation pipelines
 

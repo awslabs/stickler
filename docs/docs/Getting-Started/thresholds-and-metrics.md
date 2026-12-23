@@ -490,7 +490,7 @@ Accuracy  = (TP + TN) / Total   = 5 / 7           = 0.714
 Recall (with FD) = TP / (TP + FN + FD) = 5 / (5 + 1 + 1) = 0.714
 ```
 
-These counts are `confusion_matrix["aggregate"]`, the leaves. `result.f1` and bulk `cm_f1` read `confusion_matrix["overall"]`, which counts this example's top-level fields and list pairs: TP 3, FD 2, FN 1, F1 0.667. See [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate).
+These counts are `result.aggregate`, the leaves (`confusion_matrix["aggregate"]` in the dictionary). `result.f1` and bulk `cm_f1` read `overall`, which counts this example's top-level fields and list pairs: TP 3, FD 2, FN 1, F1 0.667. See [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate).
 
 ---
 

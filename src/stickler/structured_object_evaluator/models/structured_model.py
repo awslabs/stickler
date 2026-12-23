@@ -592,7 +592,6 @@ class StructuredModel(BaseModel):
     - ComparisonHelper: Comparison utility methods
     - EvaluatorFormatHelper: Output formatting for evaluators
     - NonMatchesHelper: Non-match collection utilities
-    - FieldHelper: Field type and null checking utilities
 
     Benefits of Delegation Pattern:
     --------------------------------

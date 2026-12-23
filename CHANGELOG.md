@@ -12,6 +12,17 @@ Each release links to full notes on the
 
 ## [Unreleased]
 
+### Added
+
+- **`stickler.evaluate()` returns a typed `EvalResult` with the same shape for
+  every document.** New: `fields` (every path in the model, typed),
+  `field_comparisons`, `failures`, `overall`, `aggregate`, `doc_id`, and
+  `result["billing.city"]` lookup. `print(result)` shows the verdict, what failed
+  and every field, and `model_dump_json()` saves a result that loads back.
+  Existing attributes keep their values. `Counts`, `FieldResult` and
+  `FieldComparison` are exported from `stickler`
+  ([#728](https://github.com/awslabs/stickler/issues/728)).
+
 ### Changed
 
 - **`FuzzyComparator` raises `ValueError` for an unknown or non-string
@@ -50,6 +61,14 @@ Each release links to full notes on the
   ([#392](https://github.com/awslabs/stickler/issues/392)).
 
 ### Fixed
+
+- **Strict clustering keeps generated error IDs separate from real groups.**
+  Upgrade note: scores may decrease when a correctly classified page has a
+  group ID like `ERROR_ROW_0` that previously matched an error ID (#768).
+- **Packet ordering counts only documents present in the data.** Upgrade note:
+  scores can decrease when a categorical `group_id` retains unused categories
+  after filtering. Each absent document previously earned a perfect ordering
+  score. Single-page documents still score 1.0 (#766).
 
 - **Strict clustering in the document packet metrics gives every misclassified
   page its own error id even when the page-level DataFrame's index labels
@@ -93,6 +112,11 @@ Each release links to full notes on the
   start with a text block**, as with a reasoning model that sends
   `reasoningContent` first. The verdict is read from the reply's text blocks; a
   reply with none still raises, now as a `ValueError` that says so.
+- **The HTML report shows the `document_files` gallery when there is no
+  `individual_results_jsonl_path`.** The gallery was in the page but hidden,
+  and the button that reveals it needs per-document results. Images are now
+  visible, and PDFs are links to the copied files
+  ([#782](https://github.com/awslabs/stickler/issues/782)).
 - `field_comparisons` reports a top-level or nested-model field whose pair
   cannot be compared (a scalar against a list or a dict, or two objects the
   field cannot score as one) as `match: False` with reason `not comparable`,
