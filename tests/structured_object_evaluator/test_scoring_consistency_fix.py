@@ -198,15 +198,9 @@ class TestScoringConsistencyFix:
         # This is the key test - after fix, invoices field should match individual average
         print(f"  Invoices vs Individual difference: {invoices_difference:.3f}")
 
-        # SUCCESS CRITERIA: After fix, this difference should be small (≤ 0.05)
-        if invoices_difference <= 0.05:
-            print("  ✅ SUCCESS: List and individual scoring are now consistent!")
-            assert True, "Scoring consistency has been achieved"
-        else:
-            print(
-                "  ❌ BUG STILL EXISTS: List scoring doesn't match individual scoring"
-            )
-            # Note: This test documents the current behavior and may fail until fix is implemented
+        assert invoices_difference <= 0.05, (
+            f"Invoices score differs from individual average by {invoices_difference:.3f}"
+        )
 
     def test_confusion_matrix_unchanged_by_fix(self):
         """Verify that confusion matrix metrics are NOT affected by the scoring fix."""
