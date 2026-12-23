@@ -132,9 +132,12 @@ def _exported_type_holds(
     value it would reject. With ``json_schema`` a list fits only a list, and its
     elements are checked too: a tuple's default is not written there. Neither is
     one inside a list with no item type (``List[List]``), because
-    ``to_json_schema()`` writes that inner list as a string.
+    ``to_json_schema()`` writes that inner list as a string, nor any element of
+    a ``List[Any]``, whose items it writes as strings.
     """
     inner = ConfigurationHelper.strip_annotation_wrappers(annotation)
+    if json_schema and inner in (Any, object):
+        return False
     if isinstance(value, dict):
         return ConfigurationHelper.is_mapping_annotation(
             inner
@@ -200,7 +203,7 @@ def add_exportable_default(
         if value is None:
             return
         try:
-            value = json.loads(json.dumps(value))
+            value = json.loads(json.dumps(value, allow_nan=False))
         except (TypeError, ValueError):
             return
     if (

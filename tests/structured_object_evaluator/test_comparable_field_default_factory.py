@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Dict, List, Optional, Set, Tuple
 
 import pytest
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from stickler.comparators.exact import ExactComparator
 from stickler.structured_object_evaluator.models.comparable_field import ComparableField
@@ -526,6 +526,13 @@ def test_the_config_still_writes_a_default_its_type_holds(
         (List[List], [[]]),
         (Optional[List[List]], [["a"]]),
         (List[List[List]], [[["a"]]]),
+        # `Any` items are written as strings.
+        (List[Any], ["a", 1]),
+        (List[Any], [1]),
+        (List[Optional[Any]], [1]),
+        (List[List[Any]], [[1]]),
+        (List[object], [1]),
+        (List[float], [float("nan")]),
     ],
     ids=[
         "tuples",
@@ -535,6 +542,12 @@ def test_the_config_still_writes_a_default_its_type_holds(
         "untyped-inner-list-empty",
         "optional-untyped-inner-list",
         "untyped-innermost-list",
+        "any-items",
+        "any-items-int",
+        "optional-any-items",
+        "nested-any-items",
+        "object-items",
+        "nan",
     ],
 )
 @pytest.mark.filterwarnings("ignore:.*has no export type:UserWarning")
@@ -545,3 +558,22 @@ def test_a_literal_the_json_schema_cannot_hold_is_not_written(annotation, defaul
     schema = Holder.to_json_schema()
     json.dumps(schema)
     assert "default" not in schema["properties"]["value"]
+
+
+def test_a_scalar_literal_default_is_not_written_to_the_json_schema():
+    class Holder(StructuredModel):
+        count: int = ComparableField(default=3)
+
+    assert "default" not in Holder.to_json_schema()["properties"]["count"]
+    assert Holder.to_stickler_config()["fields"]["count"]["default"] == 3
+
+
+def test_a_mapping_default_on_a_plain_model_field_is_kept_in_the_config():
+    class Address(BaseModel):
+        city: str
+
+    class Holder(StructuredModel):
+        address: Address = ComparableField(default={"city": "Boston"})
+
+    config = Holder.to_stickler_config()
+    assert config["fields"]["address"]["default"] == {"city": "Boston"}
