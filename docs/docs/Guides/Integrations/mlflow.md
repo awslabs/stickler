@@ -1,0 +1,76 @@
+---
+title: MLflow
+---
+
+# MLflow
+
+`SticklerScorer` grades structured output inside
+[MLflow](https://mlflow.org/) GenAI evaluation, field by field, with
+stickler's deterministic comparison instead of an LLM judge. Each field
+becomes its own MLflow metric and its own `result_df` column, so you can
+see which field broke, not just that a row failed.
+
+```bash
+pip install "stickler-eval[mlflow]"
+```
+
+```python
+import mlflow
+from stickler.integrations.mlflow import SticklerScorer
+
+data = [
+    {
+        "inputs": {"doc": "invoice-1.png"},
+        "outputs": {"shipment_id": "SHP-2024-001", "amount": 1247.495, ...},
+        "expectations": {"shipment_id": "SHP-2024-001", "amount": 1247.50, ...},
+    },
+    ...
+]
+
+result = mlflow.genai.evaluate(
+    data=data,
+    scorers=[SticklerScorer(model=Invoice)],
+)
+
+result.metrics    # {"stickler/shipment_id/mean": ..., "stickler/amount/mean": ...}
+result.result_df  # one column per field, e.g. "stickler/amount/value"
+```
+
+`model` is anything `stickler.eval_for()` accepts: a plain pydantic
+model (comparators inferred) or a `StructuredModel` subclass (used as
+configured, with your comparators and weights). No MLflow source change
+is needed for this in-process path.
+
+## What each row returns
+
+One numeric `Feedback` per top-level field (`stickler/<field>`), plus
+`stickler/overall`, `stickler/precision`, `stickler/recall` and
+`stickler/f1`. The overall feedback carries the confusion-matrix rollup
+as JSON in its `confusion_matrix` metadata.
+
+Field scores are top-level only: a nested `address: Address` field
+scores as `stickler/address`, not `stickler/address.city`. Per-field
+scores for leaves under `List[StructuredModel]` are tracked in
+[#249](https://github.com/awslabs/stickler/issues/249).
+
+There is no pass/fail `matched` feedback: an empty prediction can clear
+the match threshold on a sparse schema while recall is 0, so a verdict
+would need to require recall as well.
+
+## Expectations from traces
+
+When `expectations` comes from a dataset column, it is the ground-truth
+dict itself. When it comes from assessments logged on a trace, MLflow
+passes it keyed by expectation name. Name that key:
+
+```python
+SticklerScorer(model=Invoice, expectation_key="expected_invoice")
+```
+
+## Limits
+
+- **In-process only.** `.register()` (scheduled and online scoring) is
+  not reachable without an upstream MLflow change: MLflow only
+  deserialises third-party scorers from its own allowlist.
+- **Model class only.** Configuration by JSON Schema or dotted path is
+  not supported yet; pass the class.

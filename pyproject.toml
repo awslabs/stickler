@@ -111,6 +111,15 @@ docsplit = [
 reporting = [
     "pandas>=2.1.1,<3.0.0",
 ]
+mlflow = [
+    # SticklerScorer subclasses mlflow.genai.scorers.Scorer and returns a
+    # list[Feedback]; both are MLflow 3.x APIs. mlflow-skinny is enough
+    # for the scorer and for mlflow.genai.evaluate, but the evaluate
+    # harness imports pandas, which skinny does not pull in, so pandas is
+    # declared here rather than assuming a full mlflow install.
+    "mlflow-skinny>=3.0,<4.0.0",
+    "pandas>=2.1.1,<3.0.0",
+]
 # Everything except `bert`, whose ML stack (torch, transformers) is large
 # enough that pulling it in unasked is a surprise. Written as self-referential
 # extras so it cannot drift out of sync with the extras it aggregates.
@@ -158,6 +167,10 @@ test = [
     "psutil>=5.9.6,<7.0.0",
     # Used by examples/notebooks/Review_Efficiency_Exploration.ipynb.
     "matplotlib>=3.8.0",
+    # Contract tests for integrations/mlflow; without it CI always skips
+    # them. pandas (below) is what mlflow.genai.evaluate's harness needs
+    # on top of mlflow-skinny.
+    "mlflow-skinny>=3.0,<4.0.0",
     # The suite exercises every optional module; scipy and scikit-learn also
     # serve as development metric oracles for tests/test_statistics.py and
     # tests/common/comparators/test_semantic.py.

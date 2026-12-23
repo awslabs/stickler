@@ -23,6 +23,15 @@ Each release links to full notes on the
   `FieldComparison` are exported from `stickler`
   ([#728](https://github.com/awslabs/stickler/issues/728)).
 
+- **`SticklerScorer` for MLflow GenAI evaluation**
+  ([#372](https://github.com/awslabs/stickler/issues/372)).
+  `pip install "stickler-eval[mlflow]"`, then
+  `SticklerScorer(model=Invoice)` in `mlflow.genai.evaluate` grades
+  structured output field by field: one numeric Feedback per top-level
+  field plus overall/precision/recall/f1, so each field gets its own
+  metric and `result_df` column. In-process only; `.register()` needs
+  an upstream MLflow allowlist change.
+
 ### Changed
 
 - **`FuzzyComparator` raises `ValueError` for an unknown or non-string
