@@ -86,6 +86,11 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **An `Any` field holding an empty list against a value that is not a list is
+  one `field_comparisons` row, `not comparable`.** A number or a boolean raised
+  `TypeError` with `document_field_comparisons=True`, so the bulk evaluator
+  recorded an error and left the document out. A string gave one row per
+  character. Scores and counts do not change.
 - **Strict clustering keeps generated error IDs separate from real groups.**
   Upgrade note: scores may decrease when a correctly classified page has a
   group ID like `ERROR_ROW_0` that previously matched an error ID (#768).
