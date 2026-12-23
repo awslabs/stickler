@@ -221,12 +221,10 @@ The pair is still a TP, because only `cls` is required, so the position miss is 
 
 ## Many frames
 
-Feed one frame pair at a time to `BulkStructuredModelEvaluator` ([Bulk Evaluation](../Evaluation/bulk-evaluation.md)). `field_metrics["dets"]` holds the object counts summed over all frames:
+Feed one frame pair at a time to `BulkStructuredModelEvaluator` ([Bulk Evaluation](../Evaluation/bulk-evaluation.md)). `fields["dets"]` holds the object counts summed over all frames:
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator
 
 frames = [
     (truth, pred),
@@ -239,14 +237,14 @@ for i, (frame_truth, frame_pred) in enumerate(frames):
     evaluator.update(
         StrictFrame(dets=frame_truth), StrictFrame(dets=frame_pred), doc_id=f"frame_{i}"
     )
-dets = evaluator.compute().field_metrics["dets"]
-print({k: dets[k] for k in ("tp", "fd", "fn", "fa")})
-print({k: round(dets[k], 2) for k in ("cm_precision", "cm_recall", "cm_f1")})
+dets = evaluator.compute()["dets"]
+print({k: getattr(dets.overall, k) for k in ("tp", "fd", "fn", "fa")})
+print({k: round(getattr(dets, k), 2) for k in ("precision", "recall", "f1")})
 ```
 
 ```text
 {'tp': 3, 'fd': 0, 'fn': 2, 'fa': 2}
-{'cm_precision': 0.6, 'cm_recall': 0.6, 'cm_f1': 0.6}
+{'precision': 0.6, 'recall': 0.6, 'f1': 0.6}
 ```
 
-The bulk evaluator has no `recall_with_fd`, so `cm_recall` leaves FDs out, such as a box below the IoU bar. Compute `tp / (tp + fn + fd)` from the counts to count them.
+The bulk evaluator has no `recall_with_fd`, so `recall` leaves FDs out, such as a box below the IoU bar. Compute `tp / (tp + fn + fd)` from the counts to count them.

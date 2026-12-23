@@ -1,7 +1,8 @@
 # Result Objects
 
 `stickler.evaluate()` returns an [`EvalResult`](#stickler.auto.facade.EvalResult), a Pydantic model
-with the same attributes for every document. This page is the reference for each one. To learn what
+with the same attributes for every document. The bulk evaluator returns a
+[`ProcessEvaluation`](#bulk-results). This page is the reference for both. To learn what
 the numbers mean, read [Understanding Results](../Guides/Evaluation/understanding-results.md).
 
 ```text
@@ -119,6 +120,23 @@ import pandas as pd
 rows = pd.DataFrame([row.model_dump() for row in result.field_comparisons])
 ```
 
+## Bulk results
+
+`BulkStructuredModelEvaluator.compute()` returns a `ProcessEvaluation`, which reads the same way:
+
+```text
+ProcessEvaluation
+├── weighted_overall_score, precision, recall, f1, accuracy, document_count
+├── overall                 Counts
+├── fields                  path -> FieldMetrics  (Counts, mean_score)
+└── documents               DocumentSummary rows, with keep_documents=True
+```
+
+`print(result)`, `result["billing.city"]` and `model_dump_json()` work as they do on an `EvalResult`.
+See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) for examples and
+[the reference below](#stickler.utils.process_evaluation.ProcessEvaluation) for every attribute. The
+[JSON Schema](process-evaluation.schema.json) describes the saved form.
+
 ## Coming from `compare_with()`
 
 `compare_with()` still works and returns the same numbers. With its dict in `raw`:
@@ -160,6 +178,24 @@ lists what still needs `compare_with()`.
       show_source: false
 
 ::: stickler.results.Counts
+    options:
+      heading_level: 3
+      show_source: false
+      inherited_members: [precision, recall, f1, accuracy]
+
+::: stickler.utils.process_evaluation.ProcessEvaluation
+    options:
+      heading_level: 3
+      show_source: false
+      inherited_members: [precision, recall, f1, accuracy]
+
+::: stickler.results.FieldMetrics
+    options:
+      heading_level: 3
+      show_source: false
+      inherited_members: [precision, recall, f1, accuracy]
+
+::: stickler.results.DocumentSummary
     options:
       heading_level: 3
       show_source: false

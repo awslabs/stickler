@@ -179,7 +179,7 @@ print(result["confidence_metrics"]["overall"])   # {"auroc": {"value": ...}}
 print(result["confidence_metrics"]["coverage"])  # {"fields_with_confidence": 2, "fields_total": 2, "ratio": 1.0}
 
 # Bulk evaluation (recommended, dataset-level AUROC is statistically meaningful)
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import BulkStructuredModelEvaluator
+from stickler import BulkStructuredModelEvaluator
 from stickler.structured_object_evaluator.models.confidence import AUROCMetric, BrierScoreMetric, ECEMetric
 
 evaluator = BulkStructuredModelEvaluator(

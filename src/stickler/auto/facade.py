@@ -18,9 +18,18 @@ For a batch loop, compile once with :func:`eval_for` and reuse the returned
 
 from __future__ import annotations
 
-import difflib
 from functools import cached_property
-from typing import Any, Dict, FrozenSet, List, Literal, Optional, Type, Union
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    FrozenSet,
+    List,
+    Literal,
+    Optional,
+    Type,
+    Union,
+)
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr
 
@@ -28,6 +37,7 @@ from ..results import (
     Counts,
     FieldComparison,
     FieldResult,
+    _ByPath,
     build_field_comparisons,
     build_fields,
     render,
@@ -52,7 +62,7 @@ from .builder import (
 DEFAULT_MATCH_THRESHOLD = 0.7
 
 
-class EvalResult(BaseModel):
+class EvalResult(_ByPath, BaseModel):
     """The result of evaluating one document.
 
     Every attribute is always present, whatever the data holds. ``print(result)``
@@ -208,17 +218,9 @@ class EvalResult(BaseModel):
         """
         return [row for row in self.field_comparisons if not row.match]
 
-    def __getitem__(self, path: str) -> FieldResult:
-        """``fields[path]``, suggesting the closest path when there is none."""
-        try:
-            return self.fields[path]
-        except KeyError:
-            close = difflib.get_close_matches(str(path), self.fields, n=1)
-            hint = f" Did you mean {close[0]!r}?" if close else ""
-            raise KeyError(f"no field {path!r}.{hint}") from None
+    if TYPE_CHECKING:
 
-    def __contains__(self, path: object) -> bool:
-        return path in self.fields
+        def __getitem__(self, path: str) -> FieldResult: ...
 
     @property
     def non_matches(self) -> List[Dict[str, Any]]:

@@ -1,0 +1,315 @@
+"""The typed half of `ProcessEvaluation`: it agrees with the dicts beside it.
+
+Regenerate the schema snapshot after an intended change:
+    python tests/structured_object_evaluator/test_typed_bulk_result.py
+"""
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+import numpy as np
+import pytest
+
+import stickler
+from stickler import (
+    BulkStructuredModelEvaluator,
+    ComparableField,
+    EvalResult,
+    StructuredModel,
+    aggregate_from_comparisons,
+)
+from stickler.results import DocumentSummary, FieldMetrics
+from stickler.structured_object_evaluator.models.post_comparison_accumulator import (
+    DocumentRejected,
+)
+from stickler.utils.process_evaluation import ProcessEvaluation
+
+DOCS = Path(__file__).resolve().parents[2] / "docs/docs"
+SCHEMA = DOCS / "API-Reference/process-evaluation.schema.json"
+
+
+class Address(StructuredModel):
+    street: str = ComparableField(threshold=0.8)
+    city: str = ComparableField(threshold=0.9)
+
+
+class Item(StructuredModel):
+    sku: str = ComparableField(threshold=0.9)
+    origin: Optional[Address] = ComparableField(default=None)
+
+
+class Invoice(StructuredModel):
+    vendor: str = ComparableField(weight=3.0, threshold=0.8)
+    billing: Optional[Address] = ComparableField(default=None)
+    items: List[Item] = ComparableField(default_factory=list)
+
+
+def invoice(vendor="Acme", city="Boston", skus=("A1", "B2")):
+    return Invoice(
+        vendor=vendor,
+        billing=Address(street="12 Main Street", city=city) if city else None,
+        items=[Item(sku=sku) for sku in skus],
+    )
+
+
+PAIRS = [
+    ("good", invoice(), invoice()),
+    ("city", invoice(), invoice(city="Denver", skus=("A1",))),
+    ("bad", invoice(), invoice(vendor="Umbrella", city=None, skus=("Z9", "B2", "C3"))),
+]
+
+
+def run(pairs=PAIRS, **kwargs):
+    evaluator = BulkStructuredModelEvaluator(
+        target_schema=Invoice, keep_documents=True, **kwargs
+    )
+    for doc_id, gt, pred in pairs:
+        evaluator.update(gt, pred, doc_id=doc_id)
+    return evaluator
+
+
+def schema_text() -> str:
+    schema = ProcessEvaluation.model_json_schema(mode="serialization")
+    return json.dumps(schema, indent=2) + "\n"
+
+
+# --- agreement with the dicts ------------------------------------------------
+
+
+def assert_same(typed, entry):
+    for key in ("tp", "fp", "fd", "fa", "fn", "tn"):
+        assert getattr(typed.overall, key) == entry.get(key, 0), key
+    for rate in ("precision", "recall", "f1", "accuracy"):
+        assert getattr(typed, rate) == entry[f"cm_{rate}"], rate
+
+
+def test_typed_numbers_equal_the_dicts():
+    result = run().compute()
+    assert result.overall.fp and result.overall.fn  # the data exercises both
+    assert_same(result, result.metrics)
+    assert result.weighted_overall_score == result.metrics["weighted_overall_score"]
+    assert set(result.field_metrics) <= set(result.fields)
+    for path, entry in result.field_metrics.items():
+        assert_same(result[path], entry)
+        assert result[path].mean_score == entry.get("mean_score")
+
+
+def test_update_returns_what_evaluate_returns():
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+    for doc_id, gt, pred in PAIRS:
+        ours = evaluator.update(gt, pred, doc_id=doc_id)
+        theirs = stickler.evaluate(gt, pred, doc_id=doc_id)
+        assert isinstance(ours, EvalResult)
+        assert ours.model_dump() == theirs.model_dump()
+        assert ours.non_matches == theirs.non_matches
+        assert "field_comparisons" not in ours.raw
+
+
+# --- fixed shape -------------------------------------------------------------
+
+
+def test_every_declared_path_is_present_without_data():
+    empty = BulkStructuredModelEvaluator(target_schema=Invoice).compute()
+    assert list(empty.fields) == [
+        "vendor",
+        "billing",
+        "billing.street",
+        "billing.city",
+        "items",
+        "items.sku",
+        "items.origin",
+        "items.origin.street",
+        "items.origin.city",
+    ]
+    assert empty["billing.city"] == FieldMetrics(path="billing.city")
+    assert list(run().compute().fields) == list(empty.fields)
+
+
+def test_without_a_schema_fields_are_the_paths_in_the_data():
+    raws = [g.compare_with(p, include_confusion_matrix=True) for _, g, p in PAIRS]
+    result = aggregate_from_comparisons(raws)
+    assert set(result.fields) == set(result.field_metrics)
+    assert result.overall == run().compute().overall
+    assert result.documents is None
+
+
+def test_lookup_suggests_the_closest_path():
+    result = run().compute()
+    assert "billing.city" in result
+    with pytest.raises(KeyError, match="Did you mean 'billing.city'"):
+        result["billing.cty"]
+
+
+# --- documents ---------------------------------------------------------------
+
+
+def test_documents_match_each_document():
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice, keep_documents=True)
+    results = [evaluator.update(gt, pred, doc_id=i) for i, gt, pred in PAIRS]
+    documents = evaluator.compute().documents
+    assert documents == [
+        DocumentSummary(
+            doc_id=r.doc_id,
+            overall_score=r.overall_score,
+            matched=r.matched,
+            overall=r.overall,
+        )
+        for r in results
+    ]
+    assert {d.matched for d in documents} == {True, False}
+
+
+def test_documents_are_none_unless_requested():
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+    evaluator.update(invoice(), invoice())
+    assert evaluator.compute().documents is None
+    assert evaluator.get_state()["documents"] is None
+
+
+@pytest.mark.parametrize(
+    "given, kept",
+    [("a", "a"), (7, 7), (np.int64(7), 7), (float("nan"), "nan"), (None, "doc_0")],
+)
+def test_doc_ids_from_a_dataframe(given, kept):
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice, keep_documents=True)
+    assert evaluator.update(invoice(), invoice(), doc_id=given).doc_id == kept
+    [document] = evaluator.compute().documents
+    assert document.doc_id == kept and type(document.doc_id) is type(kept)
+
+
+def test_a_document_that_raises_or_is_rejected_returns_none(monkeypatch):
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice, keep_documents=True)
+    accumulator = evaluator._accumulators[0]
+
+    def reject(doc_id):
+        if doc_id == "repeat":
+            raise DocumentRejected("repeat")
+
+    monkeypatch.setattr(accumulator, "start_document", reject)
+    assert evaluator.update(None, invoice(), doc_id="broken") is None
+    assert evaluator.update(invoice(), invoice(), doc_id="repeat") is None
+    assert evaluator.update(invoice(), invoice(), doc_id="fine") is not None
+    result = evaluator.compute()
+    assert [d.doc_id for d in result.documents] == ["fine"]
+    assert [e["doc_id"] for e in result.errors] == ["broken", "repeat"]
+    assert result.overall.fn == 1  # the document that raised
+
+
+# --- state -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("split", [1, 2])
+@pytest.mark.parametrize("flip", [False, True])
+def test_uneven_merge_equals_a_single_run(split, flip):
+    shards = [PAIRS[:split], PAIRS[split:]]
+    if flip:
+        shards.reverse()
+    # Through JSON, as a checkpoint is saved.
+    states = [json.loads(json.dumps(run(shard).get_state())) for shard in shards]
+    merged = BulkStructuredModelEvaluator(target_schema=Invoice, keep_documents=True)
+    merged.load_state(states[0])
+    merged.merge_state(states[1])
+    merged, single = merged.compute(), run().compute()
+
+    assert merged.overall == single.overall
+    assert merged.weighted_overall_score == pytest.approx(single.weighted_overall_score)
+    for path, field in single.fields.items():
+        assert merged[path].overall == field.overall
+        assert merged[path].mean_score == pytest.approx(field.mean_score)
+    by_id = {d.doc_id: d for d in merged.documents}
+    assert by_id == {d.doc_id: d for d in single.documents}
+
+
+@pytest.mark.parametrize("method", ["load_state", "merge_state"])
+def test_state_without_documents_is_refused_when_they_were_requested(method):
+    plain = BulkStructuredModelEvaluator(target_schema=Invoice)
+    state = plain.get_state()
+    getattr(run(), method)(state)  # nothing processed, so nothing is missing
+    plain.update(invoice(), invoice())
+    state = plain.get_state()
+    del state["documents"]  # as in a checkpoint from an earlier version
+    keeper = run()
+    before = keeper.get_state()
+    with pytest.raises(ValueError, match="keep_documents=True"):
+        getattr(keeper, method)(state)
+    assert keeper.get_state() == before
+    getattr(plain, method)(run().get_state())  # the other way round is fine
+
+
+# --- built from dicts, saved and loaded --------------------------------------
+
+
+def test_a_result_built_from_the_dicts_alone_is_typed():
+    result = ProcessEvaluation(
+        metrics={"tp": 3, "fp": 1, "fn": 0, "weighted_overall_score": 0.8},
+        field_metrics={"total": {"tp": 1, "fp": 2, "fd": 1, "fa": 1, "mean_score": 0.5}},
+    )
+    assert result.precision == 0.75  # an unsplit fp still counts
+    assert result.weighted_overall_score == 0.8
+    assert result["total"].overall.fa == 1
+    assert result["total"].mean_score == 0.5
+    assert ProcessEvaluation().overall.tp == 0
+
+
+def test_json_round_trip():
+    result = run().compute()
+    loaded = ProcessEvaluation.model_validate_json(result.model_dump_json())
+    assert loaded.model_dump(mode="json") == result.model_dump(mode="json")
+    assert loaded.f1 == result.f1
+    assert loaded["items.sku"] == result["items.sku"]
+
+
+def test_schema_snapshot():
+    assert SCHEMA.read_text(encoding="utf-8") == schema_text(), (
+        "The public result shape changed. If intended, run "
+        "`python tests/structured_object_evaluator/test_typed_bulk_result.py` "
+        "and review the diff."
+    )
+
+
+@pytest.mark.parametrize("model", [ProcessEvaluation, FieldMetrics, DocumentSummary])
+def test_every_field_is_documented(model):
+    assert [n for n, f in model.model_fields.items() if not f.description] == []
+
+
+# --- report ------------------------------------------------------------------
+
+
+def test_report_lists_the_worst_documents_first():
+    text = str(run().compute())
+    assert text.startswith("ProcessEvaluation: 3 documents\n")
+    assert text.index("    bad ") < text.index("    city")
+    assert "good" not in text  # nothing to look at
+
+
+def test_report_columns_stay_aligned_with_large_counts():
+    result = ProcessEvaluation(
+        metrics={"tp": 1}, field_metrics={"a": {"tp": 123456}, "b": {"tp": 1}}
+    )
+    table = str(result).splitlines()[-3:]
+    assert len({len(line) for line in table}) == 1
+
+
+def test_bulk_guide_examples_print_what_the_guide_shows(tmp_path):
+    page = (DOCS / "Guides/Evaluation/bulk-evaluation.md").read_text(encoding="utf-8")
+    setup = re.search(r"## Basic Setup.*?```python\n(.*?)```", page, re.S)[1]
+    [(code, shown)] = re.findall(
+        r"```python\n((?:(?!```).)*)```\n\n```text\n(ProcessEvaluation.*?)\n```",
+        page,
+        re.S,
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", setup + code],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert done.stdout.rstrip() == shown, done.stderr
+
+
+if __name__ == "__main__":
+    SCHEMA.write_text(schema_text(), encoding="utf-8")
