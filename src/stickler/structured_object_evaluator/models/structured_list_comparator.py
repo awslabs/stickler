@@ -37,7 +37,9 @@ class StructuredListComparator:
         self.report_context = report_context
         # See ComparisonDispatcher.moving_fields.
         self.moving_fields: List[str] = []
+        self.raw_moving_fields: List[str] = []
         self._score_moves = False
+        self._raw_moves = False
 
     def compare_struct_list_with_scores(
         self,
@@ -110,6 +112,8 @@ class StructuredListComparator:
         )
         if self._score_moves:
             self.moving_fields.append(field_name)
+        if self._raw_moves:
+            self.raw_moving_fields.append(field_name)
         if matching is not None:
             matching["pairs"] = [
                 (gt_indices[i], pred_indices[j], score)
@@ -322,8 +326,10 @@ class StructuredListComparator:
                 threshold_corrected_pairs, gt_list, pred_list, classification_threshold
             )
 
+        # compare() never clips, so any pair that moves moves it.
+        self._raw_moves = any(moved_pairs)
         # A pair clipped to 0.0 stays there whatever its own score does.
-        self._score_moves = any(moved_pairs) and (
+        self._score_moves = self._raw_moves and (
             not clip
             or verdicts is None
             or any(m and ok for m, ok in zip(moved_pairs, verdicts))

@@ -3,8 +3,11 @@
 From 1.3.0 a field absent on both sides carries no weight in ``overall_score``.
 """
 
+import re
+import threading
+import time
 import warnings
-from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import List, Optional
 
 import pytest
@@ -50,6 +53,11 @@ class ClippedItems(StructuredModel):
     items: List[Leaf] = ComparableField(clip_under_threshold=True)
 
 
+class ClippedHolder(StructuredModel):
+    inner: ClippedItems = ComparableField(threshold=0.1)
+    name: str = _exact()
+
+
 class Weightless(StructuredModel):
     a: Optional[str] = _exact()
     b: Optional[str] = _exact(weight=0.0)
@@ -76,6 +84,12 @@ def _notices(call):
             Root(mid=Mid(leaf=HALF[0], name="n")),
             Root(mid=Mid(leaf=HALF[1], name="n")),
             id="nested-two-deep",
+        ),
+        # The pair is rejected, but a nested model's score does not clip it.
+        pytest.param(
+            ClippedHolder(inner=ClippedItems(items=[Leaf(a="x")]), name="n"),
+            ClippedHolder(inner=ClippedItems(items=[Leaf(a="y")]), name="n"),
+            id="nested-clipped-list-item",
         ),
     ],
 )
@@ -105,6 +119,12 @@ def test_fires_when_the_score_would_move(gt, pred):
             ClippedItems(items=[Leaf(a="y")]),
             id="clipped-list-item",
         ),
+        # The accepted pair is perfect; only the clipped one would move.
+        pytest.param(
+            ClippedItems(items=[Leaf(a="x", b="y", c="z"), Leaf(a="p")]),
+            ClippedItems(items=[Leaf(a="x", b="y", c="z"), Leaf(a="q")]),
+            id="clipped-beside-accepted",
+        ),
     ],
 )
 def test_silent_when_the_score_would_not_move(gt, pred):
@@ -131,18 +151,35 @@ def test_fires_once_per_process_across_entry_points():
     assert len(_notices(run)) == 1
 
 
-def test_fires_once_across_threads():
-    def run():
-        with ThreadPoolExecutor(8) as pool:
-            list(pool.map(lambda _: HALF[0].compare_with(HALF[1]), range(64)))
+def test_fires_once_across_threads(monkeypatch):
+    shown = []
+    start = threading.Barrier(8)
 
-    assert len(_notices(run)) == 1
+    def slow_warn(message, *args, **kwargs):
+        # Holds the gap between "not warned yet" and "warned" open.
+        time.sleep(0.05)
+        shown.append(str(message))
+
+    def compare():
+        start.wait()
+        HALF[0].compare_with(HALF[1])
+
+    monkeypatch.setattr(deprecation.warnings, "warn", slow_warn)
+    threads = [threading.Thread(target=compare) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len([m for m in shown if "1.3.0" in m]) == 1
 
 
 def test_the_documented_filter_silences_it():
+    changelog = Path(__file__).parents[2] / "CHANGELOG.md"
+    (message,) = re.findall(
+        r'filterwarnings\("ignore", message="(overall_score changes[^"]*)"\)',
+        changelog.read_text(encoding="utf-8"),
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        warnings.filterwarnings(
-            "ignore", message="overall_score changes in stickler 1.3.0"
-        )
+        warnings.filterwarnings("ignore", message=message)
         assert HALF[0].compare_with(HALF[1])["overall_score"] == pytest.approx(2 / 3)

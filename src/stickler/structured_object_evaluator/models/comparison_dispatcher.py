@@ -93,7 +93,7 @@ class ComparisonDispatcher:
             raw_moving += self._field_comparator.raw_moving_fields
         if self._structured_list_comparator is not None:
             moving += self._structured_list_comparator.moving_fields
-            raw_moving += self._structured_list_comparator.moving_fields
+            raw_moving += self._structured_list_comparator.raw_moving_fields
         return moving, raw_moving
 
     def dispatch_field_comparison(
