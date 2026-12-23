@@ -208,8 +208,9 @@ An array with `prefixItems` and no `items` (or `"items": false`) is a fixed-leng
 `{"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}]}` builds
 `Tuple[float, float]`. Every element is required, whatever `minItems` says, and a `maxItems` other
 than the number of `prefixItems` raises. The tuple is compared as one value, so extensions go on the
-property, not on an element, and an object inside it is read as `dict`. With an `items` schema beside
-it, `prefixItems` is ignored and the array is a list of `items`.
+property, and one anywhere inside an element raises. An object inside a tuple is read as `dict`. A
+tuple as an `allOf` arm raises. With an `items` schema beside it, `prefixItems` is ignored and the
+array is a list of `items`.
 
 These defaults are **not** the same as the ones `stickler.evaluate()` infers, which
 are tuned per type: a `number` gets `0.95` there rather than `0.5`. See
