@@ -27,6 +27,7 @@ except ImportError as exc:  # pragma: no cover - exercised without MLflow
     ) from exc
 
 from stickler.auto import EvalSpec, eval_for
+from stickler.decisions.primitives import decision_fields
 
 
 class SticklerScorer(Scorer):
@@ -62,15 +63,19 @@ class SticklerScorer(Scorer):
     emitted: an empty prediction can clear the match threshold on a
     sparse schema while recall is 0.
 
-    A prediction that fails validation (a missing field, a wrong type,
-    a raw JSON string instead of a dict) scores 0.0 on every field and
+    A prediction that fails validation (a missing required field, a
+    wrong type, a raw JSON string instead of a dict) scores 0.0 on
+    every field and
     on overall/precision/recall/f1, with the validation error in the
     overall feedback's rationale and ``error`` metadata. It must not
     raise: MLflow averages only the rows that scored, so raising would
     drop the broken row from every mean and inflate the metrics. With a
     valid prediction, an invalid ground truth still raises, so dataset
     errors are not masked as model failures; when both are invalid the
-    row scores 0 like any other broken prediction.
+    row scores 0 like any other broken prediction. An omitted
+    ``ComparableField`` on a ``StructuredModel`` is not a validation
+    failure: ``EvalSpec.evaluate`` scores the fields that are present,
+    and so does this scorer.
 
     ``field_scores`` covers top-level fields only, so a nested
     ``address: Address`` field scores as ``stickler/address``, not
@@ -117,7 +122,8 @@ class SticklerScorer(Scorer):
                 TypeError(
                     f"expected a {self._spec.source_cls.__name__} instance "
                     f"or a dict, got {type(outputs).__name__}"
-                )
+                ),
+                ground_truth,
             )
         try:
             prediction = self._validate_prediction(outputs)
@@ -125,7 +131,7 @@ class SticklerScorer(Scorer):
             # Only validation failures score 0. A TypeError from inside a
             # user's own validator is a bug in their model, not a wrong
             # prediction, so it propagates instead of being scored.
-            return self._zero_feedback(exc)
+            return self._zero_feedback(exc, ground_truth)
         result = self._spec.evaluate(ground_truth, prediction)
         feedback = [
             Feedback(name=f"{self.name}/{field}", value=score)
@@ -155,38 +161,51 @@ class SticklerScorer(Scorer):
 
         A model instance passes, a dict is validated into the source
         class (the caller has already rejected anything else). The
-        prediction is then rebuilt the way ``EvalSpec.evaluate`` builds
-        it -- through the eval model, from the JSON dump:
-        ``StructuredModel`` fields default to ``None`` without
-        validation, so a prediction missing a field passes the first
-        pass and only fails on that rebuild, which would raise out of
-        the scorer and drop the row from MLflow's means, the exact
-        failure this validation exists to prevent.
-
-        Re-validating against the source class instead would break
-        valid predictions: ``model_dump()`` writes field names, so a
-        model with field aliases (camelCase JSON from an LLM) and no
-        ``populate_by_name`` fails its own dump; a non-idempotent
-        ``mode="before"`` validator would run twice; and a
-        ``@computed_field`` would trip ``extra="forbid"``. The eval
-        model is built from field names, so none of that applies.
+        prediction is then run through the same conversion
+        ``EvalSpec.evaluate`` itself uses, so the two cannot differ on
+        what is valid: since #810 ``evaluate`` compares a
+        ``StructuredModel`` directly instead of dumping it and reading
+        it back, so a dump-and-read-back check here rejected
+        predictions ``evaluate`` scores -- aliased ``StructuredModel``s,
+        required ``exclude=True`` fields, custom serializers -- and
+        they scored 0 (review on PR #822). Re-validating against the
+        source class from a dump would likewise break aliased plain
+        models, run a non-idempotent ``mode="before"`` validator
+        twice, and trip ``extra="forbid"`` on a ``@computed_field``.
         """
         if isinstance(outputs, BaseModel):
             prediction = outputs
         else:
             prediction = self._spec.source_cls.model_validate(outputs)
-        self._spec.eval_model.from_json(prediction.model_dump(mode="json"))
+        self._spec._to_eval_model(prediction)
         return prediction
 
-    def _zero_feedback(self, exc: Exception) -> List[Feedback]:
-        """0.0 for every field and derived metric, error attached."""
+    def _zero_feedback(self, exc: Exception, ground_truth: Any) -> List[Feedback]:
+        """0.0 for every field and derived metric, error attached.
+
+        The field set must match what a valid row reports, or the
+        missing field's mean averages only the rows that scored --
+        the inflation scoring 0 exists to prevent, one field wide.
+        So the fields come from the eval model -- the fields
+        ``field_scores`` can report -- except its internal
+        ``extra_fields``. That keeps a ``StructuredModel`` field
+        declared ``exclude=True`` (graded on valid rows) in the zero
+        feedback, and keeps a plain model's ``exclude=True`` field
+        (left out of evaluation since #810) out of both. Decision
+        fields (Choice/Score/Noul) are reported only when the ground
+        truth asked them -- a ``None`` or absent ground truth value
+        means not asked, and a valid row omits the field.
+        """
         summary = f"prediction failed validation: {exc}"
+        decisions = decision_fields(self._spec.source_cls)
         feedback = [
             Feedback(name=f"{self.name}/{field}", value=0.0)
-            # exclude=True drops StructuredModel's internal
-            # extra_fields, which field_scores never reports.
-            for field, info in self._spec.source_cls.model_fields.items()
-            if not info.exclude
+            for field in self._spec.eval_model.model_fields
+            if field != "extra_fields"
+            and not (
+                field in decisions
+                and self._ground_truth_value(ground_truth, field) is None
+            )
         ]
         feedback.append(
             Feedback(
@@ -199,6 +218,17 @@ class SticklerScorer(Scorer):
         for metric in ("precision", "recall", "f1"):
             feedback.append(Feedback(name=f"{self.name}/{metric}", value=0.0))
         return feedback
+
+    @staticmethod
+    def _ground_truth_value(ground_truth: Any, field: str) -> Any:
+        """One field of the ground truth, dict or model instance.
+
+        Anything else (a malformed ground truth on a both-invalid row)
+        reads as absent; that row scores 0 either way.
+        """
+        if isinstance(ground_truth, dict):
+            return ground_truth.get(field)
+        return getattr(ground_truth, field, None)
 
     def _ground_truth(self, expectations: Optional[dict]) -> Any:
         if expectations is None:

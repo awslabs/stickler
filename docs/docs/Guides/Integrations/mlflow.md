@@ -51,13 +51,17 @@ prefixes every feedback name, so two scorers in one `evaluate` call
 keep separate metrics; the default name keeps the `stickler/...` names
 above.
 
-A prediction that fails validation — a missing field, a wrong type, or
-a raw JSON string instead of a dict — scores 0 on every field and on
-overall/precision/recall/f1, with the validation error in the overall
-feedback's rationale. It does not raise: MLflow averages only the rows
-that scored, so raising would drop the broken row from every mean and
-inflate the metrics. An invalid ground truth still raises, so dataset
-errors are not masked as model failures.
+A prediction that fails validation — a missing required field, a wrong
+type, or a raw JSON string instead of a dict — scores 0 on every field
+and on overall/precision/recall/f1, with the validation error in the
+overall feedback's rationale. It does not raise: MLflow averages only
+the rows that scored, so raising would drop the broken row from every
+mean and inflate the metrics. With a valid prediction, an invalid
+ground truth still raises, so dataset errors are not masked as model
+failures; when both are invalid the row scores 0 like any other broken
+prediction. An omitted `ComparableField` on a `StructuredModel` is not
+a validation failure: the fields that are present are scored, as
+`EvalSpec.evaluate` scores them.
 
 Field scores are top-level only: a nested `address: Address` field
 scores as `stickler/address`, not `stickler/address.city`. Per-field
@@ -90,3 +94,11 @@ above.
   deserialises third-party scorers from its own allowlist.
 - **Model class only.** Configuration by JSON Schema or dotted path is
   not supported yet; pass the class.
+- **`SecretStr` fields are not graded by value.** Both sides compare as
+  the masked dump (`**********`), so a wrong secret scores 1.0. Do not
+  rely on this scorer for credential fields.
+- **Extra keys depend on model flavour.** Hallucinated keys in the
+  prediction are counted against precision for a `StructuredModel` (or
+  `extra="allow"`), but a plain pydantic model with the default
+  `extra="ignore"` drops them before comparison, so precision stays
+  1.0.

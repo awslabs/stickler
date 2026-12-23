@@ -23,6 +23,8 @@ import mlflow  # noqa: E402
 from pydantic import (  # noqa: E402
     BaseModel,
     ConfigDict,
+    Field,
+    ValidationError,
     computed_field,
     field_validator,
 )
@@ -52,6 +54,19 @@ class Invoice(StructuredModel):
         comparator=NumericComparator(tolerance=0.01), weight=2.0
     )
     line_items: List[LineItem] = ComparableField(weight=2.0)
+
+
+class PlainInvoice(BaseModel):
+    """Required fields, so a missing one fails validation.
+
+    ``Invoice`` is a ``StructuredModel``: since #810 an omitted
+    ``ComparableField`` is scored on the fields present, not invalid,
+    so the invalid-prediction cases use this plain model instead.
+    """
+
+    shipment_id: str
+    amount: float
+    line_items: List[dict]
 
 
 GROUND_TRUTH = {
@@ -195,7 +210,9 @@ class TestInvalidPredictionScoresZero:
     )
     def test_invalid_prediction_scores_zero_per_field(self, outputs):
         by_name = _by_name(
-            SticklerScorer(model=Invoice)(outputs=outputs, expectations=GROUND_TRUTH)
+            SticklerScorer(model=PlainInvoice)(
+                outputs=outputs, expectations=GROUND_TRUTH
+            )
         )
         for field in ("shipment_id", "amount", "line_items"):
             assert by_name[f"stickler/{field}"].value == 0.0
@@ -207,9 +224,12 @@ class TestInvalidPredictionScoresZero:
         assert "prediction failed validation" in overall.metadata["error"]
 
     def test_invalid_ground_truth_still_raises(self):
-        # Dataset errors must not be masked as model failures.
-        scorer = SticklerScorer(model=Invoice)
-        with pytest.raises(Exception):
+        # Dataset errors must not be masked as model failures. A plain
+        # model, so the missing required fields are still invalid: a
+        # StructuredModel ground truth omitting a ComparableField is
+        # scored since #810, not an error.
+        scorer = SticklerScorer(model=PlainInvoice)
+        with pytest.raises(ValidationError):
             scorer(outputs=PREDICTION, expectations={"shipment_id": "SHP-1"})
 
 
@@ -274,10 +294,11 @@ class TestEvaluateEndToEnd:
             },
         ]
         result = mlflow.genai.evaluate(
-            data=data, scorers=[SticklerScorer(model=Invoice)]
+            data=data, scorers=[SticklerScorer(model=PlainInvoice)]
         )
         assert result.metrics["stickler/overall/mean"] == pytest.approx(0.25)
         assert result.metrics["stickler/amount/mean"] == pytest.approx(0.25)
+
 
 class TestAliasedAndComputedModels:
     """A correct prediction must not score 0 for its model's shape.
@@ -299,9 +320,26 @@ class TestAliasedAndComputedModels:
         ground_truth = {"shipmentId": "SHP-1", "totalAmount": 10.0}
         scorer = SticklerScorer(model=Camel)
         for outputs in (dict(ground_truth), Camel(**ground_truth)):
-            by_name = _by_name(
-                scorer(outputs=outputs, expectations=ground_truth)
-            )
+            by_name = _by_name(scorer(outputs=outputs, expectations=ground_truth))
+            assert by_name["stickler/shipment_id"].value == 1.0
+            assert by_name["stickler/total_amount"].value == 1.0
+            assert by_name["stickler/overall"].value == 1.0
+
+    def test_aliased_structured_model_scores_a_correct_prediction(self):
+        # Since #810 evaluate() compares a StructuredModel directly;
+        # the scorer's validation must use the same conversion, or an
+        # aliased StructuredModel scores 0 on an exact prediction
+        # (review on PR #822).
+        class Camel(StructuredModel):
+            model_config = ConfigDict(alias_generator=to_camel)
+
+            shipment_id: str = Field()
+            total_amount: float = Field()
+
+        ground_truth = {"shipmentId": "A", "totalAmount": 1.0}
+        scorer = SticklerScorer(model=Camel)
+        for outputs in (dict(ground_truth), Camel(**ground_truth)):
+            by_name = _by_name(scorer(outputs=outputs, expectations=ground_truth))
             assert by_name["stickler/shipment_id"].value == 1.0
             assert by_name["stickler/total_amount"].value == 1.0
             assert by_name["stickler/overall"].value == 1.0
@@ -361,9 +399,102 @@ class TestAliasedAndComputedModels:
         # Pins the documented behaviour: the invalid-ground-truth raise
         # applies when the prediction itself is valid.
         by_name = _by_name(
-            SticklerScorer(model=Invoice)(
+            SticklerScorer(model=PlainInvoice)(
                 outputs={}, expectations={"shipment_id": "SHP-1"}
             )
         )
         assert by_name["stickler/overall"].value == 0.0
 
+
+class TestZeroFeedbackFieldSet:
+    """Invalid rows report exactly the field set a valid row reports.
+
+    A field missing from the zero feedback averages only the rows
+    that scored -- the point-3 inflation, one field wide
+    (self-review on PR #822).
+    """
+
+    def test_structured_exclude_true_field_scores_zero_on_invalid_row(self):
+        # A StructuredModel exclude=True field is graded on valid
+        # rows, so an invalid row must report it as 0 too.
+        class Excl(StructuredModel):
+            amount: float = ComparableField()
+            secret: str = Field(exclude=True)
+
+        scorer = SticklerScorer(model=Excl)
+        ground_truth = {"amount": 1.0, "secret": "x"}
+        valid = scorer(outputs=ground_truth, expectations=ground_truth)
+        invalid = scorer(
+            outputs={"amount": "n/a", "secret": "x"}, expectations=ground_truth
+        )
+        assert [item.name for item in invalid] == [item.name for item in valid]
+        assert _by_name(invalid)["stickler/secret"].value == 0.0
+
+    def test_plain_exclude_true_field_reported_by_neither_row(self):
+        # Since #810 a plain model's exclude=True field is left out
+        # of evaluation, so neither row reports it.
+        class Excl(BaseModel):
+            amount: float
+            secret: str = Field(default="x", exclude=True)
+
+        scorer = SticklerScorer(model=Excl)
+        ground_truth = {"amount": 1.0, "secret": "x"}
+        valid = scorer(outputs=ground_truth, expectations=ground_truth)
+        invalid = scorer(outputs={}, expectations=ground_truth)
+        assert [item.name for item in invalid] == [item.name for item in valid]
+        assert "stickler/secret" not in _by_name(valid)
+
+    def test_exclude_true_field_mean_dragged_down_end_to_end(
+        self, tmp_path, monkeypatch
+    ):
+        # 1 correct + 1 invalid row: secret/mean is 0.5, not the 1.0
+        # reported when the invalid row emitted no secret feedback.
+        class Excl(StructuredModel):
+            amount: float = ComparableField()
+            secret: str = Field(exclude=True)
+
+        monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+        mlflow.set_tracking_uri(f"file://{tmp_path}")
+        mlflow.set_experiment("stickler-mlflow-exclude-field")
+
+        ground_truth = {"amount": 1.0, "secret": "x"}
+        data = [
+            {
+                "inputs": {"doc": 1},
+                "outputs": ground_truth,
+                "expectations": ground_truth,
+            },
+            {
+                "inputs": {"doc": 2},
+                "outputs": {"amount": "n/a", "secret": "x"},
+                "expectations": ground_truth,
+            },
+        ]
+        result = mlflow.genai.evaluate(data=data, scorers=[SticklerScorer(model=Excl)])
+        assert result.metrics["stickler/secret/mean"] == pytest.approx(0.5)
+        assert result.metrics["stickler/amount/mean"] == pytest.approx(0.5)
+        assert result.metrics["stickler/overall/mean"] == pytest.approx(0.5)
+
+    def test_decision_field_set_matches_asked_state(self):
+        # A decision field whose ground truth is None was not asked:
+        # a valid row omits it, so an invalid row must omit it too --
+        # and must report it (as 0) when it was asked.
+        from typing import Optional
+
+        from stickler.decisions.primitives import Choice, Noul
+
+        class Dec(StructuredModel):
+            queue: Optional[str] = Choice(criteria=["billing", "sales"])
+            urgent: Optional[bool] = Noul()
+            amount: float = ComparableField()
+
+        scorer = SticklerScorer(model=Dec)
+        not_asked = {"queue": None, "urgent": None, "amount": 1.0}
+        asked = {"queue": "billing", "urgent": True, "amount": 1.0}
+        for ground_truth in (not_asked, asked):
+            valid = scorer(outputs=ground_truth, expectations=ground_truth)
+            invalid = scorer(outputs={"amount": "n/a"}, expectations=ground_truth)
+            assert [item.name for item in invalid] == [item.name for item in valid]
+        invalid_asked = _by_name(scorer(outputs={"amount": "n/a"}, expectations=asked))
+        assert invalid_asked["stickler/queue"].value == 0.0
+        assert invalid_asked["stickler/urgent"].value == 0.0
