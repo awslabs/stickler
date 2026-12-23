@@ -790,7 +790,7 @@ numbers.
 
 ## Default Comparators by Type
 
-Schema-path default comparators and thresholds live in [Dynamic Model Creation](../../Advanced/dynamic-models.md#json-schema-extension-reference). For hand-authored `ComparableField()` defaults on tuples and sets, see below.
+Schema-path default comparators and thresholds live in [Dynamic Model Creation](../../Advanced/dynamic-models.md#default-comparators-and-thresholds). For hand-authored `ComparableField()` defaults on tuples and sets, see below.
 
 ### Tuples and sets
 
@@ -818,7 +818,7 @@ uses `ExactComparator` as well, and a tuple scores 0.0 against a set or a string
 
 ### Nested models: `StructuredModel` versus plain `BaseModel`
 
-The `object` row above applies to a nested **`StructuredModel`**. A nested plain
+The `object` row in [Default comparators and thresholds](../../Advanced/dynamic-models.md#default-comparators-and-thresholds) applies to a nested **`StructuredModel`**. A nested plain
 `pydantic.BaseModel` is a different case, and the difference is worth knowing
 because a plain model is what you already have if you are bringing a schema from
 elsewhere.

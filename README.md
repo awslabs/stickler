@@ -366,7 +366,7 @@ scalars, and an array of models; `0.7` for an object with `properties`; `1.0` fo
 `{"type": "object"}` (or an array of them) and for any property or array `items` with `enum`,
 `const`, or a string `format` of `date`/`date-time`/`uri`/`uuid`/`time`, whether or not a
 comparator is declared. See the table in
-[Evaluation](https://awslabs.github.io/stickler/Guides/Evaluation/#extension-reference).
+[Dynamic Model Creation](https://awslabs.github.io/stickler/Advanced/dynamic-models/#default-comparators-and-thresholds).
 
 Minimum similarity score required for binary match classification.
 
@@ -701,7 +701,7 @@ print(f"Line Items: {result.field_scores['line_items']:.3f}")  # 1.000 - reorder
 
 ### Quick Reference
 
-Every extension, its default, and the default threshold for each field position are listed in [Evaluation: Extension Reference](https://awslabs.github.io/stickler/Guides/Evaluation/#extension-reference).
+Every extension, its default, and the default threshold for each field position are listed in [Dynamic Model Creation: JSON Schema Extension Reference](https://awslabs.github.io/stickler/Advanced/dynamic-models/#json-schema-extension-reference).
 
 ### Additional Resources
 

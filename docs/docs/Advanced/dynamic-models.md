@@ -10,17 +10,17 @@ Stickler can create `StructuredModel` classes at runtime from JSON configuration
 
 | Method | Input Format | Infers comparators? | Best For |
 |--------|-------------|---------------------|----------|
-| `from_pydantic()` | A Pydantic `BaseModel` class | Yes — from the Python type *and* the field name | You already have a model and want sensible defaults |
-| `from_json_schema()` | Standard JSON Schema with `x-aws-stickler-*` extensions | From structure, never names — a plain `string` becomes Levenshtein at `0.5` | Interoperability, external tooling, config files |
-| `model_from_json()` | Custom Stickler JSON configuration | Only on request — a primitive field without a `comparator` is an error unless you set `infer_unspecified_fields` or `"comparator": "auto"` | Concise hand-edited configs |
+| `from_pydantic()` | A Pydantic `BaseModel` class | Yes, from the Python type *and* the field name | You already have a model and want sensible defaults |
+| `from_json_schema()` | Standard JSON Schema with `x-aws-stickler-*` extensions | From structure, never names (a plain `string` becomes Levenshtein at `0.5`) | Interoperability, external tooling, config files |
+| `model_from_json()` | Custom Stickler JSON configuration | Only on request (a primitive field without a `comparator` is an error unless you set `infer_unspecified_fields` or `"comparator": "auto"`) | Concise hand-edited configs |
 
 All three produce fully functional `StructuredModel` classes with comparison capabilities, nested hierarchies, custom comparators, and Hungarian matching for lists. They differ only in how much you have to say.
 
-The two inferring methods do not agree with each other, and the gap is wide enough to change a score: see [Choosing a Configuration Path](../Getting-Started/choosing-a-configuration-path.md) before picking one.
+The two inferring methods do not agree with each other, and the gap is wide enough to change a score: see [How the defaults diverge from inference](#how-the-defaults-diverge-from-inference) before picking one.
 
 ## Method 1: From a Pydantic Class
 
-When the model already exists in Python, `from_pydantic()` builds the evaluator from it — no schema, no config, no comparators named anywhere:
+When the model already exists in Python, `from_pydantic()` builds the evaluator from it (no schema, no config, no comparators named anywhere):
 
 ```python
 from typing import Optional
@@ -40,12 +40,12 @@ Each field is given a comparator and threshold from its type and its name:
 
 | Field | Inferred | Why |
 |-------|----------|-----|
-| `sku` | `ExactComparator` @ 1.0 | identifier token — a SKU differing in case may be a different SKU |
-| `name` | `LevenshteinComparator` @ 0.85 | name token — tolerates typos, not substitutions |
+| `sku` | `ExactComparator` @ 1.0 | identifier token: a SKU differing in case may be a different SKU |
+| `name` | `LevenshteinComparator` @ 0.85 | name token: tolerates typos, not substitutions |
 | `price` | `NumericComparator` @ 0.95 | `float` with a relative tolerance |
-| `notes` | `FuzzyComparator` @ 0.6 | free-text token — word order should not matter |
+| `notes` | `FuzzyComparator` @ 0.6 | free-text token: word order should not matter |
 
-Instances compare like any other `StructuredModel`, and `stickler.evaluate(gt, pred)` reaches the same inference without building the class yourself. Use `to_json_schema()` on the result to export those decisions as a schema — the bridge between this method and Method 2:
+Instances compare like any other `StructuredModel`, and `stickler.evaluate(gt, pred)` reaches the same inference without building the class yourself. Use `to_json_schema()` on the result to export those decisions as a schema (the bridge between this method and Method 2):
 
 ```python
 Model.to_json_schema()   # comparators, thresholds, ["string", "null"] for Optional
@@ -55,7 +55,7 @@ Model.to_json_schema()   # comparators, thresholds, ["string", "null"] for Optio
 
 ## Method 2: JSON Schema
 
-Recommended when your configuration lives outside Python — a file under version control, a value fetched at runtime, or a schema produced by another system. If your starting point is a Pydantic class already in the codebase, use `from_pydantic()` (Method 1) and skip writing a schema at all.
+Recommended when your configuration lives outside Python: a file under version control, a value fetched at runtime, or a schema produced by another system. If your starting point is a Pydantic class already in the codebase, use `from_pydantic()` (Method 1) and skip writing a schema at all.
 
 ### Basic Example
 
@@ -136,17 +136,17 @@ Order = StructuredModel.from_json_schema(order_schema)
 
 The `x-aws-stickler-*` extensions control comparison behavior on each property:
 
-| Extension | Purpose | Example |
-|-----------|---------|---------|
-| `x-aws-stickler-comparator` | Comparison algorithm. On an object with `properties`, which is scored field by field, it has no effect except for a threshold it names, and warns; set it on the properties inside | `"LevenshteinComparator"` |
-| `x-aws-stickler-comparator-config` | Keyword arguments for the comparator. On an object with `properties` only its `threshold` is read; on an array of models nothing is. Every key not read warns. A `threshold` the field adopts must be a number from 0.0 to 1.0, or the import raises | `{"threshold": 0.9}` |
-| `x-aws-stickler-threshold` | Ignored on an array of objects with `properties`; set the element's `x-aws-stickler-match-threshold`. | `0.8` |
-| `x-aws-stickler-weight` | Field importance weight | `2.0` |
-| `x-aws-stickler-clip-under-threshold` | Zero out scores below threshold. Defaults to `false` on a free-form object or an array of them, so a comparator such as `ANLSStarComparator` keeps its partial credit; the default `ExactComparator` scores each object `0.0` or `1.0`, so clipping does not change them. Also defaults to `false` on an array of models, where `true` scores an item below the element class's `x-aws-stickler-match-threshold` `0.0` | `true` |
-| `x-aws-stickler-required-match` | Veto the pair when objects in an array are matched and this property does not meet its threshold. See [`required_match`](../Guides/Evaluation/README.md#how-each-parameter-affects-scoring). Defaults to `false` | `true` |
-| `x-aws-stickler-model-name` | Class name (object-level) | `"Invoice"` |
-| `x-aws-stickler-match-threshold` | Hungarian match threshold (object-level) | `0.75` |
-| `x-aws-stickler-infer-unspecified` | Infer comparators for properties that name none (object-level). See [Inferring unspecified fields](#inferring-unspecified-fields) | `true` |
+| Extension | Type | Default | Purpose | Example |
+|-----------|------|---------|---------|---------|
+| `x-aws-stickler-comparator` | string | Type-dependent | Comparison algorithm. On an object with `properties`, which is scored field by field, it has no effect except for a threshold it names, and warns; set it on the properties inside | `"LevenshteinComparator"` |
+| `x-aws-stickler-comparator-config` | object | `{}` | Keyword arguments for the comparator. On an object with `properties` only its `threshold` is read; on an array of models nothing is. Every key not read warns. A `threshold` the field adopts must be a number from 0.0 to 1.0, or the import raises | `{"threshold": 0.9}` |
+| `x-aws-stickler-threshold` | number (0.0--1.0) | see below | Match threshold (0.0--1.0). Ignored on an array of objects with `properties`; set the element's `x-aws-stickler-match-threshold`. | `0.8` |
+| `x-aws-stickler-weight` | number (> 0.0) | 1.0 | Field importance weight | `2.0` |
+| `x-aws-stickler-clip-under-threshold` | boolean | `true`; `false` on a free-form object, an array of them, or an array of models | Zero out scores below threshold. Defaults to `false` on a free-form object or an array of them, so a comparator such as `ANLSStarComparator` keeps its partial credit; the default `ExactComparator` scores each object `0.0` or `1.0`, so clipping does not change them. Also defaults to `false` on an array of models, where `true` scores an item below the element class's `x-aws-stickler-match-threshold` `0.0` | `true` |
+| `x-aws-stickler-required-match` | boolean | `false` | Veto the pair when objects in an array are matched and this property does not meet its threshold. See [`required_match`](../Guides/Evaluation/README.md#how-each-parameter-affects-scoring) | `true` |
+| `x-aws-stickler-model-name` | string | `"DynamicModel"` | Class name (object-level) | `"Invoice"` |
+| `x-aws-stickler-match-threshold` | number (0.0--1.0) | 0.7 | Hungarian match threshold (object-level) | `0.75` |
+| `x-aws-stickler-infer-unspecified` | boolean | `false` | Infer comparators for properties that name none (object-level). See [Inferring unspecified fields](#inferring-unspecified-fields) | `true` |
 
 The object-level keys configure the class an object with `properties` generates. On anything
 else, such as a free-form `{"type": "object"}`, a mapping, a scalar or an `allOf`, on a property,
@@ -217,7 +217,7 @@ another node of an entry (`#/$defs/W/not`), under an `x-*` key, and outside `$de
 
 #### Default comparators and thresholds
 
-Unless inference is on, `format`, `enum` and `const` change the default; field names do not. Read the result with `to_json_schema()`, not `model_fields`.
+`format`, `enum` and `const` change the default. Field names change it only with inference on. Read the result with `to_json_schema()`, not `model_fields`.
 
 | Property | Default Comparator | Default Threshold |
 |------------------|-------------------|-------------------|
@@ -318,7 +318,7 @@ class Invoice(BaseModel):
 
 Two of six comparators and **six of six** thresholds differ. The schema here is
 `Invoice.model_json_schema()`, so `issue_date` carries `"format": "date"` and both paths reach
-`DateComparator` — hand-write the property as a bare `{"type": "string"}` and the schema path drops
+`DateComparator`; hand-write the property as a bare `{"type": "string"}` and the schema path drops
 to Levenshtein instead. That one omission is worth a whole field: on `"2024-01-05"` against
 `"Jan 5, 2024"`, the `"format": "date"` property scores **1.0** where the bare `{"type": "string"}`
 scores **0.0**.

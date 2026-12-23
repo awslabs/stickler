@@ -238,7 +238,7 @@ For configuration-driven evaluation -- where you want to define models and compa
 
 ### Extension Reference
 
-See [Dynamic Model Creation](../../Advanced/dynamic-models.md#json-schema-extension-reference) for the complete `x-aws-stickler-*` extension reference, default comparators, and threshold-by-position table.
+See [Dynamic Model Creation](../../Advanced/dynamic-models.md#json-schema-extension-reference) for the `x-aws-stickler-*` extensions, and [Default comparators and thresholds](../../Advanced/dynamic-models.md#default-comparators-and-thresholds) for the default comparator and threshold-by-position tables.
 
 ### Example Schema
 
