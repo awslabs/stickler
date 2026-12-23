@@ -20,6 +20,17 @@ Before contributing, set up your development environment:
 | [Code Style](code-style.md) | Naming conventions, linting, type hints |
 | [Pull Request Guide](pull-request-guide.md) | Branch workflow, commit messages, PR process |
 
+## Working with AI coding assistants
+
+The root [AGENTS.md](https://github.com/awslabs/stickler/blob/main/AGENTS.md) is the one agents file in the repository; read it first. It points to the `README.md` files that document most directories under `src/`. Not every directory has one, so when a directory has none, `AGENTS.md` asks you to add one.
+
+When an AI agent changes Stickler:
+
+1. Read `AGENTS.md` in the project root
+2. Read `README.md` in the directory being changed, if it has one
+3. Read [Engine Architecture](architecture.md) before changing the comparison engine
+4. Run the tests with `uv run pytest tests/` (see the [Testing Guide](testing-guide.md))
+
 ## Quick Reference
 
 ### Common Commands

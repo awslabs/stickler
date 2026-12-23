@@ -2,6 +2,8 @@
 
 from typing import Dict
 
+from stickler.results import derived_metrics
+
 from .threshold_helper import ThresholdHelper
 
 
@@ -21,42 +23,14 @@ class MetricsHelper:
         Returns:
             Dictionary with precision, recall, F1, and accuracy
         """
-        tp = metrics["tp"]
-        fp = metrics["fp"]
-        tn = metrics["tn"]
-        fn = metrics["fn"]
-        fd = metrics["fd"]
-        fa = metrics["fa"]
-
-        # Calculate precision: TP / (TP + FP) where FP includes both FA and FD
-        # Note: fp field should already equal fa + fd from individual classifications
-        total_fp = fa + fd  # Total False Positives = False Alarms + False Discoveries
-        precision = tp / (tp + total_fp) if (tp + total_fp) > 0 else 0.0
-
-        # Calculate recall based on the selected formula
-        if recall_with_fd:
-            # Alternative recall: TP / (TP + FN + FD)
-            recall = tp / (tp + fn + fd) if (tp + fn + fd) > 0 else 0.0
-        else:
-            # Traditional recall: TP / (TP + FN)
-            recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-
-        # Calculate F1 score
-        f1 = (
-            2 * (precision * recall) / (precision + recall)
-            if (precision + recall) > 0
-            else 0.0
+        return derived_metrics(
+            tp=metrics["tp"],
+            fp=metrics["fa"] + metrics["fd"],
+            fn=metrics["fn"],
+            tn=metrics["tn"],
+            fd=metrics["fd"],
+            recall_with_fd=recall_with_fd,
         )
-
-        # Calculate accuracy: (TP + TN) / (TP + TN + FP + FN)
-        accuracy = (tp + tn) / (tp + tn + fp + fn) if (tp + tn + fp + fn) > 0 else 0.0
-
-        return {
-            "cm_precision": precision,
-            "cm_recall": recall,
-            "cm_f1": f1,
-            "cm_accuracy": accuracy,
-        }
 
     def convert_score_to_binary_metrics(
         self, score: float, threshold: float = 0.5

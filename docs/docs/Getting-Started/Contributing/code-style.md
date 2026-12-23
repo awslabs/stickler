@@ -12,7 +12,7 @@ Stickler follows Python best practices with **Ruff** for linting. The project us
 
 ### Ruff
 
-Ruff is the primary linter for the project, configured via the repository's `ruff.toml` file. Refer to that file for the active rules and settings.
+Ruff is the primary linter for the project. The repository uses Ruff's default rules plus import sorting, configured in `ruff.toml`.
 
 ```bash
 # Ruff is included in dev dependencies — install via `uv sync`
@@ -46,7 +46,7 @@ The settings file configures VS Code to automatically format Python files on sav
 
 ### CI Integration
 
-Linting runs automatically on every push and pull request via GitHub Actions, and the job fails on any finding. Run `uv run ruff check .` before submitting a PR.
+Linting runs on every pull request, and on pushes to `dev` and `main`, and the job fails on any finding. Run `uv run ruff check .` before submitting a PR.
 
 ## Naming Conventions
 
