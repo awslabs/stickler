@@ -329,22 +329,21 @@ class ComparisonDispatcher:
             case (True, False):
                 # CASE 2: GT=None/empty, Pred=populated list → False Alarm
                 # The prediction has data that shouldn't be there
-                # Use ResultHelper for list-specific handling with counts
                 # Only present elements count: a None element is absent (#386).
-                pred_list = (
-                    NullHelper.present(pred_val) if isinstance(pred_val, list) else []
+                # A value that is not a list counts once.
+                count = (
+                    len(NullHelper.present(pred_val))
+                    if isinstance(pred_val, list)
+                    else 1
                 )
-                gt_len = 0
-                pred_len = len(pred_list) if pred_list else 1
-                return ResultHelper.create_empty_list_result(gt_len, pred_len, weight)
+                return ResultHelper.create_false_alarm_result(weight, count)
             case (False, True):
                 # CASE 3: GT=populated list, Pred=None/empty → False Negative
                 # The prediction is missing data that should be there
-                # Use ResultHelper for list-specific handling with counts
-                gt_list = NullHelper.present(gt_val) if isinstance(gt_val, list) else []
-                gt_len = len(gt_list) if gt_list else 1
-                pred_len = 0
-                return ResultHelper.create_empty_list_result(gt_len, pred_len, weight)
+                count = (
+                    len(NullHelper.present(gt_val)) if isinstance(gt_val, list) else 1
+                )
+                return ResultHelper.create_false_negative_result(weight, count)
             case _:
                 # CASE 4: Both non-null and non-empty
                 # Return None to signal that we should continue to type-based dispatch
