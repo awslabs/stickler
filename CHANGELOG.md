@@ -44,8 +44,18 @@ Each release links to full notes on the
   `FieldComparison` are exported from `stickler`
   ([#728](https://github.com/awslabs/stickler/issues/728)).
 
+- `print_confusion_matrix` accepts `show_aggregates` to control the
+  `[aggregate]` marker on rows with child field metrics (#784).
+
 ### Changed
 
+- **Matching a list with `required_match` fields is faster.** A pair that a
+  required field vetoes is no longer scored, and each required field's
+  threshold is resolved once per class. Scores, counts and pairings do not
+  change ([#681](https://github.com/awslabs/stickler/issues/681)). Upgrade note:
+  a comparator on a required field that returns NaN or a negative score now
+  always raises `ValueError`. The Custom Comparators guide requires a score
+  between 0.0 and 1.0.
 - **`FuzzyComparator` raises `ValueError` for an unknown or non-string
   `method`.** Upgrade note: a config with a typo in `method` now fails to load.
   An unknown string used to score as `ratio`, but the Comparators guide's
@@ -53,6 +63,10 @@ Each release links to full notes on the
   `token_sort_ratio` and `token_set_ratio`. Python and config values must use
   one of them.
 
+- Confusion-matrix reports use `[aggregate]` in place of `{obj}` for rows
+  with child field metrics. Upgrade note: the marker also appears in
+  single-document reports and saved files; pass `show_aggregates=False`
+  for unmarked rows (#784).
 - **`overall_score` will leave out fields absent on both sides from 1.3.0.**
   Scores do not change in this release. Today such a field counts as 1.0 at full
   weight, so on ten optional fields with one populated, a prediction that found
@@ -68,6 +82,14 @@ Each release links to full notes on the
   `warnings.filterwarnings("ignore", message="overall_score changes in stickler 1.3.0")`
   ([#392](https://github.com/awslabs/stickler/issues/392)).
 
+- **`ReportConfig.image_thumbnail_size` and `generate_report(model_schema=)` now
+  change the HTML report.** Both were accepted and had no visible effect.
+  `image_thumbnail_size` limits the width of document images, and
+  `model_schema` shows each field's threshold beside its F1 score.
+  Upgrade note: `image_thumbnail_size` now defaults to `None` (full width)
+  instead of `200`, so images keep their size unless you set it. A report that
+  already sets either option looks different
+  ([#784](https://github.com/awslabs/stickler/issues/784)).
 - The Strands Evals snapshot now covers NaN predictions when the expected
   lead has no findable fields. The integration tests pin all five NaN verdicts
   ([#458](https://github.com/awslabs/stickler/issues/458)). Test-only; no
@@ -86,6 +108,11 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **An `Any` field holding an empty list against a value that is not a list is
+  one `field_comparisons` row, `not comparable`.** A number or a boolean raised
+  `TypeError` with `document_field_comparisons=True`, so the bulk evaluator
+  recorded an error and left the document out. A string gave one row per
+  character. Scores and counts do not change.
 - **Strict clustering keeps generated error IDs separate from real groups.**
   Upgrade note: scores may decrease when a correctly classified page has a
   group ID like `ERROR_ROW_0` that previously matched an error ID (#768).
@@ -112,6 +139,9 @@ Each release links to full notes on the
   `List[List[...]]`, or a list that mixes objects with other values. The
   fields were ignored with no message. Scores do not change
   ([#678](https://github.com/awslabs/stickler/issues/678)).
+- `print_evaluation_results(show_aggregates=...)` now controls the
+  `[aggregate]` marker on object/list rows with child fields, including plain
+  text and file output ([#784](https://github.com/awslabs/stickler/issues/784)).
 - HTML report results now include rendered image and PDF galleries in
   `sections_included`, so the report summary counts them.
 - **Extra fields on `List[StructuredModel]` elements count as false alarms in
@@ -137,6 +167,14 @@ Each release links to full notes on the
   a float between 0.0 and 1.0. Scores such as 1.5 now raise `ValueError`
   beyond a rounding allowance of `1e-6`. Semantic and BERT comparators
   now clip scores to this interval, including negative cosine similarities.
+- **`raw_similarity_score` on a `List[StructuredModel]` is unclipped inside each
+  item, and `explain()` says why such a list scored 0.0.** It averaged each
+  item's `overall_score`, whose fields were already clipped at their own
+  thresholds: `banana` against `banxxx` at a field threshold of 0.9 reported
+  `0.0` and now reports `0.5`. `explain()` gives the list a `verdict` naming
+  the thresholds that applied. Upgrade note: `raw_similarity_score`, and
+  `raw_similarity` in `explain()`, can rise on these lists. Scores and counts
+  do not change ([#437](https://github.com/awslabs/stickler/issues/437)).
 - **`LLMComparator` no longer raises `KeyError: 'text'` when the reply does not
   start with a text block**, as with a reasoning model that sends
   `reasoningContent` first. The verdict is read from the reply's text blocks; a

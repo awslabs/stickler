@@ -12,7 +12,7 @@ Stickler follows Python best practices with **Ruff** for linting. The project us
 
 ### Ruff
 
-Ruff is the primary linter for the project, configured via the repository's `ruff.toml` file. Refer to that file for the active rules and settings.
+Ruff is the primary linter for the project. The repository uses Ruff's default rules plus import sorting, configured in `ruff.toml`.
 
 ```bash
 # Ruff is included in dev dependencies — install via `uv sync`

@@ -7,15 +7,11 @@ thefuzz/fuzzywuzzy with the same API.
 
 from typing import Any, Dict, Optional
 
+from rapidfuzz import fuzz
+
 from stickler.comparators.base import BaseComparator
 
-# Check if rapidfuzz is available
-try:
-    from rapidfuzz import fuzz
-
-    RAPIDFUZZ_AVAILABLE = True
-except ImportError:
-    RAPIDFUZZ_AVAILABLE = False
+RAPIDFUZZ_AVAILABLE = True
 
 
 class FuzzyComparator(BaseComparator):
@@ -25,7 +21,6 @@ class FuzzyComparator(BaseComparator):
     strings. Its methods score by Indel distance (insertions and deletions only),
     so scores differ from ``LevenshteinComparator``.
 
-    If rapidfuzz is not available, this will raise an ImportError when instantiated.
     """
 
     DEFAULT_THRESHOLD = 0.7
@@ -49,16 +44,9 @@ class FuzzyComparator(BaseComparator):
             threshold: Similarity threshold (default 0.7)
 
         Raises:
-            ImportError: If rapidfuzz library is not available
             ValueError: If method is not one of the options above
         """
         super().__init__(threshold=threshold)
-
-        if not RAPIDFUZZ_AVAILABLE:
-            raise ImportError(
-                "The rapidfuzz library is required for FuzzyComparator. "
-                "Install it with: pip install rapidfuzz"
-            )
 
         self._method = method
         self._normalize = normalize

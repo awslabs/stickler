@@ -2,7 +2,7 @@
 Configuration classes for HTML report generation.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -17,7 +17,7 @@ class ReportConfig(BaseModel):
     include_decision_metrics: bool = True  # shown only when results carry decision_metrics
     max_non_matches_displayed: int = 1000
     document_file_type: str = "image"
-    image_thumbnail_size: int = 200
+    image_thumbnail_size: Optional[int] = None  # maximum width in pixels; None is full width
     color_thresholds: Dict[str, float] = Field(default_factory=lambda: {
         "EXCELLENT": 0.8,
         "GOOD": 0.6,
@@ -35,7 +35,7 @@ class ReportConfig(BaseModel):
     @field_validator('image_thumbnail_size')
     @classmethod
     def validate_positive_integers(cls, v):
-        if v <= 0:
+        if v is not None and v <= 0:
             raise ValueError('must be positive')
         return v
 

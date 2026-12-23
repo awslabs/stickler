@@ -377,6 +377,7 @@ class ComparisonEngine:
         # Extract overall metrics
         overall_result = recursive_result["overall"]
         overall_score = overall_result.get("similarity_score", 0.0)
+        self.unclipped_score = self._unclipped_score(recursive_result)
 
         # Build basic result structure
         result = {
@@ -568,6 +569,27 @@ class ComparisonEngine:
         
 
         return result
+
+    def _unclipped_score(self, recursive_result: Dict[str, Any]) -> float:
+        """``overall_score`` with no field clipped.
+
+        The same weighted mean, over each field's ``raw_similarity_score``. Not
+        :meth:`StructuredModel.compare`, which leaves out a field absent on both
+        sides and so can fall below ``overall_score``.
+        """
+        total_score = total_weight = 0.0
+        for field_name, field_result in recursive_result["fields"].items():
+            if getattr(self.model, field_name) is None and self._is_decision_field(
+                field_name
+            ):
+                continue
+            if "similarity_score" in field_result and "weight" in field_result:
+                weight = field_result["weight"]
+                total_score += field_result["raw_similarity_score"] * weight
+                total_weight += weight
+        if total_weight > 0:
+            return total_score / total_weight
+        return recursive_result["overall"]["similarity_score"]
 
     def _aggregate_to_overall(self, field_result: dict, overall: dict) -> None:
         """Simple aggregation to overall metrics.
