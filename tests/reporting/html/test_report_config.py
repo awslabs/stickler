@@ -21,7 +21,7 @@ class TestReportConfig:
         assert config.include_confusion_matrix is True
         assert config.max_non_matches_displayed == 1000
         assert config.document_file_type == "image"
-        assert config.image_thumbnail_size == 200
+        assert config.image_thumbnail_size is None
     
     def test_custom_config(self):
         """Test custom configuration values."""

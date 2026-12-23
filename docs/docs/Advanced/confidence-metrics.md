@@ -76,11 +76,11 @@ Rich values work with nested objects and arrays:
 ### Creating Models with Confidence Data
 
 ```python
-from stickler import StructuredModel, ComparableField
+from stickler import ComparableField, NumericComparator, StructuredModel
 
 class Product(StructuredModel):
     name: str = ComparableField()
-    price: float = ComparableField()
+    price: float = ComparableField(comparator=NumericComparator())
     sku: str = ComparableField()
 
 ground_truth = Product(name="Widget Pro", price=29.99, sku="ABC123")
@@ -119,9 +119,7 @@ Both `add_confidence_metrics=True` and `document_field_comparisons=True` are req
 Per-document AUROC with 3-5 fields is noisy and often returns `None` (single class). Dataset-level metrics are statistically meaningful:
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator
 from stickler.structured_object_evaluator.models.confidence import (
     AUROCMetric, BrierScoreMetric, ECEMetric,
 )
@@ -262,9 +260,7 @@ A `ConfidenceMetric` plugs into the existing confidence pipeline. If you need to
 
 ```python
 from typing import Any, Dict, Optional
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator
 from stickler.structured_object_evaluator.models.confidence.accumulator import (
     ConfidenceAccumulator,
 )

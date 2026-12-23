@@ -12,11 +12,30 @@ import gc
 import json
 import logging
 import math
+import operator
 import time
 from collections import Counter, defaultdict
-from typing import IO, Any, Callable, Dict, List, Optional, Tuple, Type, Union
+from typing import (
+    IO,
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Optional,
+    Tuple,
+    Type,
+    Union,
+)
 
-from stickler.results import derived_metrics
+from stickler.results import (
+    Counts,
+    DocumentSummary,
+    build_field_metrics,
+    counts_from_metrics,
+    derived_metrics,
+    merge_paths,
+)
 from stickler.structured_object_evaluator.models.confidence import (
     ConfidenceMetric,
 )
@@ -31,10 +50,15 @@ from stickler.structured_object_evaluator.models.rich_value_helper import (
     RichValueHelper,
 )
 from stickler.structured_object_evaluator.models.structured_model import StructuredModel
+from stickler.structured_object_evaluator.models.threshold_helper import ThresholdHelper
 from stickler.utils.process_evaluation import ProcessEvaluation
+
+if TYPE_CHECKING:
+    from stickler.auto import EvalResult, EvalSpec
 
 logger = logging.getLogger(__name__)
 
+_CM_COUNT_KEYS = ("tp", "fp", "tn", "fn", "fd", "fa")
 
 # Keys under which replacing a non-finite float with null would change replay
 # semantics. Confidence strings still fail validation, and bbox strings still
@@ -119,6 +143,16 @@ def _join_path(prefix: str, name: str) -> str:
     return f"{prefix}.{name}" if prefix else name
 
 
+def _plain_id(doc_id: Any) -> Union[str, int]:
+    """``doc_id`` as a ``str`` or ``int``: a pandas id column holds numpy ints or NaN."""
+    if isinstance(doc_id, str):
+        return doc_id
+    try:
+        return operator.index(doc_id)
+    except TypeError:
+        return str(doc_id)
+
+
 def _error_record(doc_id: str, exc: Exception, **extra: Any) -> Dict[str, Any]:
     return {
         "doc_id": doc_id,
@@ -179,6 +213,7 @@ class BulkStructuredModelEvaluator:
         individual_results_jsonl: Optional[str] = None,
         confidence_metrics: Optional[List[ConfidenceMetric]] = None,
         accumulators: Optional[List[PostComparisonAccumulator]] = None,
+        keep_documents: bool = False,
     ):
         """
         Initialize the stateful bulk evaluator.
@@ -197,6 +232,9 @@ class BulkStructuredModelEvaluator:
                 instead, e.g. ``ConfidenceAccumulator(metrics=[AUROCMetric()])``.
             accumulators: Optional list of PostComparisonAccumulator instances.
                 Defaults to [ConfidenceAccumulator()].
+            keep_documents: Whether to keep one ``DocumentSummary`` per document on
+                ``ProcessEvaluation.documents``. Off by default, because memory and
+                ``get_state()`` then grow with the number of documents.
 
         Raises:
             ValueError: If both ``accumulators`` and ``confidence_metrics`` are set,
@@ -212,6 +250,7 @@ class BulkStructuredModelEvaluator:
         self.document_non_matches = document_non_matches
         self.elide_errors = elide_errors
         self.individual_results_jsonl = individual_results_jsonl
+        self.keep_documents = keep_documents
 
         # Lazy-initialized persistent JSONL handle so the per-doc write
         # path is one fwrite() rather than open()/write()/close() ×N.
@@ -245,6 +284,8 @@ class BulkStructuredModelEvaluator:
         duplicates = sorted(name for name, count in name_counts.items() if count > 1)
         if duplicates:
             raise ValueError(f"duplicate accumulator names: {duplicates}")
+
+        self._specs: Dict[type, "EvalSpec"] = {}
 
         # Initialize state
         self.reset()
@@ -294,6 +335,10 @@ class BulkStructuredModelEvaluator:
         # Non-match tracking (when document_non_matches=True)
         self._non_matches = []
 
+        # One compact row per document, built into DocumentSummary by compute():
+        # the models would cost about 1.5 KB each over a run of any length.
+        self._documents: List[Tuple[Any, ...]] = []
+
         # Error tracking
         self._errors = []
 
@@ -322,8 +367,8 @@ class BulkStructuredModelEvaluator:
         self,
         gt_model: StructuredModel,
         pred_model: StructuredModel,
-        doc_id: Optional[str] = None,
-    ) -> None:
+        doc_id: Optional[Union[str, int]] = None,
+    ) -> Optional["EvalResult"]:
         """
         Process a single document pair and accumulate the results in internal state.
 
@@ -334,6 +379,11 @@ class BulkStructuredModelEvaluator:
             gt_model: Ground truth StructuredModel instance
             pred_model: Predicted StructuredModel instance
             doc_id: Optional document identifier for error tracking
+
+        Returns:
+            The document's ``EvalResult``, as ``stickler.evaluate()`` returns it.
+            ``None`` when the document raised or was rejected: see
+            ``ProcessEvaluation.errors``.
         """
         given_doc_id = doc_id
         if doc_id is None:
@@ -376,6 +426,36 @@ class BulkStructuredModelEvaluator:
 
         except Exception as e:
             self._record_document_failure(doc_id, e)
+            return None
+
+        if not accepted:
+            return None
+        # `raw` has the keys `evaluate()` gives it, plus the non-matches.
+        raw = dict(comparison_result)
+        from stickler.auto import EvalResult
+        from stickler.auto.facade import _reportable
+
+        # Without the excluded fields of a plain model, as in `evaluate()`.
+        rows = _reportable(raw.pop("field_comparisons", []))
+        if raw.get("non_matches"):
+            raw["non_matches"] = _reportable(raw["non_matches"])
+
+        return EvalResult(
+            raw,
+            self._spec_for(type(gt_model)),
+            ground_truth=gt_model,
+            prediction=pred_model,
+            doc_id=_plain_id(doc_id),
+            field_comparisons=rows,
+        )
+
+    def _spec_for(self, cls: Type[StructuredModel]) -> "EvalSpec":
+        """The compiled spec for a schema, which knows every path it declares."""
+        if cls not in self._specs:
+            from stickler.auto import eval_for
+
+            self._specs[cls] = eval_for(cls)
+        return self._specs[cls]
 
     def update_from_comparison_result(
         self,
@@ -460,6 +540,8 @@ class BulkStructuredModelEvaluator:
                     self._record_accumulator_failure(doc_id, acc.name, acc_err)
 
             self._processed_count += 1
+            if self.keep_documents:
+                self._documents.append(self._summarize(comparison_result, doc_id))
 
             if self.verbose and self._processed_count % 1000 == 0:
                 elapsed = time.time() - self._start_time
@@ -468,6 +550,22 @@ class BulkStructuredModelEvaluator:
         except Exception as e:
             self._record_document_failure(doc_id, e)
         return True
+
+    def _summarize(
+        self, comparison_result: Dict[str, Any], doc_id: Any
+    ) -> Tuple[Any, ...]:
+        """``(doc_id, overall_score, matched, tp, fd, fa, fn, tn)``."""
+        score = comparison_result.get("overall_score")
+        score = float(score) if self._is_valid_score(score) else None
+        matched = None
+        if score is not None and self.target_schema is not None:
+            matched = bool(
+                ThresholdHelper.is_above_threshold(
+                    score, self.target_schema.match_threshold
+                )
+            )
+        c = counts_from_metrics(comparison_result["confusion_matrix"].get("overall"))
+        return (_plain_id(doc_id), score, matched, c.tp, c.fd, c.fa, c.fn, c.tn)
 
     @property
     def _attempted_count(self) -> int:
@@ -589,14 +687,7 @@ class BulkStructuredModelEvaluator:
         # Accumulate overall metrics
         if "overall" in cm_result:
             for metric_name, value in cm_result["overall"].items():
-                if isinstance(value, (int, float)) and metric_name in [
-                    "tp",
-                    "fp",
-                    "tn",
-                    "fn",
-                    "fd",
-                    "fa",
-                ]:
+                if isinstance(value, (int, float)) and metric_name in _CM_COUNT_KEYS:
                     self._confusion_matrix["overall"][metric_name] += value
 
         # Accumulate field-level metrics with proper path handling
@@ -627,14 +718,7 @@ class BulkStructuredModelEvaluator:
                 continue
             current_path = _join_path(path_prefix, field_name)
 
-            direct_metrics = {
-                k: v
-                for k, v in field_data.items()
-                if k in ["tp", "fp", "tn", "fn", "fd", "fa"]
-                and isinstance(v, (int, float))
-            }
-            if direct_metrics:
-                self._accumulate_single_field_metrics(current_path, direct_metrics)
+            self._accumulate_single_field_metrics(current_path, field_data)
 
             if isinstance(field_data.get("overall"), dict):
                 self._accumulate_single_field_metrics(
@@ -661,19 +745,17 @@ class BulkStructuredModelEvaluator:
                 )
 
     def _accumulate_single_field_metrics(
-        self, field_path: str, metrics: Dict[str, Union[int, float]]
+        self, field_path: str, metrics: Dict[str, Any]
     ) -> None:
         """
-        Accumulate metrics for a single field path.
+        Accumulate the confusion counts in ``metrics``, ignoring its other keys.
 
         Args:
             field_path: Dotted path to the field (e.g., 'transactions.date')
-            metrics: Dictionary of confusion matrix metrics to accumulate
+            metrics: Node to read counts from; no entry is created if it has none
         """
         for metric_name, value in metrics.items():
-            if metric_name in ["tp", "fp", "tn", "fn", "fd", "fa"] and isinstance(
-                value, (int, float)
-            ):
+            if metric_name in _CM_COUNT_KEYS and isinstance(value, (int, float)):
                 self._confusion_matrix["fields"][field_path][metric_name] += value
 
     @staticmethod
@@ -732,8 +814,9 @@ class BulkStructuredModelEvaluator:
         )
 
         field_metrics = {}
-        field_paths = set(self._confusion_matrix["fields"].keys())
-        field_paths.update(self._field_score_sums.keys())
+        field_paths = dict.fromkeys(
+            (*self._confusion_matrix["fields"], *self._field_score_sums)
+        )
         for field_path in field_paths:
             field_cm_dict = dict(self._confusion_matrix["fields"].get(field_path, {}))
             field_derived = self._calculate_derived_metrics(field_cm_dict)
@@ -745,6 +828,18 @@ class BulkStructuredModelEvaluator:
                 field_metrics[field_path]["mean_score"] = (
                     self._field_score_sums.get(field_path, 0.0) / count
                 )
+
+        declared = (
+            self._spec_for(self.target_schema)._schema_fields
+            if self.target_schema is not None
+            else ()
+        )
+        fields = build_field_metrics(
+            merge_paths(
+                declared, [*self._confusion_matrix["fields"], *self._field_score_sums]
+            ),
+            field_metrics,
+        )
 
         total_time = time.time() - self._start_time
 
@@ -768,6 +863,20 @@ class BulkStructuredModelEvaluator:
 
         return ProcessEvaluation(
             document_count=self._processed_count,
+            weighted_overall_score=overall_metrics["weighted_overall_score"],
+            overall=counts_from_metrics(overall_metrics),
+            fields=fields,
+            documents=[
+                DocumentSummary(
+                    doc_id=doc_id,
+                    overall_score=score,
+                    matched=matched,
+                    overall=Counts(tp=tp, fd=fd, fa=fa, fn=fn, tn=tn),
+                )
+                for doc_id, score, matched, tp, fd, fa, fn, tn in self._documents
+            ]
+            if self.keep_documents
+            else None,
             metrics=overall_metrics,
             field_metrics=field_metrics,
             errors=list(self._errors),
@@ -796,6 +905,11 @@ class BulkStructuredModelEvaluator:
         metrics_data = {
             "overall_metrics": process_eval.metrics,
             "field_metrics": process_eval.field_metrics,
+            "documents": (
+                [doc.model_dump() for doc in process_eval.documents]
+                if process_eval.documents is not None
+                else None
+            ),
             # Surface accumulator outputs (confidence_metrics today, future
             # bbox mAP etc.) plus non-match details alongside the confusion
             # matrix so `save_metrics()` is a complete snapshot of what
@@ -823,6 +937,7 @@ class BulkStructuredModelEvaluator:
                     "document_non_matches": self.document_non_matches,
                     "elide_errors": self.elide_errors,
                     "individual_results_jsonl": self.individual_results_jsonl,
+                    "keep_documents": self.keep_documents,
                 },
             },
         }
@@ -996,10 +1111,24 @@ class BulkStructuredModelEvaluator:
             "overall_score_count": self._overall_score_count,
             "field_score_sums": dict(self._field_score_sums),
             "field_score_counts": dict(self._field_score_counts),
+            "documents": (
+                [list(row) for row in self._documents] if self.keep_documents else None
+            ),
             # Configuration
             "target_schema": self._schema_name,
             "elide_errors": self.elide_errors,
         }
+
+    def _documents_from(self, state: Dict[str, Any]) -> List[Tuple[Any, ...]]:
+        if not self.keep_documents:
+            return []
+        rows = state.get("documents")
+        if rows is None and state["processed_count"]:
+            raise ValueError(
+                "This evaluator has keep_documents=True, but the state came from one "
+                "without it, so its documents are missing. Use the same setting on both."
+            )
+        return [tuple(row) for row in rows or []]
 
     def load_state(self, state: Dict[str, Any]) -> None:
         """
@@ -1016,6 +1145,8 @@ class BulkStructuredModelEvaluator:
             raise ValueError(
                 f"State schema {state.get('target_schema')} doesn't match evaluator schema {self._schema_name}"
             )
+
+        documents = self._documents_from(state)
 
         # Restore confusion matrix state
         cm_state = state["confusion_matrix"]
@@ -1049,6 +1180,7 @@ class BulkStructuredModelEvaluator:
         self._overall_score_count = int(state.get("overall_score_count", 0))
         self._field_score_sums = defaultdict(float, state.get("field_score_sums", {}))
         self._field_score_counts = defaultdict(int, state.get("field_score_counts", {}))
+        self._documents = documents
 
         if self.verbose:
             print(f"Loaded state: {self._processed_count} documents processed")
@@ -1069,6 +1201,8 @@ class BulkStructuredModelEvaluator:
             raise ValueError(
                 f"Cannot merge incompatible schemas: {other_state.get('target_schema')} vs {self._schema_name}"
             )
+
+        documents = self._documents_from(other_state)
 
         # Merge overall metrics
         other_cm = other_state["confusion_matrix"]
@@ -1099,6 +1233,7 @@ class BulkStructuredModelEvaluator:
             self._field_score_sums[path] += float(s)
         for path, c in other_state.get("field_score_counts", {}).items():
             self._field_score_counts[path] += int(c)
+        self._documents += documents
 
         if self.verbose:
             print(

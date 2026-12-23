@@ -1,6 +1,6 @@
 import html
 import math
-from typing import Any, Dict, Union
+from typing import Any, Dict, Optional, Union
 from urllib.parse import quote
 
 from stickler.reporting.html.report_config import ReportConfig
@@ -101,7 +101,8 @@ class SectionGenerator:
         html_string += "</div></div>"
         return html_string
     
-    def generate_field_analysis(self, config: ReportConfig) -> str:
+    def generate_field_analysis(self, config: ReportConfig, model_schema: Optional[type] = None) -> str:
+        """Generate field analysis section, with thresholds when ``model_schema`` is given."""
         html_string = '<div class="section"><h2>Field Performance Analysis</h2>'
         
         field_metrics = DataExtractor.extract_field_metrics(self.results)
@@ -112,7 +113,13 @@ class SectionGenerator:
         
     
         # Add color-coded field performance chart with thresholds
-        html_string += self.viz_engine.generate_field_performance_chart(field_metrics, config)
+        field_thresholds = {
+            field_name: DataExtractor.extract_applied_threshold(model_schema, field_name)
+            for field_name in field_metrics
+        } if model_schema else {}
+        html_string += self.viz_engine.generate_field_performance_chart(
+            field_metrics, config, field_thresholds
+        )
         
         # Add color coded performance chart.
         html_string += self.viz_engine.generate_field_performance_table(field_metrics, config)

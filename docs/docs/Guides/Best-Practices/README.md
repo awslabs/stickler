@@ -119,7 +119,7 @@ class Invoice(StructuredModel):
 ```
 
 !!! tip "Dataset-level headline: use `weighted_overall_score`"
-    When evaluating a corpus with `BulkStructuredModelEvaluator`, read the headline number from `result.metrics["weighted_overall_score"]` -- it preserves your declared weights across the dataset. `cm_f1` ignores weights and treats every field-match equally, so a high-weight field being wrong can look identical to a low-weight field being wrong in that single number. See [Weighted Overall Score](../Evaluation/bulk-evaluation.md#weighted-overall-score).
+    When evaluating a corpus with `BulkStructuredModelEvaluator`, read the headline number from `result.weighted_overall_score` -- it preserves your declared weights across the dataset. `f1` ignores weights and treats every field-match equally, so a high-weight field being wrong can look identical to a low-weight field being wrong in that single number. See [Weighted Overall Score](../Evaluation/bulk-evaluation.md#weighted-overall-score).
 
 ---
 
@@ -135,7 +135,7 @@ Comparators vary significantly in computational cost. Choose the simplest compar
     **`BulkStructuredModelEvaluator` is the recommended default for evaluating test sets in production.** It handles streaming aggregation, progress reporting, and metrics export. See the [Bulk Evaluation](../Evaluation/bulk-evaluation.md) guide for the full reference.
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import BulkStructuredModelEvaluator
+from stickler import BulkStructuredModelEvaluator
 
 evaluator = BulkStructuredModelEvaluator(target_schema=MyModel, verbose=True)
 
@@ -216,7 +216,7 @@ class FlatInvoice(StructuredModel):
     invoice_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)
     vendor_name: str = ComparableField(comparator=LevenshteinComparator(), weight=1.5)
     vendor_address: str = ComparableField(comparator=LevenshteinComparator(), weight=1.0)
-    total_amount: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=2.5)
+    total_amount: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=2.5)
 ```
 
 ### Use nested models for naturally hierarchical data
@@ -228,7 +228,7 @@ class LineItem(StructuredModel):
     match_threshold = 0.7  # Minimum similarity for Hungarian pairing
 
     description: str = ComparableField(comparator=FuzzyComparator(), weight=1.0)
-    amount: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=1.5)
+    amount: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=1.5)
 
 class Invoice(StructuredModel):
     invoice_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)
@@ -241,6 +241,7 @@ When your evaluation criteria need to change without code modifications -- for e
 
 ```python
 import json
+import stickler
 from stickler import StructuredModel
 
 with open("invoice_schema.json") as f:
@@ -250,7 +251,7 @@ InvoiceModel = StructuredModel.from_json_schema(schema)
 
 gt = InvoiceModel(**ground_truth_data)
 pred = InvoiceModel(**prediction_data)
-result = gt.compare_with(pred)
+result = stickler.evaluate(gt, pred)
 ```
 
 This pattern is particularly useful for:

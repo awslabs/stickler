@@ -71,7 +71,7 @@ All paths are relative to `src/stickler/structured_object_evaluator/`.
 The engine iterates through every field in the ground truth model **once**, dispatching each comparison and collecting scores, confusion matrix counts, and non-match data in the same pass.
 
 ```python
-# See: comparison_engine.py:84-180
+# See: comparison_engine.py
 # Simplified flow, see source for full implementation
 
 result = {"overall": {metrics}, "fields": {}, "non_matches": []}
@@ -150,7 +150,7 @@ The dispatcher routes each field comparison through a 5-step decision tree:
 Both `ComparisonEngine` and `ComparisonDispatcher` use `@property` with `None`-guard patterns to lazily create sub-components. This avoids circular imports between `structured_model.py` and the helper modules.
 
 ```python
-# See: comparison_dispatcher.py:41-63
+# See: comparison_dispatcher.py
 @property
 def field_comparator(self):
     if self._field_comparator is None:
@@ -164,7 +164,7 @@ def field_comparator(self):
 Null cases use Python 3.10+ `match` statements for clarity:
 
 ```python
-# See: comparison_dispatcher.py:157-169
+# See: comparison_dispatcher.py
 match (gt_effectively_null, pred_effectively_null):
     case (True, True):   return ResultHelper.create_true_negative_result(weight)
     case (True, False):  return ResultHelper.create_false_alarm_result(weight)
@@ -197,20 +197,6 @@ The most complex comparator — handles `List[StructuredModel]` with three phase
 2. **Similarity scoring** — Threshold-corrected individual comparisons for each matched pair
 3. **Nested field metrics** — Threshold-gated recursive analysis of matched pairs
 
-#### Known Bugs (from source header)
-
-The source header documents preserved behavioral bugs:
-
-```python
-# See: structured_list_comparator.py:8-12
-# Current Behavior Preserved (including bugs):
-# - Uses parent field threshold instead of object match_threshold (bug)
-# - Generates nested metrics for all matched pairs regardless of threshold (bug)
-# - Object-level counting discrepancies in some scenarios (bug)
-```
-
-> **Note:** Phase 3 fixes have addressed some of these. The `match_threshold` fix is implemented at line 59-67. The header comments may be stale — verify against current behavior before assuming bugs are present.
-
 #### Threshold-Gated Recursion Internals
 
 Field-level detail is only generated for object pairs whose similarity meets `match_threshold` (see [Meeting a Threshold](../thresholds-and-metrics.md#meeting-a-threshold)). Poor matches are treated as atomic failures without recursive field analysis. This is both a correctness decision (poor matches don't have meaningful field-level breakdowns) and a performance optimization.
@@ -239,7 +225,7 @@ Every field comparison produces three score variants:
 
 | Score | Description |
 |-------|-------------|
-| `raw_similarity_score` | Unclipped score (0.0–1.0). On a list node it is the coverage-scaled mean of the matched pairs' unclipped scores, `sum(pair scores) / max(len(gt), len(pred))`, which is what `compare()` returns for the field. On a `List[StructuredModel]` each pair's score is the item's own `overall_score`, so it is still clipped inside each item. No score or count reads it. `EvalResult.explain()` shows it (`raw_similarity`, `verdict`) for each top-level field. On a scalar field it also decides `match` in `field_comparisons`, the label confidence metrics score against, unless the pair cannot be compared, in which case the row is not a match whatever the score and threshold (see [Score](../../Advanced/classification-logic.md#list-contract)). It also gives an FD non-match record its similarity. Its reason is `not comparable` when the dispatcher refused the pair; otherwise it describes the threshold comparison |
+| `raw_similarity_score` | Unclipped score (0.0–1.0). On a list node it is the coverage-scaled mean of the matched pairs' unclipped scores, `sum(pair scores) / max(len(gt), len(pred))`. On a primitive list that is what `compare()` returns for the field. On a `List[StructuredModel]` each pair's score is the item's `overall_score` computed from its fields' `raw_similarity_score`, so no field of the item is clipped; an item whose class overrides `compare_with()` reports only its `overall_score`, which is used as is. No score or count reads it. `EvalResult.explain()` shows it (`raw_similarity`, `verdict`) for each top-level field. On a scalar field it also decides `match` in `field_comparisons`, the label confidence metrics score against, unless the pair cannot be compared, in which case the row is not a match whatever the score and threshold (see [Score](../../Advanced/classification-logic.md#list-contract)). It also gives an FD non-match record its similarity. Its reason is `not comparable` when the dispatcher refused the pair; otherwise it describes the threshold comparison |
 | `similarity_score` | Maintained for API compatibility. Equal to `raw_similarity_score` on a scalar or nested model, and to `threshold_applied_score` on a list node |
 | `threshold_applied_score` | Raw score with `clip_under_threshold` applied (0.0 if below threshold and clipping is enabled). The score: `field_scores` and `overall_score` read it |
 
@@ -260,7 +246,7 @@ When enabled on a field, a score below the threshold contributes 0.0 instead of 
 For a primitive or a single nested `StructuredModel`, `FieldComparator` clips when producing `threshold_applied_score`, and the engine's percolation loop uses the already-clipped score:
 
 ```python
-# See: field_comparator.py:73-76 — clipping for primitives and nested models
+# See: field_comparator.py, clipping for primitives and nested models
 threshold_applied_score = (
     0.0 if info.clip_under_threshold else raw_similarity
 )
@@ -295,9 +281,8 @@ else:
     the threshold is one `fd` whether or not its score is kept.
 
     `List[StructuredModel]` scores each pair through the item's own
-    `compare_with`, so its fields are clipped per item first. For the same reason
-    its `raw_similarity_score` is unclipped only at the list level. The list
-    field's own `clip_under_threshold` is applied in `StructuredListComparator`:
+    `compare_with`, so its fields are clipped per item first; its
+    `raw_similarity_score` clips neither. The list field's own `clip_under_threshold` is applied in `StructuredListComparator`:
     a pair below the element class's `match_threshold` (an `fd`) contributes 0.0.
 
 ### `_aggregate_to_overall()`
@@ -305,7 +290,7 @@ else:
 Sums confusion matrix counts from each field result into the overall totals:
 
 ```python
-# See: comparison_engine.py:315-328
+# See: comparison_engine.py
 for metric in ["tp", "fa", "fd", "fp", "tn", "fn"]:
     if metric in field_result:
         overall[metric] += field_result[metric]
@@ -342,7 +327,9 @@ if document_non_matches:
 if document_field_comparisons:
     field_comparisons = self.field_comparison_collector.collect_field_comparisons(...)
 if add_confidence_metrics:
-    auroc = ConfidenceCalculator().calculate_overall_auroc(...)
+    calculator = ConfidenceCalculator(metrics=confidence_metrics)
+    extraction = calculator.extract(result, other)
+    result["confidence_metrics"] = calculator.compute_metrics(extraction.keyed_pairs, ...)
 ```
 
 ### Threshold Gating as Optimization
@@ -352,16 +339,6 @@ Threshold-gated recursion in `StructuredListComparator` avoids expensive recursi
 ### Hungarian Algorithm Complexity
 
 The Hungarian algorithm runs in **O(n³)** time. For `StructuredListComparator`, this is applied at the object level (not field level), so `n` is the number of list items — typically small. For large lists, this can become a bottleneck.
-
-### Known TODOs
-
-From `ComparisonDispatcher` source:
-
-```python
-# See: comparison_dispatcher.py:177-184
-# TODO: Refactor to use a cleaner match-based dispatch pattern that separates
-#       list handling from singleton handling more explicitly.
-```
 
 ## Debugging & Troubleshooting
 
