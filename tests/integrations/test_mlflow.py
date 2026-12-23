@@ -20,7 +20,13 @@ import pytest
 pytest.importorskip("mlflow")
 
 import mlflow  # noqa: E402
-from pydantic import BaseModel  # noqa: E402
+from pydantic import (  # noqa: E402
+    BaseModel,
+    ConfigDict,
+    computed_field,
+    field_validator,
+)
+from pydantic.alias_generators import to_camel  # noqa: E402
 
 from stickler import (  # noqa: E402
     ComparableField,
@@ -272,3 +278,92 @@ class TestEvaluateEndToEnd:
         )
         assert result.metrics["stickler/overall/mean"] == pytest.approx(0.25)
         assert result.metrics["stickler/amount/mean"] == pytest.approx(0.25)
+
+class TestAliasedAndComputedModels:
+    """A correct prediction must not score 0 for its model's shape.
+
+    Re-validating the prediction against the source class from its
+    ``model_dump()`` broke all three shapes below (review on PR #822):
+    the dump writes field names, not aliases; a ``mode="before"``
+    validator ran a second time; and a computed field tripped
+    ``extra="forbid"``.
+    """
+
+    def test_aliased_model_scores_a_correct_prediction(self):
+        class Camel(BaseModel):
+            model_config = ConfigDict(alias_generator=to_camel)
+
+            shipment_id: str
+            total_amount: float
+
+        ground_truth = {"shipmentId": "SHP-1", "totalAmount": 10.0}
+        scorer = SticklerScorer(model=Camel)
+        for outputs in (dict(ground_truth), Camel(**ground_truth)):
+            by_name = _by_name(
+                scorer(outputs=outputs, expectations=ground_truth)
+            )
+            assert by_name["stickler/shipment_id"].value == 1.0
+            assert by_name["stickler/total_amount"].value == 1.0
+            assert by_name["stickler/overall"].value == 1.0
+
+    def test_before_validator_runs_once(self):
+        class Cents(BaseModel):
+            amount: float
+
+            @field_validator("amount", mode="before")
+            @classmethod
+            def _cents_to_dollars(cls, value):
+                return value / 100
+
+        by_name = _by_name(
+            SticklerScorer(model=Cents)(
+                outputs={"amount": 1050}, expectations={"amount": 1050}
+            )
+        )
+        assert by_name["stickler/amount"].value == 1.0
+        assert by_name["stickler/overall"].value == 1.0
+
+    def test_computed_field_with_extra_forbid(self):
+        class WithComputed(BaseModel):
+            model_config = ConfigDict(extra="forbid")
+
+            amount: float
+
+            @computed_field
+            @property
+            def doubled(self) -> float:
+                return self.amount * 2
+
+        by_name = _by_name(
+            SticklerScorer(model=WithComputed)(
+                outputs={"amount": 10.0}, expectations={"amount": 10.0}
+            )
+        )
+        assert by_name["stickler/overall"].value == 1.0
+
+    def test_validator_bug_raises_instead_of_scoring_zero(self):
+        # A TypeError inside the user's own validator is a bug in their
+        # model, not a wrong prediction.
+        class Buggy(BaseModel):
+            amount: str
+
+            @field_validator("amount", mode="before")
+            @classmethod
+            def _bug(cls, value):
+                return value + 1
+
+        with pytest.raises(TypeError):
+            SticklerScorer(model=Buggy)(
+                outputs={"amount": "10"}, expectations={"amount": "10"}
+            )
+
+    def test_both_invalid_scores_zero(self):
+        # Pins the documented behaviour: the invalid-ground-truth raise
+        # applies when the prediction itself is valid.
+        by_name = _by_name(
+            SticklerScorer(model=Invoice)(
+                outputs={}, expectations={"shipment_id": "SHP-1"}
+            )
+        )
+        assert by_name["stickler/overall"].value == 0.0
+

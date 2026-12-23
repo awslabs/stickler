@@ -67,9 +67,10 @@ class SticklerScorer(Scorer):
     on overall/precision/recall/f1, with the validation error in the
     overall feedback's rationale and ``error`` metadata. It must not
     raise: MLflow averages only the rows that scored, so raising would
-    drop the broken row from every mean and inflate the metrics. An
-    invalid ground truth still raises, so dataset errors are not masked
-    as model failures.
+    drop the broken row from every mean and inflate the metrics. With a
+    valid prediction, an invalid ground truth still raises, so dataset
+    errors are not masked as model failures; when both are invalid the
+    row scores 0 like any other broken prediction.
 
     ``field_scores`` covers top-level fields only, so a nested
     ``address: Address`` field scores as ``stickler/address``, not
@@ -111,9 +112,19 @@ class SticklerScorer(Scorer):
         # prediction scores 0 (see class docstring); validating here,
         # rather than catching errors from spec.evaluate, keeps an
         # invalid ground truth raising instead of scoring 0 too.
+        if not isinstance(outputs, (BaseModel, dict)):
+            return self._zero_feedback(
+                TypeError(
+                    f"expected a {self._spec.source_cls.__name__} instance "
+                    f"or a dict, got {type(outputs).__name__}"
+                )
+            )
         try:
             prediction = self._validate_prediction(outputs)
-        except (ValidationError, TypeError) as exc:
+        except ValidationError as exc:
+            # Only validation failures score 0. A TypeError from inside a
+            # user's own validator is a bug in their model, not a wrong
+            # prediction, so it propagates instead of being scored.
             return self._zero_feedback(exc)
         result = self._spec.evaluate(ground_truth, prediction)
         feedback = [
@@ -142,25 +153,30 @@ class SticklerScorer(Scorer):
     def _validate_prediction(self, outputs: Any) -> BaseModel:
         """Coerce ``outputs`` the way ``EvalSpec.evaluate`` would.
 
-        Mirrors ``EvalSpec._coerce``: a model instance passes, a dict is
-        validated into the source class, anything else is a TypeError.
-        The result is then re-validated from its dumped form:
+        A model instance passes, a dict is validated into the source
+        class (the caller has already rejected anything else). The
+        prediction is then rebuilt the way ``EvalSpec.evaluate`` builds
+        it -- through the eval model, from the JSON dump:
         ``StructuredModel`` fields default to ``None`` without
         validation, so a prediction missing a field passes the first
-        pass and only fails when ``spec.evaluate`` rebuilds it -- which
-        would raise out of the scorer and drop the row from MLflow's
-        means, the exact failure this validation exists to prevent.
+        pass and only fails on that rebuild, which would raise out of
+        the scorer and drop the row from MLflow's means, the exact
+        failure this validation exists to prevent.
+
+        Re-validating against the source class instead would break
+        valid predictions: ``model_dump()`` writes field names, so a
+        model with field aliases (camelCase JSON from an LLM) and no
+        ``populate_by_name`` fails its own dump; a non-idempotent
+        ``mode="before"`` validator would run twice; and a
+        ``@computed_field`` would trip ``extra="forbid"``. The eval
+        model is built from field names, so none of that applies.
         """
         if isinstance(outputs, BaseModel):
             prediction = outputs
-        elif isinstance(outputs, dict):
-            prediction = self._spec.source_cls.model_validate(outputs)
         else:
-            raise TypeError(
-                f"expected a {self._spec.source_cls.__name__} instance or a "
-                f"dict, got {type(outputs).__name__}"
-            )
-        return self._spec.source_cls.model_validate(prediction.model_dump())
+            prediction = self._spec.source_cls.model_validate(outputs)
+        self._spec.eval_model.from_json(prediction.model_dump(mode="json"))
+        return prediction
 
     def _zero_feedback(self, exc: Exception) -> List[Feedback]:
         """0.0 for every field and derived metric, error attached."""
