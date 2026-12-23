@@ -26,6 +26,7 @@ import typing_extensions
 from pydantic import BaseModel, BeforeValidator, Field
 from pydantic.json_schema import GenerateJsonSchema
 
+from stickler.algorithms.hungarian import ScoreOutOfRangeError
 from stickler.comparators.anls import ANLSStarComparator
 from stickler.comparators.base import BaseComparator
 from stickler.comparators.exact import ExactComparator
@@ -716,8 +717,10 @@ class StructuredModel(BaseModel):
     # Default match threshold - can be overridden in subclasses
     match_threshold: ClassVar[float] = 0.7
 
-    # read per cell of a Hungarian cost matrix, so it is resolved once per class
+    # read per cell of a Hungarian cost matrix, so both are resolved once per class
     _required_match_fields: ClassVar[tuple] = ()
+    # (field name, comparator, threshold) for each of `_required_match_fields`
+    _required_match_checks: ClassVar[tuple] = ()
 
     @classmethod
     def _collect_required_match_fields(cls) -> None:
@@ -748,6 +751,10 @@ class StructuredModel(BaseModel):
                 )
             required.append(field_name)
         cls._required_match_fields = tuple(required)
+        infos = [(name, cls._get_comparison_info(name)) for name in required]
+        cls._required_match_checks = tuple(
+            (name, info.comparator, info.threshold) for name, info in infos
+        )
 
         # a nested object is not paired, so its required fields would never
         # veto anything; refuse it instead of ignoring it silently
@@ -852,8 +859,13 @@ class StructuredModel(BaseModel):
         field fails when the owner class's comparator, given the ground truth
         value first, scores it under the owner class's resolved threshold, by
         the same test every other classification gate uses.
+
+        Raises:
+            ScoreOutOfRangeError: If the failing score is not from 0.0 to 1.0. A
+                vetoed pair is not scored, so the matcher's own check never sees
+                it, and a broken comparator would look like a real mismatch.
         """
-        for field_name in owner_class._required_match_fields:
+        for field_name, comparator, threshold in owner_class._required_match_checks:
             mine = getattr(self, field_name, None)
             theirs = getattr(other, field_name, None)
             mine_is_null = NullHelper.is_effectively_null_for_primitives(mine)
@@ -862,9 +874,14 @@ class StructuredModel(BaseModel):
                 if mine_is_null != theirs_is_null:
                     return True
                 continue
-            info = owner_class._get_comparison_info(field_name)
-            score = info.comparator.compare(mine, theirs)
-            if not ThresholdHelper.is_above_threshold(score, info.threshold):
+            score = comparator.compare(mine, theirs)
+            if not ThresholdHelper.is_above_threshold(score, threshold):
+                if not score >= -1e-6:
+                    raise ScoreOutOfRangeError(
+                        f"{type(comparator).__name__} on {owner_class.__name__}."
+                        f"{field_name} returned {score}. A comparator's score must "
+                        f"be a finite number between 0.0 and 1.0."
+                    )
                 return True
         return False
 

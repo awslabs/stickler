@@ -23,5 +23,11 @@ print_confusion_matrix(
 `include_confusion_matrix=True` is required: without it the printer reports that
 the results hold no confusion matrix.
 
+`print_evaluation_results` and `print_confusion_matrix` mark object/list rows
+that have child field metrics with `[aggregate]` by default, including plain
+text and saved reports. Set `show_aggregates=False` to omit the marker without
+hiding rows or changing metrics. Empty containers without child field metrics
+remain unmarked.
+
 The remaining utilities calculate ANLS and key scores, compare JSON data and
 validate JSON schemas.

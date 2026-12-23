@@ -32,6 +32,10 @@ from ..results import (
     build_fields,
     render,
 )
+from ..structured_object_evaluator.models.null_helper import NullHelper
+from ..structured_object_evaluator.models.structured_list_comparator import (
+    StructuredListComparator,
+)
 from ..structured_object_evaluator.models.structured_model import (
     StructuredModel,
     _annotation_is_list,
@@ -274,12 +278,19 @@ class EvalResult(BaseModel):
                 entry["raw_similarity"] = raw_sim
                 score = entry.get("score")
                 threshold = entry.get("threshold")
-                if (
+                if self._is_list_of_models(name):
+                    if score == 0.0 and raw_sim:
+                        cause = self._model_list_zero_cause(name, detail)
+                        if cause:
+                            entry["verdict"] = (
+                                f"{cause} -> clipped to 0.0 (raw {raw_sim:.2f} "
+                                "is their coverage-scaled mean, unclipped)"
+                            )
+                elif (
                     score == 0.0
                     and raw_sim
                     and threshold is not None
                     and ThresholdHelper.is_below_threshold(raw_sim, threshold)
-                    and not self._is_list_of_models(name)
                 ):
                     if self._is_list_field(name):
                         entry["verdict"] = (
@@ -300,13 +311,31 @@ class EvalResult(BaseModel):
         return info is not None and _annotation_is_list(info.annotation)
 
     def _is_list_of_models(self, name: str) -> bool:
-        # A List[StructuredModel] pair is scored by the item's own compare_with
-        # and clipped by the list at 0.01, not at this field's threshold, so a
-        # verdict naming that threshold would misstate the cause.
+        # This field's threshold clips nothing in a List[StructuredModel]; see
+        # `_model_list_zero_cause` for what does.
         info = self._spec.eval_model.model_fields.get(name)
         return info is not None and bool(
             StructuredModel._is_list_of_structured_model_type(info.annotation)
         )
+
+    def _model_list_zero_cause(self, name: str, detail: Dict[str, Any]) -> Optional[str]:
+        """Which thresholds made every pair of a list of models score 0.0.
+
+        An item's fields are clipped at their own thresholds, then the list
+        clips an item scoring below 0.01. With ``clip_under_threshold`` set on
+        the list, it also clips an item below its class's ``match_threshold``.
+        """
+        if self._ground_truth is None:
+            return None
+        item = NullHelper.first_present(getattr(self._ground_truth, name))
+        causes = []
+        rejected = detail["overall"]["fd"]
+        clips = StructuredListComparator(self._ground_truth)._list_clip(name)
+        if clips and rejected:
+            causes.append(f"< match_threshold {type(item).match_threshold}")
+        if not clips or detail["overall"]["tp"]:
+            causes.append("scored < 0.01 after its fields' own thresholds")
+        return f"each paired item {' or '.join(causes)}"
 
     def __repr__(self) -> str:  # pragma: no cover - display only
         return (
