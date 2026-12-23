@@ -168,35 +168,13 @@ class DerivedMetricsCalculator:
             fields_copy = {}
             for field_name, field_result in result_copy["fields"].items():
                 if isinstance(field_result, dict):
-                    # Check if this is a hierarchical field (has overall/fields) or a unified structure field
-                    if "overall" in field_result and "fields" in field_result:
-                        # Hierarchical field - process recursively
+                    if "overall" in field_result and (
+                        "fields" in field_result
+                        or self._has_basic_metrics(field_result["overall"])
+                    ):
                         fields_copy[field_name] = self.add_derived_metrics_to_result(
                             field_result, recall_with_fd
                         )
-                    elif "overall" in field_result and self._has_basic_metrics(
-                        field_result["overall"]
-                    ):
-                        # Unified structure field - add derived metrics to overall
-                        field_copy = field_result.copy()
-                        metrics_helper = MetricsHelper()
-                        field_copy["overall"]["derived"] = (
-                            metrics_helper.calculate_derived_metrics(
-                                field_result["overall"], recall_with_fd
-                            )
-                        )
-
-                        # Also add derived metrics to aggregate if it exists
-                        if "aggregate" in field_copy and self._has_basic_metrics(
-                            field_copy["aggregate"]
-                        ):
-                            field_copy["aggregate"]["derived"] = (
-                                metrics_helper.calculate_derived_metrics(
-                                    field_copy["aggregate"], recall_with_fd
-                                )
-                            )
-
-                        fields_copy[field_name] = field_copy
                     elif self._has_basic_metrics(field_result):
                         # Legacy leaf field with basic metrics - wrap in "overall" structure
                         field_copy = field_result.copy()

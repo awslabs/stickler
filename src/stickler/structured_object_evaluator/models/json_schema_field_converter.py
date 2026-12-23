@@ -403,7 +403,12 @@ class JsonSchemaFieldConverter:
         # free-form object, which re-imports as `dict`. As "string" it rebuilt
         # as `str` and rejected the original data (#349).
         is_mapping = ConfigurationHelper.is_mapping_annotation(field_type)
-        if is_mapping or ConfigurationHelper.is_plain_model_annotation(field_type):
+        property_schema = StructuredModel._json_union_schema(field_type)
+        if property_schema is not None:
+            pass
+        elif StructuredModel._json_tuple_items(field_type) is not None:
+            property_schema = StructuredModel._json_type_schema(field_type)
+        elif is_mapping or ConfigurationHelper.is_plain_model_annotation(field_type):
             json_type = "object"
         elif field_type in PYTHON_TYPE_TO_JSON_TYPE:
             json_type = PYTHON_TYPE_TO_JSON_TYPE[field_type]
@@ -411,7 +416,10 @@ class JsonSchemaFieldConverter:
             json_type = "string"
             if not string_accepts_every_value(field_type):
                 warn_unmapped_export(field_type, where, '"string"')
-        property_schema = {"type": [json_type, "null"] if is_nullable else json_type}
+        if property_schema is None:
+            property_schema = {"type": json_type}
+        if is_nullable:
+            property_schema = StructuredModel._json_nullable(property_schema)
         if is_mapping:
             value_type = PYTHON_TYPE_TO_JSON_TYPE.get(_mapping_value_type(field_type))
             if value_type:
