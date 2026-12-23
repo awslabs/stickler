@@ -198,6 +198,7 @@ result.explain()["vendor_name"]["verdict"]
 | name and type disagree (`amount: str`) | the type wins | a comparator that cannot parse the type would mis-score |
 | a nested model | recurse into it | field-by-field |
 | a `List[Model]` | Hungarian matching | order-independent |
+| `Field(exclude=True)` | nothing, it is left out | outside the model's output ([details](../API-Reference/auto.md#excluded-fields)) |
 
 Full rules and rationale live in [`src/stickler/auto/README.md`](https://github.com/awslabs/stickler/blob/main/src/stickler/auto/README.md).
 
@@ -240,6 +241,8 @@ for gt, pred in dataset:
     )
 print(evaluator.compute().metrics["cm_f1"])   # corpus-level F1
 ```
+
+If `Invoice` sets `serialize_by_alias=True`, use `model_dump(by_alias=False)`: `InvoiceEval` reads field names.
 
 To change an inferred decision, see [Model Export](../Advanced/model-export.md).
 

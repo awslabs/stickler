@@ -12,7 +12,12 @@ Usage:
 
 from typing import List
 
-from stickler import ComparableField, LevenshteinComparator, StructuredModel
+from stickler import (
+    ComparableField,
+    LevenshteinComparator,
+    NumericComparator,
+    StructuredModel,
+)
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
 )
@@ -35,7 +40,9 @@ class Invoice(StructuredModel):
         comparator=LevenshteinComparator(), threshold=0.7, weight=1.5
     )
 
-    amount: float = ComparableField(threshold=0.95, weight=2.0)
+    amount: float = ComparableField(
+        comparator=NumericComparator(relative_tolerance=0.01), threshold=0.95, weight=2.0
+    )
 
 
 class Product(StructuredModel):
@@ -45,7 +52,9 @@ class Product(StructuredModel):
         comparator=LevenshteinComparator(), threshold=0.8, weight=2.0
     )
 
-    price: float = ComparableField(threshold=0.95, weight=1.5)
+    price: float = ComparableField(
+        comparator=NumericComparator(relative_tolerance=0.01), threshold=0.95, weight=1.5
+    )
 
 
 class Order(StructuredModel):

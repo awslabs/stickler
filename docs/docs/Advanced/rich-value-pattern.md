@@ -35,12 +35,12 @@ A rich value is any JSON dict with a `_value` key. The underscore prefix prevent
 After unwrapping, the model behaves like a normal pydantic model. `model_dump()`, validation, and comparison all work on the unwrapped values.
 
 ```python
-from stickler import StructuredModel, ComparableField
+from stickler import ComparableField, NumericComparator, StructuredModel
 
 class Invoice(StructuredModel):
     invoice_number: str = ComparableField()
     vendor: str = ComparableField()
-    total: float = ComparableField()
+    total: float = ComparableField(comparator=NumericComparator())
 
 pred = Invoice.from_json({
     "invoice_number": {"_value": "INV-001", "_confidence": 0.97},

@@ -6,28 +6,7 @@ title: Stickler Documentation
 
 Stickler is a Python library for structured JSON comparison and evaluation, built for generative AI workflows. It uses specialized comparators, business-weighted scoring, and the Hungarian algorithm to tell you not just whether your AI output is accurate, but whether the errors actually matter.
 
-```python
-from pydantic import BaseModel
-import stickler
-
-class Invoice(BaseModel):
-    invoice_id: str
-    vendor: str
-    total: float
-
-gt = Invoice(invoice_id="INV-001", vendor="Acme Corp", total=1250.00)
-pred = Invoice(invoice_id="INV-001", vendor="ACME Corp.", total=1250.00)
-
-result = stickler.evaluate(gt, pred)
-print(f"{result.overall_score:.3f}")  # 0.967
-print(result.field_scores)            # {'invoice_id': 1.0, 'vendor': 0.9, 'total': 1.0}
-```
-
-To choose each field's comparator, threshold and weight yourself, see [Getting Started](Getting-Started/README.md).
-
-### Already have a Pydantic model?
-
-Score it as it is. Stickler picks a comparator for each field and returns a typed result that shows what failed and why:
+Score a Pydantic model as it is. Stickler picks a comparator for each field and returns a typed result that shows what failed and why:
 
 ```python
 from pydantic import BaseModel
@@ -61,6 +40,8 @@ EvalResult: not matched
 ```
 
 See the [Ultra Quick Start](Getting-Started/ultra-quick-start.md) for the walkthrough and [Result Objects](API-Reference/results.md) for everything the result holds.
+
+To choose each field's comparator, threshold and weight yourself, see [Getting Started](Getting-Started/README.md).
 
 ---
 

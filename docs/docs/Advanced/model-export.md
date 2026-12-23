@@ -32,8 +32,12 @@ A `Dict` field exports as `{"type": "object"}`, with `additionalProperties` for 
 type, and as `"Dict[str, int]"` in a Stickler config (`"dict"` when a key or value type has no config
 name). Through JSON Schema it re-imports as `dict`, so the value type is not enforced. A
 `default_factory` of `list`, `dict` or `set` on a list or mapping field exports as the value it
-produces (`[]`, `{}`, a set as a list) and re-imports as that default. Any other factory, or one on
-a field exported as a scalar such as `Set[str]`, exports no default and re-imports as `None`.
+produces (`[]`, `{}`, a set as a list) and re-imports as that default. Any other factory, one that
+does not fit the field (`dict` on a list), or one on a field exported as a scalar such as `Set[str]`,
+exports no default and re-imports as `None`. So does a literal list, set or mapping default that does
+not fit the exported type. `to_stickler_config()` writes other literal defaults, except as described below.
+`to_json_schema()` writes one only on a list or mapping field, and only when JSON can hold it; a
+literal on any other field, such as `count: int = 3`, re-imports as `None`.
 
 A `Tuple` of `str`, `int`, `float`, `bool`, `Any` or such tuples exports to a Stickler config as
 its typing string (`"Tuple[float, float, float, float]"`, `"Tuple[int, ...]"`,
@@ -112,7 +116,7 @@ See [Choosing a Configuration Path](../Getting-Started/choosing-a-configuration-
     The exported config carries each field's comparator, threshold, and weight,
     but not the wire-normalizers that let the in-memory class accept
     `model_dump()` output directly. Feed a rebuilt class JSON-form values
-    (`model_dump(mode="json")`), and note that `dict` and `set` fields do not
+    (`model_dump(mode="json", by_alias=False)`), and note that `dict` and `set` fields do not
     survive the round-trip at all: re-declare those explicitly on the rebuilt
     class, or edit inference by hand-authoring the field instead.
 
@@ -191,8 +195,25 @@ as `{"type": ["string", "null"]}`; see [Optional fields and `null`](dynamic-mode
 Re-importing an export preserves comparison settings. They are the ones the field is scored with, so a
 bare annotation (`name: str`) is written with the defaults it
 [resolves to](../Getting-Started/thresholds-and-metrics.md#threshold-precedence), not left for the
-importer's own defaults. A field that is not required (a bare `T`
-without `default=...`) is currently re-imported as nullable `Optional[T]`.
+importer's own defaults. A field that is not required is currently re-imported as nullable `Optional[T]`.
+
+### Which fields are required
+
+Pass `default=...` to make a `ComparableField()` required. With no default, a missing field is `None`
+and scores as missing, and `to_json_schema()` leaves the field out of `required`:
+
+```python
+class Doc(StructuredModel):
+    a: str = ComparableField()
+    b: str = ComparableField(default=...)
+
+Doc.to_json_schema()["required"]      # ['b']
+Doc.model_json_schema()["required"]   # ['a', 'b']
+```
+
+`model_json_schema()`, the schema an agent framework sends to a model, goes by the annotation
+instead: every field that is not `Optional` and has no default other than `None` is required. A bare
+annotation such as `name: str` is required in both schemas.
 
 ## to_stickler_config()
 
