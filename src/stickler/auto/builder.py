@@ -219,6 +219,7 @@ def _collect_specs(
                     threshold=info.threshold,
                     weight=info.weight,
                     clip_under_threshold=info.clip_under_threshold,
+                    required_match=name in cls._required_match_fields,
                     provenance=list(inferred_trail)
                     if inferred_trail
                     else ["explicit: configured on the StructuredModel class"],

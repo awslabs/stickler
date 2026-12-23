@@ -73,6 +73,9 @@ Each release links to full notes on the
   ([#458](https://github.com/awslabs/stickler/issues/458)). Test-only; no
   runtime behaviour changes.
 
+- `explain()` reports `required_match` for every field, beside `threshold` and
+  `weight` ([#680](https://github.com/awslabs/stickler/issues/680)).
+
 ### Performance
 
 - **Comparing nested models no longer takes exponentially longer with depth.**
