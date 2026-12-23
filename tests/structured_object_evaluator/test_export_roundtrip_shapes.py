@@ -447,7 +447,7 @@ def _unmapped_warnings(export):
     return exported, str(unmapped[0].message)
 
 
-def test_json_schema_writes_a_tuple_as_a_string_and_warns():
+def test_json_schema_writes_a_variable_length_tuple_as_a_string_and_warns():
     class Holder(StructuredModel):
         ids: Tuple[int, ...] = ComparableField(comparator=ExactComparator())
 
@@ -480,6 +480,9 @@ def test_json_schema_writes_a_tuple_as_a_string_and_warns():
 def test_an_unmapped_type_is_written_as_a_string_and_warns(
     path, written_as, annotation
 ):
+    if path == "json_schema" and annotation == Union[int, str]:
+        pytest.skip("JSON Schema has a type for it: test_json_schema_unions.py")
+
     class Holder(StructuredModel):
         value: annotation = ComparableField(comparator=ExactComparator())
 
@@ -575,8 +578,10 @@ def test_a_type_a_string_field_holds_is_written_as_a_string_without_a_warning(
     [
         # String items reject a Decimal; `List[Decimal]` is no config type.
         (List[Decimal], True, True),
-        # String items reject a tuple; `List[Tuple]` holds one.
-        (List[Tuple[int, int]], True, False),
+        # String items reject a tuple; `List[Tuple[int, ...]]` holds one.
+        (List[Tuple[int, ...]], True, False),
+        # Both formats have a type for a fixed-length tuple.
+        (List[Tuple[int, int]], False, False),
         # String items hold "a"; `List[Literal]` is no config type.
         (List[Literal["a"]], False, True),
     ],

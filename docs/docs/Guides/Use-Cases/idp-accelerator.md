@@ -4,114 +4,62 @@ title: IDP Accelerator Integration
 
 # IDP Accelerator Integration
 
-The [AWS Intelligent Document Processing (IDP) Accelerator](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws) is an open-source AWS solution for building document processing pipelines. It provides a framework for extraction, classification, and enrichment of documents using AWS AI services.
+The [AWS Intelligent Document Processing (IDP) Accelerator](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws) is an open-source AWS solution for building document processing pipelines. Stickler is the evaluation stage: it measures how accurately the pipeline extracts each field.
 
-Stickler serves as the **evaluation stage** in an IDP pipeline, measuring how accurately the pipeline extracts structured data from documents.
+## Configure from JSON Schema
 
-## How Stickler Fits
-
-After documents are processed and data is extracted by the IDP Accelerator, Stickler evaluates the quality of that extraction:
-
-1. **Compare extracted data against ground truth** -- Measure field-level accuracy for every document processed by the pipeline.
-2. **Track accuracy across document types and fields** -- Identify which document types or specific fields have lower extraction quality.
-3. **Use bulk evaluation for document batches** -- Process entire batches of documents with `BulkStructuredModelEvaluator` for aggregate metrics.
-4. **Tune the pipeline based on evaluation results** -- Use field-level scores and confusion matrices to target improvements.
-
-## Configuration for IDP
-
-### Define models matching your extraction schema
-
-Create `StructuredModel` classes that mirror the fields your IDP pipeline extracts. For example, if your pipeline extracts invoices:
+Extraction schemas change between document types, so keep the comparison rules in the schema, as `x-aws-stickler-*` extensions, rather than in Python:
 
 ```python
-from typing import List
-from stickler import StructuredModel, ComparableField
-from stickler import ExactComparator, NumericComparator, LevenshteinComparator, FuzzyComparator
+from stickler import StructuredModel
 
-class IDPLineItem(StructuredModel):
-    description: str = ComparableField(comparator=FuzzyComparator(), weight=1.0)
-    quantity: int = ComparableField(comparator=NumericComparator(tolerance=0), weight=1.2)
-    amount: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=1.5)
-
-class IDPInvoice(StructuredModel):
-    invoice_number: str = ComparableField(comparator=ExactComparator(), weight=3.0, threshold=1.0)
-    vendor_name: str = ComparableField(comparator=LevenshteinComparator(), weight=1.5, threshold=0.8)
-    invoice_date: str = ComparableField(comparator=ExactComparator(), weight=2.0, threshold=1.0)
-    total_amount: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=2.5)
-    line_items: List[IDPLineItem] = ComparableField(weight=2.0)
-```
-
-### Use JSON Schema for config-driven evaluation
-
-For IDP pipelines where the extraction schema may change across document types, use JSON Schema with `x-aws-stickler-*` extensions. This lets you configure evaluation without modifying Python code:
-
-```json
-{
-  "type": "object",
-  "x-aws-stickler-model-name": "IDPInvoice",
-  "properties": {
-    "invoice_number": {
-      "type": "string",
-      "x-aws-stickler-comparator": "ExactComparator",
-      "x-aws-stickler-threshold": 1.0,
-      "x-aws-stickler-weight": 3.0
+schema = {
+    "type": "object",
+    "x-aws-stickler-model-name": "IDPInvoice",
+    "properties": {
+        "invoice_number": {
+            "type": "string",
+            "x-aws-stickler-comparator": "ExactComparator",
+            "x-aws-stickler-threshold": 1.0,
+            "x-aws-stickler-weight": 3.0,
+        },
+        "invoice_date": {
+            "type": ["string", "null"],
+            "x-aws-stickler-comparator": "DateComparator",
+            "x-aws-stickler-threshold": 1.0,
+        },
+        "total_amount": {
+            "type": ["number", "null"],
+            "x-aws-stickler-comparator": "NumericComparator",
+            "x-aws-stickler-comparator-config": {"absolute_tolerance": 0.01},
+            "x-aws-stickler-weight": 2.5,
+        },
     },
-    "total_amount": {
-      "type": ["number", "null"],
-      "x-aws-stickler-comparator": "NumericComparator",
-      "x-aws-stickler-comparator-config": {"absolute_tolerance": 0.01},
-      "x-aws-stickler-weight": 2.5
-    }
-  },
-  "required": ["invoice_number", "total_amount"]
+    "required": ["invoice_number", "invoice_date", "total_amount"],
 }
+
+IDPInvoice = StructuredModel.from_json_schema(schema)
+
+truth = IDPInvoice(invoice_number="INV-0042", invoice_date="2024-03-15", total_amount=None)
+extracted = IDPInvoice(invoice_number="INV-0042", invoice_date="March 15, 2024", total_amount=99.5)
+print(truth.compare_with(extracted)["field_scores"])
+# {'invoice_number': 1.0, 'invoice_date': 1.0, 'total_amount': 0.0}
 ```
 
-`total_amount` is typed `["number", "null"]` because IDP extraction routinely returns nothing for a field the document does not show. A field that is listed in `required` and typed `"number"` alone raises `ValidationError` on an explicit `None`, which in a bulk run fails the document rather than scoring it. With the union, ground truth `None` against prediction `None` scores `1.0` — the extractor was correctly silent — while `None` against a value scores `0.0`. Do the same for every field that can be absent, which in practice is every field except the identifier.
+Add `"null"` to the type of every field a document may not show, or an explicit `null` fails the document instead of being scored. See [Optional fields and `null`](../../Advanced/dynamic-models.md#optional-fields-and-null) and the [extension reference](../Evaluation/README.md#extension-reference).
 
-See the [Evaluation](../Evaluation/README.md) documentation for the full extension reference.
+## Comparators for document fields
 
-### Use bulk evaluation for batch processing
-
-```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import BulkStructuredModelEvaluator
-
-evaluator = BulkStructuredModelEvaluator(
-    target_schema=IDPInvoice,
-    verbose=True,
-    document_non_matches=True,
-)
-
-# Process each document pair from your IDP pipeline
-for doc_id, ground_truth_data, extracted_data in idp_results:
-    gt = IDPInvoice(**ground_truth_data)
-    pred = IDPInvoice(**extracted_data)
-    evaluator.update(gt, pred, doc_id)
-
-result = evaluator.compute()
-print(f"Weighted Score: {result.metrics['weighted_overall_score']:.3f}")
-print(f"Aggregate F1:   {result.metrics['cm_f1']:.3f}")
-
-evaluator.save_metrics("idp_evaluation_metrics.json")
-evaluator.pretty_print_metrics()
-```
-
-IDP schemas typically assign much higher `weight` to invoice numbers and totals than to descriptive fields. Read the headline from `weighted_overall_score` rather than `cm_f1` -- the weighted aggregate reflects the fact that a wrong invoice number is operationally worse than a wrong line-item description, where `cm_f1` would treat both as a single false discovery. See [Weighted Overall Score](../Evaluation/bulk-evaluation.md#weighted-overall-score) for the full semantics.
-
-## Comparator Selection for Document Fields
-
-| Field Type | Comparator | Rationale |
+| Field type | Comparator | Rationale |
 |---|---|---|
-| Invoice/PO numbers | `ExactComparator` | Must be exact for routing and reconciliation |
-| Dates | `ExactComparator` | Date formats should match exactly |
-| Monetary amounts | `NumericComparator` | Allow small rounding tolerance |
-| Names and addresses | `LevenshteinComparator` | Handle OCR-induced typos |
-| Descriptions and notes | `FuzzyComparator` | Token-order-independent matching |
+| Invoice and PO numbers | `ExactComparator` | Must be exact for routing and reconciliation |
+| Dates | `DateComparator` | Same day in any format scores 1.0 |
+| Monetary amounts | `NumericComparator` with `absolute_tolerance` | Allows small rounding differences |
+| Names and addresses | `LevenshteinComparator` | Tolerates OCR typos |
+| Descriptions and notes | `FuzzyComparator(method="token_sort_ratio")` | Ignores word order |
 
-## Resources
+## Evaluate a batch
 
-- [IDP Accelerator on GitHub](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws)
-- [Bulk Evaluation Guide](../Evaluation/bulk-evaluation.md)
-- [JSON Schema Extensions](../Evaluation/README.md)
-
-- [Use Cases Overview](README.md)
+- [Bulk Evaluation](../Evaluation/bulk-evaluation.md) scores a batch in one process. Its [weighted overall score](../Evaluation/bulk-evaluation.md#weighted-overall-score) reflects your field weights; `cm_f1` does not.
+- [Map/Reduce Evaluation](../../Advanced/map-reduce-evaluation.md) compares each document where it is processed, then aggregates the results.
+- [Confidence Evaluation](../Evaluation/confidence-evaluation.md) checks whether extraction confidence predicts errors, which tells you what to send to human review.

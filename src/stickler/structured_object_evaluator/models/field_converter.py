@@ -4,7 +4,6 @@ This module provides utilities for converting JSON field configurations to
 Pydantic Field instances with ComparableField functionality.
 """
 
-import sys
 from collections.abc import Mapping
 from typing import Any, Dict, List, Optional, Tuple, Type, get_args, get_origin
 
@@ -27,10 +26,8 @@ from .threshold_rule import (
     _of_model,
     is_threshold_error,
     is_valid_threshold,
+    stacklevel_outside,
     threshold_error,
-)
-from .threshold_rule import (
-    STICKLER_DIR as _STICKLER_DIR,
 )
 from .type_resolver import resolve_type_string
 
@@ -209,27 +206,6 @@ def _nested_infer_flag(
             f"'{field_name}', got: {declared!r}"
         )
     return declared
-
-
-def _stacklevel_outside_stickler(*, through_warn_once: bool = False) -> int:
-    """The ``stacklevel`` that attributes a warning to the first caller outside stickler.
-
-    A fixed count is right for one depth only. A nested model is built by
-    re-entering the factory, so each level of nesting adds frames, and a
-    constant tuned for the root attributed a warning two levels down to
-    library code. Python's default filter shows a message once per text and
-    line, so every model then shared one library line and one warning.
-
-    Call it from the function that calls ``warnings.warn``. Pass
-    ``through_warn_once`` when that call goes through ``warn_once``, which adds
-    its own frame.
-    """
-    frame = sys._getframe(1)
-    level = 1
-    while frame is not None and frame.f_code.co_filename.startswith(_STICKLER_DIR):
-        frame = frame.f_back
-        level += 1
-    return level + 1 if through_warn_once else level
 
 
 def _nested_model_comparator_threshold(
@@ -452,7 +428,6 @@ class FieldConverter:
         not the question's answer type.
         """
         from stickler.decisions.primitives import _decision_field, spec_from_question
-        from stickler.utils.optional_annotation import unwrap_optional
 
         question = field_config["decision"]
         if not isinstance(question, Mapping) or "type" not in question:
@@ -850,10 +825,8 @@ class FieldConverter:
             field_type = NestedModelClass
         elif type_string == "list_structured_model":
             field_type = List[NestedModelClass]
-        elif type_string == "optional_structured_model":
+        else:  # optional_structured_model
             field_type = Optional[NestedModelClass]
-        else:
-            raise ValueError(f"Unknown structured model type: {type_string}")
 
         # Extract Pydantic field parameters
         default = field_config.get("default", ...)
@@ -962,7 +935,7 @@ class FieldConverter:
                     else None,
                 ),
                 category=UserWarning,
-                stacklevel=_stacklevel_outside_stickler(through_warn_once=True),
+                stacklevel=stacklevel_outside(through_warn_once=True),
             )
 
         # Unused for scoring; ComparableField requires one. Carries an adopted

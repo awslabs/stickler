@@ -53,7 +53,7 @@ class Person(StructuredModel):
         threshold=0.7,
         weight=2.0  # Name is twice as important as other fields
     )
-    age: int = Field()  # Regular field, not comparable
+    age: int = Field()  # Plain field, compared with the defaults
     address: Address  # Nested structured model
 ```
 
@@ -312,6 +312,9 @@ non-primitive with its own entry, at `NumericComparator` `0.5`.
   *accepted*, and builds a `string` field at `ExactComparator` `1.0` — almost certainly not what
   the schema meant. Declare the nullable form `{"type": ["string", "null"]}` instead.
 - Complex types: `object`, `array`
+- Fixed-length tuples: an `array` with `prefixItems` and no `items`. The schema library has no
+  tuple type, so `_tuple_as_object` hands it an object with one property per element and
+  `_restore_tuples` turns the class it builds into `Tuple[...]`
 - Nested objects and arrays of objects
 - Required fields via `required` array
 - Optional fields (not in `required` array)
@@ -407,7 +410,7 @@ This architecture prioritizes correctness of the core comparison logic while kee
 
 ## Examples
 
-See the [examples](../../../examples/key_information_evaluation/structured_object_evaluator) directory for complete examples.
+See the [examples](../../../examples/) directory for complete examples.
 
 ## Known Limitations
 

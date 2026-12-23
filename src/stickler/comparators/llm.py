@@ -19,7 +19,10 @@ Example:
         >>>
         >>> class Address(StructuredModel):
         ...     street: str = ComparableField(
-        ...         comparator=LLMComparator(eval_guidelines="Consider street abbreviations"),
+        ...         comparator=LLMComparator(
+        ...             model="us.amazon.nova-lite-v1:0",
+        ...             eval_guidelines="Consider street abbreviations",
+        ...         ),
         ...         threshold=0.8
         ...     )
 """
@@ -124,7 +127,7 @@ class LLMComparator(BaseComparator):
         Args:
             model: The LLM model to use for comparisons. Can be a model identifier
                 string (e.g., "us.anthropic.claude-3-haiku-20240307-v1:0") or a
-                strands Model instance. Defaults to Claude 3 Haiku.
+                strands Model instance. Required.
             eval_guidelines: Optional custom guidelines to include in the comparison
                 prompt. These guidelines help the LLM understand domain-specific
                 comparison rules (e.g., "Consider abbreviations equivalent").
@@ -134,10 +137,6 @@ class LLMComparator(BaseComparator):
             ValueError: If the model parameter is not provided.
 
         Example:
-            >>> # Basic initialization
-            >>> comparator = LLMComparator()
-
-            >>> # With custom model and guidelines
             >>> comparator = LLMComparator(
             ...     model="us.amazon.nova-lite-v1:0",
             ...     eval_guidelines="Consider street abbreviations equivalent"
@@ -261,7 +260,7 @@ class LLMComparator(BaseComparator):
             Cost consideration: Each call incurs API costs and latency.
 
         Example:
-            >>> comparator = LLMComparator()
+            >>> comparator = LLMComparator(model="us.amazon.nova-lite-v1:0")
             >>> comparator.compare("St. John's Street", "Saint John's St")
             1.0
             >>> comparator.compare("apple", "orange")
@@ -340,7 +339,10 @@ class LLMComparator(BaseComparator):
                 - 'comparison_result' (bool): False to indicate failure
 
         Example:
-            >>> comparator = LLMComparator(eval_guidelines="Consider abbreviations")
+            >>> comparator = LLMComparator(
+            ...     model="us.amazon.nova-lite-v1:0",
+            ...     eval_guidelines="Consider abbreviations",
+            ... )
             >>> details = comparator.get_comparison_details("St. John", "Saint John")
             >>> print(details['llm_response'])
             'true'

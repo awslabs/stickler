@@ -131,10 +131,6 @@ class ANLSTree(abc.ABC):
         length = self.pairwise_len(other)
         return (sum(nls_list) / length) if length > 0 else 1.0, closest_gt, key_scores
 
-    def __str__(self) -> str:
-        """Return a string representation of the ANLSTree."""
-        return f"{self.__class__.__name__}({repr(self.obj)})"
-
     def __repr__(self) -> str:
         """Return a string representation of the ANLSTree."""
         return f"{self.__class__.__name__}({repr(self.obj)})"

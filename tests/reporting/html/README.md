@@ -10,6 +10,7 @@ Tests for `src/stickler/reporting/html/`, whose own README documents the module.
 | `test_visualization_engine.py` | the chart and gauge fragments |
 | `test_report_config.py` | `ReportConfig` validation |
 | `test_pdf_document_ids.py` | PDF loading, navigation and failure display for literal document IDs, using the Node.js DOM/PDF.js adapter in `pdf_document_ids.cjs`; skips when Node.js is absent |
+| `test_document_gallery_visibility.py` | the document gallery is shown when the page has no script to reveal it, with links in place of the PDF viewer |
 | `test_output_validation.py` | well-formedness and escaping of the emitted HTML |
 | `test_html_non_match_records.py` | the non-match section driven end to end, no mocks |
 | `test_decision_metrics_section.py` | the Decision Metrics section (#469) end to end: presence, byte-for-byte unchanged without it, escaping of hostile field names and labels, well-formedness |
