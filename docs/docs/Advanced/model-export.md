@@ -190,7 +190,7 @@ threshold. `price` has no `x-aws-stickler-comparator-config` only because
 as `{"type": ["string", "null"]}`; see [Optional fields and `null`](dynamic-models.md#optional-fields-and-null).
 Re-importing an export preserves comparison settings. They are the ones the field is scored with, so a
 bare annotation (`name: str`) is written with the defaults it
-[resolves to](../Getting-Started/thresholds-and-metrics.md#precedence-in-one-line), not left for the
+[resolves to](../Getting-Started/thresholds-and-metrics.md#threshold-precedence), not left for the
 importer's own defaults. A field that is not required (a bare `T`
 without `default=...`) is currently re-imported as nullable `Optional[T]`.
 

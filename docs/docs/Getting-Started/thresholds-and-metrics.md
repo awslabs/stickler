@@ -58,7 +58,7 @@ Bare `int` and `float` fields are compared as text by `LevenshteinComparator`; d
 
 ## Valid Threshold Values
 
-A threshold must be a number from `0.0` to `1.0`, inclusive (not a boolean, string, NaN, or infinity). Out-of-range or invalid values raise `ValueError` at class definition or schema load (for `List[StructuredModel]` comparator thresholds, which are unused, Stickler warns instead). A class `match_threshold = None` is not checked at class definition and raises `TypeError` when read—omit `match_threshold` to use the `0.7` default. The runtime `match_threshold` on `evaluate()` and `eval_for()` is validated for plain Pydantic models (`ValueError` if out of range or non-numeric).
+A threshold must be a number from `0.0` to `1.0`, inclusive (not a boolean, string, NaN, or infinity). Out-of-range or invalid values raise `ValueError` at class definition or schema load (for `List[StructuredModel]` comparator thresholds, which are unused, Stickler warns instead). A class `match_threshold = None` is not checked at class definition and raises `TypeError` when Stickler compares a score against it—omit `match_threshold` to use the `0.7` default. The runtime `match_threshold` on `evaluate()` and `eval_for()` is validated for plain Pydantic models (`ValueError` if out of range or non-numeric).
 
 ## Meeting a Threshold
 

@@ -566,7 +566,7 @@ the name; run `stickler.eval_for()` on the Pydantic class itself to see `type` a
 `name-token`. A hand-written `StructuredModel` class also reports `explicit` for every
 field, but nothing there is picked from the name, and a bare `int` or `float` field is
 compared as text by `LevenshteinComparator` (see
-[Precedence, in one line](../Getting-Started/thresholds-and-metrics.md#precedence-in-one-line)).
+[Threshold Precedence](../Getting-Started/thresholds-and-metrics.md#threshold-precedence)).
 
 `row['why']` gives the full reasoning:
 
