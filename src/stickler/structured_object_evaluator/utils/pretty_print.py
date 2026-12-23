@@ -459,7 +459,12 @@ def _print_field_details(
         nested_detail: Level of detail for nested objects ('minimal', 'standard', or 'detailed')
         show_aggregates: Whether to mark rows with child fields as [aggregate]
     """
-    cm_fields = results["confusion_matrix"]["fields"]
+    # A standard compare_with() result nests each field's counts under "overall";
+    # evaluator-format and bulk results hold them on the field itself.
+    cm_fields = {
+        name: {**data, **data["overall"]} if "overall" in data else data
+        for name, data in results["confusion_matrix"]["fields"].items()
+    }
 
     # Single-document results carry child fields inside each row; bulk results
     # use dotted paths. Detect containers before filtering out their children.
