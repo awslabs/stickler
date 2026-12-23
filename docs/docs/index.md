@@ -17,7 +17,7 @@ from stickler import ExactComparator, NumericComparator
 # 1. Define what "correct" looks like — each field gets its own comparator and weight
 class Invoice(StructuredModel):
     invoice_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)   # Must match perfectly, high weight
-    total: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=2.0)  # Allow rounding
+    total: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=2.0)  # Allow rounding
     vendor: str = ComparableField(weight=1.0)  # Levenshtein (edit distance) by default
 
 # 2. Compare ground truth vs AI prediction

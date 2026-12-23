@@ -813,7 +813,7 @@ ends up a plain `str`. Read the result back with `to_json_schema()`, not from `m
 `100.01` as 0.0. Set a tolerance to accept small differences; this scores the same pair 1.0:
 
 ```json
-{"type": "number", "x-aws-stickler-comparator-config": {"tolerance": 0.01}}
+{"type": "number", "x-aws-stickler-comparator-config": {"absolute_tolerance": 0.01}}
 ```
 
 A `format` the schema library does not map to a distinct type (`"email"`, `"hostname"`, `"duration"`)

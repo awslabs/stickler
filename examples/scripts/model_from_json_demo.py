@@ -198,7 +198,6 @@ def demo_custom_comparators():
             "name": {
                 "type": "str",
                 "comparator": "LevenshteinComparator",
-                "comparator_config": {"case_sensitive": False},
                 "threshold": 0.8,
                 "weight": 1.0,
             },
@@ -211,7 +210,7 @@ def demo_custom_comparators():
             "price": {
                 "type": "float",
                 "comparator": "NumericComparator",
-                "comparator_config": {"tolerance": 0.05},  # 5% tolerance
+                "comparator_config": {"relative_tolerance": 0.05},  # 5% tolerance
                 "threshold": 0.9,
                 "weight": 1.5,
             },
