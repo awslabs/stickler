@@ -183,3 +183,11 @@ def test_the_documented_filter_silences_it():
         warnings.simplefilter("error")
         warnings.filterwarnings("ignore", message=message)
         assert HALF[0].compare_with(HALF[1])["overall_score"] == pytest.approx(2 / 3)
+
+
+def test_message_links_to_sparse_objects_docs():
+    (notice,) = _notices(lambda: HALF[0].compare_with(HALF[1]))
+    assert (
+        "https://awslabs.github.io/stickler/Guides/Best-Practices/#sparse-objects"
+        in str(notice.message)
+    )
