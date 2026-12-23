@@ -32,8 +32,12 @@ A `Dict` field exports as `{"type": "object"}`, with `additionalProperties` for 
 type, and as `"Dict[str, int]"` in a Stickler config (`"dict"` when a key or value type has no config
 name). Through JSON Schema it re-imports as `dict`, so the value type is not enforced. A
 `default_factory` of `list`, `dict` or `set` on a list or mapping field exports as the value it
-produces (`[]`, `{}`, a set as a list) and re-imports as that default. Any other factory, or one on
-a field exported as a scalar such as `Set[str]`, exports no default and re-imports as `None`.
+produces (`[]`, `{}`, a set as a list) and re-imports as that default. Any other factory, one that
+does not fit the field (`dict` on a list), or one on a field exported as a scalar such as `Set[str]`,
+exports no default and re-imports as `None`. So does a literal list, set or mapping default that does
+not fit the exported type. `to_stickler_config()` writes other literal defaults, except as described below.
+`to_json_schema()` writes one only on a list or mapping field, and only when JSON can hold it; a
+literal on any other field, such as `count: int = 3`, re-imports as `None`.
 
 A `Tuple` of `str`, `int`, `float`, `bool`, `Any` or such tuples exports to a Stickler config as
 its typing string (`"Tuple[float, float, float, float]"`, `"Tuple[int, ...]"`,
