@@ -15,6 +15,7 @@ from .aggregate_metrics_calculator import AggregateMetricsCalculator
 from .derived_metrics_calculator import DerivedMetricsCalculator
 from .null_helper import NullHelper
 from .reporting_context import ReportingContext
+from .score_change_notice import ScoreChange
 
 if TYPE_CHECKING:
     from .confidence import ConfidenceMetric
@@ -80,6 +81,11 @@ class ComparisonEngine:
         self._non_match_collector = None
         self._field_comparison_collector = None
 
+        # Whether the 1.3.0 rule for absent fields would move this object's
+        # compare_with() score, and its compare() score. See score_change_notice.
+        self.score_moves = False
+        self.raw_moves = False
+
     @property
     def dispatcher(self):
         """Lazy initialization of ComparisonDispatcher."""
@@ -105,7 +111,11 @@ class ComparisonEngine:
         return self._field_comparison_collector
 
     def compare_recursive(
-        self, other: "StructuredModel", *, _report_context: Optional[ReportingContext] = None
+        self,
+        other: "StructuredModel",
+        *,
+        _report_context: Optional[ReportingContext] = None,
+        _nested_scores: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
         """The core recursive comparison function.
         
@@ -122,6 +132,8 @@ class ComparisonEngine:
         
         Args:
             other: Another instance of the same model to compare with
+            _nested_scores: Filled with the ``compare_with()`` score of each
+                nested-model field, for ``compare_structured_field`` to reuse.
             
         Returns:
             Dictionary with hierarchical comparison results:
@@ -154,15 +166,23 @@ class ComparisonEngine:
             >>> print(result["overall"]["similarity_score"])
         """
         if _ACTIVE_LIST_MATCHES.get() is not None:
-            return self._compare_recursive(other, _report_context=_report_context)
+            return self._compare_recursive(
+                other, _report_context=_report_context, _nested_scores=_nested_scores
+            )
         token = _ACTIVE_LIST_MATCHES.set({})
         try:
-            return self._compare_recursive(other, _report_context=_report_context)
+            return self._compare_recursive(
+                other, _report_context=_report_context, _nested_scores=_nested_scores
+            )
         finally:
             _ACTIVE_LIST_MATCHES.reset(token)
 
     def _compare_recursive(
-        self, other: "StructuredModel", *, _report_context: Optional[ReportingContext] = None
+        self,
+        other: "StructuredModel",
+        *,
+        _report_context: Optional[ReportingContext] = None,
+        _nested_scores: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
         """Execute single-traversal recursive comparison with active list matches scoped."""
         result = {
@@ -192,6 +212,7 @@ class ComparisonEngine:
         total_weight = 0.0
         scored_fields = 0
         unasked_fields = 0
+        change = ScoreChange()
 
         for field_name in self.model.__class__.model_fields:
             if field_name == "extra_fields":
@@ -227,6 +248,11 @@ class ComparisonEngine:
                 threshold_applied_score = field_result["threshold_applied_score"]
                 total_score += threshold_applied_score * weight
                 total_weight += weight
+                change.add(field_result, threshold_applied_score, weight)
+
+        if _nested_scores is not None:
+            _nested_scores.update(dispatcher.field_comparator.nested_scores)
+        self._note_score_change(change, dispatcher, result["fields"])
 
         # Handle hallucinated fields (extra fields) as False Alarms
         extra_fields_fa = self._count_extra_fields_as_false_alarms(other)
@@ -241,6 +267,17 @@ class ComparisonEngine:
             result["overall"]["similarity_score"] = 1.0
 
         return result
+
+    def _note_score_change(
+        self, change: ScoreChange, dispatcher: Any, fields: Dict[str, Any]
+    ) -> None:
+        """Set ``score_moves`` and ``raw_moves`` from the finished traversal."""
+        moving_fields, raw_moving_fields = dispatcher.moving_fields()
+        self.raw_moves = any(fields[name]["weight"] > 0 for name in raw_moving_fields)
+        self.score_moves = change.moves() or any(
+            fields[name]["weight"] > 0 and fields[name]["threshold_applied_score"] > 0
+            for name in moving_fields
+        )
 
     def compare_with(
         self,

@@ -39,11 +39,14 @@ import stickler
 
 result = stickler.evaluate(ground_truth, prediction)   # two ordinary Pydantic instances
 
-print(result.overall_score, result.f1, result.field_scores)
+print(result)             # verdict, what failed and why, every field
+result.failures           # each wrong value: expected, predicted, reason
+result["total"].f1        # one field, by path
+result.model_dump_json()  # save it; EvalResult.model_validate_json() loads it back
 print(result.explain())   # per-field: comparator, threshold, weight, and why
 ```
 
-See the [Ultra Quick Start](https://awslabs.github.io/stickler/Getting-Started/ultra-quick-start/) for the full walkthrough.
+See the [Ultra Quick Start](https://awslabs.github.io/stickler/Getting-Started/ultra-quick-start/) for the full walkthrough and [Result Objects](https://awslabs.github.io/stickler/API-Reference/results/) for every attribute.
 
 This is one of two independent configuration paths, not the first rung of one ladder. It takes a live Pydantic class; the [JSON Schema path](#json-schema-extensions-x-aws-stickler--complete-reference) below takes a schema dict, reads structure rather than field names, and uses different thresholds. Neither accepts the other's input — `stickler.evaluate` cannot take a JSON Schema. [Choosing a Configuration Path](https://awslabs.github.io/stickler/Getting-Started/choosing-a-configuration-path/) compares them field by field and shows how far the two scores drift on the same data.
 
@@ -249,7 +252,7 @@ result = ground_truth.compare_with(prediction)
 - Production-ready JSON-based evaluation pipeline
 - Full Pydantic compatibility with comparison capabilities
 
-See [`examples/scripts/json_to_evaluation_demo.py`](examples/scripts/json_to_evaluation_demo.py) for a complete working example and [`docs/StructuredModel_Dynamic_Creation.md`](docs/StructuredModel_Dynamic_Creation.md) for comprehensive documentation.
+See [`examples/scripts/json_to_evaluation_demo.py`](examples/scripts/json_to_evaluation_demo.py) for a complete working example and [Dynamic Model Creation](https://awslabs.github.io/stickler/Advanced/dynamic-models/) for the full reference.
 
 ## JSON Schema Extensions: `x-aws-stickler-*` Complete Reference
 
@@ -367,8 +370,8 @@ ValueError: Invalid threshold for field 'total_amount' of model 'Invoice': the f
 ```
 
 **How Threshold Works:**
-- Similarity score **≥ threshold** → Classified as **MATCH** (True Positive or True Negative)
-- Similarity score **< threshold** → Classified as **NO MATCH** (False Positive or False Negative)
+- Similarity score **≥ threshold** → Classified as **MATCH** (True Positive)
+- Similarity score **< threshold** → Classified as **NO MATCH** (False Discovery, which also counts as a False Positive)
 
 **Threshold Selection Guide:**
 
@@ -693,7 +696,7 @@ Every extension, its default, and the default threshold for each field position 
 ### Additional Resources
 
 - **Complete examples**: [`examples/scripts/json_schema_demo.py`](examples/scripts/json_schema_demo.py)
-- **Dynamic model creation**: [`docs/StructuredModel_Dynamic_Creation.md`](docs/StructuredModel_Dynamic_Creation.md)
+- **Dynamic model creation**: [Dynamic Model Creation](https://awslabs.github.io/stickler/Advanced/dynamic-models/)
 - **Comparator details**: [`src/stickler/comparators/Comparators.md`](src/stickler/comparators/Comparators.md)
 
 ## Use cases

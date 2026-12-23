@@ -67,6 +67,17 @@ _MATRIX_CELLS = (
 )
 _MATRIX_WIDTH = 40
 
+# Non-match type -> (icon, colour, group heading, description).
+_NON_MATCH_STYLES = {
+    "false_discovery": ("🔍", Colors.YELLOW, "FALSE DISCOVERIES", "Below Threshold"),
+    "false_negative": ("❌", Colors.RED, "FALSE NEGATIVES", "Missing Predictions"),
+    "false_alarm": ("⚠️", Colors.MAGENTA, "FALSE ALARMS", "Extra Predictions"),
+}
+# Records can also carry the enum's qualified name.
+_NON_MATCH_STYLES.update(
+    {f"NonMatchType.{k.upper()}": style for k, style in _NON_MATCH_STYLES.items()}
+)
+
 
 def _supports_color() -> bool:
     """
@@ -120,21 +131,6 @@ def _format_percentage(value: float) -> str:
     return f"{value * 100:.2f}%"
 
 
-def _format_float(value: float, precision: int = 4) -> str:
-    """
-    Format a float value with specified precision.
-
-    Args:
-        value: Float value to format
-        precision: Number of decimal places
-
-    Returns:
-        str: Formatted float string
-    """
-    format_str = f"{{:.{precision}f}}"
-    return format_str.format(value)
-
-
 def _create_bar(value: float, width: int = 20, use_color: bool = True) -> str:
     """
     Create a visual bar representing a value between 0 and 1.
@@ -161,13 +157,7 @@ def _create_bar(value: float, width: int = 20, use_color: bool = True) -> str:
     else:
         color = Colors.GREEN
 
-    # Create the bar
-    if use_color and _supports_color():
-        bar = f"{color}{'█' * filled_width}{Colors.RESET}{'░' * empty_width}"
-    else:
-        bar = f"{'█' * filled_width}{'░' * empty_width}"
-
-    return bar
+    return _colorize("█" * filled_width, color, use_color) + "░" * empty_width
 
 
 def _create_header(text: str, char: str = "=", use_color: bool = True) -> str:
@@ -185,9 +175,7 @@ def _create_header(text: str, char: str = "=", use_color: bool = True) -> str:
     padding = char * 3
     header = f"{padding} {text} {padding}"
 
-    if use_color and _supports_color():
-        return f"{Colors.BOLD}{Colors.BLUE}{header}{Colors.RESET}"
-    return header
+    return _colorize(header, Colors.BOLD + Colors.BLUE, use_color)
 
 
 def _format_field_name(name: str, use_color: bool = True) -> str:
@@ -201,9 +189,7 @@ def _format_field_name(name: str, use_color: bool = True) -> str:
     Returns:
         str: Formatted field name
     """
-    if use_color and _supports_color():
-        return f"{Colors.BOLD}{name}{Colors.RESET}"
-    return name
+    return _colorize(name, Colors.BOLD, use_color)
 
 
 def _format_nested_field_name(name: str, level: int = 0, use_color: bool = True) -> str:
@@ -219,12 +205,7 @@ def _format_nested_field_name(name: str, level: int = 0, use_color: bool = True)
         str: Formatted nested field name
     """
     indent = "  " * level
-    parts = name.split(".")
-    last_part = parts[-1]
-
-    if use_color and _supports_color():
-        return f"{indent}{Colors.BOLD}{last_part}{Colors.RESET}"
-    return f"{indent}{last_part}"
+    return indent + _colorize(name.split(".")[-1], Colors.BOLD, use_color)
 
 
 def _counts(d: Dict[str, Any]) -> Dict[str, Any]:
@@ -469,7 +450,12 @@ def _print_field_details(
         use_color: Whether to use color in the output
         nested_detail: Level of detail for nested objects ('minimal', 'standard', or 'detailed')
     """
-    cm_fields = results["confusion_matrix"]["fields"]
+    # A standard compare_with() result nests each field's counts under "overall";
+    # evaluator-format and bulk results hold them on the field itself.
+    cm_fields = {
+        name: {**data, **data["overall"]} if "overall" in data else data
+        for name, data in results["confusion_matrix"]["fields"].items()
+    }
 
     print(_create_header("FIELD-LEVEL METRICS", "=", use_color))
     print()
@@ -604,14 +590,9 @@ def _print_field_row(
         base_name = _format_field_name(name, use_color)
 
     # Add container indicator for object fields
+    display_name = base_name
     if is_container:
-        if use_color and _supports_color():
-            obj_indicator = _colorize(" {obj}", Colors.CYAN, use_color)
-        else:
-            obj_indicator = " {obj}"
-        display_name = base_name + obj_indicator
-    else:
-        display_name = base_name
+        display_name += _colorize(" {obj}", Colors.CYAN, use_color)
 
     # Get metrics
     tp = field_data.get("tp", 0)
@@ -993,18 +974,8 @@ def _print_non_matches_summary(
         percentage = (count / total_count) * 100 if total_count > 0 else 0
 
         # Choose appropriate emoji and color for each type
-        if nm_type == "false_discovery" or nm_type == "NonMatchType.FALSE_DISCOVERY":
-            icon = "🔍"
-            color = Colors.YELLOW
-            description = "Below Threshold"
-        elif nm_type == "false_negative" or nm_type == "NonMatchType.FALSE_NEGATIVE":
-            icon = "❌"
-            color = Colors.RED
-            description = "Missing Predictions"
-        elif nm_type == "false_alarm" or nm_type == "NonMatchType.FALSE_ALARM":
-            icon = "⚠️"
-            color = Colors.MAGENTA
-            description = "Extra Predictions"
+        if nm_type in _NON_MATCH_STYLES:
+            icon, color, _, description = _NON_MATCH_STYLES[nm_type]
         else:
             icon = "❓"
             color = Colors.WHITE
@@ -1057,25 +1028,9 @@ def _print_non_match_group(
     """
     # Determine group header and styling
     if group_by == "type":
-        if (
-            group_name == "false_discovery"
-            or group_name == "NonMatchType.FALSE_DISCOVERY"
-        ):
-            header = (
-                f"🔍 FALSE DISCOVERIES (Below Threshold) - {len(group_items)} items"
-            )
-            color = Colors.YELLOW
-        elif (
-            group_name == "false_negative"
-            or group_name == "NonMatchType.FALSE_NEGATIVE"
-        ):
-            header = (
-                f"❌ FALSE NEGATIVES (Missing Predictions) - {len(group_items)} items"
-            )
-            color = Colors.RED
-        elif group_name == "false_alarm" or group_name == "NonMatchType.FALSE_ALARM":
-            header = f"⚠️ FALSE ALARMS (Extra Predictions) - {len(group_items)} items"
-            color = Colors.MAGENTA
+        if group_name in _NON_MATCH_STYLES:
+            icon, color, heading, description = _NON_MATCH_STYLES[group_name]
+            header = f"{icon} {heading} ({description}) - {len(group_items)} items"
         else:
             header = f"❓ {group_name.upper()} - {len(group_items)} items"
             color = Colors.WHITE

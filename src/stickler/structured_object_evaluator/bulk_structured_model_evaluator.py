@@ -16,6 +16,7 @@ import time
 from collections import Counter, defaultdict
 from typing import IO, Any, Callable, Dict, List, Optional, Tuple, Type, Union
 
+from stickler.results import derived_metrics
 from stickler.structured_object_evaluator.models.confidence import (
     ConfidenceMetric,
 )
@@ -34,6 +35,8 @@ from stickler.utils.process_evaluation import ProcessEvaluation
 
 logger = logging.getLogger(__name__)
 
+
+_CM_COUNT_KEYS = ("tp", "fp", "tn", "fn", "fd", "fa")
 
 # Keys under which replacing a non-finite float with null would change replay
 # semantics. Confidence strings still fail validation, and bbox strings still
@@ -588,14 +591,7 @@ class BulkStructuredModelEvaluator:
         # Accumulate overall metrics
         if "overall" in cm_result:
             for metric_name, value in cm_result["overall"].items():
-                if isinstance(value, (int, float)) and metric_name in [
-                    "tp",
-                    "fp",
-                    "tn",
-                    "fn",
-                    "fd",
-                    "fa",
-                ]:
+                if isinstance(value, (int, float)) and metric_name in _CM_COUNT_KEYS:
                     self._confusion_matrix["overall"][metric_name] += value
 
         # Accumulate field-level metrics with proper path handling
@@ -626,14 +622,7 @@ class BulkStructuredModelEvaluator:
                 continue
             current_path = _join_path(path_prefix, field_name)
 
-            direct_metrics = {
-                k: v
-                for k, v in field_data.items()
-                if k in ["tp", "fp", "tn", "fn", "fd", "fa"]
-                and isinstance(v, (int, float))
-            }
-            if direct_metrics:
-                self._accumulate_single_field_metrics(current_path, direct_metrics)
+            self._accumulate_single_field_metrics(current_path, field_data)
 
             if isinstance(field_data.get("overall"), dict):
                 self._accumulate_single_field_metrics(
@@ -660,19 +649,17 @@ class BulkStructuredModelEvaluator:
                 )
 
     def _accumulate_single_field_metrics(
-        self, field_path: str, metrics: Dict[str, Union[int, float]]
+        self, field_path: str, metrics: Dict[str, Any]
     ) -> None:
         """
-        Accumulate metrics for a single field path.
+        Accumulate the confusion counts in ``metrics``, ignoring its other keys.
 
         Args:
             field_path: Dotted path to the field (e.g., 'transactions.date')
-            metrics: Dictionary of confusion matrix metrics to accumulate
+            metrics: Node to read counts from; no entry is created if it has none
         """
         for metric_name, value in metrics.items():
-            if metric_name in ["tp", "fp", "tn", "fn", "fd", "fa"] and isinstance(
-                value, (int, float)
-            ):
+            if metric_name in _CM_COUNT_KEYS and isinstance(value, (int, float)):
                 self._confusion_matrix["fields"][field_path][metric_name] += value
 
     @staticmethod
@@ -699,35 +686,18 @@ class BulkStructuredModelEvaluator:
         """
         Calculate derived confusion matrix metrics (precision, recall, f1, accuracy).
 
-        This method replicates the derivation logic for confusion matrix metrics.
-
         Args:
             cm_dict: Dictionary with basic confusion matrix counts
 
         Returns:
             Dictionary with derived metrics
         """
-        tp = cm_dict.get("tp", 0)
-        fp = cm_dict.get("fp", 0)
-        tn = cm_dict.get("tn", 0)
-        fn = cm_dict.get("fn", 0)
-
-        # Calculate derived metrics with safe division
-        precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-        recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-        f1 = (
-            2 * (precision * recall) / (precision + recall)
-            if (precision + recall) > 0
-            else 0.0
+        return derived_metrics(
+            tp=cm_dict.get("tp", 0),
+            fp=cm_dict.get("fp", 0),
+            fn=cm_dict.get("fn", 0),
+            tn=cm_dict.get("tn", 0),
         )
-        accuracy = (tp + tn) / (tp + tn + fp + fn) if (tp + tn + fp + fn) > 0 else 0.0
-
-        return {
-            "cm_precision": precision,
-            "cm_recall": recall,
-            "cm_f1": f1,
-            "cm_accuracy": accuracy,
-        }
 
     def _build_process_evaluation(self) -> ProcessEvaluation:
         """
@@ -748,8 +718,9 @@ class BulkStructuredModelEvaluator:
         )
 
         field_metrics = {}
-        field_paths = set(self._confusion_matrix["fields"].keys())
-        field_paths.update(self._field_score_sums.keys())
+        field_paths = dict.fromkeys(
+            (*self._confusion_matrix["fields"], *self._field_score_sums)
+        )
         for field_path in field_paths:
             field_cm_dict = dict(self._confusion_matrix["fields"].get(field_path, {}))
             field_derived = self._calculate_derived_metrics(field_cm_dict)

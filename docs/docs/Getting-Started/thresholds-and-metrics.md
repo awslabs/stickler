@@ -339,6 +339,15 @@ does not emit one per document.
 
 Worth knowing if your objects are mostly empty most of the time.
 
+!!! warning "Changes in 1.3.0"
+
+    From 1.3.0, a field absent on both sides carries no weight in `overall_score`.
+    The first comparison this would affect emits a `FutureWarning`. Before
+    upgrading, re-check any threshold you apply to `overall_score`, `matched` or
+    `weighted_overall_score`: in the ten-field example below, `overall_score` goes
+    from `0.9` to `0.0` and `matched` becomes `False`. A perfect extraction still
+    scores `1.0`, and `accuracy` still credits correct absence.
+
 A field absent on **both** sides scores `1.0` and carries its full weight. That is
 the right call on its own terms: a value the model correctly left blank is a value
 it got right. But it means the fields carrying no information still vote, so on a
@@ -481,7 +490,7 @@ Accuracy  = (TP + TN) / Total   = 5 / 7           = 0.714
 Recall (with FD) = TP / (TP + FN + FD) = 5 / (5 + 1 + 1) = 0.714
 ```
 
-These counts are `confusion_matrix["aggregate"]`, the leaves. `result.f1` and bulk `cm_f1` read `confusion_matrix["overall"]`, which counts this example's top-level fields and list pairs: TP 3, FD 2, FN 1, F1 0.667. See [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate).
+These counts are `result.aggregate`, the leaves (`confusion_matrix["aggregate"]` in the dictionary). `result.f1` and bulk `cm_f1` read `overall`, which counts this example's top-level fields and list pairs: TP 3, FD 2, FN 1, F1 0.667. See [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate).
 
 ---
 

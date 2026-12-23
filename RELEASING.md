@@ -55,6 +55,10 @@ warns, naming the release that will change, and a later minor release makes
 the change. A patch release never carries a breaking change, so one that is
 ready between minor releases waits for the next.
 
+The exception is the [surface Strands Evals reads](docs/docs/Guides/Integrations/strands-evals.md#compatibility).
+Its extra accepts any stickler 1.x, so a breaking change there needs a major
+version, or a release coordinated with Strands Evals.
+
 **Labelling it.** Two fixed phrases in a CHANGELOG entry let readers find what
 an upgrade can affect:
 

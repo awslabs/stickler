@@ -6,7 +6,7 @@ key information extraction tasks.
 """
 
 import traceback
-from typing import Any, Callable, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 from munkres import Munkres, make_cost_matrix
@@ -14,9 +14,10 @@ from munkres import Munkres, make_cost_matrix
 from stickler.comparators.base import BaseComparator
 from stickler.comparators.structured import StructuredModelComparator
 from stickler.utils.canonical import canonicalize_json
+from stickler.utils.pair_warnings import Emit, hold_pair_warnings, warn_if_kept
 
-# Memory threshold for warning in MB
-HUNGARIAN_SIZE_WARNING_THRESHOLD = 10000  # Matrix size (product of dimensions)
+# Matrix size (rows x columns) above which matching prints a warning
+HUNGARIAN_SIZE_WARNING_THRESHOLD = 10000
 
 # Total weight of the tie-break, small enough not to outrank a real difference
 # between two assignments' similarity totals.
@@ -114,17 +115,8 @@ class HungarianMatcher:
         if hasattr(value, "compare") and callable(getattr(value, "compare")):
             return value
 
-        # Convert to string for primitive types
-        value_str = str(value)
-
-        # Strip punctuation and extra spaces if required
-        if self.normalize_values:
-            # Simple normalization: lowercase, strip, collapse spaces
-            value_str = " ".join(value_str.lower().strip().split())
-            # Remove punctuation if needed
-            # This could be enhanced based on specific requirements
-
-        return value_str
+        # Lowercase, strip, collapse spaces
+        return " ".join(str(value).lower().split())
 
     def _prepare_lists(self, list1: Any, list2: Any) -> Tuple[List[Any], List[Any]]:
         """Prepare input values for matching.
@@ -262,6 +254,7 @@ class HungarianMatcher:
 
         Performs Hungarian matching to find optimal assignment between elements
         in list1 and list2, using the provided comparator to determine similarity.
+        A warning about a pair is emitted only if the pair is matched.
 
         Args:
             list1: First list
@@ -289,17 +282,23 @@ class HungarianMatcher:
             # Create similarity matrix
             similarity_matrix = np.zeros((len(list1), len(list2)))
 
-            # Fill the matrix with similarity scores. An excluded pair is never
-            # assigned, so it is not scored.
+            # Fill the matrix with similarity scores, setting aside what each
+            # pair warns about until it is known which pairs are kept. An
+            # excluded pair is never assigned, so it is not scored.
             excluded_pairs = set()
-            for i, item1 in enumerate(list1):
-                for j, item2 in enumerate(list2):
-                    if self.is_pair_excluded is not None and self.is_pair_excluded(
-                        item1, item2
-                    ):
-                        excluded_pairs.add((i, j))
-                    else:
-                        similarity_matrix[i, j] = self._score(item1, item2)
+            pair_warnings: Dict[Tuple[int, int], List[Emit]] = {}
+            with hold_pair_warnings() as held:
+                for i, item1 in enumerate(list1):
+                    for j, item2 in enumerate(list2):
+                        if self.is_pair_excluded is not None and self.is_pair_excluded(
+                            item1, item2
+                        ):
+                            excluded_pairs.add((i, j))
+                        else:
+                            similarity_matrix[i, j] = self._score(item1, item2)
+                            if held:
+                                pair_warnings[i, j] = held[:]
+                        held.clear()
 
             # Munkres does not terminate on an inf or nan cost, and a large finite
             # one hangs it too: its search for the smallest cost starts at
@@ -357,8 +356,6 @@ class HungarianMatcher:
             # Let Python's automatic garbage collection handle cleanup
             # Explicit gc.collect() was causing 97% performance overhead
 
-            return matched_indices, similarity_matrix
-
         except ScoreOutOfRangeError:
             # A bad score is the caller's to fix and the message says how, so
             # it goes out alone, without a printed copy and a traceback.
@@ -367,6 +364,11 @@ class HungarianMatcher:
             print(f"Error in Hungarian matching: {str(e)}")
             traceback.print_exc()
             raise
+
+        for pair in matched_indices:
+            for emit in pair_warnings.get(tuple(pair), ()):
+                warn_if_kept(emit)
+        return matched_indices, similarity_matrix
 
     def calculate_metrics(self, list1: Any, list2: Any) -> dict:
         """Calculate matching metrics between two lists.
@@ -431,17 +433,21 @@ class HungarianMatcher:
             # match() and the solver. #224: a one item list has to classify
             # exactly like a longer one, so this branch produces the pair and
             # stops. The counting below is then shared, not repeated.
-            if self.is_pair_excluded is not None and self.is_pair_excluded(
-                prepared_list1[0], prepared_list2[0]
-            ):
-                matched_pairs = []
-            else:
-                score = self._score(prepared_list1[0], prepared_list2[0])
-                if not -1e-6 <= score <= 1.0 + 1e-6:
-                    raise ScoreOutOfRangeError(
-                        self._score_out_of_range_message(score, 0, 0)
-                    )
-                matched_pairs = [(0, 0, score)]
+            with hold_pair_warnings() as held:
+                if self.is_pair_excluded is not None and self.is_pair_excluded(
+                    prepared_list1[0], prepared_list2[0]
+                ):
+                    matched_pairs = []
+                else:
+                    score = self._score(prepared_list1[0], prepared_list2[0])
+                    if not -1e-6 <= score <= 1.0 + 1e-6:
+                        raise ScoreOutOfRangeError(
+                            self._score_out_of_range_message(score, 0, 0)
+                        )
+                    matched_pairs = [(0, 0, score)]
+            if matched_pairs:
+                for emit in held:
+                    warn_if_kept(emit)
         else:
             # An empty list needs no branch of its own. match() returns no
             # pairs for one, which is what the counting below expects.

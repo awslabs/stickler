@@ -487,7 +487,7 @@ class Scene(StructuredModel):
     )
 ```
 
-Annotate a single point as a `Tuple` or `List[float]` (or bare `list`): `PointDistanceComparator` implements `scores_as_one_value`, so a list-typed single point is scored whole rather than coordinate by coordinate. A `Tuple` field exports as `"type": "string"` in `to_json_schema()`, while `List[float]` exports as an array of numbers and round-trips through `to_json_schema()` and `to_stickler_config()`. A list of points (`List[List[float]]`) imports and exports in both formats.
+Annotate a single point as a `Tuple` or `List[float]` (or bare `list`): `PointDistanceComparator` implements `scores_as_one_value`, so a list-typed single point is scored whole rather than coordinate by coordinate. Both round-trip through `to_json_schema()` and `to_stickler_config()`, except a variable-length `Tuple[float, ...]`, which `to_json_schema()` writes as a string. A list of points (`List[List[float]]`) imports and exports in both formats.
 
 Lists, tuples and 1D NumPy arrays of `numbers.Real` coordinates are accepted. A point of the wrong length, a 2D point against a 3D one, and non-numeric (including `Decimal`) or non-finite coordinates score 0.0.
 
@@ -777,8 +777,10 @@ compared by `ExactComparator`, and so is a `NamedTuple` or `AbstractSet` one: 1.
 values are equal, 0.0 otherwise, with no partial credit. A tuple is compared by its printed text, a
 set by membership in any order. A set or numpy array inside a tuple is printed too, so a set's order
 can follow `PYTHONHASHSEED`; declare a comparator if a tuple holds one. Two empty values match; an
-empty value against `None` is a false negative. Members keep their type, so in an untyped `tuple` or
-`set`, `1`, `1.0` and `True` differ; a typed field such as `Tuple[float, float]` converts its
+empty value against `None` is a false negative. Set members compare by their text, keeping the type for non-strings. A string
+subclass with the same text as a plain string can match it. Inside a tuple the printed
+representation of each string is used, including strings in nested sets. In an untyped tuple or set, `1`, `1.0` and
+`True` have different text. A typed field such as `Tuple[float, float]` converts its
 members first, so `(1, 2)` matches `(1.0, 2.0)`.
 
 For tolerance, declare a comparator: [`PointDistanceComparator`](#pointdistancecomparator) for

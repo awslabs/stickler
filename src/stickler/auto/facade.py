@@ -18,16 +18,33 @@ For a batch loop, compile once with :func:`eval_for` and reuse the returned
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Type, Union
+import difflib
+from functools import cached_property
+from typing import Any, Dict, FrozenSet, List, Literal, Optional, Type, Union
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, PrivateAttr
 
+from ..results import (
+    Counts,
+    FieldComparison,
+    FieldResult,
+    build_field_comparisons,
+    build_fields,
+    render,
+)
 from ..structured_object_evaluator.models.structured_model import (
     StructuredModel,
     _annotation_is_list,
 )
 from ..structured_object_evaluator.models.threshold_helper import ThresholdHelper
-from .builder import _runtime_match_threshold, specs_for, structured_model_for
+from ..utils.optional_annotation import unwrap_optional
+from .builder import (
+    _field_kind,
+    _list_element,
+    _runtime_match_threshold,
+    specs_for,
+    structured_model_for,
+)
 
 #: Object-level match threshold applied when neither the caller nor the model
 #: declares one. ``None`` is the "caller said nothing" sentinel on the public
@@ -35,58 +52,173 @@ from .builder import _runtime_match_threshold, specs_for, structured_model_for
 DEFAULT_MATCH_THRESHOLD = 0.7
 
 
-class EvalResult:
-    """Flat, friendly view over a stickler comparison result.
+class EvalResult(BaseModel):
+    """The result of evaluating one document.
 
-    Wraps the nested dict returned by ``StructuredModel.compare_with`` and
-    exposes the metrics users actually reach for. The full raw dict is always
-    available via :attr:`raw`.
+    Every attribute is always present, whatever the data holds. ``print(result)``
+    shows the verdict, what failed and every field. ``result["billing.city"]`` is
+    short for ``result.fields["billing.city"]``.
+
+    ``model_dump_json()`` saves it and ``EvalResult.model_validate_json()`` loads it
+    back. A loaded result has every field listed here, but ``raw``,
+    ``confusion_matrix``, ``non_matches`` and ``explain()`` need the original
+    comparison and raise ``AttributeError``.
+
+    Two results are equal only when they are the same object. Compare
+    ``model_dump()`` to compare contents.
     """
+
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+    schema_version: Literal[1] = 1
+    """Version of this shape. Changes only when a field is removed or changes
+    meaning."""
+    doc_id: Optional[Union[str, int]] = None
+    """The id passed to ``evaluate()``, if any."""
+    overall_score: float
+    """Weighted mean of ``field_scores``, from 0.0 to 1.0."""
+    match_threshold: float
+    """The ``overall_score`` at or above which the document matches."""
+    matched: bool
+    """Whether ``overall_score`` meets ``match_threshold``. Not a promise about every
+    field: check ``failures`` for that."""
+    precision: float = 0.0
+    """``tp / (tp + fp)`` over ``overall``."""
+    recall: float = 0.0
+    """``tp / (tp + fn)`` over ``overall``. A wrong value does not lower it, only a
+    missing one does."""
+    f1: float = 0.0
+    """Harmonic mean of ``precision`` and ``recall``."""
+    accuracy: float = 0.0
+    """``(tp + tn) / (tp + tn + fp + fn)`` over ``overall``."""
+    field_scores: Dict[str, float] = {}
+    """Top-level field name to its score after the threshold. Leaves out a decision
+    question that was not asked."""
+    overall: Counts = Counts()
+    """Counts over the top-level fields, where a list counts its items. Also counts
+    one ``fa`` for each predicted key the model does not declare."""
+    aggregate: Counts = Counts()
+    """Counts over the individual values at every depth. Inside a list, covers matched
+    items only."""
+    fields: Dict[str, FieldResult] = {}
+    """Dotted path to that field's result. Holds every path the model declares, even
+    when this document has no data there, plus any path found only in the data."""
+    field_comparisons: List[FieldComparison] = []
+    """Each expected value next to the value it was compared with. A nested object or
+    list inside a list item is one row, not one per value."""
+
+    _raw: Optional[Dict[str, Any]] = PrivateAttr(None)
+    _confusion_matrix: Dict[str, Any] = PrivateAttr(default_factory=dict)
+    _spec: Any = PrivateAttr(None)
+    # Kept only to compute `non_matches` lazily; see that property.
+    _ground_truth: Any = PrivateAttr(None)
+    _prediction: Any = PrivateAttr(None)
+    _non_matches: Optional[List[Dict[str, Any]]] = PrivateAttr(None)
 
     def __init__(
         self,
-        raw: Dict[str, Any],
-        spec: "EvalSpec",
+        raw: Optional[Dict[str, Any]] = None,
+        spec: Optional["EvalSpec"] = None,
         *,
         ground_truth: Any = None,
         prediction: Any = None,
+        **data: Any,
     ):
-        self.raw = raw
-        self._spec = spec
-        # Kept only to compute `non_matches` lazily; see that property.
-        self._ground_truth = ground_truth
-        self._prediction = prediction
-        self._non_matches: Optional[List[Dict[str, Any]]] = None
+        """Build from a ``compare_with()`` dict and its spec, or from saved fields.
+
+        ``evaluate()`` and ``model_validate_json()`` call this for you.
+        """
+        if raw is None:
+            super().__init__(**data)
+            return
         cm = raw.get("confusion_matrix", {}) or {}
         derived = (cm.get("overall", {}) or {}).get("derived", {}) or {}
-        self.overall_score: float = raw.get("overall_score", 0.0)
-        self.field_scores: Dict[str, float] = raw.get("field_scores", {})
-        self.precision: float = derived.get("cm_precision", 0.0)
-        self.recall: float = derived.get("cm_recall", 0.0)
-        self.f1: float = derived.get("cm_f1", 0.0)
-        self.accuracy: float = derived.get("cm_accuracy", 0.0)
-        self.confusion_matrix: Dict[str, Any] = cm
-        # The `match_threshold` knob's model-level verdict: did this pair match?
-        #
-        # Defined directly rather than read from the engine's former
-        # `all_fields_matched` key, which was removed in #287. That key was a
-        # quantifier over TOP-LEVEL fields only and did not recurse, so a leaf
-        # failure inside a nested field was invisible whenever the nested field's
-        # own mean cleared its own threshold. Two external reports (#23, #275)
-        # read it as a quantifier over every leaf, which is what the docs said and
-        # what the name implies.
-        #
-        # `overall_score` is the weighted mean over the whole tree, so comparing
-        # it against `match_threshold` gives one definition that cannot disagree
-        # with the score sitting beside it. The threshold is whatever the spec
-        # resolved: the caller's argument, else a StructuredModel's own declared
-        # `match_threshold`, else DEFAULT_MATCH_THRESHOLD. See `eval_for`. The
-        # test is the one list pairing uses for the same threshold (#417).
-        self.matched: bool = bool(
-            ThresholdHelper.is_above_threshold(
-                self.overall_score, spec._match_threshold
-            )
+        overall_score = raw.get("overall_score", 0.0)
+        comparisons = build_field_comparisons(
+            data.pop("field_comparisons", None) or raw.get("field_comparisons", [])
         )
+        super().__init__(
+            overall_score=overall_score,
+            match_threshold=spec._match_threshold,
+            # The model-level verdict, defined on the score beside it so the two
+            # cannot disagree (#287). The test is the one list pairing uses for the
+            # same threshold (#417).
+            matched=bool(
+                ThresholdHelper.is_above_threshold(overall_score, spec._match_threshold)
+            ),
+            precision=derived.get("cm_precision", 0.0),
+            recall=derived.get("cm_recall", 0.0),
+            f1=derived.get("cm_f1", 0.0),
+            accuracy=derived.get("cm_accuracy", 0.0),
+            field_scores=raw.get("field_scores", {}),
+            overall=Counts._of(cm.get("overall")),
+            aggregate=Counts._of(cm.get("aggregate")),
+            fields=build_fields(
+                spec._schema_fields, raw, comparisons, spec._decision_fields
+            ),
+            field_comparisons=comparisons,
+            **data,
+        )
+        self._raw = raw
+        self._confusion_matrix = cm
+        self._spec = spec
+        self._ground_truth = ground_truth
+        self._prediction = prediction
+
+    # Identity, as before this was a Pydantic model, so results stay hashable.
+    __eq__ = object.__eq__
+    __hash__ = object.__hash__
+
+    def _require_comparison(self, name: str) -> None:
+        if self._raw is None:
+            raise AttributeError(
+                f"{name} is not saved with a result, so one loaded from JSON does "
+                "not have it. Use fields, failures or field_comparisons, or "
+                "evaluate the pair again."
+            )
+
+    @property
+    def raw(self) -> Dict[str, Any]:
+        """The dict from ``compare_with(include_confusion_matrix=True)``."""
+        self._require_comparison("raw")
+        return self._raw
+
+    @raw.setter
+    def raw(self, value: Dict[str, Any]) -> None:
+        self._raw = value
+
+    @property
+    def confusion_matrix(self) -> Dict[str, Any]:
+        """``raw["confusion_matrix"]``. ``overall``, ``aggregate`` and ``fields`` hold
+        the same numbers, typed."""
+        self._require_comparison("confusion_matrix")
+        return self._confusion_matrix
+
+    @confusion_matrix.setter
+    def confusion_matrix(self, value: Dict[str, Any]) -> None:
+        self._confusion_matrix = value
+
+    @property
+    def failures(self) -> List[FieldComparison]:
+        """The ``field_comparisons`` that did not match.
+
+        Does not list predicted keys the model does not declare (``overall.fa``
+        counts them), or a wrong value inside a nested object that still matched as
+        a whole within a list item (``non_matches`` lists it).
+        """
+        return [row for row in self.field_comparisons if not row.match]
+
+    def __getitem__(self, path: str) -> FieldResult:
+        """``fields[path]``, suggesting the closest path when there is none."""
+        try:
+            return self.fields[path]
+        except KeyError:
+            close = difflib.get_close_matches(str(path), self.fields, n=1)
+            hint = f" Did you mean {close[0]!r}?" if close else ""
+            raise KeyError(f"no field {path!r}.{hint}") from None
+
+    def __contains__(self, path: object) -> bool:
+        return path in self.fields
 
     @property
     def non_matches(self) -> List[Dict[str, Any]]:
@@ -101,6 +233,7 @@ class EvalResult:
         ``EvalResult`` built directly from a raw dict, as some tests do), falling
         back to whatever the raw dict already carries.
         """
+        self._require_comparison("non_matches")
         if self._non_matches is not None:
             return self._non_matches
 
@@ -127,6 +260,7 @@ class EvalResult:
         ``verdict`` such as ``"raw 0.56 < threshold 0.85 -> clipped to 0.0"``
         so a 0.0 is distinguishable between a near-miss and a total mismatch.
         """
+        self._require_comparison("explain()")
         out = self._spec.explain()
         cm_fields = (self.raw.get("confusion_matrix") or {}).get("fields", {}) or {}
         for name, entry in out.items():
@@ -181,6 +315,9 @@ class EvalResult:
             f"f1={self.f1:.3f}, matched={self.matched})"
         )
 
+    def __str__(self) -> str:
+        return render(self)
+
 
 class EvalSpec:
     """A compiled, reusable evaluator for one pydantic class.
@@ -203,28 +340,73 @@ class EvalSpec:
         self._weight_hints = weight_hints
         self._match_threshold = match_threshold
 
+    @cached_property
+    def _schema_fields(self) -> Dict[str, Dict[str, Any]]:
+        """The declared half of each ``FieldResult``, computed once per spec."""
+        kinds = {"model": "object", "model_list": "list", "primitive_list": "list"}
+        out: Dict[str, Dict[str, Any]] = {}
+        classes: Dict[str, Any] = {"": self.source_cls}
+        for path, entry in self.explain().items():
+            parent, _, name = path.rpartition(".")
+            annotation, _ = unwrap_optional(
+                classes[parent].model_fields[name].annotation
+            )
+            kind = _field_kind(annotation)
+            if kind == "model":
+                classes[path] = annotation
+            elif kind == "model_list":
+                classes[path], _ = unwrap_optional(_list_element(annotation))
+            out[path] = {
+                "kind": kinds.get(kind, "value"),
+                "comparator": entry["comparator"],
+                "threshold": float(entry["threshold"]),
+                "weight": float(entry["weight"]),
+            }
+        return out
+
+    @cached_property
+    def _decision_fields(self) -> FrozenSet[str]:
+        from ..decisions.primitives import decision_paths
+
+        return frozenset(p.replace("[]", "") for p in decision_paths(self.eval_model))
+
     def evaluate(
         self,
         ground_truth: Union[BaseModel, Dict[str, Any]],
         prediction: Union[BaseModel, Dict[str, Any]],
+        *,
+        doc_id: Optional[Union[str, int]] = None,
     ) -> EvalResult:
         """Score a single ground-truth / prediction pair.
 
         Accepts instances of the source class or plain dicts (e.g. rows loaded
         from a JSON dataset); dicts are validated into the source class first,
         so type coercion and error messages come from the user's own model.
+        ``doc_id`` is kept on the result to identify it.
         """
         gt = self.eval_model.from_json(_dump(self._coerce(ground_truth)))
         pred = self.eval_model.from_json(_dump(self._coerce(prediction)))
         raw = gt.compare_with(
-            pred, include_confusion_matrix=True, add_derived_metrics=True
+            pred,
+            include_confusion_matrix=True,
+            add_derived_metrics=True,
+            document_field_comparisons=True,
         )
+        # Typed on the result; `raw` keeps the keys it has always had.
+        rows = raw.pop("field_comparisons", [])
         # `gt`/`pred` are retained so `EvalResult.non_matches` can be computed on
         # demand. Passing `document_non_matches=True` here instead would put the
         # cost on every caller: measured on a 40-item document it is ~25ms ->
         # ~50ms, flat regardless of how many fields actually fail, and almost
         # nobody printing a report is in that hot path.
-        return EvalResult(raw, self, ground_truth=gt, prediction=pred)
+        return EvalResult(
+            raw,
+            self,
+            ground_truth=gt,
+            prediction=pred,
+            doc_id=doc_id,
+            field_comparisons=rows,
+        )
 
     def _coerce(self, value: Union[BaseModel, Dict[str, Any]]) -> BaseModel:
         if isinstance(value, BaseModel):
@@ -237,7 +419,10 @@ class EvalSpec:
         )
 
     def explain(self) -> Dict[str, Dict[str, Any]]:
-        """Return ``{field: {comparator, threshold, weight, source, why}}``.
+        """Return each field's configuration, keyed by its path.
+
+        Each entry holds ``comparator``, ``threshold``, ``weight``,
+        ``clip_under_threshold``, ``required_match``, ``source`` and ``why``.
 
         Makes every choice auditable. ``why`` is the ordered provenance trail;
         ``source`` is a coarse label (``type`` / ``name-token`` / ``degrade``,
@@ -255,6 +440,7 @@ class EvalSpec:
                 "threshold": spec.threshold,
                 "weight": spec.weight,
                 "clip_under_threshold": spec.clip_under_threshold,
+                "required_match": spec.required_match,
                 "source": spec.source,
                 "why": spec.provenance,
             }
@@ -327,6 +513,7 @@ def evaluate(
     *,
     weight_hints: bool = False,
     match_threshold: Optional[float] = None,
+    doc_id: Optional[Union[str, int]] = None,
 ) -> EvalResult:
     """Evaluate a prediction against ground truth with zero configuration.
 
@@ -346,11 +533,10 @@ def evaluate(
             ``StructuredModel`` class it drives only ``matched``; does not
             change similarity scores). Left unset, a ``StructuredModel``'s own
             declaration wins; see :func:`eval_for`.
+        doc_id: Kept on the result to identify it.
 
     Returns:
-        An :class:`EvalResult` with ``overall_score``, ``precision``,
-        ``recall``, ``f1``, ``accuracy``, ``field_scores``, ``matched`` and
-        ``.explain()``.
+        An :class:`EvalResult`. ``print()`` it for a report.
     """
     cls = _shared_class(ground_truth, prediction)
     spec = eval_for(
@@ -358,7 +544,7 @@ def evaluate(
         weight_hints=weight_hints,
         match_threshold=match_threshold,
     )
-    return spec.evaluate(ground_truth, prediction)
+    return spec.evaluate(ground_truth, prediction, doc_id=doc_id)
 
 
 def _dump(instance: BaseModel) -> Dict[str, Any]:

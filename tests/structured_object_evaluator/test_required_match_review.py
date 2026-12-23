@@ -8,10 +8,11 @@ refusal, and ``HungarianMatcher`` with exclusions against a brute force.
 
 import itertools
 import random
+import warnings
 from datetime import date
 from decimal import Decimal
 from enum import Enum
-from typing import List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 
 import pytest
 
@@ -261,6 +262,65 @@ def test_model_rebuild_still_resolves_names_local_to_its_caller():
         x: float = ComparableField()
 
     assert Holder.model_rebuild() is True
+
+
+@pytest.mark.parametrize(
+    "annotation, where",
+    [
+        (Union[Position, str], "as one arm of a Union"),
+        (Optional[Union[LooseDetection, Position]], "as one arm of a Union"),
+        (Dict[str, Position], "as a Dict value"),
+        (Optional[Dict[str, List[Position]]], "as a Dict value"),
+        (List[Dict[str, Position]], "as a Dict value"),
+        (List[List[Position]], "in a nested list"),
+        (List[Union[Position, str]], "in a list that can also hold values"),
+    ],
+)
+def test_a_shape_the_veto_does_not_reach_warns_at_class_definition(annotation, where):
+    with pytest.warns(UserWarning, match="required_match") as caught:
+
+        class Holder(StructuredModel):
+            positions: annotation = ComparableField()
+
+    assert len(caught) == 1
+    message = str(caught[0].message)
+    assert f"Field 'positions' of Holder holds Position {where}" in message
+    assert "['x']" in message
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        List[Position],
+        Sequence[Position],
+        Optional[List[Optional[Position]]],
+        Union[List[Position], str],
+        List[Union[Position, LooseDetection]],
+        Dict[str, LooseDetection],
+        List[List[LooseDetection]],
+        Tuple[Position, ...],
+        List,
+        Dict,
+        Any,
+    ],
+)
+def test_a_shape_with_nothing_ignored_does_not_warn(annotation):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+
+        class Holder(StructuredModel):
+            positions: annotation = ComparableField()
+
+
+def test_an_unreached_model_defined_further_down_warns_when_the_class_is_rebuilt():
+    class Holder(StructuredModel):
+        positions: Dict[str, "FurtherPosition"] = ComparableField()
+
+    class FurtherPosition(StructuredModel):
+        x: float = exact(required_match=True)
+
+    with pytest.warns(UserWarning, match="holds FurtherPosition as a Dict value"):
+        Holder(positions={})
 
 
 def test_a_list_of_models_with_a_required_field_is_allowed():
