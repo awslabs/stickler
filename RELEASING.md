@@ -114,8 +114,9 @@ Three parts, and the last two are easy to miss:
 
 1. **Build the section.** towncrier writes it under the
    `<!-- towncrier release notes start -->` marker, below `## [Unreleased]`,
-   and deletes the entry files. The `Changelog` check keeps entries out of
-   `## [Unreleased]` itself, so there is nothing to move by hand.
+   and deletes the entry files. First check that `## [Unreleased]` holds only
+   its pointer: the `Changelog` check reports an entry left there, but isn't
+   required on `dev`. Move one to its own file in `changelog.d/`.
 2. **Leave `## [Unreleased]` and its pointer to `changelog.d/` in place**, for
    the next cycle.
 3. **Add the link definition** at the bottom of the file, and retarget

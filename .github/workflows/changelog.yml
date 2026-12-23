@@ -74,7 +74,7 @@ jobs:
               print("::error file=CHANGELOG.md::the first section must be ## [Unreleased]")
           else:
               end = heads[1] if len(heads) > 1 else len(lines)
-              found = [line for line in lines[heads[0] + 1 : end] if line.strip()]
+              found = [line.rstrip() for line in lines[heads[0] + 1 : end] if line.strip()]
               if found != [line for line in pointer.splitlines() if line.strip()]:
                   failed = True
                   print(

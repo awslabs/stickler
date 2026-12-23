@@ -15,8 +15,8 @@ from stickler.comparators.base import BaseComparator
 from stickler.comparators.structured import StructuredModelComparator
 from stickler.utils.canonical import canonicalize_json
 
-# Memory threshold for warning in MB
-HUNGARIAN_SIZE_WARNING_THRESHOLD = 10000  # Matrix size (product of dimensions)
+# Matrix size (rows x columns) above which matching prints a warning
+HUNGARIAN_SIZE_WARNING_THRESHOLD = 10000
 
 # Total weight of the tie-break, small enough not to outrank a real difference
 # between two assignments' similarity totals.
@@ -113,17 +113,8 @@ class HungarianMatcher:
         if hasattr(value, "compare") and callable(getattr(value, "compare")):
             return value
 
-        # Convert to string for primitive types
-        value_str = str(value)
-
-        # Strip punctuation and extra spaces if required
-        if self.normalize_values:
-            # Simple normalization: lowercase, strip, collapse spaces
-            value_str = " ".join(value_str.lower().strip().split())
-            # Remove punctuation if needed
-            # This could be enhanced based on specific requirements
-
-        return value_str
+        # Lowercase, strip, collapse spaces
+        return " ".join(str(value).lower().split())
 
     def _prepare_lists(self, list1: Any, list2: Any) -> Tuple[List[Any], List[Any]]:
         """Prepare input values for matching.
