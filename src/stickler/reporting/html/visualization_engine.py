@@ -47,18 +47,28 @@ class VisualizationEngine:
         </div>
         '''
     
-    def generate_field_performance_chart(self, field_metrics: Dict[str, Any], config: ReportConfig) -> str:
+    def generate_field_performance_chart(
+        self,
+        field_metrics: Dict[str, Any],
+        config: ReportConfig,
+        field_thresholds: Optional[Dict[str, Optional[float]]] = None,
+    ) -> str:
         """
         Generate a simple field performance chart.
         
         Args:
             field_metrics: Dictionary of field metrics
             config: Report configuration
-            field_thresholds: Dictionary of field-specific thresholds
+            field_thresholds: Field name to the threshold shown beside its
+                score, or None where there is none to show. Without any
+                threshold the chart has no threshold column.
             
         Returns:
             HTML for field performance chart
         """
+        field_thresholds = field_thresholds or {}
+        show_thresholds = any(t is not None for t in field_thresholds.values())
+
         # create a simple horizontal chart
         html_string = '<div class="field-chart">'
         html_string += '<h4 style="margin-bottom: 15px; color: #495057; font-size: 1.1em;">F1 Score</h4>'
@@ -70,6 +80,9 @@ class VisualizationEngine:
                     percentage = int(f1_score * 100)
                     
                     color = ColorUtils.get_performance_color(f1_score, config.color_thresholds)
+                    threshold_html = (
+                        _threshold_html(field_thresholds.get(field_name)) if show_thresholds else ""
+                    )
                     
                     html_string += f'''
                     <div class="field-bar">
@@ -77,7 +90,7 @@ class VisualizationEngine:
                         <div class="bar-container">
                             <div class="bar-fill" style="width: {percentage}%; background-color: {color};"></div>
                             <span class="bar-value">{html.escape(f"{f1_score:.3f}")}</span>
-                        </div>
+                        </div>{threshold_html}
                     </div>
                     '''
         
@@ -295,6 +308,22 @@ def _fmt(value: Any, digits: int = 3) -> str:
     """Format a metric for display; ``-`` when absent or not finite."""
     v = _finite(value)
     return "-" if v is None else f"{v:.{digits}f}"
+
+
+def _threshold_html(threshold: Optional[float]) -> str:
+    """A field's threshold, for the end of its chart row; blank if unknown.
+
+    It sits outside ``.bar-value``, whose text the page's script replaces when a
+    document is selected. Two decimals, or more if two would round the value.
+    """
+    text = ""
+    if threshold is not None:
+        shown = f"{threshold:.2f}"
+        text = f"(threshold {shown if float(shown) == threshold else f'{threshold:g}'})"
+    return (
+        '<span class="field-threshold" title="Similarity a value needs to count as a match" '
+        f'style="width: 130px; flex-shrink: 0; font-size: 0.9em; color: {_MUTED};">{_esc(text)}</span>'
+    )
 
 
 def _nice_max(value: float) -> float:
