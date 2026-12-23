@@ -412,6 +412,8 @@ reporter.generate_report(
 
 The reporter accepts `ProcessEvaluation` objects from bulk evaluation, individual comparison result dictionaries, optional document file mappings for linking source documents, a `model_schema` parameter for extracting field thresholds, and a path to a JSONL file of individual results for per-document drill-down.
 
+With a JSONL file of individual results, a source document appears when you select it in the report. Without one, the report shows every image in `document_files`, or a link to every PDF.
+
 ---
 
 ## Complete Example

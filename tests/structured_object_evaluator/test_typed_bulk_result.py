@@ -163,6 +163,38 @@ def test_documents_match_each_document():
     assert {d.matched for d in documents} == {True, False}
 
 
+def test_document_verdict_uses_the_schemas_match_threshold():
+    class Strict(StructuredModel):
+        match_threshold = 0.95
+        name: str = ComparableField(threshold=0.5)
+
+    evaluator = BulkStructuredModelEvaluator(target_schema=Strict, keep_documents=True)
+    evaluator.update(Strict(name="banana"), Strict(name="banane"), doc_id="near")
+    evaluator.update(Strict(name="banana"), Strict(name="banana"), doc_id="same")
+    near, same = evaluator.compute().documents
+    assert 0.5 < near.overall_score < 0.95
+    assert (near.matched, same.matched) == (False, True)
+
+
+def test_reset_clears_the_documents():
+    evaluator = run()
+    evaluator.reset()
+    assert evaluator.compute().documents == []
+    evaluator.update(*PAIRS[0][1:], doc_id="again")
+    assert [d.doc_id for d in evaluator.compute().documents] == ["again"]
+
+
+def test_save_metrics_writes_the_documents(tmp_path):
+    evaluator = run()
+    path = tmp_path / "metrics.json"
+    evaluator.save_metrics(str(path))
+    saved = json.loads(path.read_text())["documents"]
+    assert [d["doc_id"] for d in saved] == ["good", "city", "bad"]
+    assert [d["overall_score"] for d in saved] == [
+        d.overall_score for d in evaluator.compute().documents
+    ]
+
+
 def test_documents_are_none_unless_requested():
     evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
     evaluator.update(invoice(), invoice())

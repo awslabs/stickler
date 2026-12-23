@@ -14,6 +14,27 @@ Each release links to full notes on the
 
 ### Added
 
+- **A union field round-trips through JSON Schema.** `to_json_schema()` writes
+  `Union[int, str]` as `"type": ["integer", "string"]` and a union with a
+  mapping or list arm as `anyOf`, on its own and as a list element at any
+  depth. Upgrade note: these were written as `"type": "string"` with a
+  `UserWarning`, or with none inside a nested list, and the rebuilt model
+  rejected values the original accepts. A union with a tuple arm, a list of
+  models as an arm, or an arm JSON Schema has no type for is still a string and
+  still warns, now inside a nested list too. `from_json_schema()` also ignores
+  `alias` beside `anyOf`, as it does beside a type, instead of raising
+  ([#426](https://github.com/awslabs/stickler/issues/426)).
+
+- **A fixed-length `Tuple` field round-trips through JSON Schema.**
+  `to_json_schema()` writes it as an array with `prefixItems`, `minItems` and
+  `maxItems`, and `from_json_schema()` reads `prefixItems` with no `items`
+  schema as `Tuple[...]`. This covers a tuple in a list or in another tuple.
+  Upgrade note: such a field was written as `"type": "string"` with a
+  `UserWarning`, and the model rebuilt from it rejected the tuple. A tuple of
+  any length, or with an element JSON Schema has no type for, is still written
+  that way. Read by `from_json_schema()`, `prefixItems` alone used to raise
+  "Array type must specify 'items' schema"
+  ([#636](https://github.com/awslabs/stickler/issues/636)).
 - **`stickler.evaluate()` returns a typed `EvalResult` with the same shape for
   every document.** New: `fields` (every path in the model, typed),
   `field_comparisons`, `failures`, `overall`, `aggregate`, `doc_id`, and
@@ -57,6 +78,9 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Strict clustering keeps generated error IDs separate from real groups.**
+  Upgrade note: scores may decrease when a correctly classified page has a
+  group ID like `ERROR_ROW_0` that previously matched an error ID (#768).
 - **Packet ordering counts only documents present in the data.** Upgrade note:
   scores can decrease when a categorical `group_id` retains unused categories
   after filtering. Each absent document previously earned a perfect ordering
@@ -104,6 +128,11 @@ Each release links to full notes on the
   start with a text block**, as with a reasoning model that sends
   `reasoningContent` first. The verdict is read from the reply's text blocks; a
   reply with none still raises, now as a `ValueError` that says so.
+- **The HTML report shows the `document_files` gallery when there is no
+  `individual_results_jsonl_path`.** The gallery was in the page but hidden,
+  and the button that reveals it needs per-document results. Images are now
+  visible, and PDFs are links to the copied files
+  ([#782](https://github.com/awslabs/stickler/issues/782)).
 - `field_comparisons` reports a top-level or nested-model field whose pair
   cannot be compared (a scalar against a list or a dict, or two objects the
   field cannot score as one) as `match: False` with reason `not comparable`,

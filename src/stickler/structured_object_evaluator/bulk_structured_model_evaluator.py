@@ -58,8 +58,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_COUNT_KEYS = frozenset({"tp", "fp", "tn", "fn", "fd", "fa"})
-
+_CM_COUNT_KEYS = ("tp", "fp", "tn", "fn", "fd", "fa")
 
 # Keys under which replacing a non-finite float with null would change replay
 # semantics. Confidence strings still fail validation, and bbox strings still
@@ -683,7 +682,7 @@ class BulkStructuredModelEvaluator:
         # Accumulate overall metrics
         if "overall" in cm_result:
             for metric_name, value in cm_result["overall"].items():
-                if metric_name in _COUNT_KEYS and isinstance(value, (int, float)):
+                if isinstance(value, (int, float)) and metric_name in _CM_COUNT_KEYS:
                     self._confusion_matrix["overall"][metric_name] += value
 
         # Accumulate field-level metrics with proper path handling
@@ -714,7 +713,6 @@ class BulkStructuredModelEvaluator:
                 continue
             current_path = _join_path(path_prefix, field_name)
 
-            # Counts written straight on the node, as hand-built results have them.
             self._accumulate_single_field_metrics(current_path, field_data)
 
             if isinstance(field_data.get("overall"), dict):
@@ -745,14 +743,14 @@ class BulkStructuredModelEvaluator:
         self, field_path: str, metrics: Dict[str, Any]
     ) -> None:
         """
-        Accumulate metrics for a single field path.
+        Accumulate the confusion counts in ``metrics``, ignoring its other keys.
 
         Args:
             field_path: Dotted path to the field (e.g., 'transactions.date')
-            metrics: Dictionary holding the counts. Other keys are ignored.
+            metrics: Node to read counts from; no entry is created if it has none
         """
         for metric_name, value in metrics.items():
-            if metric_name in _COUNT_KEYS and isinstance(value, (int, float)):
+            if metric_name in _CM_COUNT_KEYS and isinstance(value, (int, float)):
                 self._confusion_matrix["fields"][field_path][metric_name] += value
 
     @staticmethod
@@ -811,8 +809,9 @@ class BulkStructuredModelEvaluator:
         )
 
         field_metrics = {}
-        field_paths = set(self._confusion_matrix["fields"].keys())
-        field_paths.update(self._field_score_sums.keys())
+        field_paths = dict.fromkeys(
+            (*self._confusion_matrix["fields"], *self._field_score_sums)
+        )
         for field_path in field_paths:
             field_cm_dict = dict(self._confusion_matrix["fields"].get(field_path, {}))
             field_derived = self._calculate_derived_metrics(field_cm_dict)
