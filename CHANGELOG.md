@@ -107,6 +107,11 @@ Each release links to full notes on the
   counts as misclassified. Numeric predicted group ids and categorical label
   columns with different categories now return a score instead of raising
   `TypeError`.
+- A class now warns when it is defined if a field holds an object whose
+  `required_match` fields are not applied: a `Union` arm, a `Dict` value, a
+  `List[List[...]]`, or a list that mixes objects with other values. The
+  fields were ignored with no message. Scores do not change
+  ([#678](https://github.com/awslabs/stickler/issues/678)).
 - HTML report results now include rendered image and PDF galleries in
   `sections_included`, so the report summary counts them.
 - **Extra fields on `List[StructuredModel]` elements count as false alarms in
