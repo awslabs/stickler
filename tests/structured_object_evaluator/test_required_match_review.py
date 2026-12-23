@@ -18,9 +18,14 @@ import pytest
 
 from stickler.algorithms.hungarian import HungarianMatcher
 from stickler.comparators import NumericComparator
+from stickler.comparators.base import BaseComparator
+from stickler.comparators.exact import ExactComparator
 from stickler.structured_object_evaluator import ComparableField, StructuredModel
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
+)
+from stickler.structured_object_evaluator.models.hungarian_helper import (
+    HungarianHelper,
 )
 
 from .test_required_match import (
@@ -401,3 +406,60 @@ def test_matcher_with_every_pair_excluded_pairs_nothing(m, n):
 
     assert metrics["matched_pairs"] == []
     assert (metrics["tp"], metrics["fd"], metrics["fn"], metrics["fa"]) == (0, 0, m, n)
+
+
+# a vetoed pair is not scored
+
+
+class CountingComparator(ExactComparator):
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    def _compare(self, value1, value2) -> float:
+        self.calls += 1
+        return super()._compare(value1, value2)
+
+
+@pytest.mark.parametrize(
+    "gt_labels, pred_labels, allowed_pairs",
+    [("a", "b", 0), ("ab", "xy", 0), ("ab", "ax", 1), ("aa", "aa", 4)],
+)
+def test_only_allowed_pairs_are_scored_when_matching(
+    gt_labels, pred_labels, allowed_pairs
+):
+    counting = CountingComparator()
+
+    class Row(StructuredModel):
+        label: str = exact(required_match=True)
+        note: str = ComparableField(comparator=counting)
+
+    HungarianHelper().get_complete_matching_info(
+        [Row(label=label, note="n") for label in gt_labels],
+        [Row(label=label, note="n") for label in pred_labels],
+    )
+
+    assert counting.calls == allowed_pairs
+
+
+class BrokenComparator(BaseComparator):
+    def __init__(self, score):
+        super().__init__()
+        self.score = score
+
+    def _compare(self, value1, value2) -> float:
+        return self.score
+
+
+@pytest.mark.parametrize("score", [float("nan"), float("-inf"), -0.5])
+@pytest.mark.parametrize("size", [1, 2])
+def test_an_invalid_required_score_raises_instead_of_vetoing(score, size):
+    class Row(StructuredModel):
+        label: str = ComparableField(
+            comparator=BrokenComparator(score), required_match=True
+        )
+
+    rows = [Row(label="a")] * size
+
+    with pytest.raises(ValueError, match="BrokenComparator on Row.label returned"):
+        HungarianHelper().get_complete_matching_info(rows, rows)

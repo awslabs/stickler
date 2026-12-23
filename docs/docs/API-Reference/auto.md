@@ -56,6 +56,11 @@ result.explain()["invoice_id"]
  'raw_similarity': 0.0}
 ```
 
+When a field with some similarity still scores `0.0`, the entry also has a `verdict` naming the
+threshold that caused it, such as `'raw 0.56 < threshold 0.85 -> clipped to 0.0'`. A list of models
+is not clipped at its own `threshold`, so its verdict names what did apply: the items' own field
+thresholds, or their `match_threshold` when the list sets `clip_under_threshold`.
+
 `required_match` is `True` only for a `StructuredModel` field that sets it
 ([Evaluation](../Guides/Evaluation/README.md#how-each-parameter-affects-scoring)). It is never inferred.
 
