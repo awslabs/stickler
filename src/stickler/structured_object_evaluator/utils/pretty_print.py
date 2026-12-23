@@ -120,21 +120,6 @@ def _format_percentage(value: float) -> str:
     return f"{value * 100:.2f}%"
 
 
-def _format_float(value: float, precision: int = 4) -> str:
-    """
-    Format a float value with specified precision.
-
-    Args:
-        value: Float value to format
-        precision: Number of decimal places
-
-    Returns:
-        str: Formatted float string
-    """
-    format_str = f"{{:.{precision}f}}"
-    return format_str.format(value)
-
-
 def _create_bar(value: float, width: int = 20, use_color: bool = True) -> str:
     """
     Create a visual bar representing a value between 0 and 1.
