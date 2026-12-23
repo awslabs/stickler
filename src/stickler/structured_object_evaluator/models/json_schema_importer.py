@@ -42,7 +42,6 @@ from .field_converter import (
     _nested_model_comparator_threshold,
     _nested_model_keys_warning,
     _raise_comparator_threshold,
-    _stacklevel_outside_stickler,
 )
 from .model_factory import ModelFactory
 from .optional_annotation import is_union, unwrap_optional
@@ -51,6 +50,7 @@ from .threshold_rule import (
     as_threshold,
     is_valid_threshold,
     match_threshold_error,
+    stacklevel_outside,
     threshold_error,
 )
 
@@ -850,7 +850,7 @@ class JsonSchemaImporter:
                         else None,
                     ),
                     UserWarning,
-                    stacklevel=_stacklevel_outside_stickler(),
+                    stacklevel=stacklevel_outside(),
                 )
             adopted = not stated and comparator_threshold is not None
             if named is not None:
@@ -1179,7 +1179,7 @@ class JsonSchemaImporter:
                     spelling=SCHEMA,
                 ),
                 UserWarning,
-                stacklevel=_stacklevel_outside_stickler(),
+                stacklevel=stacklevel_outside(),
             )
             kept = {key: value for key, value in config.items() if key != "threshold"}
             if kept:
@@ -1368,14 +1368,11 @@ class JsonSchemaImporter:
         source: FieldInfo,
         *,
         field_path: str = "",
-        comparator=None,
-        comparator_name: Optional[str] = None,
+        comparator,
         threshold: Optional[float],
         weight: float,
         clip_under_threshold: Optional[bool],
     ) -> FieldInfo:
-        if comparator is None:
-            comparator = create_comparator(comparator_name, {})
         default = ... if source.is_required() else source.default
         source_extra = source.json_schema_extra
         examples = source.examples

@@ -13,6 +13,8 @@ Stickler gives you fine-grained control over how every field in your structured 
 
 Inference and JSON Schema infer differently, not as two steps of one workflow — see [Choosing a Configuration Path](../../Getting-Started/choosing-a-configuration-path.md).
 
+Both work with `stickler.evaluate(gt, pred)`: a `StructuredModel` is scored exactly as you configured it. It returns a typed result you can print, query by field and save. See [Result Objects](../../API-Reference/results.md).
+
 !!! tip "Evaluating a test set?"
     If you need to evaluate many document pairs (not just one), use **`BulkStructuredModelEvaluator`** — it handles streaming aggregation, progress reporting, and metrics export. See the [Bulk Evaluation](bulk-evaluation.md) guide.
 

@@ -6,8 +6,6 @@ from collections.abc import Set as abc_Set
 from decimal import Decimal
 from typing import Any, Dict, Optional
 
-import numpy as np
-
 from stickler.comparators.base import BaseComparator
 from stickler.utils.canonical import canonicalize_json_sorted
 
@@ -41,8 +39,7 @@ class ExactComparator(BaseComparator):
 
     Args:
         threshold: Similarity threshold (default 1.0). Since this comparator
-            only returns 0.0 or 1.0, values below 1.0 effectively accept any
-            non-null value as a match.
+            only returns 0.0 or 1.0, any value above 0.0 gives the same verdict.
         case_sensitive: If True (default), comparison distinguishes case.
             If False, uses ``str.casefold()`` for Unicode-aware case folding.
 
@@ -108,9 +105,8 @@ class ExactComparator(BaseComparator):
         # iteration order, which depends on PYTHONHASHSEED and on how the set was
         # built, so two equal sets scored 0.0 or 1.0 from one run to the next.
         # BOTH sides, for the same reason as the mapping branch above.
-        # Each member keeps its type, so `1`, `1.0` and `True` stay as far apart
-        # as they are when compared as scalars; plain set equality would merge
-        # them, because it uses `==`.
+        # Compare members by their text and retain the type for non-strings.
+        # Plain set equality merges members such as 1, 1.0 and True.
         if isinstance(str1, abc_Set) and isinstance(str2, abc_Set):
             fold = not self.case_sensitive
             left = {_normalize_member(value, fold) for value in str1}
@@ -136,50 +132,45 @@ class ExactComparator(BaseComparator):
         return f"ExactComparator({', '.join(parts)})"
 
 
-def _normalize_member(value: Any, fold: bool) -> tuple:
+def _normalize_member(value: Any, fold: bool, *, tuple_context: bool = False) -> tuple:
     """Make one set member comparable without depending on iteration order.
 
-    Returns ``(type, value)`` so that members Python treats as equal but that
-    are written differently, such as ``1``, ``1.0`` and ``True``, stay distinct.
-    A string is case-folded when ``fold`` is set. A nested set becomes a
-    frozenset of normalised members, so it is both order-independent and folded.
-    A NaN becomes one marker per family. NumPy NaNs outside the float family keep their
-    concrete type even when their scalar text matches: np.float16 and
-    np.float32 NaNs compare equal as scalars and differ as set members.
-    Python float NaNs and their subclasses share the missing-value marker.
-    Decimal NaNs keep their sign and payload.
+    String members use their text, and non-strings also retain their type:
+    1 and Fraction(1) have the same text but distinct keys. String items
+    inside tuples, including nested sets, use their printed representation.
+    Nested sets remain order-independent. Text keys are folded on request.
+    NumPy NaNs outside the float family retain their concrete type even when
+    their scalar text matches. Python float NaNs and their subclasses share
+    a marker. Decimal NaNs keep their sign and payload.
     """
     if isinstance(value, abc_Set):
-        return (frozenset, frozenset(_normalize_member(item, fold) for item in value))
+        return (
+            frozenset,
+            frozenset(
+                _normalize_member(item, fold, tuple_context=tuple_context)
+                for item in value
+            ),
+        )
     if isinstance(value, tuple):
-        return (type(value), tuple(_normalize_member(item, fold) for item in value))
-    if fold and isinstance(value, str):
-        return (str, value.casefold())
-    if _is_nan(value):
-        # A float NaN is absent under the shared policy (BaseComparator.compare),
-        # and two absent values score 1.0. A set tests membership with ==, and
-        # NaN != NaN, so give each NaN family one marker for its members.
-        # Keep numpy families distinct even when their printed text is "nan".
-        if isinstance(value, float):
-            # np.float64 subclasses float, so the two read as one absent value.
-            return (float, "nan")
-        if isinstance(value, Decimal):
-            # The text keeps -NaN and NaN123 apart from NaN, as the scalar does.
-            return (Decimal, str(value))
-        return (type(value), "nan")
-    return (type(value), value)
-
-
-def _is_nan(value: Any) -> bool:
-    """A NaN of any real-number type: a Python float, a numpy float scalar or 0-d
-    array, or a ``Decimal``. ``isinstance(value, float)`` misses the last two
-    families, as it misses ``np.float32`` everywhere else.
-    """
-    if isinstance(value, float):
-        return math.isnan(value)
-    if isinstance(value, Decimal):
-        return value.is_nan()
-    dtype = getattr(value, "dtype", None)
-    if getattr(value, "ndim", None) == 0 and getattr(dtype, "kind", None) == "f":
-        return bool(np.isnan(value))
-    return False
+        return (
+            type(value),
+            tuple(_normalize_member(item, fold, tuple_context=True) for item in value),
+        )
+    if isinstance(value, str):
+        # Every str is keyed by its text, a str subclass too. The scalar path
+        # runs str() and compares the result, so a StrEnum member and an
+        # np.str_ equal their plain string there. The str-mixin enum does not:
+        # its str() is "SE.A", so its text already keeps it apart.
+        # A tuple prints the repr of its contents, including strings inside
+        # nested sets. Preserve that context through each container.
+        text = repr(value) if tuple_context else str(value)
+        return (str, text.casefold() if fold else text)
+    if isinstance(value, float) and math.isnan(value):
+        # np.float64 subclasses float; both are absent under the shared policy.
+        return (float, "nan")
+    if isinstance(value, Decimal) and value.is_nan():
+        # Keep the sign and payload, including for Decimal subclasses.
+        return (Decimal, str(value))
+    # Other NumPy NaNs already print as "nan", retaining their concrete type.
+    text = str(value)
+    return (type(value), text.casefold() if fold else text)

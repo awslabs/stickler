@@ -126,3 +126,27 @@ def test_filtering_out_children_preserves_parent_classification(
     assert ("owner [aggregate]" in output) is show_aggregates
     assert "city" not in output
     assert "people" not in output
+
+
+@pytest.mark.parametrize("show_aggregates", [False, True])
+def test_long_aggregate_label_keeps_numeric_columns_aligned(show_aggregates, capsys):
+    class Invoice(StructuredModel):
+        billing_contact_details: Address
+        reference: str
+
+    invoice = Invoice(billing_contact_details=Address(city="London"), reference="INV-1")
+    result = invoice.compare_with(
+        invoice, include_confusion_matrix=True, evaluator_format=True
+    )
+    pretty_print.print_confusion_matrix(
+        result, show_aggregates=show_aggregates, use_color=False
+    )
+    lines = capsys.readouterr().out.splitlines()
+    label = "billing_contact_details" + (" [aggregate]" if show_aggregates else "")
+    width = len(label)
+    header = next(line for line in lines if line.startswith("Field "))
+    aggregate_row = next(line for line in lines if line.startswith(label))
+    leaf_row = next(line for line in lines if line.startswith("reference "))
+    assert header.startswith(f"{'Field':<{width}} {'TP':>6}")
+    assert aggregate_row.startswith(f"{label:<{width}} {1:>6}")
+    assert leaf_row.startswith(f"{'reference':<{width}} {1:>6}")
