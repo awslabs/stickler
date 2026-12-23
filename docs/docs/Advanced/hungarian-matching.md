@@ -104,7 +104,9 @@ class Transaction(StructuredModel):
     description: str = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.7, weight=2.0
     )
-    amount: float = ComparableField(threshold=0.9, weight=1.0)
+    amount: float = ComparableField(
+        comparator=NumericComparator(), threshold=0.9, weight=1.0
+    )
 
     match_threshold = 0.8  # Controls Hungarian recursion gating
 
@@ -138,30 +140,30 @@ class Account(StructuredModel):
 | GT | Pred | Similarity | >= 0.8? |
 |----|------|-----------|---------|
 | GT[0] | Pred[0] | 0.860 | Yes |
-| GT[0] | Pred[1] | 0.137 | No |
-| GT[0] | Pred[2] | 0.154 | No |
-| GT[1] | Pred[0] | 0.130 | No |
-| GT[1] | Pred[1] | 0.572 | No |
-| GT[1] | Pred[2] | 0.135 | No |
-| GT[2] | Pred[0] | 0.097 | No |
-| GT[2] | Pred[1] | 0.056 | No |
-| GT[2] | Pred[2] | 0.124 | No |
+| GT[0] | Pred[1] | 0.070 | No |
+| GT[0] | Pred[2] | 0.088 | No |
+| GT[1] | Pred[0] | 0.103 | No |
+| GT[1] | Pred[1] | 0.544 | No |
+| GT[1] | Pred[2] | 0.051 | No |
+| GT[2] | Pred[0] | 0.030 | No |
+| GT[2] | Pred[1] | 0.022 | No |
+| GT[2] | Pred[2] | 0.091 | No |
 
 ### Step 2: Optimal Assignment
 
 The Hungarian algorithm produces:
 
 - GT[0] -> Pred[0]: 0.860
-- GT[1] -> Pred[1]: 0.572
-- GT[2] -> Pred[2]: 0.124
+- GT[1] -> Pred[1]: 0.544
+- GT[2] -> Pred[2]: 0.091
 
 ### Step 3: Classification
 
 | Pair | Similarity | vs. threshold (0.8) | Classification | Nested analysis |
 |------|-----------|---------------------|---------------|----------------|
 | GT[0] -> Pred[0] | 0.860 | Above | **TP** | Yes |
-| GT[1] -> Pred[1] | 0.572 | Below | **FD** | No |
-| GT[2] -> Pred[2] | 0.124 | Below | **FD** | No |
+| GT[1] -> Pred[1] | 0.544 | Below | **FD** | No |
+| GT[2] -> Pred[2] | 0.091 | Below | **FD** | No |
 
 **Result:** TP=1, FD=2, FN=0, FA=0
 
@@ -174,8 +176,8 @@ The list's score is the sum of the pair scores over the longer list's length ([S
 | Pair | Pairing similarity | Pair score |
 |------|-------------------|-----------|
 | GT[0] -> Pred[0] | 0.860 | 0.667 (`description` 0.579 is below 0.7, so it contributes 0.0) |
-| GT[1] -> Pred[1] | 0.572 | 0.500 |
-| GT[2] -> Pred[2] | 0.124 | 0.000 |
+| GT[1] -> Pred[1] | 0.544 | 0.500 |
+| GT[2] -> Pred[2] | 0.091 | 0.000 |
 
 `field_scores["transactions"]` = (0.667 + 0.5 + 0.0) / 3 = **0.3889**, and the account scores (2 x 1.0 + 3 x 0.3889) / 5 = 0.6333.
 
