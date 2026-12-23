@@ -11,6 +11,7 @@ The [AWS Intelligent Document Processing (IDP) Accelerator](https://github.com/a
 Extraction schemas change between document types, so keep the comparison rules in the schema, as `x-aws-stickler-*` extensions, rather than in Python:
 
 ```python
+import stickler
 from stickler import StructuredModel
 
 schema = {
@@ -42,7 +43,7 @@ IDPInvoice = StructuredModel.from_json_schema(schema)
 
 truth = IDPInvoice(invoice_number="INV-0042", invoice_date="2024-03-15", total_amount=None)
 extracted = IDPInvoice(invoice_number="INV-0042", invoice_date="March 15, 2024", total_amount=99.5)
-print(truth.compare_with(extracted)["field_scores"])
+print(stickler.evaluate(truth, extracted).field_scores)
 # {'invoice_number': 1.0, 'invoice_date': 1.0, 'total_amount': 0.0}
 ```
 
