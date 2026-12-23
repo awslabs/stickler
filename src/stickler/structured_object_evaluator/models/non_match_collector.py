@@ -72,33 +72,16 @@ class NonMatchCollector:
                 gt_val,
                 pred_val,
             )
-            # Handle null list cases
+            # One side is an empty or missing list: the helper writes FA entries
+            # for the prediction's items or FN entries for the ground truth's.
             if (
                 not scored_as_one_value
-                and (gt_val is None or (isinstance(gt_val, list) and len(gt_val) == 0))
-                and isinstance(pred_val, list)
-                and len(pred_val) > 0
+                and all(v is None or isinstance(v, list) for v in (gt_val, pred_val))
+                and bool(gt_val) != bool(pred_val)
             ):
-                # GT empty, pred has items → use helper for FA entries
-                null_non_matches = self.helper.process_null_cases(
-                    field_name, gt_val, pred_val
+                all_non_matches.extend(
+                    self.helper.process_null_cases(field_name, gt_val, pred_val)
                 )
-                all_non_matches.extend(null_non_matches)
-
-            elif (
-                not scored_as_one_value
-                and isinstance(gt_val, list)
-                and len(gt_val) > 0
-                and (
-                    pred_val is None
-                    or (isinstance(pred_val, list) and len(pred_val) == 0)
-                )
-            ):
-                # GT has items, pred empty → use helper for FN entries
-                null_non_matches = self.helper.process_null_cases(
-                    field_name, gt_val, pred_val
-                )
-                all_non_matches.extend(null_non_matches)
 
             elif (
                 not scored_as_one_value

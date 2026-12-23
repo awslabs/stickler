@@ -4,7 +4,7 @@ This guide covers testing conventions, patterns, and best practices for contribu
 
 ## Overview
 
-Stickler uses **pytest** as its testing framework with **coverage** for code coverage reporting. Tests run automatically on every push and pull request via GitHub Actions.
+Stickler uses **pytest** as its testing framework with **coverage** for code coverage reporting. Tests run on every pull request, and on pushes to `dev` and `main`, via GitHub Actions.
 
 > **Using pip + venv?** All commands below use `uv run`. If you installed with `pip install -e ".[dev]"`, run tools directly (e.g., `pytest` instead of `uv run pytest`).
 
@@ -14,7 +14,7 @@ Stickler uses **pytest** as its testing framework with **coverage** for code cov
 
 ```
 tests/
-├── structured_object_evaluator/   # Core evaluation tests (~80+ files)
+├── structured_object_evaluator/   # Core evaluation tests
 │   ├── test_structured_model.py           # StructuredModel functionality
 │   ├── test_comparators.py                # Comparator integration
 │   ├── test_integration.py                # End-to-end flows
@@ -223,11 +223,11 @@ assert result["field_scores"]["name"] == pytest.approx(0.923, rel=1e-3)
 ```python
 import pytest
 
-def test_type_error_on_invalid_input():
-    """Test that invalid types raise TypeError."""
-    comparator = NumericComparator()
-    with pytest.raises(TypeError):
-        comparator.compare("not a number", 42)
+def test_out_of_range_threshold_raises():
+    """Test that a threshold above 1.0 raises ValueError."""
+    with pytest.raises(ValueError):
+        class Model(StructuredModel):
+            name: str = ComparableField(threshold=85)
 ```
 
 ### Skip Conditions
@@ -238,7 +238,7 @@ import pytest
 # Skip if optional dependency not available
 @pytest.mark.skipif(
     not SEMANTIC_AVAILABLE,
-    reason="SemanticComparator requires sentence-transformers"
+    reason="SemanticComparator requires boto3"
 )
 def test_semantic_comparison():
     """Test semantic similarity comparison."""
@@ -376,12 +376,11 @@ uv run pytest tests/ --tb=long
 
 ## CI Integration
 
-Tests run automatically on every push and pull request via GitHub Actions.
+Tests run on every pull request, and on pushes to `dev` and `main`, via GitHub Actions.
 
 ### GitHub Actions Workflows
 
 1. **run_pytest.yaml** - Runs pytest with coverage
-   - Triggers on push and pull_request
    - Tests Python 3.10 to 3.14
    - Generates coverage report
 

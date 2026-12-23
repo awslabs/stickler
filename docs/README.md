@@ -71,7 +71,8 @@ The read-only `docs-check.yml` workflow
 runs for documentation, source, dependency, or checker-workflow changes and never
 deploys the site. Its `uv run --only-group docs` installs the docs group without
 installing the project; the regular test workflow runs
-the checker's tests.
+the checker's tests, and `tests/test_repo_markdown_links.py` checks relative links in
+Markdown outside `docs/docs`.
 
 ## Deployment
 

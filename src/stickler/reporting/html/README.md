@@ -123,6 +123,8 @@ result = reporter.generate_report(
 
 **Image mode** displays documents as static thumbnails, while **PDF mode** provides an interactive viewer with page navigation controls using PDF.js.
 
+With `individual_results_jsonl_path`, documents appear beside the metrics when you select a document and choose **Show Documents**. Without it, there is no document to select, so the gallery shows every image, or a link to every PDF.
+
 ### Viewing Reports with PDF Support
 
 For reports with PDF documents, it's recommended to serve the HTML file through a local web server to ensure proper PDF rendering:

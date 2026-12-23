@@ -10,7 +10,19 @@ This guide explains how to read and interpret the output of Stickler evaluations
 
 ## Result Structure
 
-A default call to `compare_with()` returns a dictionary with two keys:
+`stickler.evaluate()` returns a typed [`EvalResult`](../../API-Reference/results.md), the easiest way to read one document:
+
+```python
+result = stickler.evaluate(ground_truth, prediction)
+
+print(result)                         # verdict, what failed, every field
+result.failures                       # rows with expected, actual and reason
+result["billing.city"].f1             # one field, by path
+```
+
+`compare_with()` returns the same numbers as a dictionary, whose keys depend on the arguments. The rest of this page explains those numbers and shows the dictionary form.
+
+A default call returns two keys:
 
 ```python
 result = ground_truth.compare_with(prediction)
@@ -134,7 +146,7 @@ cm['aggregate']   tp=29  fd=1   P=0.9667  R=1.0000  F1=0.9831
 
     result.precision                                                 # 1.0
     result.overall_score                                             # 0.9667
-    result.confusion_matrix['aggregate']['derived']['cm_precision']  # 0.9667, per leaf
+    result.aggregate.precision                                       # 0.9667, per leaf
     ```
 
 #### Which node answers which question
@@ -238,6 +250,18 @@ Overall correctness, including correct identification of absent fields.
 
 ### Accessing Derived Metrics
 
+From `stickler.evaluate()`:
+
+```python
+result = stickler.evaluate(ground_truth, prediction)
+
+print(result.f1)                       # overall
+print(result.aggregate.f1)             # aggregate
+print(result["line_items.price"].f1)   # one field
+```
+
+From `compare_with()`:
+
 ```python
 result = ground_truth.compare_with(prediction, include_confusion_matrix=True)
 
@@ -260,6 +284,8 @@ For dataset-level weighted aggregation across many documents (`weighted_overall_
 ---
 
 ## Non-Match Analysis
+
+From `stickler.evaluate()`, start with `result.failures`: typed rows with the same keys for every failure. This section covers the `compare_with()` records, which `result.non_matches` also returns.
 
 When you pass `document_non_matches=True`, the result includes a `non_matches` list containing detailed information about every field that failed to match. This is the primary tool for debugging extraction errors.
 
@@ -321,6 +347,8 @@ For list fields (e.g., products, line items), non-match entries can be at the ob
 ---
 
 ## Field Comparisons
+
+`stickler.evaluate()` always includes these as typed rows in `result.field_comparisons`, with `schema_path` added.
 
 When you pass `document_field_comparisons=True`, the result includes a `field_comparisons` list documenting every individual field comparison -- both matches and non-matches. For a list there is one row per element of a primitive, dict or plain-model list, one row per leaf of a TP `StructuredModel` item, and one object row per FD, FN or FA item ([Reports](../../Advanced/classification-logic.md#list-contract)). Inside a list item, a nested list or object gets one row instead of being expanded, a [known gap](../../Advanced/classification-logic.md#list-contract).
 

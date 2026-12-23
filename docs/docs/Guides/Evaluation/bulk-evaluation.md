@@ -366,6 +366,8 @@ The threshold shown is the similarity one value needs to count as a match, not a
 
 To limit the width of document images, set `image_thumbnail_size` (pixels) on the `ReportConfig` you pass as `config`.
 
+With a JSONL file of individual results, a source document appears when you select it in the report. Without one, the report shows every image in `document_files`, or a link to every PDF.
+
 ---
 
 ## Complete Example

@@ -163,6 +163,12 @@ class EvaluationHTMLReporter:
         # Initialize content analyzer and visualization engine
         viz_engine = VisualizationEngine()
         
+        # Per-document results, if a JSONL path was provided. The page's script is
+        # embedded only when there are some.
+        individual_docs = None
+        if individual_results_jsonl_path and os.path.exists(individual_results_jsonl_path):
+            individual_docs = self._load_individual_results(individual_results_jsonl_path)
+
         # Generate sections
         sections = []
         section_generator = SectionGenerator(results, viz_engine)
@@ -176,7 +182,9 @@ class EvaluationHTMLReporter:
             sections.append(section_generator.generate_non_matches(config))
         
         if document_files:
-            sections.append(section_generator.generate_document_gallery(document_files, config))
+            sections.append(section_generator.generate_document_gallery(
+                document_files, config, interactive=bool(individual_docs)
+            ))
         
         if config.include_field_analysis:
             sections.append(section_generator.generate_field_analysis(config, model_schema))
@@ -189,12 +197,6 @@ class EvaluationHTMLReporter:
         if config.include_confusion_matrix:
             sections.append(section_generator.generate_confusion_matrix())
         
-
-        # Add individual document details section if JSONL path provided
-        individual_docs = None
-        if individual_results_jsonl_path and os.path.exists(individual_results_jsonl_path):
-            individual_docs = self._load_individual_results(individual_results_jsonl_path)
-
         # Build complete HTML
         html_content = self._build_html_document(
             sections=sections,

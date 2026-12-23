@@ -1,0 +1,296 @@
+"""The typed `EvalResult`: a fixed shape that agrees with the dict it is built from.
+
+Regenerate the schema snapshot after an intended change:
+    python tests/auto/test_typed_result.py
+"""
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, List, Optional
+
+import pytest
+from pydantic import BaseModel
+
+import stickler
+from stickler import ComparableField, EvalResult, StructuredModel
+from stickler.decisions import Noul
+from stickler.results import Counts, FieldComparison, FieldResult, derived_metrics
+
+DOCS = Path(__file__).resolve().parents[2] / "docs/docs/API-Reference"
+SCHEMA = DOCS / "eval-result.schema.json"
+
+
+class Address(StructuredModel):
+    street: str = ComparableField(threshold=0.8)
+    city: str = ComparableField(threshold=0.9)
+
+
+class Item(StructuredModel):
+    match_threshold = 0.5
+    name: str = ComparableField(threshold=0.9)
+    qty: int = ComparableField(threshold=1.0)
+    origin: Optional[Address] = ComparableField(default=None, threshold=0.4)
+
+
+class Order(StructuredModel):
+    vendor: str = ComparableField(threshold=0.8, weight=2.0)
+    billing: Optional[Address] = ComparableField(default=None)
+    items: List[Item] = ComparableField(default=[])
+
+
+HOME = {"street": "12 Main Street", "city": "Boston"}
+
+
+def order(**changes) -> Order:
+    data = {
+        "vendor": "Acme",
+        "billing": HOME,
+        "items": [{"name": "cable", "qty": 5}, {"name": "lamp", "qty": 1}],
+    }
+    return Order.from_json({**data, **changes})
+
+
+@pytest.fixture
+def result() -> EvalResult:
+    """One wrong nested value, one missing item, one undeclared key."""
+    return stickler.evaluate(
+        order(),
+        order(
+            billing={**HOME, "city": "Denver"},
+            items=[{"name": "cable", "qty": 5}],
+            surprise="x",
+        ),
+        doc_id="o-1",
+    )
+
+
+def schema_text() -> str:
+    schema = EvalResult.model_json_schema(mode="serialization")
+    return json.dumps(schema, indent=2) + "\n"
+
+
+# --- agreement with the dict -------------------------------------------------
+
+
+def test_typed_numbers_equal_the_dict(result):
+    cm = result.raw["confusion_matrix"]
+    for name in ("overall", "aggregate"):
+        counts = getattr(result, name)
+        assert {k: cm[name][k] for k in counts.model_dump()} == counts.model_dump()
+        assert counts.f1 == cm[name]["derived"]["cm_f1"]
+        assert counts.precision == cm[name]["derived"]["cm_precision"]
+        assert counts.recall == cm[name]["derived"]["cm_recall"]
+        assert counts.accuracy == cm[name]["derived"]["cm_accuracy"]
+    assert result.f1 == result.overall.f1
+    for name, score in result.raw["field_scores"].items():
+        assert result[name].threshold_applied_score == score
+    city = cm["fields"]["billing"]["fields"]["city"]
+    assert result["billing.city"].overall.fd == city["overall"]["fd"] == 1
+
+
+def test_raw_keeps_its_keys(result):
+    """Rows are requested for the typed result, and must not leak into `raw`."""
+    assert "field_comparisons" not in result.raw
+    assert "non_matches" not in result.raw
+
+
+def test_undeclared_keys_count_in_overall_only(result):
+    declared = sum(f.overall.fa for p, f in result.fields.items() if "." not in p)
+    assert (result.overall.fa, declared) == (1, 0)
+
+
+@pytest.mark.parametrize("recall_with_fd,recall", [(False, 0.5), (True, 0.25)])
+def test_derived_metrics(recall_with_fd, recall):
+    got = derived_metrics(tp=1, fp=3, fn=1, tn=0, fd=2, recall_with_fd=recall_with_fd)
+    assert (got["cm_precision"], got["cm_recall"]) == (0.25, recall)
+    assert set(derived_metrics(0, 0, 0, 0).values()) == {0.0}
+
+
+# --- fixed shape -------------------------------------------------------------
+
+
+def test_every_declared_path_is_present_without_data():
+    empty = stickler.evaluate(order(billing=None, items=[]), order(billing=None, items=[]))
+    full = stickler.evaluate(order(), order())
+    assert list(empty.fields) == list(full.fields)
+    city = empty["billing.city"]
+    assert city.threshold_applied_score is None
+    assert city.overall == Counts()
+    assert (city.kind, city.threshold) == ("value", 0.9)
+
+
+def test_kind_comes_from_the_model(result):
+    kinds = {p: result[p].kind for p in ("vendor", "billing", "items", "items.qty")}
+    assert kinds == {
+        "vendor": "value",
+        "billing": "object",
+        "items": "list",
+        "items.qty": "value",
+    }
+
+
+def test_a_path_found_only_in_the_data_is_kept():
+    class Note(StructuredModel):
+        text: str = ComparableField()
+
+    class Holder(StructuredModel):
+        value: Any = ComparableField(default=None)
+        after: str = ComparableField(default="a")
+
+    result = stickler.EvalResult(
+        Holder(value=Note(text="a")).compare_with(
+            Holder(value=Note(text="b")), include_confusion_matrix=True
+        ),
+        stickler.eval_for(Holder),
+    )
+    assert list(result.fields) == ["value", "value.text", "after"]
+    assert result["value.text"].kind is None
+
+
+def test_fields_inside_a_list_have_counts_and_no_score():
+    items = [{"name": "cable", "qty": 5, "origin": HOME}]
+    result = stickler.evaluate(order(items=items), order(items=items))
+    for path in ("items.name", "items.origin", "items.origin.city"):
+        assert result[path].threshold_applied_score is None
+        assert result[path].overall.tp == 1
+
+
+@pytest.mark.parametrize("answer", [None, {"type": "noul", "noul": 0.9}])
+def test_an_unasked_decision_has_no_score(answer):
+    class Ticket(StructuredModel):
+        title: str = ComparableField()
+        urgent: Optional[bool] = Noul()
+
+    unasked = Ticket.from_json({"title": "t", "urgent": None})
+    predicted = Ticket.from_json({"title": "t", "urgent": answer})
+    raw = unasked.compare_with(predicted, include_confusion_matrix=True)
+    result = EvalResult(raw, stickler.eval_for(Ticket))
+    assert "urgent" not in result.field_scores
+    assert result["urgent"].threshold_applied_score is None
+
+
+# --- finding things ----------------------------------------------------------
+
+
+def test_failures(result):
+    assert [(r.expected_key, r.expected_value) for r in result.failures] == [
+        ("billing.city", "Boston"),
+        ("items[1]", {"name": "lamp", "qty": 1, "origin": None}),
+    ]
+    assert result.failures[1].actual_key is None
+    assert result.failures[1].schema_path == "items"
+
+
+def test_every_row_points_at_a_field(result):
+    assert {r.schema_path for r in result.field_comparisons} <= set(result.fields)
+
+
+def test_a_mistyped_path_suggests_the_closest(result):
+    with pytest.raises(KeyError, match="Did you mean 'billing.city'"):
+        result["billing.cty"]
+    assert "billing.city" in result
+    assert "billing.cty" not in result
+
+
+def test_print_points_at_wrong_values_failures_cannot_show():
+    """The engine gives an object inside a list item one row, matched as a whole."""
+    items = [{"name": "cable", "qty": 5, "origin": HOME}]
+    wrong = [{**items[0], "origin": {**HOME, "city": "Denver"}}]
+    result = stickler.evaluate(order(items=items), order(items=wrong))
+    assert result.failures == []
+    assert result.non_matches
+    assert "items.origin: matched, but holds wrong values" in str(result)
+    assert "holds wrong values" not in str(stickler.evaluate(order(), order()))
+
+
+def test_print_caps_long_failure_lists():
+    many = [{"name": f"part {i:04d}", "qty": i} for i in range(15)]
+    text = str(stickler.evaluate(order(items=many), order(items=[])))
+    assert "failures: " in text
+    assert "more in result.failures" in text
+
+
+def test_repr_stays_one_line(result):
+    assert repr(result).startswith("EvalResult(overall_score=")
+    assert "\n" not in repr(result)
+
+
+# --- saving and compatibility ------------------------------------------------
+
+
+def test_json_round_trip(result):
+    loaded = EvalResult.model_validate_json(result.model_dump_json())
+    assert loaded.model_dump() == result.model_dump()
+    assert str(loaded) == str(result)
+    assert loaded.failures == result.failures
+
+
+def test_a_missing_object_saves_as_json():
+    """`json.dumps` of the dict form raises here: it holds the live model."""
+    result = stickler.evaluate(order(), order(billing=None))
+    assert json.loads(result.model_dump_json())["fields"]["billing"]["overall"]["fn"]
+
+
+@pytest.mark.parametrize("name", ["raw", "confusion_matrix", "non_matches", "explain"])
+def test_a_loaded_result_raises_instead_of_looking_empty(result, name):
+    loaded = EvalResult.model_validate_json(result.model_dump_json())
+    with pytest.raises(AttributeError, match="not saved with a result"):
+        value = getattr(loaded, name)
+        value()
+
+
+def test_results_stay_hashable_and_assignable(result):
+    assert len({result, result}) == 1
+    result.raw = {}
+    result.f1 = 0.5
+    result.confusion_matrix = {}
+    assert (result.raw, result.f1, result.confusion_matrix) == ({}, 0.5, {})
+
+
+# --- the published contract --------------------------------------------------
+
+
+def test_schema_snapshot():
+    assert SCHEMA.read_text(encoding="utf-8") == schema_text(), (
+        "The public result shape changed. If intended, run "
+        "`python tests/auto/test_typed_result.py` and review the diff."
+    )
+
+
+@pytest.mark.parametrize("model", [EvalResult, FieldResult, FieldComparison, Counts])
+def test_every_field_is_documented(model: type[BaseModel]):
+    fields = {**model.model_fields, **model.model_computed_fields}
+    assert [n for n, f in fields.items() if not f.description] == []
+
+
+def test_docs_page_examples_run():
+    """Every block runs, prints what the page shows and has the values it claims."""
+    page = (DOCS / "results.md").read_text(encoding="utf-8")
+    script = "\n".join(re.findall(r"```python\n(.*?)```", page, re.S))
+    script, claims = re.subn(
+        r"^(result.*?)  # (.+)$", r"assert (\1) == \2", script, flags=re.M
+    )
+    assert claims == 3
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    report = page.split("print(result)\n```\n\n```text\n")[1].split("\n```")[0]
+    assert done.stdout.startswith(report)
+
+
+@pytest.mark.parametrize("page", ["index.md", "Getting-Started/ultra-quick-start.md"])
+def test_reports_shown_in_the_guides_are_current(page):
+    text = (DOCS.parent / page).read_text(encoding="utf-8")
+    pairs = re.findall(
+        r"```python\n((?:(?!```).)*)```\n\n```text\n(EvalResult.*?)\n```", text, re.S
+    )
+    assert len(pairs) == 1
+    code, report = pairs[0]
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.stdout.rstrip() == report, done.stderr
+
+
+if __name__ == "__main__":
+    SCHEMA.write_text(schema_text(), encoding="utf-8")

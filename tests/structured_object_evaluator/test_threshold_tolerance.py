@@ -26,7 +26,6 @@ from stickler.algorithms.hungarian import HungarianMatcher
 from stickler.comparators.base import BaseComparator
 from stickler.structured_object_evaluator.models.comparison_info import (
     ComparableFieldConfig,
-    ComparisonInfo,
 )
 from stickler.structured_object_evaluator.models.metrics_helper import MetricsHelper
 from stickler.structured_object_evaluator.models.threshold_helper import (
@@ -357,6 +356,5 @@ class TestStandaloneGates:
         assert comparator.binary_compare("a", "b") == ((1, 0) if matches else (0, 1))
 
         kept = score if matches else 0.0
-        for config_cls in (ComparisonInfo, ComparableFieldConfig):
-            config = config_cls(_FixedScore(score), threshold=THRESHOLD)
-            assert config.compare("a", "b") == kept
+        config = ComparableFieldConfig(_FixedScore(score), threshold=THRESHOLD)
+        assert config.compare("a", "b") == kept
