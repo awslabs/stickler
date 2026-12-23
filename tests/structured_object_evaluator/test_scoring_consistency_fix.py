@@ -149,8 +149,6 @@ class TestScoringConsistencyFix:
         )
 
 
-        # The fix ensures list comparison uses threshold scores, not raw scores
-
     def test_expected_behavior_after_fix(self):
         """Test what we expect to happen after the scoring fix is applied."""
 
@@ -225,20 +223,15 @@ if __name__ == "__main__":
     print("\n📊 Testing individual scores...")
     test_instance.test_individual_invoice_scores_with_thresholds()
 
-    print("\n📊 Testing raw vs threshold-applied scores...")
-
     print("\n📊 Testing list vs individual comparison...")
     difference = test_instance.test_list_comparison_before_fix_demonstration()
 
     print("\n📊 Testing expected behavior after fix...")
-    success = test_instance.test_expected_behavior_after_fix()
+    test_instance.test_expected_behavior_after_fix()
 
     print("\n📊 Verifying confusion matrix unchanged...")
     test_instance.test_confusion_matrix_unchanged_by_fix()
 
     print("=" * 60)
-    if success:
-        print("✅ SCORING CONSISTENCY FIX: WORKING CORRECTLY")
-    else:
-        print("❌ SCORING CONSISTENCY FIX: STILL NEEDED")
+    print("✅ SCORING CONSISTENCY FIX: WORKING CORRECTLY")
     print("=" * 60)

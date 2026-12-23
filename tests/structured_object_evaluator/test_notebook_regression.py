@@ -160,7 +160,6 @@ def test_notebook_attributes_name_tp_count():
 
 
 if __name__ == "__main__":
-    # Run the debug test first to understand the structure
     print("\n" + "=" * 50)
 
     # Then run the actual test that should fail
