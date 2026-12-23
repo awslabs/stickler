@@ -104,9 +104,11 @@ Rows under a list, such as `line_items.sku`, count matched pairs of elements rat
 
 The `stickler` extra accepts any stickler 1.x, so the parts of stickler the evaluator reads are part of stickler's 1.x public contract:
 
-- `eval_for()`, and `evaluate()` and `explain()` on the spec it returns
+- `eval_for` and `aggregate_from_comparisons`, imported from `stickler`, and `ProcessEvaluation`, from `stickler.utils.process_evaluation`
+- `eval_for()` with its `match_threshold` and `weight_hints` keywords, and `evaluate()` and `explain()` on the spec it returns
 - `EvalResult`: `overall_score`, `matched`, `precision`, `recall`, `f1`, `field_scores` and `raw`
 - `raw["confusion_matrix"]["overall"]`: the `tp`, `fn`, `fd` and `fa` counts
+- `raw` without `prediction_raw` is plain JSON, so it can be saved and loaded
 - `aggregate_from_comparisons()` on those `raw` results without `prediction_raw`, and the `field_metrics` it returns
 
 Changing any of these needs a major version of stickler, or a release coordinated with Strands Evals. The [contract tests](https://github.com/awslabs/stickler/tree/dev/tests/integrations) enforce this.
