@@ -36,19 +36,3 @@ docs:
 # Build docs site (validates links and generates static site)
 docs-build:
 	$(MAKE) -C docs build
-
-# CI/CD version of lint that only checks but doesn't modify files
-# Used in CI pipelines to verify code quality without making changes
-lint-cicd:
-	@echo "Running code quality checks..."
-	@if ! uv run ruff check; then \
-		echo -e "$(RED)ERROR: Ruff linting failed!$(NC)"; \
-		echo -e "$(YELLOW)Please run 'make lint' locally to fix these issues.$(NC)"; \
-		exit 1; \
-	fi
-	@if ! uv run ruff format --check; then \
-		echo -e "$(RED)ERROR: Code formatting check failed!$(NC)"; \
-		echo -e "$(YELLOW)Please run 'make lint' locally to fix these issues.$(NC)"; \
-		exit 1; \
-	fi
-	@echo -e "$(GREEN)All code quality checks passed!$(NC)"
