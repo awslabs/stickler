@@ -6,10 +6,18 @@ sides, and blank against blank is a perfect match.
 """
 
 import json
+import threading
 from typing import Any, Dict, List, Optional, Union
 
 import pytest
-from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    model_serializer,
+    model_validator,
+)
 from pydantic.alias_generators import to_camel
 
 import stickler
@@ -180,6 +188,56 @@ class TestSerializeByAlias:
         line.sku = "A"
         line.tags["k"] = "A"
         assert result.non_matches == expected != []
+
+    @pytest.mark.parametrize("nested", [False, True])
+    @pytest.mark.parametrize("subclass", [False, True])
+    def test_a_value_that_cannot_be_copied_is_accepted(self, subclass, nested):
+        class Reply(StructuredModel):
+            total: str = ComparableField()
+            notes: List[str] = ComparableField(default_factory=list)
+            raw_response: Any = Field(default=None, exclude=True)
+            _lock: Any = PrivateAttr(default_factory=threading.Lock)
+
+        class SubReply(Reply):
+            pass
+
+        class Outer(BaseModel):
+            reply: Reply
+
+        def doc(total):
+            cls = SubReply if subclass else Reply
+            # A lock inside a container too: only the lock itself is shared.
+            reply = cls(total=total, notes=[total], raw_response=[threading.Lock()])
+            return reply, Outer(reply=reply) if nested else reply
+
+        (_, gt), (reply, pred) = doc("1"), doc("2")
+        result = stickler.evaluate(gt, pred)
+        reply.total = "1"
+        reply.notes[0] = "1"
+        path = "reply.total" if nested else "total"
+        assert result.fields[path].overall.fd == 1
+        assert path in [row["field_path"] for row in result.non_matches]
+
+    def test_a_model_that_refers_back_to_itself_is_accepted(self):
+        class Node(StructuredModel):
+            name: str = ComparableField()
+            parent: Any = Field(default=None, exclude=True)
+
+        def doc(name):
+            node = Node(name=name)
+            node.parent = {"child": node}
+            return node
+
+        copied = stickler.auto.facade._as_declared(doc("a"), Node)
+        assert copied.parent["child"] is copied
+
+    def test_prediction_raw_of_a_structured_model_keeps_its_own_keys(self):
+        class Address(StructuredModel):
+            model_config = ConfigDict(alias_generator=to_camel, serialize_by_alias=True)
+            zip_code: Optional[str] = ComparableField(default=None)
+
+        raw = stickler.evaluate(Address(zipCode="1"), Address(zipCode="2")).raw
+        assert raw["prediction_raw"] == {"zipCode": "2"}
 
     def test_a_serialization_alias_is_not_followed(self):
         class Code(StructuredModel):
@@ -396,7 +454,9 @@ class TestExcludedFieldsOfAStructuredModel:
         result = stickler.evaluate(gt, pred)
         assert result.field_scores == {"cred": 0.0}
         assert result.non_matches and "SECRET" not in str(result.non_matches)
-        assert result.field_comparisons and "SECRET" not in repr(result.field_comparisons)
+        assert result.field_comparisons and "SECRET" not in repr(
+            result.field_comparisons
+        )
         assert gt.cred.token == "SECRET-GT"
 
     def test_a_default_that_does_not_validate_is_not_read_back(self):

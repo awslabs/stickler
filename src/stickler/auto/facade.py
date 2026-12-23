@@ -18,6 +18,7 @@ For a batch loop, compile once with :func:`eval_for` and reuse the returned
 
 from __future__ import annotations
 
+import copy
 import difflib
 from functools import cached_property
 from typing import Any, Dict, FrozenSet, List, Literal, Optional, Type, Union
@@ -649,10 +650,11 @@ def _as_declared(value: StructuredModel, cls: Type[StructuredModel]) -> Structur
     """A copy of ``value`` as an instance of ``cls``, the class it is compared as.
 
     A copy, because ``EvalResult.non_matches`` is computed when first read, and
-    must not see what the caller did to ``value`` after ``evaluate()``. A field that only a subclass declares is dropped. Nothing is dumped and read
-    back, so aliases cannot blank a value.
+    must not see what the caller did to ``value`` after ``evaluate()``. A field
+    that only a subclass declares is dropped. Nothing is dumped and read back, so
+    aliases cannot blank a value.
     """
-    value = value.model_copy(deep=True)
+    value = _copied(value, {})
     if type(value) is cls:
         return value
     declared = cls.model_construct(
@@ -662,6 +664,42 @@ def _as_declared(value: StructuredModel, cls: Type[StructuredModel]) -> Structur
         declared.__dict__[name] = getattr(value, name)
     declared.__pydantic_extra__ = dict(value.__pydantic_extra__ or {})
     return declared
+
+
+def _copied(value: Any, seen: Dict[int, Any]) -> Any:
+    """A copy of ``value`` that shares only what cannot be copied.
+
+    ``model_copy(deep=True)`` raises on a model that holds a lock, a client or a
+    generator, in a private attribute or in a field. Private attributes are not
+    compared, so they are shared, and so is a field value ``deepcopy`` refuses.
+    ``seen`` maps ``id()`` to the copy, for a model that refers back to itself.
+    """
+    if id(value) in seen:
+        return seen[id(value)]
+    if isinstance(value, BaseModel):
+        copied = seen[id(value)] = value.model_copy()
+        for name, item in value.__dict__.items():
+            copied.__dict__[name] = _copied(item, seen)
+        if value.__pydantic_extra__:
+            copied.__pydantic_extra__ = {
+                name: _copied(item, seen)
+                for name, item in value.__pydantic_extra__.items()
+            }
+        return copied
+    if type(value) is list:
+        copied = seen[id(value)] = []
+        copied.extend(_copied(item, seen) for item in value)
+        return copied
+    if type(value) is dict:
+        copied = seen[id(value)] = {}
+        copied.update((key, _copied(item, seen)) for key, item in value.items())
+        return copied
+    if type(value) is tuple:
+        return tuple(_copied(item, seen) for item in value)
+    try:
+        return copy.deepcopy(value)
+    except Exception:  # whatever the value's own copy hooks raise
+        return value
 
 
 def _reportable(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
