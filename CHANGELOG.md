@@ -46,6 +46,13 @@ Each release links to full notes on the
 
 ### Changed
 
+- **Matching a list with `required_match` fields is faster.** A pair that a
+  required field vetoes is no longer scored, and each required field's
+  threshold is resolved once per class. Scores, counts and pairings do not
+  change ([#681](https://github.com/awslabs/stickler/issues/681)). Upgrade note:
+  a comparator on a required field that returns NaN or a negative score now
+  always raises `ValueError`. The Custom Comparators guide requires a score
+  between 0.0 and 1.0.
 - **`FuzzyComparator` raises `ValueError` for an unknown or non-string
   `method`.** Upgrade note: a config with a typo in `method` now fails to load.
   An unknown string used to score as `ratio`, but the Comparators guide's
