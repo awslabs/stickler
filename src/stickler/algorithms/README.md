@@ -99,6 +99,12 @@ Because these callers do not read the counts, a change to how `calculate_metrics
 classifies cannot move an evaluator score. It is a public API in its own right
 though, so a change there is still breaking for a direct caller.
 
+## Warnings about a pair
+
+`match()` and `calculate_metrics()` hold back what the comparator warns about
+each pair through `warn_if_kept()` and emit it only for the pairs they keep.
+Every caller gets this, whether or not it scores the kept pairs again.
+
 ## Design notes
 
 **One derivation, one return.** The method used to return from five places, one

@@ -48,12 +48,16 @@ result.explain()["invoice_id"]
  'threshold': 1.0,
  'weight': 1.0,
  'clip_under_threshold': True,
+ 'required_match': False,
  'source': 'name-token',
  'why': ['type:str -> LevenshteinComparator@0.7',
          'name-token:invoice_id -> ExactComparator@1.0'],
  'score': 0.0,
  'raw_similarity': 0.0}
 ```
+
+`required_match` is `True` only for a `StructuredModel` field that sets it
+([Evaluation](../Guides/Evaluation/README.md#how-each-parameter-affects-scoring)). It is never inferred.
 
 `why` is the ordered trail: the type signal fired first, then the name token overrode it. Calling
 `explain()` on the `EvalSpec` instead omits `score` and `raw_similarity`, since no pair has been

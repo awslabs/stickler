@@ -12,7 +12,7 @@ result = stickler.evaluate(ground_truth, pred)
 result.overall_score, result.precision, result.recall, result.f1, result.field_scores
 print(result)      # verdict, failures with reasons, every field
 result.failures, result["billing.city"].f1
-result.explain()   # per-field {comparator, threshold, weight, source, why}
+result.explain()   # per-field {comparator, threshold, weight, clip_under_threshold, required_match, source, why}
 ```
 
 ## Why it exists
@@ -20,10 +20,9 @@ result.explain()   # per-field {comparator, threshold, weight, source, why}
 The two pre-existing entry points lose information from real pydantic models:
 
 - `StructuredModel.from_json_schema(Model.model_json_schema())` supports
-  nullable `Optional` schemas, but not general multi-type unions, and silently
-  degrades enums and `datetime` to bare strings. It also enforces the schema's
-  `required` list at construction, so it rejects a prediction that omits such a
-  field instead of scoring the miss
+  nullable `Optional` schemas, but not general multi-type unions. It also
+  enforces the schema's `required` list at construction, so it rejects a
+  prediction that omits such a field instead of scoring the miss
   ([#214](https://github.com/awslabs/stickler/issues/214)) — and a shape-only
   schema carries no comparison configuration, so the rebuilt model gets default
   thresholds, weights and comparators.
