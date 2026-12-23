@@ -320,10 +320,10 @@ assert r1["overall_score"] == r2["overall_score"]
 config = Product.to_stickler_config()
 Reconstructed = StructuredModel.model_from_json(config)
 
-# Comparison behavior is identical, except for `required_match`
+# Comparison behavior is identical
 ```
 
-`required_match` is not exported. `to_json_schema()` and `to_stickler_config()` drop it, and the reconstructed model pairs list objects without the veto, so scores and counts can differ from the original.
+A field that sets `required_match` exports it as `"x-aws-stickler-required-match": true` or `"required_match": true`. Other fields leave the key out.
 
 ## Saving and Loading
 
