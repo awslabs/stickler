@@ -398,8 +398,8 @@ def _gate(
     """Ensure ``comparator_name`` can actually be built in this environment.
 
     Falls back to Levenshtein (or Exact for Date) and records the degrade if
-    the comparator is unregistered or fails to instantiate (e.g. rapidfuzz or
-    python-dateutil not installed). ``_NEVER_AUTO`` comparators should never
+    the comparator is unregistered or fails to instantiate. ``_NEVER_AUTO``
+    comparators should never
     reach here, but are also downgraded defensively.
     """
     if comparator_name in _NEVER_AUTO:
