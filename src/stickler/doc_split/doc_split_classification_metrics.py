@@ -114,49 +114,40 @@ class DocSplitClassificationMetrics:
             ground_truth_sections: List of section dicts with ground truth data
             predicted_sections: List of section dicts with predicted data
         """
-        # Load ground truth sections
-        for section in ground_truth_sections:
-            section_id = section.get("section_id", f"gt_{len(self.sections_gt)}")
-            doc_class = self._get_document_class(section)
-            page_indices = self._get_page_indices(section)
+        for sections, loaded, page_classes, id_prefix, side in (
+            (
+                ground_truth_sections,
+                self.sections_gt,
+                self.page_classifications_gt,
+                "gt",
+                "ground truth",
+            ),
+            (
+                predicted_sections,
+                self.sections_pred,
+                self.page_classifications_pred,
+                "pred",
+                "prediction",
+            ),
+        ):
+            for section in sections:
+                section_id = section.get("section_id", f"{id_prefix}_{len(loaded)}")
+                doc_class = self._get_document_class(section)
+                page_indices = self._get_page_indices(section)
 
-            if not page_indices:
-                logger.warning(
-                    f"Section {section_id} has no page indices in ground truth"
+                if not page_indices:
+                    logger.warning(f"Section {section_id} has no page indices in {side}")
+
+                loaded.append(
+                    {
+                        "section_id": section_id,
+                        "document_class": doc_class,
+                        "page_indices": page_indices,
+                    }
                 )
 
-            self.sections_gt.append(
-                {
-                    "section_id": section_id,
-                    "document_class": doc_class,
-                    "page_indices": page_indices,
-                }
-            )
-
-            for page_idx in page_indices:
-                self.page_classifications_gt[page_idx] = doc_class
-
-        # Load predicted sections
-        for section in predicted_sections:
-            section_id = section.get("section_id", f"pred_{len(self.sections_pred)}")
-            doc_class = self._get_document_class(section)
-            page_indices = self._get_page_indices(section)
-
-            if not page_indices:
-                logger.warning(
-                    f"Section {section_id} has no page indices in prediction"
-                )
-
-            self.sections_pred.append(
-                {
-                    "section_id": section_id,
-                    "document_class": doc_class,
-                    "page_indices": page_indices,
-                }
-            )
-
-            for page_idx in page_indices:
-                self.page_classifications_pred[page_idx] = doc_class
+                for page_idx in page_indices:
+                    page_classes[page_idx] = doc_class
 
         logger.info(
             f"Loaded {len(self.sections_gt)} ground truth sections "
@@ -418,17 +409,6 @@ class DocSplitClassificationMetrics:
         split_no_order = metrics["split_accuracy_without_order"]
         split_with_order = metrics["split_accuracy_with_order"]
 
-        # Helper function for visual indicator
-        def get_indicator(accuracy: float) -> str:
-            if accuracy >= 0.9:
-                return "🟢"
-            elif accuracy >= 0.7:
-                return "🟡"
-            elif accuracy >= 0.5:
-                return "🟠"
-            else:
-                return "🔴"
-
         def get_rating(accuracy: float) -> str:
             if accuracy >= 0.9:
                 return "🟢 Excellent"
@@ -439,6 +419,14 @@ class DocSplitClassificationMetrics:
             else:
                 return "🔴 Poor"
 
+        def get_indicator(accuracy: float) -> str:
+            return get_rating(accuracy).split()[0]
+
+        def progress_bar(accuracy: float) -> str:
+            percent = int(accuracy * 100)
+            filled = percent // 5
+            return f"[{'█' * filled}{'░' * (20 - filled)}] {percent}%"
+
         # Summary section
         sections.append("## 🎯 Split Classification Summary")
         sections.append("")
@@ -447,30 +435,20 @@ class DocSplitClassificationMetrics:
         split_no_ord_acc = split_no_order["accuracy"]
         split_ord_acc = split_with_order["accuracy"]
 
-        # Create progress bars
-        page_percent = int(page_acc * 100)
-        page_progress = f"[{'█' * (page_percent // 5)}{'░' * (20 - page_percent // 5)}] {page_percent}%"
-
-        split_no_ord_percent = int(split_no_ord_acc * 100)
-        split_no_ord_progress = f"[{'█' * (split_no_ord_percent // 5)}{'░' * (20 - split_no_ord_percent // 5)}] {split_no_ord_percent}%"
-
-        split_ord_percent = int(split_ord_acc * 100)
-        split_ord_progress = f"[{'█' * (split_ord_percent // 5)}{'░' * (20 - split_ord_percent // 5)}] {split_ord_percent}%"
-
         sections.append(
             f"- **Page Level Accuracy**: {get_indicator(page_acc)} "
             f"{page_level['correct_pages']}/{page_level['total_pages']} pages "
-            f"{page_progress}"
+            f"{progress_bar(page_acc)}"
         )
         sections.append(
             f"- **Split Accuracy (Without Order)**: {get_indicator(split_no_ord_acc)} "
             f"{split_no_order['correct_sections']}/{split_no_order['total_sections']} sections "
-            f"{split_no_ord_progress}"
+            f"{progress_bar(split_no_ord_acc)}"
         )
         sections.append(
             f"- **Split Accuracy (With Order)**: {get_indicator(split_ord_acc)} "
             f"{split_with_order['correct_sections']}/{split_with_order['total_sections']} sections "
-            f"{split_ord_progress}"
+            f"{progress_bar(split_ord_acc)}"
         )
         sections.append("")
 

@@ -4,6 +4,86 @@ Comparators are the algorithms that determine how similar two field values are. 
 
 ---
 
+## Which Comparator Should I Use?
+
+Start from what the field holds. For a list of values, choose for one element.
+
+```mermaid
+flowchart LR
+    start{"What does<br/>the field hold?"}
+
+    start -->|"ID, code, category,<br/>true or false"| id{"Ignore case, spaces<br/>and punctuation?"}
+    id -->|No| Exact["ExactComparator"]
+    id -->|Yes| Normalized["NormalizedComparator"]
+
+    start -->|"Number"| num{"Is it an angle?"}
+    num -->|No| Numeric["NumericComparator"]
+    num -->|Yes| Angle["AngleComparator"]
+
+    start -->|"Date"| Date["DateComparator"]
+    start -->|"Phone number"| Phone["PhoneComparator"]
+
+    start -->|"Text"| text{"Which difference<br/>is acceptable?"}
+    text -->|"Typos"| Levenshtein["LevenshteinComparator"]
+    text -->|"Word order"| Fuzzy["FuzzyComparator<br/>method=token_sort_ratio"]
+    text -->|"Different words,<br/>same meaning"| meaning{"How should meaning<br/>be judged?"}
+    meaning -->|"Embeddings<br/>on Bedrock"| Semantic["SemanticComparator"]
+    meaning -->|"A local model"| BERT["BERTComparator"]
+    meaning -->|"Rules you write<br/>for an LLM"| LLM["LLMComparator"]
+
+    start -->|"Position"| pos{"Box or point?"}
+    pos -->|Box| BBox["BBoxIoUComparator"]
+    pos -->|Point| Point["PointDistanceComparator"]
+
+    start -->|"Object"| obj{"Do you know<br/>its keys?"}
+    obj -->|Yes| Nested["Nested StructuredModel,<br/>no comparator needed"]
+    obj -->|No| ANLS["ANLSStarComparator"]
+```
+
+The same choices as a table:
+
+| The field holds | Use |
+|---|---|
+| ID, code, category, true or false | [`ExactComparator`](#exactcomparator) |
+| The same, ignoring case, spaces and punctuation | [`NormalizedComparator`](#normalizedcomparator) |
+| Amount, count or measurement | [`NumericComparator`](#numericcomparator), with a tolerance if close is good enough |
+| Angle | [`AngleComparator`](#anglecomparator) |
+| Date | [`DateComparator`](date-comparator.md) |
+| Phone number | [`PhoneComparator`](../../API-Reference/comparators.md#stickler.comparators.phone.PhoneComparator) |
+| Text that may contain typos | [`LevenshteinComparator`](#levenshteincomparator) |
+| Text whose words may be reordered | [`FuzzyComparator(method="token_sort_ratio")`](#fuzzycomparator) |
+| Text that may be reworded | [`SemanticComparator`](#semanticcomparator) (Bedrock embeddings) or [`BERTComparator`](#bertcomparator) (local model) |
+| Text judged by rules you write | [`LLMComparator`](#llmcomparator) |
+| Bounding box | [`BBoxIoUComparator`](#bboxioucomparator) |
+| 2D or 3D point | [`PointDistanceComparator`](#pointdistancecomparator) |
+| Object with known keys | A nested `StructuredModel`, which needs no comparator |
+| Object with unknown keys | [`ANLSStarComparator`](#anlsstarcomparator) |
+
+A number field needs `NumericComparator`: `ComparableField()` compares text by default, so `29.99` against `99.99` scores 0.8.
+
+If you have a Pydantic model, [`stickler.evaluate()`](../../Getting-Started/ultra-quick-start.md) chooses for you, and `result.explain()` shows each choice.
+
+### Compare speed and cost
+
+| Comparator | Best For | Speed | Needs AWS? | Score Type |
+|---|---|---|---|---|
+| [**ExactComparator**](#exactcomparator) | IDs, codes, booleans | Instant | No | Binary (0.0 or 1.0) |
+| [**NormalizedComparator**](#normalizedcomparator) | Text where formatting differences are noise | Instant | No | Binary (0.0 or 1.0) |
+| [**LevenshteinComparator**](#levenshteincomparator) | Names, addresses, text with typos | Instant | No | Continuous (0.0--1.0) |
+| [**NumericComparator**](#numericcomparator) | Prices, quantities, measurements | Instant | No | Binary (0.0 or 1.0) |
+| [**AngleComparator**](#anglecomparator) | Heading, yaw, orientation | Instant | No | Binary (0.0 or 1.0) |
+| [**DateComparator**](date-comparator.md) | Date fields with mixed formats, partial dates, ranges | Instant | No | Continuous (0.0--1.0) |
+| [**PhoneComparator**](../../API-Reference/comparators.md#stickler.comparators.phone.PhoneComparator) | Phone numbers in any format | Instant | No | Binary (0.0 or 1.0) |
+| [**FuzzyComparator**](#fuzzycomparator) | Flexible text, descriptions, reordered tokens | Fast | No | Continuous (0.0--1.0) |
+| [**BBoxIoUComparator**](#bboxioucomparator) | Bounding boxes, spatial localization | Instant | No | Continuous (0.0--1.0) |
+| [**PointDistanceComparator**](#pointdistancecomparator) | 2D or 3D positions, keypoints | Instant | No | Continuous (0.0--1.0) |
+| [**ANLSStarComparator**](#anlsstarcomparator) | Dicts and nested structures whose keys you do not declare | Moderate | No | Continuous (0.0--1.0) |
+| [**SemanticComparator**](#semanticcomparator) | Meaning-based text similarity | Moderate | Yes (Bedrock) | Continuous (0.0--1.0) |
+| [**BERTComparator**](#bertcomparator) | Contextual semantic similarity | Moderate | No (runs locally) | Continuous (0.0--1.0) |
+| [**LLMComparator**](#llmcomparator) | Complex semantic evaluation with reasoning | Slow | Yes (Bedrock) | Binary (0.0 or 1.0) |
+
+---
+
 ## Where the threshold comes from
 
 Every comparator below except [`LLMComparator`](#llmcomparator) takes a `threshold`, and it can also be set on the field. Both spellings gate the same thing, TP vs FD classification and score clipping:
@@ -34,26 +114,6 @@ ValueError: Invalid threshold for field 'vendor' of model 'Invoice': ComparableF
 A comparator threshold the field overrides is not checked. See [Valid Threshold Values](../../Getting-Started/thresholds-and-metrics.md#valid-threshold-values).
 
 See [Thresholds and Metrics](../../Getting-Started/thresholds-and-metrics.md) for how this interacts with model and runtime match thresholds.
-
----
-
-## Which Comparator Should I Use?
-
-| Comparator | Best For | Speed | Needs AWS? | Score Type |
-|---|---|---|---|---|
-| [**ExactComparator**](#exactcomparator) | IDs, codes, booleans | Instant | No | Binary (0.0 or 1.0) |
-| [**NormalizedComparator**](#normalizedcomparator) | Text where formatting differences are noise | Instant | No | Binary (0.0 or 1.0) |
-| [**LevenshteinComparator**](#levenshteincomparator) | Names, addresses, text with typos | Instant | No | Continuous (0.0--1.0) |
-| [**NumericComparator**](#numericcomparator) | Prices, quantities, measurements | Instant | No | Binary (0.0 or 1.0) |
-| [**AngleComparator**](#anglecomparator) | Heading, yaw, orientation | Instant | No | Binary (0.0 or 1.0) |
-| [**DateComparator**](date-comparator.md) | Date fields with mixed formats, partial dates, ranges | Instant | No | Continuous (0.0--1.0) |
-| [**FuzzyComparator**](#fuzzycomparator) | Flexible text, descriptions, reordered tokens | Fast | No | Continuous (0.0--1.0) |
-| [**BBoxIoUComparator**](#bboxioucomparator) | Bounding boxes, spatial localization | Instant | No | Continuous (0.0--1.0) |
-| [**PointDistanceComparator**](#pointdistancecomparator) | 2D or 3D positions, keypoints | Instant | No | Continuous (0.0--1.0) |
-| [**ANLSStarComparator**](#anlsstarcomparator) | Dicts and nested structures whose keys you do not declare | Moderate | No | Continuous (0.0--1.0) |
-| [**SemanticComparator**](#semanticcomparator) | Meaning-based text similarity | Moderate | Yes (Bedrock) | Continuous (0.0--1.0) |
-| [**BERTComparator**](#bertcomparator) | Contextual semantic similarity | Moderate | No (runs locally) | Continuous (0.0--1.0) |
-| [**LLMComparator**](#llmcomparator) | Complex semantic evaluation with reasoning | Slow | Yes (Bedrock) | Binary (0.0 or 1.0) |
 
 ---
 
@@ -142,7 +202,7 @@ class Contact(StructuredModel):
 
 ### NumericComparator
 
-Extracts numeric values from strings or numbers and compares them with configurable tolerance. Handles currency symbols, commas, and accounting notation (e.g., `(123)` for negative values). A value that is exactly a number in scientific notation, such as `"1.5E+3"` or a `Decimal` that `str()` writes that way, reads as that number when its exponent has at most five digits. Returns 1.0 if the numbers match within tolerance, 0.0 otherwise.
+Extracts numeric values from strings or numbers and compares them with configurable tolerance. Handles currency symbols, commas, and accounting notation (e.g., `(123)` for negative values). A value that is exactly a number in scientific notation, such as `"1.5E+3"` or a `Decimal` that `str()` writes that way, reads as that number when its exponent has at most five digits. Returns 1.0 if the difference is at most the tolerance, 0.0 otherwise.
 
 String values may use decimal digits in other scripts: `"١٬٢٥٠٫٥٠"` reads 1250.50, as `"1,250.50"` does. A value whose digits are all outside ASCII reads as no number unless it holds one unambiguous number. A value that also has ASCII digits reads its ASCII number and ignores its other-script digits (`"1,250.00 (١٬٢٥٠٫٠٠)"` reads 1250.00), but a number whose digits switch script, such as `"١٢٥٠.50"`, reads as no number unless it is the same amount written twice. A minus sign such as U+2212 marks a negative when it opens the value or follows a currency symbol (`"−1250"`, `"$−1250"`), as do accounting parentheses that are fullwidth or have spaces around them (`"（1250）"`, `" (1250) "`); `"(-1250)"` reads -1250. A compact form such as `"١٫٣ ألف"` reads the number shown (1.3), as `"1.3K"` does; one with a CJK numeral (`"１２万円"`) reads as no number. A `number` or `integer` field built by `from_json_schema()`, or a `float` or `int` field built by `model_from_json()`, keeps a string it cannot read as written, so `"١٬٢٥٠٫٥٠"` reaches the comparator ([details](../../Advanced/dynamic-models.md#a-string-a-numeric-field-cannot-read)). On a class you write yourself, declare the field `str`: a `float`, `int` or `Decimal` field there rejects `"١٬٢٥٠٫٥٠"` before the comparator runs.
 
@@ -164,8 +224,8 @@ class Invoice(StructuredModel):
 | Parameter | Default | Description |
 |---|---|---|
 | `threshold` | `1.0` | Similarity threshold for binary classification |
-| `relative_tolerance` | `0.0` | Relative tolerance (e.g., `0.1` = 10%) |
-| `absolute_tolerance` | `0.0` | Absolute tolerance (e.g., `0.01` for cents) |
+| `relative_tolerance` | `0.0` | Largest relative difference that still matches (e.g., `0.1` = 10%) |
+| `absolute_tolerance` | `0.0` | Largest absolute difference that still matches (e.g., `0.01` for cents) |
 | `tolerance` | `None` | Alias for `absolute_tolerance` (backward compatibility) |
 
 ---
@@ -487,7 +547,7 @@ class Scene(StructuredModel):
     )
 ```
 
-Annotate a single point as a `Tuple`: a `list` or `List[float]` point field always scores 0.0, even against an identical point, because the comparator never sees the whole point. In a Stickler config a single point is `"type": "tuple"`; JSON Schema cannot declare one, and a `Tuple` field exports as `"type": "string"`, so it does not round-trip. A list of points imports and exports in both formats.
+Annotate a single point as a `Tuple` or `List[float]` (or bare `list`): `PointDistanceComparator` implements `scores_as_one_value`, so a list-typed single point is scored whole rather than coordinate by coordinate. Both round-trip through `to_json_schema()` and `to_stickler_config()`, except a variable-length `Tuple[float, ...]`, which `to_json_schema()` writes as a string. A list of points (`List[List[float]]`) imports and exports in both formats.
 
 Lists, tuples and 1D NumPy arrays of `numbers.Real` coordinates are accepted. A point of the wrong length, a 2D point against a 3D one, and non-numeric (including `Decimal`) or non-finite coordinates score 0.0.
 
@@ -739,8 +799,10 @@ compared by `ExactComparator`, and so is a `NamedTuple` or `AbstractSet` one: 1.
 values are equal, 0.0 otherwise, with no partial credit. A tuple is compared by its printed text, a
 set by membership in any order. A set or numpy array inside a tuple is printed too, so a set's order
 can follow `PYTHONHASHSEED`; declare a comparator if a tuple holds one. Two empty values match; an
-empty value against `None` is a false negative. Members keep their type, so in an untyped `tuple` or
-`set`, `1`, `1.0` and `True` differ; a typed field such as `Tuple[float, float]` converts its
+empty value against `None` is a false negative. Set members compare by their text, keeping the type for non-strings. A string
+subclass with the same text as a plain string can match it. Inside a tuple the printed
+representation of each string is used, including strings in nested sets. In an untyped tuple or set, `1`, `1.0` and
+`True` have different text. A typed field such as `Tuple[float, float]` converts its
 members first, so `(1, 2)` matches `(1.0, 2.0)`.
 
 For tolerance, declare a comparator: [`PointDistanceComparator`](#pointdistancecomparator) for
@@ -751,7 +813,8 @@ the partial credit its strings would get as separate `str` fields: `("Acme Corp"
 `"comparator": "auto"` in a Stickler config picks the same `ExactComparator`. A field typed `Any` or
 `Sequence[int]` that names no comparator compares two tuples, or two sets, the same way, on a nested
 model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
-scores 0.0. A tuple or set inside a `List[Any]` still uses the list's comparator.
+scores 0.0. A tuple or set inside a `List[Any]` (or any list field without a declared comparator)
+uses `ExactComparator` as well, and a tuple scores 0.0 against a set or a string element.
 
 ### Nested models: `StructuredModel` versus plain `BaseModel`
 
@@ -782,7 +845,7 @@ about it. See
 [Classification Logic](../../Advanced/classification-logic.md#objects-of-different-classes)
 for the full statement.
 
-**What this release enforces**, for a plain `pydantic.BaseModel` and for the
+**Where this is enforced**, for a plain `pydantic.BaseModel` and for the
 elements of a list of them:
 
 ```python
@@ -799,11 +862,9 @@ unaffected and keep their per-field breakdown.
 !!! warning "Two `StructuredModel` classes are not covered yet"
 
     `Pet` against `Cat` scores `0.0` with `fd=1` when both are plain
-    `BaseModel`s, and `1.0` with `tp=1` when both are `StructuredModel`s. The
-    second is the older behaviour rather than a deliberate exception; the rule is
-    the same for both and the code has caught up on one half so far. Tracked in
-    [#327](https://github.com/awslabs/stickler/issues/327). Annotate the field with
-    a single model type if you need the guarantee today.
+    `BaseModel`s, and `1.0` with `tp=1` when both are `StructuredModel`s.
+    This is a current gap rather than a deliberate exception; annotate the field
+    with a single model type if you need the guarantee today.
 
 The class is part of the value's identity, not incidental to it. A correctly
 annotated field never sees this, because pydantic refuses a `Dog` for an
@@ -916,9 +977,8 @@ is honoured while a bare `YourComparator()` leaves the field on its own default.
 
 A comparator that declares a concrete default instead (`threshold: float = 1.0`)
 still works, and warns once. Stickler cannot then tell your default from a caller's
-value, so it treats a threshold equal to your default as unset -- the pre-0.8
-behaviour -- rather than silently making the field stricter than either of you asked
-for.
+value, so it treats a threshold equal to your default as unset rather than
+silently making the field stricter than either of you asked for.
 
 !!! warning "Pass `threshold` straight through; do not resolve your default first"
 
@@ -965,7 +1025,7 @@ The policy lives in `BaseComparator.compare` and nowhere else. You don't write a
 !!! warning "Implement `_compare`, not `compare`"
     Overriding `compare` directly bypasses the `None` policy and reintroduces exactly the divergence this design prevents. Implement `_compare`.
 
-    A subclass of `BaseComparator` that does not implement `_compare` raises `TypeError` at construction. A subclass of a *concrete* comparator that supplies `compare` inherits `_compare` through the MRO, so it constructs — and emits a `UserWarning` at class definition, because its `compare` shadows the template method and can skip the `None` policy. If you are overriding `compare` deliberately, define `_compare` as well and the warning goes quiet ([#215](https://github.com/awslabs/stickler/issues/215)).
+    A subclass of `BaseComparator` that does not implement `_compare` raises `TypeError` at construction. A subclass of a *concrete* comparator that supplies `compare` inherits `_compare` through the MRO, so it constructs — and emits a `UserWarning` at class definition, because its `compare` shadows the template method and can skip the `None` policy. If you are overriding `compare` deliberately, define `_compare` as well and the warning goes quiet.
 
 ### Example: Custom RegexComparator
 
@@ -1000,6 +1060,23 @@ class PhoneRecord(StructuredModel):
         comparator=RegexComparator(),
         threshold=1.0
     )
+```
+
+### Use it from JSON
+
+A JSON Schema or Stickler config names comparators as strings. Register yours before loading one that uses it, or the import raises `Unknown comparator`:
+
+```python
+from stickler.structured_object_evaluator.models.comparator_registry import register_comparator
+
+register_comparator("RegexComparator", RegexComparator)
+
+PhoneRecord = StructuredModel.from_json_schema({
+    "type": "object",
+    "properties": {
+        "phone": {"type": "string", "x-aws-stickler-comparator": "RegexComparator"}
+    },
+})
 ```
 
 ---

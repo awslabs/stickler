@@ -76,11 +76,11 @@ Rich values work with nested objects and arrays:
 ### Creating Models with Confidence Data
 
 ```python
-from stickler import StructuredModel, ComparableField
+from stickler import ComparableField, NumericComparator, StructuredModel
 
 class Product(StructuredModel):
     name: str = ComparableField()
-    price: float = ComparableField()
+    price: float = ComparableField(comparator=NumericComparator())
     sku: str = ComparableField()
 
 ground_truth = Product(name="Widget Pro", price=29.99, sku="ABC123")
@@ -119,9 +119,7 @@ Both `add_confidence_metrics=True` and `document_field_comparisons=True` are req
 Per-document AUROC with 3-5 fields is noisy and often returns `None` (single class). Dataset-level metrics are statistically meaningful:
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator
 from stickler.structured_object_evaluator.models.confidence import (
     AUROCMetric, BrierScoreMetric, ECEMetric,
 )
@@ -167,11 +165,13 @@ AUROC treats confidence evaluation as a binary classification problem:
 
 | AUROC Range | Interpretation |
 |-------------|---------------|
-| 0.7 - 1.0 | Well calibrated. Confidence correlates with correctness. |
+| 0.7 - 1.0 | Confidence ranks right answers above wrong ones. |
 | ~0.5 | Random. Confidence provides no signal. |
-| < 0.5 | Inversely calibrated. Confidence correlates with errors. |
+| < 0.5 | Confidence is higher on errors. |
 
 AUROC returns `None` when all predictions match (no negative class) or all fail (no positive class).
+
+AUROC measures ranking, not calibration. To check whether 0.9 means 90% right, use `ECEMetric` and compare each bin's `accuracy` with its `mean_confidence`. `BrierScoreMetric` also rewards confidence that separates right answers from wrong ones, so a lower Brier score alone does not mean better calibration.
 
 ## Error Capture at Review Budget
 
@@ -260,9 +260,7 @@ A `ConfidenceMetric` plugs into the existing confidence pipeline. If you need to
 
 ```python
 from typing import Any, Dict, Optional
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator
 from stickler.structured_object_evaluator.models.confidence.accumulator import (
     ConfidenceAccumulator,
 )
@@ -363,4 +361,4 @@ results = wa.compute()
 ## See Also
 
 - [Classification Logic](classification-logic.md): how match/no-match is determined for each field
-- [Aggregate Metrics](aggregate-metrics.md): hierarchical metric rollup
+- [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate): hierarchical metric rollup
