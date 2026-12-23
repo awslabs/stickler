@@ -327,7 +327,9 @@ class EvalResult(BaseModel):
             StructuredModel._is_list_of_structured_model_type(info.annotation)
         )
 
-    def _model_list_zero_cause(self, name: str, detail: Dict[str, Any]) -> Optional[str]:
+    def _model_list_zero_cause(
+        self, name: str, detail: Dict[str, Any]
+    ) -> Optional[str]:
         """Which thresholds made every pair of a list of models score 0.0.
 
         An item's fields are clipped at their own thresholds, then the list
@@ -672,12 +674,15 @@ def _copied(value: Any, seen: Dict[int, Any]) -> Any:
     ``model_copy(deep=True)`` raises on a model that holds a lock, a client or a
     generator, in a private attribute or in a field. Private attributes are not
     compared, so they are shared, and so is a field value ``deepcopy`` refuses.
-    ``seen`` maps ``id()`` to the copy, for a model that refers back to itself.
+    A reference back to a value that is still being copied, such as a line's link
+    to its order, becomes ``None``: comparing a cycle would never end. ``seen``
+    maps ``id()`` to the finished copy, or to ``None`` until it is finished.
     """
     if id(value) in seen:
         return seen[id(value)]
     if isinstance(value, BaseModel):
-        copied = seen[id(value)] = value.model_copy()
+        seen[id(value)] = None
+        copied = value.model_copy()
         for name, item in value.__dict__.items():
             copied.__dict__[name] = _copied(item, seen)
         if value.__pydantic_extra__:
@@ -685,14 +690,17 @@ def _copied(value: Any, seen: Dict[int, Any]) -> Any:
                 name: _copied(item, seen)
                 for name, item in value.__pydantic_extra__.items()
             }
+        seen[id(value)] = copied
         return copied
     if type(value) is list:
-        copied = seen[id(value)] = []
-        copied.extend(_copied(item, seen) for item in value)
+        seen[id(value)] = None
+        copied = seen[id(value)] = [_copied(item, seen) for item in value]
         return copied
     if type(value) is dict:
-        copied = seen[id(value)] = {}
-        copied.update((key, _copied(item, seen)) for key, item in value.items())
+        seen[id(value)] = None
+        copied = seen[id(value)] = {
+            key: _copied(item, seen) for key, item in value.items()
+        }
         return copied
     if type(value) is tuple:
         return tuple(_copied(item, seen) for item in value)

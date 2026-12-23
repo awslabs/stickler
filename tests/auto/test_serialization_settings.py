@@ -218,18 +218,64 @@ class TestSerializeByAlias:
         assert result.fields[path].overall.fd == 1
         assert path in [row["field_path"] for row in result.non_matches]
 
-    def test_a_model_that_refers_back_to_itself_is_accepted(self):
+    @pytest.mark.parametrize(
+        "wrap",
+        [lambda v: v, lambda v: {"child": v}, lambda v: [v], lambda v: (v,)],
+        ids=["model", "dict", "list", "tuple"],
+    )
+    def test_a_model_that_refers_back_to_itself_is_scored(self, wrap):
         class Node(StructuredModel):
             name: str = ComparableField()
             parent: Any = Field(default=None, exclude=True)
 
         def doc(name):
             node = Node(name=name)
-            node.parent = {"child": node}
+            node.parent = wrap(node)
             return node
 
-        copied = stickler.auto.facade._as_declared(doc("a"), Node)
-        assert copied.parent["child"] is copied
+        assert stickler.evaluate(doc("a"), doc("b")).field_scores["name"] == 0.0
+        assert stickler.evaluate(doc("a"), doc("a")).field_scores["name"] == 1.0
+
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_a_child_that_refers_to_its_parent_is_scored(self, nested):
+        class Line(StructuredModel):
+            name: str = ComparableField()
+            parent: Any = Field(default=None, exclude=True)
+
+        class Order(StructuredModel):
+            title: str = ComparableField()
+            lines: List[Line] = ComparableField(default_factory=list)
+
+        class Outer(BaseModel):
+            order: Order
+
+        def doc(name):
+            order = Order(title="t", lines=[Line(name=name)])
+            order.lines[0].parent = order
+            return Outer(order=order) if nested else order
+
+        same = stickler.evaluate(doc("a"), doc("a"))
+        assert same.overall_score == 1.0
+        differs = stickler.evaluate(doc("a"), doc("b"))
+        assert differs.field_scores == (
+            {"order": 0.75} if nested else {"title": 1.0, "lines": 0.5}
+        )
+
+    @pytest.mark.parametrize("extra", [False, True])
+    @pytest.mark.parametrize("container", [list, tuple, dict])
+    def test_a_value_beside_one_that_cannot_be_copied_is_copied(self, container, extra):
+        class Reply(StructuredModel):
+            raw: Any = Field(default=None, exclude=True)
+
+        tags, lock = ["A"], threading.Lock()
+        held = {"t": tags, "l": lock} if container is dict else container([tags, lock])
+        reply = Reply(**{"other" if extra else "raw": held})
+        copied = stickler.auto.facade._as_declared(reply, Reply)
+        tags[0] = "B"
+        kept = copied.other if extra else copied.raw
+        assert kept == (
+            {"t": ["A"], "l": lock} if container is dict else container([["A"], lock])
+        )
 
     def test_prediction_raw_of_a_structured_model_keeps_its_own_keys(self):
         class Address(StructuredModel):
