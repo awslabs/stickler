@@ -105,93 +105,101 @@ class FieldComparisonHelper(ComparisonHelperBase):
             and isinstance(gt_object, StructuredModel)
             and isinstance(pred_object, StructuredModel)
         ):
-            # Reuse the child scores already computed during list scoring.
+            expected_prefix = (
+                f"{field_name}[{gt_index}]"
+                if gt_index is not None
+                else f"{field_name}[]"
+            )
+            actual_prefix = (
+                f"{field_name}[{pred_index}]" if pred_index is not None else None
+            )
+
+            # Reuse the child traversal already computed during list scoring,
+            # delegating to FieldComparisonCollector so raw scores and nested
+            # lists/objects expand the same way as at top level (#418).
             if pair_result is not None:
-                field_scores = pair_result.field_scores
-                field_results = pair_result.recursive_result.get("fields", {})
+                context = pair_result
             elif type(gt_object).compare_with is StructuredModel.compare_with:
                 from .comparison_engine import ComparisonEngine
 
-                # Direct helper calls also need the scorer's field verdicts.
                 context = ReportingContext()
-                ComparisonEngine(gt_object).compare_with(pred_object, _report_context=context)
-                field_scores = context.field_scores
-                field_results = context.recursive_result.get("fields", {})
+                ComparisonEngine(gt_object).compare_with(
+                    pred_object, _report_context=context
+                )
             else:
+                # Preserve custom compare_with overrides, which may not expose
+                # an internal traversal for report reuse.
                 comparison_result = gt_object.compare_with(
-                    pred_object, document_non_matches=False, include_confusion_matrix=False,
+                    pred_object,
+                    document_non_matches=False,
+                    include_confusion_matrix=False,
                 )
                 field_scores = comparison_result.get("field_scores", {})
-                field_results = {}
-            
-            field_comparisons = []
-            
-            # Extract field scores and create comparison entries
-            for nested_field_name, field_score in field_scores.items():
-                gt_nested_val = getattr(gt_object, nested_field_name, None)
-                pred_nested_val = getattr(pred_object, nested_field_name, None)
-                
-                # Get field configuration for threshold
-                info = gt_object._get_comparison_info(nested_field_name)
-                score_is_match = ThresholdHelper.is_above_threshold(
-                    field_score, info.threshold
-                )
-                field_is_match = score_is_match
-                field_result = field_results.get(nested_field_name)
-                if field_result is not None:
-                    metrics = field_result.get("overall", field_result)
-                    field_is_match = not any(metrics.get(key, 0) for key in ("fd", "fa", "fn"))
-                
-                # Create field paths with indices
-                expected_key = f"{field_name}[{gt_index}].{nested_field_name}" if gt_index is not None else f"{field_name}[].{nested_field_name}"
-                actual_key = f"{field_name}[{pred_index}].{nested_field_name}" if pred_index is not None else None
-                
-                # Create reason for this specific field
-                field_reason = self.generate_comparison_reason(field_is_match, field_score, info.threshold)
-                if (
-                    field_result is not None
-                    and "fields" in field_result
-                    and field_is_match != score_is_match
-                ):
-                    if field_is_match:
-                        score_text = f"{field_score:.3f}"
-                        # Do not round a below-threshold score up to the bar.
-                        if float(score_text) >= info.threshold:
-                            score_text = repr(field_score)
-                        field_reason = (
-                            f"all elements matched (score {score_text} < {info.threshold})"
+                field_comparisons = []
+
+                for nested_field_name, field_score in field_scores.items():
+                    gt_nested_val = getattr(gt_object, nested_field_name, None)
+                    pred_nested_val = getattr(pred_object, nested_field_name, None)
+
+                    info = gt_object._get_comparison_info(nested_field_name)
+                    field_is_match = ThresholdHelper.is_above_threshold(
+                        field_score, info.threshold
+                    )
+                    field_reason = self.generate_comparison_reason(
+                        field_is_match, field_score, info.threshold
+                    )
+
+                    # Keep the scored NaN-as-missing decision when formatting child fields.
+                    missing_reason = _missing_side_reason(gt_nested_val, pred_nested_val)
+                    if missing_reason is not None:
+                        field_reason = missing_reason
+                        field_is_match = False
+                        field_score = 0.0
+
+                    field_comparisons.append(
+                        self.create_field_comparison_entry(
+                            expected_key=f"{expected_prefix}.{nested_field_name}",
+                            expected_value=gt_nested_val,
+                            actual_key=(
+                                f"{actual_prefix}.{nested_field_name}"
+                                if actual_prefix is not None
+                                else None
+                            ),
+                            actual_value=pred_nested_val,
+                            match=field_is_match,
+                            score=field_score,
+                            weighted_score=field_score * info.weight,
+                            reason=field_reason,
                         )
-                    else:
-                        non_matches = sum(metrics.get(key, 0) for key in ("fd", "fa", "fn"))
-                        noun = "item" if non_matches == 1 else "items"
-                        field_reason = (
-                            f"score {field_score:.3f} >= {info.threshold}, but "
-                            f"{non_matches} {noun} did not match"
-                        )
-                
-                # Keep the scored NaN-as-missing decision when formatting child fields.
-                missing_reason = _missing_side_reason(gt_nested_val, pred_nested_val)
-                if missing_reason is not None:
-                    field_reason = missing_reason
-                    field_is_match = False
-                    field_score = 0.0
-                
-                weighted_score = field_score * info.weight
-                
-                field_entry = self.create_field_comparison_entry(
-                    expected_key=expected_key,
-                    expected_value=gt_nested_val,
-                    actual_key=actual_key,
-                    actual_value=pred_nested_val,
-                    match=field_is_match,
-                    score=field_score,
-                    weighted_score=weighted_score,
-                    reason=field_reason
+                    )
+
+                return field_comparisons
+
+            from .field_comparison_collector import FieldComparisonCollector
+
+            nested_comparisons = FieldComparisonCollector(
+                gt_object
+            ).collect_field_comparisons(
+                context.recursive_result, pred_object, context
+            )
+            return [
+                self.create_field_comparison_entry(
+                    expected_key=f"{expected_prefix}.{nested_comp['expected_key']}",
+                    expected_value=nested_comp["expected_value"],
+                    actual_key=(
+                        f"{actual_prefix}.{nested_comp['actual_key']}"
+                        if actual_prefix is not None
+                        and nested_comp.get("actual_key") is not None
+                        else None
+                    ),
+                    actual_value=nested_comp["actual_value"],
+                    match=nested_comp["match"],
+                    score=nested_comp["score"],
+                    weighted_score=nested_comp["weighted_score"],
+                    reason=nested_comp["reason"],
                 )
-                
-                field_comparisons.append(field_entry)
-                
-            return field_comparisons
+                for nested_comp in nested_comparisons
+            ]
         
         else:
             # Primitive items and threshold-rejected or unmatched structured

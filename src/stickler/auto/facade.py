@@ -104,8 +104,7 @@ class EvalResult(BaseModel):
     """Dotted path to that field's result. Holds every path the model declares, even
     when this document has no data there, plus any path found only in the data."""
     field_comparisons: List[FieldComparison] = []
-    """Each expected value next to the value it was compared with. A nested object or
-    list inside a list item is one row, not one per value."""
+    """Each expected value next to the value it was compared with."""
 
     _raw: Optional[Dict[str, Any]] = PrivateAttr(None)
     _confusion_matrix: Dict[str, Any] = PrivateAttr(default_factory=dict)

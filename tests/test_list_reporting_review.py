@@ -191,47 +191,97 @@ def test_nested_list_verdict_comes_from_element_metrics_not_aggregate_threshold(
     ]
     assert (counts["tp"], counts["fd"]) == (1, 1)
     assert len(result["non_matches"]) == 1
-    (row,) = result["field_comparisons"]
-    assert row["score"] == 0.5
-    assert row["match"] is False
-    assert row["reason"] == "score 0.500 >= 0.3, but 1 item did not match"
+    assert [
+        (
+            row["expected_key"],
+            row["actual_key"],
+            row["expected_value"],
+            row["actual_value"],
+            row["match"],
+            row["score"],
+        )
+        for row in result["field_comparisons"]
+    ] == [
+        ("children[0].values[0]", "children[0].values[0]", "a", "a", True, 1.0),
+        ("children[0].values[1]", "children[0].values[1]", "b", "x", False, 0.0),
+    ]
 
 
 @pytest.mark.parametrize("direct_collector", [False, True])
 @pytest.mark.parametrize(
-    "prediction,score,non_match_type,reason",
+    "prediction,non_match_type,expected_rows",
     [
         (
             ["red", "green"],
-            2 / 3,
             "false_negative",
-            "score 0.667 >= 0.5, but 1 item did not match",
+            [
+                ("items[0].tags[0]", "items[0].tags[0]", "red", "red", True, 1.0),
+                ("items[0].tags[1]", "items[0].tags[1]", "green", "green", True, 1.0),
+                ("items[0].tags[2]", None, "blue", None, False, 0.0),
+            ],
         ),
         (
             ["red", "green", "blue", "yellow"],
-            0.75,
             "false_alarm",
-            "score 0.750 >= 0.5, but 1 item did not match",
+            [
+                ("items[0].tags[0]", "items[0].tags[0]", "red", "red", True, 1.0),
+                ("items[0].tags[1]", "items[0].tags[1]", "green", "green", True, 1.0),
+                ("items[0].tags[2]", "items[0].tags[2]", "blue", "blue", True, 1.0),
+                ("items[0].tags[]", "items[0].tags[3]", None, "yellow", False, 0.0),
+            ],
         ),
         (
             ["red", "green", "yellow"],
-            2 / 3,
             "false_discovery",
-            "score 0.667 >= 0.5, but 1 item did not match",
+            [
+                ("items[0].tags[0]", "items[0].tags[0]", "red", "red", True, 1.0),
+                ("items[0].tags[1]", "items[0].tags[1]", "green", "green", True, 1.0),
+                ("items[0].tags[2]", "items[0].tags[2]", "blue", "yellow", False, 0.0),
+            ],
         ),
         (
             ["red", "green", "blue", "yellow", "orange", "purple"],
-            0.5,
             "false_alarm",
-            "score 0.500 >= 0.5, but 3 items did not match",
+            [
+                ("items[0].tags[0]", "items[0].tags[0]", "red", "red", True, 1.0),
+                ("items[0].tags[1]", "items[0].tags[1]", "green", "green", True, 1.0),
+                ("items[0].tags[2]", "items[0].tags[2]", "blue", "blue", True, 1.0),
+                ("items[0].tags[]", "items[0].tags[3]", None, "yellow", False, 0.0),
+                ("items[0].tags[]", "items[0].tags[4]", None, "orange", False, 0.0),
+                ("items[0].tags[]", "items[0].tags[5]", None, "purple", False, 0.0),
+            ],
         ),
-        (["red"], 1 / 3, "false_negative", "below threshold (0.333 < 0.5)"),
-        ([], 0.0, "false_negative", "below threshold (0.000 < 0.5)"),
-        (["red", "green", "blue"], 1.0, None, "exact match"),
+        (
+            ["red"],
+            "false_negative",
+            [
+                ("items[0].tags[0]", "items[0].tags[0]", "red", "red", True, 1.0),
+                ("items[0].tags[1]", None, "green", None, False, 0.0),
+                ("items[0].tags[2]", None, "blue", None, False, 0.0),
+            ],
+        ),
+        (
+            [],
+            "false_negative",
+            [
+                ("items[0].tags[0]", None, "red", None, False, 0.0),
+                ("items[0].tags[1]", None, "green", None, False, 0.0),
+                ("items[0].tags[2]", None, "blue", None, False, 0.0),
+            ],
+        ),
+        (
+            ["red", "green", "blue"],
+            None,
+            [
+                ("items[0].tags[0]", "items[0].tags[0]", "red", "red", True, 1.0),
+                ("items[0].tags[1]", "items[0].tags[1]", "green", "green", True, 1.0),
+                ("items[0].tags[2]", "items[0].tags[2]", "blue", "blue", True, 1.0),
+            ],
+        ),
     ],
 )
 def test_nested_list_reason_keeps_score_and_threshold(
-    direct_collector, prediction, score, non_match_type, reason
+    direct_collector, prediction, non_match_type, expected_rows
 ):
     class Child(StructuredModel):
         # Even the below-threshold controls must enter accepted-child reporting.
@@ -257,10 +307,17 @@ def test_nested_list_reason_keeps_score_and_threshold(
         if direct_collector
         else result["field_comparisons"]
     )
-    (row,) = rows
-    assert row["expected_key"] == row["actual_key"] == "items[0].tags"
-    assert row["score"] == pytest.approx(score)
-    assert row["match"] is (non_match_type is None)
+    assert [
+        (
+            row["expected_key"],
+            row["actual_key"],
+            row["expected_value"],
+            row["actual_value"],
+            row["match"],
+            row["score"],
+        )
+        for row in rows
+    ] == expected_rows
     if non_match_type:
         assert {entry["non_match_type"] for entry in result["non_matches"]} == {
             non_match_type
@@ -269,20 +326,40 @@ def test_nested_list_reason_keeps_score_and_threshold(
             assert result["non_matches"][0]["field_path"] == "items[0].tags[2]"
     else:
         assert result["non_matches"] == []
-    assert row["reason"] == reason
 
 
 @pytest.mark.parametrize("direct_collector", [False, True])
 @pytest.mark.parametrize(
-    "prediction,score,match,reason",
+    "prediction,expected_rows",
     [
-        (("x", "y", "z"), 0.0, False, "below threshold (0.000 < 0.5)"),
-        (("a", "b", "z"), 2 / 3, True, "above threshold (0.667 >= 0.5)"),
-        (("a", "b", "c"), 1.0, True, "exact match"),
+        (
+            ("x", "y", "z"),
+            [
+                ("items[0].addr.city", "items[0].addr.city", "a", "x", False, 0.0, "below threshold (0.000 < 0.5)"),
+                ("items[0].addr.country", "items[0].addr.country", "b", "y", False, 0.0, "below threshold (0.000 < 0.5)"),
+                ("items[0].addr.postcode", "items[0].addr.postcode", "c", "z", False, 0.0, "below threshold (0.000 < 0.5)"),
+            ],
+        ),
+        (
+            ("a", "b", "z"),
+            [
+                ("items[0].addr.city", "items[0].addr.city", "a", "a", True, 1.0, "exact match"),
+                ("items[0].addr.country", "items[0].addr.country", "b", "b", True, 1.0, "exact match"),
+                ("items[0].addr.postcode", "items[0].addr.postcode", "c", "z", False, 0.0, "below threshold (0.000 < 0.5)"),
+            ],
+        ),
+        (
+            ("a", "b", "c"),
+            [
+                ("items[0].addr.city", "items[0].addr.city", "a", "a", True, 1.0, "exact match"),
+                ("items[0].addr.country", "items[0].addr.country", "b", "b", True, 1.0, "exact match"),
+                ("items[0].addr.postcode", "items[0].addr.postcode", "c", "c", True, 1.0, "exact match"),
+            ],
+        ),
     ],
 )
 def test_nested_object_reason_preserves_its_scored_verdict(
-    direct_collector, prediction, score, match, reason
+    direct_collector, prediction, expected_rows
 ):
     class Address(StructuredModel):
         city: str = ComparableField(comparator=ExactComparator())
@@ -320,17 +397,23 @@ def test_nested_object_reason_preserves_its_scored_verdict(
         if direct_collector
         else result["field_comparisons"]
     )
-    (row,) = rows
-    assert row["expected_key"] == row["actual_key"] == "items[0].addr"
-    assert row["score"] == pytest.approx(score)
-    assert row["match"] is match
+    assert [
+        (
+            row["expected_key"],
+            row["actual_key"],
+            row["expected_value"],
+            row["actual_value"],
+            row["match"],
+            row["score"],
+            row["reason"],
+        )
+        for row in rows
+    ] == expected_rows
     if prediction == ("a", "b", "z"):
-        # A partial object can match at object level while its leaf is reported.
         assert result["non_matches"][0]["field_path"] == "items[0].addr.postcode"
         assert result["non_matches"][0]["non_match_type"] == "false_discovery"
-    elif match:
+    elif prediction == ("a", "b", "c"):
         assert result["non_matches"] == []
-    assert row["reason"] == reason
 
 
 def test_extraction_contract_documents_cached_pair_data():
@@ -573,15 +656,24 @@ def test_accepted_inner_list_reason_describes_element_matches(direct_collector):
         if direct_collector
         else result["field_comparisons"]
     )
-    (row,) = rows
-    assert row["expected_key"] == row["actual_key"] == "groups[0].leaves"
-    assert row["match"] is True
-    assert row["score"] == pytest.approx(1 / 3)
+    assert [
+        (
+            row["expected_key"],
+            row["actual_key"],
+            row["expected_value"],
+            row["actual_value"],
+            row["match"],
+        )
+        for row in rows
+    ] == [
+        ("groups[0].leaves[0].first", "groups[0].leaves[0].first", "a", "a", True),
+        ("groups[0].leaves[0].second", "groups[0].leaves[0].second", "b", "x", False),
+        ("groups[0].leaves[0].third", "groups[0].leaves[0].third", "c", "y", False),
+    ]
     assert {entry["field_path"] for entry in result["non_matches"]} == {
         "groups[0].leaves[0].second",
         "groups[0].leaves[0].third",
     }
-    assert row["reason"] == "all elements matched (score 0.333 < 0.5)"
 
 
 @pytest.mark.parametrize("absent", [None, float("nan")], ids=["none", "nan"])
@@ -630,28 +722,46 @@ def test_sparse_reordered_lists_reuse_the_correct_child_results(absent, nested):
     assert [entry["field_path"] for entry in result["non_matches"]] == [
         prefix + "rows[1].detail"
     ]
-    if nested:
-        (row,) = result["field_comparisons"]
-        assert (row["expected_key"], row["actual_key"], row["match"]) == (
-            "groups[1].rows",
-            "groups[0].rows",
-            True,
+    expected_prefix = "groups[1]." if nested else ""
+    actual_prefix = "groups[0]." if nested else ""
+    assert [
+        (
+            row["expected_key"],
+            row["actual_key"],
+            row["expected_value"],
+            row["actual_value"],
+            row["match"],
         )
-    else:
-        assert [
-            (
-                row["expected_key"],
-                row["actual_key"],
-                row["expected_value"],
-                row["actual_value"],
-                row["match"],
-            )
-            for row in result["field_comparisons"]
-        ] == [
-            ("rows[1].code", "rows[3].code", "a", "a", True),
-            ("rows[1].detail", "rows[3].detail", "aa", "xx", False),
-            ("rows[3].code", "rows[0].code", "b", "b", True),
-            ("rows[3].detail", "rows[0].detail", "bb", "bb", True),
-        ]
+        for row in result["field_comparisons"]
+    ] == [
+        (
+            expected_prefix + "rows[1].code",
+            actual_prefix + "rows[3].code",
+            "a",
+            "a",
+            True,
+        ),
+        (
+            expected_prefix + "rows[1].detail",
+            actual_prefix + "rows[3].detail",
+            "aa",
+            "xx",
+            False,
+        ),
+        (
+            expected_prefix + "rows[3].code",
+            actual_prefix + "rows[0].code",
+            "b",
+            "b",
+            True,
+        ),
+        (
+            expected_prefix + "rows[3].detail",
+            actual_prefix + "rows[0].detail",
+            "bb",
+            "bb",
+            True,
+        ),
+    ]
     assert CountingExact.calls == calls
     assert "pair_results" not in json.dumps(result, default=str)
