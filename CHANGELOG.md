@@ -18,8 +18,11 @@ Each release links to full notes on the
   plain class as `target_schema` and ordinary instances to `update()`; they
   score as `stickler.evaluate()` scores them. Upgrade note: plain instances
   were recorded as errors and reported as F1 0.0. An input that is not a
-  Pydantic model or `None`, such as a dict, now raises `TypeError` instead of
-  being recorded as an error
+  Pydantic model or `None`, such as a dict, now raises `TypeError`, and so does
+  a plain instance of an unrelated class. Such an input was recorded as an
+  error, except a dict prediction against a `StructuredModel`, which scored as
+  all misses with no error. The docs never allowed these: `update()` documented
+  both inputs as `StructuredModel` instances
   ([#828](https://github.com/awslabs/stickler/issues/828)).
 
 - **A union field round-trips through JSON Schema.** `to_json_schema()` writes

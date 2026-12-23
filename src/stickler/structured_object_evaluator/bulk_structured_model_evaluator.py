@@ -222,7 +222,10 @@ class BulkStructuredModelEvaluator:
             )
 
         self._schema_name = target_schema.__name__ if target_schema else "unknown"
+        # The class the caller's own objects belong to, when it is a plain one.
+        self._source_class: Optional[Type[BaseModel]] = None
         if _is_plain_model_class(target_schema):
+            self._source_class = target_schema
             # Imported here: stickler.auto imports this package.
             from stickler.auto import eval_for
 
@@ -359,6 +362,27 @@ class BulkStructuredModelEvaluator:
                 f"BulkStructuredModelEvaluator(target_schema={type(value).__name__})."
             )
 
+    def _check_related(self, gt_model: Any, pred_model: Any) -> None:
+        """Raise unless plain inputs are of related classes, as evaluate() does.
+
+        An unrelated class, such as a wrapper passed instead of its payload,
+        would load into a schema of optional fields as a blank document.
+        """
+        plain = [v for v in (gt_model, pred_model) if _is_plain_model_class(type(v))]
+        expected = self._source_class or (type(plain[0]) if len(plain) == 2 else None)
+        if expected is None:
+            return
+        for name, value in (("gt_model", gt_model), ("pred_model", pred_model)):
+            cls = type(value)
+            if _is_plain_model_class(cls) and not (
+                issubclass(cls, expected) or issubclass(expected, cls)
+            ):
+                raise TypeError(
+                    f"{name} is a {cls.__name__}, which is not related to "
+                    f"{expected.__name__}. Pass instances of the same (or a "
+                    f"related) pydantic model."
+                )
+
     def _to_structured(self, value: Any) -> Any:
         """Convert a plain pydantic instance to ``target_schema``."""
         if value is None or hasattr(value, "compare_with"):
@@ -383,18 +407,22 @@ class BulkStructuredModelEvaluator:
             doc_id: Optional document identifier for error tracking
 
         Raises:
-            TypeError: If either input is not a pydantic model (or ``None``), or is a
-                plain one and the evaluator has no ``target_schema``.
+            TypeError: If either input is not a pydantic model (or ``None``), is a
+                plain one and the evaluator has no ``target_schema``, or is a plain
+                one of a class unrelated to the schema's or to the other input's.
         """
         self._check_input("gt_model", gt_model)
         self._check_input("pred_model", pred_model)
+        self._check_related(gt_model, pred_model)
         given_doc_id = doc_id
         if doc_id is None:
             doc_id = f"doc_{self._processed_count}"
 
         try:
-            comparison_result = self._to_structured(gt_model).compare_with(
-                self._to_structured(pred_model),
+            gt_model = self._to_structured(gt_model)
+            pred_model = self._to_structured(pred_model)
+            comparison_result = gt_model.compare_with(
+                pred_model,
                 include_confusion_matrix=True,
                 document_non_matches=self.document_non_matches,
                 document_field_comparisons=True,
@@ -544,7 +572,7 @@ class BulkStructuredModelEvaluator:
             print(f"Error processing document {doc_id}: {str(exc)}")
 
     def update_batch(
-        self, batch_data: List[Tuple[StructuredModel, StructuredModel, Optional[str]]]
+        self, batch_data: List[Tuple[BaseModel, BaseModel, Optional[str]]]
     ) -> None:
         """
         Process multiple document pairs efficiently in a batch.
@@ -1171,8 +1199,10 @@ class BulkStructuredModelEvaluator:
                 pred_data = json.loads(row["predicted"])
 
                 # Create StructuredModel instances
-                gt_model = self.target_schema(**gt_data)
-                pred_model = self.target_schema(**pred_data)
+                # The caller's class, whose aliases and validators the rows follow.
+                row_class = self._source_class or self.target_schema
+                gt_model = row_class(**gt_data)
+                pred_model = row_class(**pred_data)
 
                 # Process using stateful update
                 self.update(gt_model, pred_model, doc_id)

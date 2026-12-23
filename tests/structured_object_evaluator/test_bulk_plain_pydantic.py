@@ -1,10 +1,11 @@
 """The bulk evaluator scores plain pydantic objects as evaluate() does."""
 
 import datetime
+import json
 from typing import List, Optional
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 import stickler
 from stickler import StructuredModel
@@ -90,3 +91,56 @@ def test_a_missing_prediction_is_still_scored():
     assert result.errors == []
     assert result.metrics["cm_recall"] == 0.0
     assert result.metrics["fn"] > 0
+
+
+class Reply(BaseModel):
+    output: Invoice
+
+
+@pytest.mark.parametrize(
+    "schema", [Invoice, StructuredModel.from_pydantic(Invoice)], ids=["plain", "derived"]
+)
+def test_an_unrelated_class_raises(schema):
+    bulk = BulkStructuredModelEvaluator(target_schema=schema)
+    with pytest.raises(TypeError, match="Reply.*Invoice"):
+        bulk.update(_invoice(), Reply(output=_invoice()))
+    assert bulk.compute().document_count == 0
+
+
+def test_a_related_class_is_scored():
+    class DetailedInvoice(Invoice):
+        source: str = "scan"
+
+    for schema in (Invoice, DetailedInvoice):
+        bulk = BulkStructuredModelEvaluator(target_schema=schema)
+        bulk.update(_invoice(), DetailedInvoice(**_invoice().model_dump()))
+        result = bulk.compute()
+        assert result.errors == []
+        assert result.document_count == 1
+
+
+def test_dataframe_rows_follow_the_plain_class():
+    pd = pytest.importorskip("pandas")
+
+    class Aliased(BaseModel):
+        vendor: Optional[str] = Field(default=None, alias="vendorName")
+        total: float
+
+        @field_validator("total", mode="before")
+        @classmethod
+        def _parse(cls, value):
+            return value.strip("$").replace(",", "") if isinstance(value, str) else value
+
+    def row(vendor):
+        return json.dumps({"vendorName": vendor, "total": "$1,234.00"})
+
+    frame = pd.DataFrame(
+        [
+            {"doc_id": "1", "expected": row("Acme"), "predicted": row("Acme")},
+            {"doc_id": "2", "expected": row("Acme"), "predicted": row("Globex")},
+        ]
+    )
+    result = BulkStructuredModelEvaluator(target_schema=Aliased).evaluate_dataframe(frame)
+    assert result.errors == []
+    assert result.document_count == 2
+    assert (result.metrics["tp"], result.metrics["fd"]) == (3, 1)
