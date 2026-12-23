@@ -1701,6 +1701,10 @@ class JsonSchemaImporter:
         # building nothing, by identity; and every set of definitions passed,
         # so the rest can be walked last.
         entries: set = set()
+        # `$ref` targets reached from inside a tuple element, by JSON pointer,
+        # and every node walked where it builds part of the model, by identity.
+        in_tuples: Dict[Tuple[str, ...], Tuple[Any, str]] = {}
+        building: set = set()
         mappings: List[Tuple[str, Dict[str, Any]]] = []
 
         def resolve(
@@ -1758,6 +1762,8 @@ class JsonSchemaImporter:
             if not isinstance(node, dict):
                 return
 
+            if built:
+                building.add(id(node))
             if in_tuple and scope is not None:
                 scope = "tuple_element"
             if scope is not None:
@@ -1765,6 +1771,8 @@ class JsonSchemaImporter:
 
             ref = node.get("$ref")
             target, target_parts, entry, entry_body = resolve(ref)
+            if in_tuple and target is not None:
+                in_tuples.setdefault(target_parts, (target, path))
             if entry is not None and target_parts == entry:
                 pending.append((entry, entry_body, built, True))
             elif entry is not None:
@@ -1998,6 +2006,20 @@ class JsonSchemaImporter:
             if not definition:
                 own_keys(pointer, body)
             walk_target(pointer, body, built)
+
+        # A target that only tuple elements reference is read as `dict`, so its
+        # keys are dropped like those of an inline element. One that also builds
+        # a class keeps them. Each walk may reach further targets.
+        checked: set = set()
+        while unchecked := in_tuples.keys() - checked:
+            for pointer in sorted(unchecked):
+                checked.add(pointer)
+                body, at = in_tuples[pointer]
+                if id(body) not in building and not _is_named_map(pointer):
+                    at = f"{at} -> {'.'.join(pointer)}"
+                    walk(
+                        body, at, "tuple_element", False, shapes=False, in_tuple=True
+                    )
 
         # A node inside an entry, such as `#/$defs/List/items`, is built from
         # where it is referenced, but the entry's walk built nothing there, so
