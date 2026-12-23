@@ -43,6 +43,11 @@ from .optional_annotation import (
     unwrap_optional,
 )
 from .rich_value_helper import RichValueHelper
+from .score_change_notice import (
+    enter_comparison,
+    leave_comparison,
+    warn_score_change,
+)
 from .threshold_helper import ThresholdHelper
 from .threshold_helper import model_identity as _model_identity
 from .threshold_helper import warn_if_threshold_is_zero as _warn_if_threshold_is_zero
@@ -2185,19 +2190,26 @@ class StructuredModel(BaseModel):
         from .comparison_engine import ComparisonEngine
 
         engine = ComparisonEngine(self)
-        return engine.compare_with(
-            other,
-            include_confusion_matrix=include_confusion_matrix,
-            document_non_matches=document_non_matches,
-            evaluator_format=evaluator_format,
-            recall_with_fd=recall_with_fd,
-            add_derived_metrics=add_derived_metrics,
-            document_field_comparisons=document_field_comparisons,
-            add_confidence_metrics=add_confidence_metrics,
-            confidence_metrics=confidence_metrics,
-            add_bbox_metrics=add_bbox_metrics,
-            bbox_iou_thresholds=bbox_iou_thresholds,
-        )
+        token = enter_comparison()
+        try:
+            result = engine.compare_with(
+                other,
+                include_confusion_matrix=include_confusion_matrix,
+                document_non_matches=document_non_matches,
+                evaluator_format=evaluator_format,
+                recall_with_fd=recall_with_fd,
+                add_derived_metrics=add_derived_metrics,
+                document_field_comparisons=document_field_comparisons,
+                add_confidence_metrics=add_confidence_metrics,
+                confidence_metrics=confidence_metrics,
+                add_bbox_metrics=add_bbox_metrics,
+                bbox_iou_thresholds=bbox_iou_thresholds,
+            )
+        finally:
+            leave_comparison(token)
+        if token is not None and engine.score_moves:
+            warn_score_change()
+        return result
 
     def _format_for_evaluator(
         self,
