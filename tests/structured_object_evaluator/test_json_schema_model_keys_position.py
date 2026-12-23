@@ -20,6 +20,8 @@ CLASSLESS = {
     "enum": {"enum": ["a", "b"]},
     "array": {"type": "array", "items": CLASS},
     "any_of": {"anyOf": [CLASS, {"type": "null"}]},
+    "all_of": {"allOf": [CLASS]},
+    "all_of_ref": {"allOf": [{"$ref": "#/$defs/Class"}]},
 }
 POSITIONS = {
     "property": (lambda node: node, "v"),
@@ -34,9 +36,13 @@ POSITIONS = {
 
 
 def _import(position, node):
-    schema = {"type": "object", "properties": {"v": {"$ref": "#/$defs/Node"}}}
+    schema = {
+        "type": "object",
+        "properties": {"v": {"$ref": "#/$defs/Node"}},
+        "$defs": {"Class": CLASS},
+    }
     if position == "definition":
-        schema["$defs"] = {"Node": node}
+        schema["$defs"]["Node"] = node
     else:
         schema["properties"]["v"] = POSITIONS[position][0](node)
     return StructuredModel.from_json_schema(schema)
@@ -72,15 +78,27 @@ def test_field_keys_are_still_read_on_a_free_form_object():
     )
 
 
-def test_a_model_key_raises_on_a_free_form_target_under_an_extension_key():
-    schema = {
-        "type": "object",
-        "properties": {"v": {"$ref": "#/x-shared/properties/node"}},
-        "x-shared": {
-            "properties": {
-                "node": {"type": "object", "x-aws-stickler-match-threshold": 0.8}
+@pytest.mark.parametrize(
+    "ref, wrap, where",
+    [
+        ("properties/node", lambda node: {"properties": {"node": node}}, "field"),
+        ("items", lambda node: {"items": node}, "schema"),
+    ],
+)
+def test_a_model_key_raises_on_a_free_form_target_under_an_extension_key(
+    ref, wrap, where
+):
+    def load(node):
+        return StructuredModel.from_json_schema(
+            {
+                "type": "object",
+                "properties": {"v": {"$ref": f"#/x-shared/{ref}"}},
+                "x-shared": wrap(node),
             }
-        },
-    }
-    with pytest.raises(ValueError, match="is not read on field"):
-        StructuredModel.from_json_schema(schema)
+        )
+
+    key = {"x-aws-stickler-match-threshold": 0.8}
+    load({"type": "object"})
+    load({**CLASS, **key})
+    with pytest.raises(ValueError, match=f"is not read on {where}"):
+        load({"type": "object", **key})

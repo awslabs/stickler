@@ -216,8 +216,8 @@ Each release links to full notes on the
 - **`from_json_schema()` raises for an object-level key on a node that generates
   no class.** `x-aws-stickler-match-threshold`, `x-aws-stickler-model-name` and
   `x-aws-stickler-infer-unspecified` raise on an object with no `properties`,
-  and on a scalar, array, `anyOf` or `oneOf` used as `items` or as an arm. They
-  did nothing there, but raised only in a `$defs` entry. Upgrade note: a schema
+  and on a scalar, array, `anyOf`, `oneOf` or `allOf` used as `items` or as an
+  arm. They did nothing there, but raised only in a `$defs` entry. Upgrade note: a schema
   carrying one now fails to import; remove the key, or move it to an object
   with `properties`. The documentation allows these keys only on the root and
   on an object that builds its own class

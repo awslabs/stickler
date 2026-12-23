@@ -143,8 +143,8 @@ def _property_scope(node: Any) -> str:
     scores it, and the model keys too when it generates a StructuredModel.
 
     An object with no `properties` is a free-form `dict` field, so it generates
-    none. One that takes its shape from a `$ref` or an `allOf` is left to the
-    checks that name where the class is built.
+    none. One that takes its shape from a `$ref` is left to the check that names
+    where the class is built.
     """
     if not isinstance(node, dict):
         return "field"
@@ -158,11 +158,12 @@ def _property_scope(node: Any) -> str:
 
 
 def _builds_no_class(node: Any) -> bool:
-    """Whether a schema generates no class: it has no `properties`, and no `$ref`
-    or `allOf` that could supply them. An `anyOf` or `oneOf` only chooses between
-    arms, and each arm that has `properties` generates its own class."""
+    """Whether a schema generates no class that reads its model keys: it has no
+    `properties`, and no `$ref` that could supply them. An `anyOf` or `oneOf` only
+    chooses between arms, and each arm that has `properties` generates its own
+    class. An `allOf` merges its arms into a class that reads no keys."""
     return isinstance(node, dict) and not any(
-        key in node for key in ("properties", "patternProperties", "$ref", "allOf")
+        key in node for key in ("properties", "patternProperties", "$ref")
     )
 
 
@@ -278,15 +279,16 @@ def _reject_unknown_extensions(
             misplaced = ((beside_ref_object, _DOCUMENTED_FIELD_EXTENSIONS),)
             where = f"definition '{field_path}'"
     elif scope == "value":
-        # An `items` or a combiner arm that generates no class: there is nothing
-        # for the model keys to configure, and field keys go on the property.
+        # An `items` or a combiner arm that generates no class of its own: there
+        # is nothing for the model keys to configure, and field keys go on the
+        # property.
         accepted = frozenset()
         suggestible = frozenset()
         misplaced = (
             ("field", _DOCUMENTED_FIELD_EXTENSIONS),
             ("object with 'properties'", _KNOWN_MODEL_EXTENSIONS),
         )
-        where = f"object '{field_path}'"
+        where = f"schema '{field_path}'"
     elif scope in ("value_definition", "alias_definition"):
         # A definition that generates no class (a scalar, an array, a combiner,
         # an alias `$ref`, a mapping) reads neither set. Accepting the model keys
