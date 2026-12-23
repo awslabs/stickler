@@ -64,7 +64,7 @@ When defining a `StructuredModel` subclass in Python, each field is declared wit
 - `LevenshteinComparator` for names and addresses (edit-distance based)
 - `ExactComparator` for IDs and codes (binary match)
 - `NumericComparator` for prices and quantities (tolerance-based)
-- `FuzzyComparator` for descriptions (token-based, order-independent)
+- `FuzzyComparator` for descriptions (word order matters unless you pass `method="token_sort_ratio"` or `"token_set_ratio"`)
 
 See the [Comparators](../Comparators/README.md) section for the complete list and detailed descriptions.
 
@@ -92,7 +92,7 @@ Fields with higher weights pull the overall score toward their individual result
 class Det(StructuredModel):
     match_threshold = 0.5
     cls: str = ComparableField(threshold=1.0, required_match=True)
-    x: float = ComparableField(threshold=0.9)
+    x: float = ComparableField(comparator=NumericComparator(), threshold=0.9)
 ```
 
 In a `List[Det]`, a `Det` with `cls="tote"` against one with `cls="pallet"` and the same `x` counts as one FN plus one FA, and the list scores `0.0`. Without `required_match` the pair is a TP and the list scores `0.5`.

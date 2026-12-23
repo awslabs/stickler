@@ -288,7 +288,7 @@ Omitting it is safe but blunt. The fallback reads structure and never field name
 | `"ExactComparator"` | IDs, codes, booleans, exact matches | Returns 1.0 for exact match, 0.0 otherwise |
 | `"NumericComparator"` | Prices, quantities, measurements | Compares numbers with configurable tolerance |
 | `"AngleComparator"` | Heading, yaw, orientation | Matches when the shortest difference around the circle is within `max_angular_difference` |
-| `"FuzzyComparator"` | Flexible text, descriptions | Token-based fuzzy matching (order-independent) |
+| `"FuzzyComparator"` | Flexible text, descriptions | Fuzzy text matching. Word order matters by default; `"method": "token_sort_ratio"` or `"token_set_ratio"` ignores it |
 | `"SemanticComparator"` | Semantic similarity | Embedding-based comparison for meaning |
 | `"BERTComparator"` | Deep semantic understanding | BERT model for contextual similarity. Needs the `[bert]` extra |
 | `"LLMComparator"` | Complex semantic evaluation | LLM-powered comparison with reasoning. Needs the `[llm]` extra |

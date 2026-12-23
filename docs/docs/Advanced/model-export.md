@@ -187,8 +187,25 @@ as `{"type": ["string", "null"]}`; see [Optional fields and `null`](dynamic-mode
 Re-importing an export preserves comparison settings. They are the ones the field is scored with, so a
 bare annotation (`name: str`) is written with the defaults it
 [resolves to](../Getting-Started/thresholds-and-metrics.md#precedence-in-one-line), not left for the
-importer's own defaults. A field that is not required (a bare `T`
-without `default=...`) is currently re-imported as nullable `Optional[T]`.
+importer's own defaults. A field that is not required is currently re-imported as nullable `Optional[T]`.
+
+### Which fields are required
+
+Pass `default=...` to make a `ComparableField()` required. With no default, a missing field is `None`
+and scores as missing, and `to_json_schema()` leaves the field out of `required`:
+
+```python
+class Doc(StructuredModel):
+    a: str = ComparableField()
+    b: str = ComparableField(default=...)
+
+Doc.to_json_schema()["required"]      # ['b']
+Doc.model_json_schema()["required"]   # ['a', 'b']
+```
+
+`model_json_schema()`, the schema an agent framework sends to a model, goes by the annotation
+instead: every field that is not `Optional` and has no default other than `None` is required. A bare
+annotation such as `name: str` is required in both schemas.
 
 ## to_stickler_config()
 
