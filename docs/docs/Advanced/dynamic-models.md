@@ -25,6 +25,7 @@ Recommended when your configuration lives outside Python — a file under versio
 ### Basic Example
 
 ```python
+import stickler
 from stickler import StructuredModel
 
 product_schema = {
@@ -54,7 +55,7 @@ Product = StructuredModel.from_json_schema(product_schema)
 gt = Product(name="Laptop", price=999.99, in_stock=True)
 pred = Product(name="Laptop Pro", price=999.99, in_stock=True)
 
-result = gt.compare_with(pred)
+result = stickler.evaluate(gt, pred)
 ```
 
 ### Nested Objects and Arrays

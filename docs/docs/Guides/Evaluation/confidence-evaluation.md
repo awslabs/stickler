@@ -24,7 +24,7 @@ Build predictions with `Model.from_json(data)` so Stickler unwraps rich values a
 
 ```python
 from stickler import ComparableField, ExactComparator, LevenshteinComparator, StructuredModel
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import BulkStructuredModelEvaluator
+from stickler import BulkStructuredModelEvaluator
 from stickler.structured_object_evaluator.models.confidence import (
     AUROCMetric, BrierScoreMetric, ErrorCaptureAtBudgetMetric,
 )

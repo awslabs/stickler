@@ -43,6 +43,15 @@ Each release links to full notes on the
   Existing attributes keep their values. `Counts`, `FieldResult` and
   `FieldComparison` are exported from `stickler`
   ([#728](https://github.com/awslabs/stickler/issues/728)).
+- **Bulk results are typed too.** `BulkStructuredModelEvaluator.compute()` returns
+  a `ProcessEvaluation` with `overall`, `fields`, `weighted_overall_score`,
+  `precision`, `recall`, `f1` and `accuracy`, and `result["billing.city"]`
+  lookup. `update()` returns the document's `EvalResult` instead of `None`, and
+  `keep_documents=True` keeps a summary of every document. `print(result)` now
+  shows a report. `metrics`, `field_metrics` and the other attributes keep their
+  values. `BulkStructuredModelEvaluator`, `FieldMetrics` and `DocumentSummary`
+  are exported from `stickler`
+  ([#728](https://github.com/awslabs/stickler/issues/728)).
 
 - `print_confusion_matrix` accepts `show_aggregates` to control the
   `[aggregate]` marker on rows with child field metrics (#784).

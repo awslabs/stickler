@@ -22,6 +22,9 @@ from pydantic.alias_generators import to_camel
 
 import stickler
 from stickler import ComparableField, StructuredModel
+from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
+    BulkStructuredModelEvaluator,
+)
 
 CAMEL = ConfigDict(
     alias_generator=to_camel, populate_by_name=True, serialize_by_alias=True
@@ -504,6 +507,26 @@ class TestExcludedFieldsOfAStructuredModel:
             result.field_comparisons
         )
         assert gt.cred.token == "SECRET-GT"
+
+    @pytest.mark.parametrize("document_non_matches", [False, True])
+    def test_a_bulk_result_keeps_it_out_too(self, document_non_matches):
+        class Cred(BaseModel):
+            user: str
+            token: Optional[str] = Field(default=None, exclude=True)
+
+        class Account(StructuredModel):
+            cred: Optional[Cred] = ComparableField(default=None)
+
+        bulk = BulkStructuredModelEvaluator(
+            target_schema=Account, document_non_matches=document_non_matches
+        )
+        result = bulk.update(
+            Account(cred=Cred(user="a", token="SECRET-GT")),
+            Account(cred=Cred(user="zz", token="SECRET-PRED")),
+        )
+        assert result.non_matches and result.field_comparisons
+        for reported in (result.non_matches, result.field_comparisons, result.raw):
+            assert "SECRET" not in repr(reported)
 
     def test_a_default_that_does_not_validate_is_not_read_back(self):
         class Party(StructuredModel):

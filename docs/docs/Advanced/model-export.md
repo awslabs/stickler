@@ -338,9 +338,11 @@ Reconstructed = StructuredModel.from_json_schema(schema)
 p1 = Product(name="Laptop", price=999.99)
 p2 = Reconstructed(name="Laptop", price=999.99)
 
-r1 = p1.compare_with(p1)
-r2 = p2.compare_with(p2)
-assert r1["overall_score"] == r2["overall_score"]
+import stickler
+
+r1 = stickler.evaluate(p1, p1)
+r2 = stickler.evaluate(p2, p2)
+assert r1.overall_score == r2.overall_score
 ```
 
 ### Stickler Config

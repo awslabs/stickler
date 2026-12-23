@@ -128,9 +128,7 @@ applies exactly as documented:
 
 ```python
 from stickler import StructuredModel
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator
 
 InvoiceEval = StructuredModel.from_pydantic(Invoice)
 evaluator = BulkStructuredModelEvaluator(target_schema=InvoiceEval)
@@ -146,7 +144,7 @@ for doc, expected in labeled_dataset:           # your (document, ground_truth) 
     )
 
 corpus = evaluator.compute()
-print(f"Corpus F1: {corpus.metrics['cm_f1']:.3f} over {corpus.document_count} docs")
+print(f"Corpus F1: {corpus.f1:.3f} over {corpus.document_count} docs")
 ```
 
 This accumulates true corpus-level precision/recall/F1 (confusion-matrix
