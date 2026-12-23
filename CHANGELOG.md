@@ -44,6 +44,9 @@ Each release links to full notes on the
   `FieldComparison` are exported from `stickler`
   ([#728](https://github.com/awslabs/stickler/issues/728)).
 
+- `print_confusion_matrix` accepts `show_aggregates` to control the
+  `[aggregate]` marker on rows with child field metrics (#784).
+
 ### Changed
 
 - **Matching a list with `required_match` fields is faster.** A pair that a
@@ -60,6 +63,10 @@ Each release links to full notes on the
   `token_sort_ratio` and `token_set_ratio`. Python and config values must use
   one of them.
 
+- Confusion-matrix reports use `[aggregate]` in place of `{obj}` for rows
+  with child field metrics. Upgrade note: the marker also appears in
+  single-document reports and saved files; pass `show_aggregates=False`
+  for unmarked rows (#784).
 - **`overall_score` will leave out fields absent on both sides from 1.3.0.**
   Scores do not change in this release. Today such a field counts as 1.0 at full
   weight, so on ten optional fields with one populated, a prediction that found
@@ -132,6 +139,9 @@ Each release links to full notes on the
   `List[List[...]]`, or a list that mixes objects with other values. The
   fields were ignored with no message. Scores do not change
   ([#678](https://github.com/awslabs/stickler/issues/678)).
+- `print_evaluation_results(show_aggregates=...)` now controls the
+  `[aggregate]` marker on object/list rows with child fields, including plain
+  text and file output ([#784](https://github.com/awslabs/stickler/issues/784)).
 - HTML report results now include rendered image and PDF galleries in
   `sections_included`, so the report summary counts them.
 - **Extra fields on `List[StructuredModel]` elements count as false alarms in
