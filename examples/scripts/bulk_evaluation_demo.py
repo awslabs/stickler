@@ -293,7 +293,7 @@ def demo_performance_comparison():
     print(f"  F1 Score: {bulk_result.metrics['cm_f1']:.3f}")
 
     # Method 2: Individual comparisons (for comparison)
-    print("\n🐌 Method 2: Individual Comparisons")
+    print("\n🔎 Method 2: Individual Comparisons")
     start_time = time.time()
     individual_f1_scores = []
 
@@ -316,9 +316,9 @@ def demo_performance_comparison():
     print(f"  Estimated rate: {100 / individual_time:.1f} docs/sec")
     print(f"  Average F1: {avg_f1:.3f}")
 
-    # Show performance improvement
-    speed_improvement = (100 / individual_time) / (len(documents) / bulk_time)
-    print(f"\n⚡ Bulk rate / individual rate: {speed_improvement:.1f}x")
+    # Compare the two rates
+    speed_ratio = (len(documents) / bulk_time) / (100 / individual_time)
+    print(f"\n⚡ Bulk rate / individual rate: {speed_ratio:.1f}x")
 
 
 def main():

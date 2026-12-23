@@ -187,8 +187,8 @@ importer's own defaults. A field that is not required is currently re-imported a
 
 ### Which fields are required
 
-Pass `default=...` to make a field required. Without it, a missing field is `None` and scores as
-missing, and `to_json_schema()` leaves the field out of `required`:
+Pass `default=...` to make a `ComparableField()` required. With no default, a missing field is `None`
+and scores as missing, and `to_json_schema()` leaves the field out of `required`:
 
 ```python
 class Doc(StructuredModel):
@@ -200,7 +200,8 @@ Doc.model_json_schema()["required"]   # ['a', 'b']
 ```
 
 `model_json_schema()`, the schema an agent framework sends to a model, goes by the annotation
-instead: every field that is not `Optional` is required.
+instead: every field that is not `Optional` and has no default other than `None` is required. A bare
+annotation such as `name: str` is required in both schemas.
 
 ## to_stickler_config()
 
