@@ -12,7 +12,7 @@ result = stickler.evaluate(ground_truth, pred)
 result.overall_score, result.precision, result.recall, result.f1, result.field_scores
 print(result)      # verdict, failures with reasons, every field
 result.failures, result["billing.city"].f1
-result.explain()   # per-field {comparator, threshold, weight, source, why}
+result.explain()   # per-field {comparator, threshold, weight, clip_under_threshold, required_match, source, why}
 ```
 
 ## Why it exists

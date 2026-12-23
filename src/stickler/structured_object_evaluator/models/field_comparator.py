@@ -4,7 +4,7 @@ This module provides the FieldComparator class that handles comparison of
 primitive and structured fields during structured object comparison.
 """
 
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from .reporting_context import ReportingContext
 from .threshold_helper import ThresholdHelper
@@ -49,6 +49,9 @@ class FieldComparator:
         # Field name -> the nested model's own compare_with() score. Kept here
         # rather than in the field result, which is returned to callers.
         self.nested_scores: Dict[str, float] = {}
+        # See ComparisonDispatcher.moving_fields.
+        self.moving_fields: List[str] = []
+        self.raw_moving_fields: List[str] = []
 
     def compare_primitive_with_scores(
         self, 
@@ -153,7 +156,8 @@ class FieldComparator:
             if self.report_context is not None:
                 child_context = ReportingContext()
                 self.report_context.children[field_name] = child_context
-            nested_result = ComparisonEngine(gt_val).compare_recursive(
+            nested_engine = ComparisonEngine(gt_val)
+            nested_result = nested_engine.compare_recursive(
                 pred_val,
                 _report_context=child_context,
                 _nested_scores=grandchild_scores,
@@ -162,6 +166,11 @@ class FieldComparator:
                 self.nested_scores[field_name] = nested_result["overall"][
                     "similarity_score"
                 ]
+                if nested_engine.score_moves:
+                    self.raw_moving_fields.append(field_name)
+            # The nested model's own score here is its compare() score.
+            if nested_engine.raw_moves:
+                self.moving_fields.append(field_name)
         else:
             # Existing overrides need not accept internal metadata options.
             nested_result = gt_val.compare_recursive(pred_val)
