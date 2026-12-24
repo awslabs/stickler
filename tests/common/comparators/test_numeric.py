@@ -1,17 +1,18 @@
 """Tests for NumericComparator."""
 
+import _pydecimal
 import random
 import re
 import sys
 import time
 import unicodedata
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation, localcontext
 from typing import Any
 
 import pytest
 
 from stickler import ComparableField, StructuredModel
-from stickler.comparators import NumericComparator
+from stickler.comparators import NumericComparator, numeric
 
 
 class TestNumericComparator:
@@ -206,8 +207,119 @@ def test_scientific_notation_with_tolerance():
 
 
 @pytest.mark.parametrize(
+    "value, reading",
+    [
+        ("\u22121.5E+3", "-1500"),
+        ("1.5E\u22123", "0.0015"),
+        (" \u22122.5e\u22123 ", "-0.0025"),
+        # Other minus signs.
+        ("\u20131e3", "-1000"),
+        ("\uff0d1.2E\u20137", "-0.00000012"),
+    ],
+)
+def test_scientific_notation_with_a_unicode_minus_sign(value, reading):
+    """A minus sign such as U+2212 counts as "-" in either sign of a number in
+    scientific notation, as it does in ``"\u22121250"``."""
+    comparator = NumericComparator()
+    assert comparator._extract_number(value) == Decimal(reading)
+    assert comparator.compare(value, reading) == 1.0
+    assert comparator.compare(reading, value) == 1.0
+
+
+def test_scientific_notation_with_a_unicode_minus_does_not_match_its_digits():
+    """``"\u22121.5E+3"`` is -1500, not the -1.53 its digits spell."""
+    comparator = NumericComparator()
+    assert comparator.compare("\u22121.5E+3", "-1.53") == 0.0
+    assert comparator.compare("1.5E\u22123", "1.53") == 0.0
+
+
+@pytest.mark.parametrize(
+    "sign", "-\u02d7\u2010\u2011\u2012\u2013\u2052\u207b\u208b\u2212\u2796\ufe63\uff0d"
+)
+def test_scientific_notation_reads_each_minus_sign(sign):
+    """Each minus sign that reads as "-" before ``"1500"`` does so before the
+    number and before the exponent of a number in scientific notation."""
+    comparator = NumericComparator()
+    assert comparator._extract_number(f"{sign}1500") == Decimal("-1500")
+    assert comparator._extract_number(f"{sign}1.5E3") == Decimal("-1500")
+    assert comparator._extract_number(f"1.5E{sign}3") == Decimal("0.0015")
+
+
+@pytest.mark.parametrize("negative", ["({})", "\u2212{}"])
+def test_a_long_negative_number_is_not_rounded(negative):
+    """The number has 29 digits, one more than the default decimal context keeps."""
+    comparator = NumericComparator()
+    number = "1" + "0" * 27 + "1"
+    value = negative.format(number)
+    assert comparator.compare(value, f"-{number}") == 1.0
+    assert comparator.compare(value, "\u22121e28") == 0.0
+
+
+@pytest.mark.parametrize(
+    "tolerance, first, second, score",
+    [
+        ({"absolute_tolerance": 1}, "\u22129E99", "9E99", 0.0),
+        ({"relative_tolerance": 0.1}, "9E99", "\u22129E99", 0.0),
+        # The first value reads 999, as it did before.
+        ({"relative_tolerance": 0.1}, "9E\u221299", "9.99E2", 1.0),
+    ],
+)
+def test_a_comparison_past_the_decimal_context_scores_as_before(
+    tolerance, first, second, score
+):
+    """Tolerance arithmetic raises Overflow past the largest exponent, which is
+    999999 in the default context and 99 here."""
+    with localcontext(Context(Emax=99)):
+        assert NumericComparator(**tolerance).compare(first, second) == score
+
+
+def test_a_tolerance_that_is_not_a_number_scores_as_before():
+    """A JSON schema can set a tolerance to a string, which raises once it is
+    compared. ``"\u22121.5E-3"`` read as no number, so the tolerance was not used."""
+    comparator = NumericComparator(relative_tolerance="0.1")
+    assert comparator.compare("\u22121.5E-3", "5") == 0.0
+
+
+@pytest.mark.skipif(
+    getattr(sys, "get_int_max_str_digits", int)() != 4300,
+    reason="Needs Python's default limit of 4300 digits",
+)
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ("\u2212" + "1" * 4301 + "e-5", "5"),
+        ("\u22121e20", "0." + "1" * 4290),
+        ("\u2212" + "1" * 4290, "0." + "1" * 4290),
+    ],
+    ids=["read", "subtract", "subtract-negative"],
+)
+def test_a_long_number_without_the_c_decimal_module_scores_as_before(
+    monkeypatch, first, second
+):
+    """The Python decimal raises ValueError when it reads or writes out more than
+    4300 digits."""
+    monkeypatch.setattr(numeric, "Decimal", _pydecimal.Decimal)
+    monkeypatch.setattr(numeric, "InvalidOperation", _pydecimal.InvalidOperation)
+    comparator = NumericComparator(absolute_tolerance=1)
+    assert comparator.compare(first, second) == 0.0
+    assert comparator.compare(second, first) == 0.0
+
+
+@pytest.mark.parametrize(
     "value",
-    ["$1.5e3", "1.5e3 USD", "(1.5e3)", "1.e3", "1,5e3", "3E", "E5", "1E+100000", "١e٣"],
+    [
+        "$1.5e3",
+        "1.5e3 USD",
+        "(1.5e3)",
+        "1.e3",
+        "1,5e3",
+        "3E",
+        "E5",
+        "1E+100000",
+        "١e٣",
+        "--1.5e3",
+        "\u2212\u22121.5e3",
+    ],
 )
 def test_other_values_with_an_e_read_as_before(value):
     """Only a bare number with ASCII digits and an exponent of at most five

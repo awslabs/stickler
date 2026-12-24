@@ -5,6 +5,7 @@ with comparison configuration and evaluation capabilities.
 """
 
 import collections.abc
+from enum import Enum
 from typing import (
     Annotated,
     Any,
@@ -524,6 +525,21 @@ def _element_match_threshold(annotation: Any) -> Optional[float]:
     return None
 
 
+def _required_annotation(annotation: Any) -> Any:
+    """Peel Optional and Annotated in either order for required fields."""
+    while True:
+        inner = unwrap_optional(unwrap_annotated(annotation))[0]
+        if inner is annotation:
+            return annotation
+        annotation = inner
+
+
+def _is_label(annotation: Any) -> bool:
+    return get_origin(annotation) is Literal or (
+        isinstance(annotation, type) and issubclass(annotation, Enum)
+    )
+
+
 def _amend_clip_default(field_info: Any, extra: Any, clip: bool) -> None:
     """Write ``clip`` onto an object-grade field, on a COPY of the metadata.
 
@@ -719,7 +735,7 @@ class StructuredModel(BaseModel):
 
     @classmethod
     def _collect_required_match_fields(cls) -> None:
-        """Record the fields marked ``required_match`` and refuse non-primitives.
+        """Record the fields that can veto a pair during list matching.
 
         Refused here, when the class is defined, because a required field is
         scored by its comparator against a threshold, which has no meaning for
@@ -730,19 +746,12 @@ class StructuredModel(BaseModel):
             extra = getattr(field_info, "json_schema_extra", None)
             if not getattr(extra, "_required_match", False):
                 continue
-            # unwrap until stable: Optional[Annotated[T, ...]] needs both,
-            # in the order optional then annotated
-            annotation = field_info.annotation
-            while True:
-                inner = unwrap_optional(unwrap_annotated(annotation))[0]
-                if inner is annotation:
-                    break
-                annotation = inner
-            if annotation not in (str, int, float, bool):
+            annotation = _required_annotation(field_info.annotation)
+            if annotation not in (str, int, float, bool) and not _is_label(annotation):
                 raise ValueError(
                     f"Field '{field_name}' sets required_match=True but is "
-                    f"annotated {field_info.annotation}. Only str, int, float and "
-                    f"bool fields (optionally Optional) may be required."
+                    f"annotated {field_info.annotation}. Only str, int, float, bool, "
+                    "Enum and Literal fields (including Optional forms) may be required."
                 )
             required.append(field_name)
         cls._required_match_fields = tuple(required)
@@ -971,7 +980,15 @@ class StructuredModel(BaseModel):
             # swapped in `get_comparison_info` alone, and a re-imported model
             # installed Levenshtein explicitly and scored 0.8333 as before.
             object_grade = ConfigurationHelper.is_object_grade_annotation(field_info)
-            if object_grade:
+            # A shared Enum class name can make different labels pass the
+            # default edit-distance threshold. Use the same exact default
+            # as auto inference, including in the exported schema.
+            required_label = getattr(
+                field_info.json_schema_extra, "_required_match", False
+            ) and _is_label(_required_annotation(field_info.annotation))
+            if required_label:
+                comparator = ExactComparator()
+            elif object_grade:
                 comparator = ANLSStarComparator()
             elif ConfigurationHelper._is_exact_collection_field(field_info):
                 comparator = ExactComparator()
@@ -1049,6 +1066,11 @@ class StructuredModel(BaseModel):
             # subclass re-running this must not treat it as unset.
             substituted._comparator_explicit = True
             substituted._clip_under_threshold = clip
+
+            if required_label and not getattr(extra, "_threshold_explicit", False):
+                substituted._threshold = 1.0
+                if new_metadata is not None:
+                    new_metadata["threshold"] = 1.0
 
             if new_metadata is not None:
                 new_metadata["comparator_type"] = comparator.__class__.__name__
