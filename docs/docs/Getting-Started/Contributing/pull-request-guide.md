@@ -119,25 +119,31 @@ Related to #42
 
 ### Before Creating a PR
 
-1. **Sync with dev branch:**
+1. **Add the upstream remote (once):**
+   ```bash
+   git remote add upstream https://github.com/awslabs/stickler.git
+   git fetch upstream
+   ```
+
+2. **Sync with the latest dev branch:**
    ```bash
    git checkout dev
-   git pull origin dev
+   git pull upstream dev
    git checkout your-feature-branch
    git rebase dev
    ```
 
-2. **Run tests locally:**
+3. **Run tests locally:**
    ```bash
    uv run pytest tests/ -v
    ```
 
-3. **Run linting:**
+4. **Run linting:**
    ```bash
    uv run ruff check .
    ```
 
-4. **Check coverage (optional):**
+5. **Check coverage (optional):**
    ```bash
    uv run coverage run -m pytest tests/ && uv run coverage report
    ```
@@ -255,7 +261,7 @@ git push origin --delete feature/your-feature-name
 
 ### Sync Your Fork
 
-Keep your fork up to date:
+Keep your fork up to date (after adding the upstream remote as described above):
 
 ```bash
 git checkout dev
