@@ -20,7 +20,7 @@ result.failures                       # rows with expected, actual and reason
 result["billing.city"].f1             # one field, by path
 ```
 
-`compare_with()` returns the same numbers as a dictionary, whose keys depend on the arguments. The rest of this page explains those numbers and shows the dictionary form.
+`compare_with()` returns the same numbers as a dictionary, whose keys depend on the arguments ([key by key](../../API-Reference/results.md#coming-from-compare_with)). The rest of this page explains those numbers and shows the dictionary form.
 
 A default call returns two keys:
 

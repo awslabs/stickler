@@ -294,5 +294,32 @@ def test_reports_shown_in_the_guides_are_current(page):
     assert done.stdout.rstrip() == report, done.stderr
 
 
+def test_dict_to_attribute_table_is_correct():
+    """Both columns of "Coming from `compare_with()`" read the same value."""
+    page = (DOCS / "results.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| `(raw\[.*?)` \| `(result.*?)` \|$", page, re.M)
+    assert len(rows) == 7
+    script = "\n".join(
+        [
+            re.search(r"## Example\n\n```python\n(.*?)```", page, re.S)[1],
+            # The page's own pair has equal values in several columns, so a row
+            # naming the wrong one would pass. Here they all differ.
+            "home = Address(street='12 Main Street', city='Boston')",
+            "items = [Item(description=d, quantity=1) for d in ('cable', 'lamp', 'desk', 'pen')]",
+            "expected = Invoice(vendor='Acme Corporation', billing=home, items=items)",
+            "predicted = Invoice(vendor='Acme Inc', items=items[:3],",
+            "    billing=home.model_copy(update={'city': 'Denver'}))",
+            "result = stickler.evaluate(expected, predicted)",
+            "assert len({result.f1, result.precision, result.recall}) == 3",
+            "cls = stickler.StructuredModel.from_pydantic(Invoice)",
+            "raw = cls(**expected.model_dump()).compare_with(cls(**predicted.model_dump()),",
+            "    include_confusion_matrix=True, document_field_comparisons=True)",
+            *(f"assert {old} == {new}, {(old, new)!r}" for old, new in rows),
+        ]
+    )
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
 if __name__ == "__main__":
     SCHEMA.write_text(schema_text(), encoding="utf-8")

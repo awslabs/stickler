@@ -18,9 +18,19 @@ For a batch loop, compile once with :func:`eval_for` and reuse the returned
 
 from __future__ import annotations
 
-import difflib
+import copy
 from functools import cached_property
-from typing import Any, Dict, FrozenSet, List, Literal, Optional, Type, Union
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    FrozenSet,
+    List,
+    Literal,
+    Optional,
+    Type,
+    Union,
+)
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr
 
@@ -28,9 +38,14 @@ from ..results import (
     Counts,
     FieldComparison,
     FieldResult,
+    _ByPath,
     build_field_comparisons,
     build_fields,
     render,
+)
+from ..structured_object_evaluator.models.null_helper import NullHelper
+from ..structured_object_evaluator.models.structured_list_comparator import (
+    StructuredListComparator,
 )
 from ..structured_object_evaluator.models.structured_model import (
     StructuredModel,
@@ -42,6 +57,8 @@ from .builder import (
     _field_kind,
     _list_element,
     _runtime_match_threshold,
+    is_left_out,
+    mirrored_model,
     specs_for,
     structured_model_for,
 )
@@ -51,8 +68,14 @@ from .builder import (
 #: entry points, which lets a ``StructuredModel``'s own declaration win.
 DEFAULT_MATCH_THRESHOLD = 0.7
 
+#: The keys that hold the compared values, in a ``non_matches`` record and in a
+#: ``field_comparisons`` row.
+_REPORTED_VALUES = frozenset(
+    {"ground_truth_value", "prediction_value", "expected_value", "actual_value"}
+)
 
-class EvalResult(BaseModel):
+
+class EvalResult(_ByPath, BaseModel):
     """The result of evaluating one document.
 
     Every attribute is always present, whatever the data holds. ``print(result)``
@@ -207,17 +230,9 @@ class EvalResult(BaseModel):
         """
         return [row for row in self.field_comparisons if not row.match]
 
-    def __getitem__(self, path: str) -> FieldResult:
-        """``fields[path]``, suggesting the closest path when there is none."""
-        try:
-            return self.fields[path]
-        except KeyError:
-            close = difflib.get_close_matches(str(path), self.fields, n=1)
-            hint = f" Did you mean {close[0]!r}?" if close else ""
-            raise KeyError(f"no field {path!r}.{hint}") from None
+    if TYPE_CHECKING:
 
-    def __contains__(self, path: object) -> bool:
-        return path in self.fields
+        def __getitem__(self, path: str) -> FieldResult: ...
 
     @property
     def non_matches(self) -> List[Dict[str, Any]]:
@@ -247,7 +262,7 @@ class EvalResult(BaseModel):
                 include_confusion_matrix=True,
                 document_non_matches=True,
             )
-            self._non_matches = list(detailed.get("non_matches") or [])
+            self._non_matches = _reportable(detailed.get("non_matches") or [])
         return self._non_matches
 
     def explain(self) -> Dict[str, Dict[str, Any]]:
@@ -273,12 +288,19 @@ class EvalResult(BaseModel):
                 entry["raw_similarity"] = raw_sim
                 score = entry.get("score")
                 threshold = entry.get("threshold")
-                if (
+                if self._is_list_of_models(name):
+                    if score == 0.0 and raw_sim:
+                        cause = self._model_list_zero_cause(name, detail)
+                        if cause:
+                            entry["verdict"] = (
+                                f"{cause} -> clipped to 0.0 (raw {raw_sim:.2f} "
+                                "is their coverage-scaled mean, unclipped)"
+                            )
+                elif (
                     score == 0.0
                     and raw_sim
                     and threshold is not None
                     and ThresholdHelper.is_below_threshold(raw_sim, threshold)
-                    and not self._is_list_of_models(name)
                 ):
                     if self._is_list_field(name):
                         entry["verdict"] = (
@@ -299,13 +321,33 @@ class EvalResult(BaseModel):
         return info is not None and _annotation_is_list(info.annotation)
 
     def _is_list_of_models(self, name: str) -> bool:
-        # A List[StructuredModel] pair is scored by the item's own compare_with
-        # and clipped by the list at 0.01, not at this field's threshold, so a
-        # verdict naming that threshold would misstate the cause.
+        # This field's threshold clips nothing in a List[StructuredModel]; see
+        # `_model_list_zero_cause` for what does.
         info = self._spec.eval_model.model_fields.get(name)
         return info is not None and bool(
             StructuredModel._is_list_of_structured_model_type(info.annotation)
         )
+
+    def _model_list_zero_cause(
+        self, name: str, detail: Dict[str, Any]
+    ) -> Optional[str]:
+        """Which thresholds made every pair of a list of models score 0.0.
+
+        An item's fields are clipped at their own thresholds, then the list
+        clips an item scoring below 0.01. With ``clip_under_threshold`` set on
+        the list, it also clips an item below its class's ``match_threshold``.
+        """
+        if self._ground_truth is None:
+            return None
+        item = NullHelper.first_present(getattr(self._ground_truth, name))
+        causes = []
+        rejected = detail["overall"]["fd"]
+        clips = StructuredListComparator(self._ground_truth)._list_clip(name)
+        if clips and rejected:
+            causes.append(f"< match_threshold {type(item).match_threshold}")
+        if not clips or detail["overall"]["tp"]:
+            causes.append("scored < 0.01 after its fields' own thresholds")
+        return f"each paired item {' or '.join(causes)}"
 
     def __repr__(self) -> str:  # pragma: no cover - display only
         return (
@@ -383,8 +425,8 @@ class EvalSpec:
         so type coercion and error messages come from the user's own model.
         ``doc_id`` is kept on the result to identify it.
         """
-        gt = self.eval_model.from_json(_dump(self._coerce(ground_truth)))
-        pred = self.eval_model.from_json(_dump(self._coerce(prediction)))
+        gt = self._to_eval_model(self._coerce(ground_truth))
+        pred = self._to_eval_model(self._coerce(prediction))
         raw = gt.compare_with(
             pred,
             include_confusion_matrix=True,
@@ -392,7 +434,9 @@ class EvalSpec:
             document_field_comparisons=True,
         )
         # Typed on the result; `raw` keeps the keys it has always had.
-        rows = raw.pop("field_comparisons", [])
+        rows = _reportable(raw.pop("field_comparisons", []))
+        if "prediction_raw" not in raw:  # a StructuredModel compared directly
+            raw["prediction_raw"] = pred.model_dump(mode="json")
         # `gt`/`pred` are retained so `EvalResult.non_matches` can be computed on
         # demand. Passing `document_non_matches=True` here instead would put the
         # cost on every caller: measured on a 40-item document it is ~25ms ->
@@ -407,6 +451,26 @@ class EvalSpec:
             field_comparisons=rows,
         )
 
+    def _to_eval_model(self, instance: BaseModel) -> StructuredModel:
+        """The instance to compare: a copy of a ``StructuredModel``, else its shadow."""
+        cls = self.eval_model
+        if type(instance) is cls:
+            return _as_declared(instance, cls)
+        dumped = _dump(instance)
+        if isinstance(instance, cls):
+            declared = _as_declared(instance, cls)
+            # What only the subclass declares counts as an extra field.
+            declared.__pydantic_extra__ = {
+                name: v for name, v in dumped.items() if name not in cls.model_fields
+            }
+            return declared
+        model = cls.from_json(
+            _keep_structured_models(instance, dumped, self.source_cls)
+        )
+        # Reported as `prediction_raw`, which stays plain JSON.
+        object.__setattr__(model, "__stickler_raw_json__", dumped)
+        return model
+
     def _coerce(self, value: Union[BaseModel, Dict[str, Any]]) -> BaseModel:
         if isinstance(value, BaseModel):
             return value
@@ -418,7 +482,10 @@ class EvalSpec:
         )
 
     def explain(self) -> Dict[str, Dict[str, Any]]:
-        """Return ``{field: {comparator, threshold, weight, source, why}}``.
+        """Return each field's configuration, keyed by its path.
+
+        Each entry holds ``comparator``, ``threshold``, ``weight``,
+        ``clip_under_threshold``, ``required_match``, ``source`` and ``why``.
 
         Makes every choice auditable. ``why`` is the ordered provenance trail;
         ``source`` is a coarse label (``type`` / ``name-token`` / ``degrade``,
@@ -436,6 +503,7 @@ class EvalSpec:
                 "threshold": spec.threshold,
                 "weight": spec.weight,
                 "clip_under_threshold": spec.clip_under_threshold,
+                "required_match": spec.required_match,
                 "source": spec.source,
                 "why": spec.provenance,
             }
@@ -490,6 +558,7 @@ def eval_for(
         cls,
         weight_hints=weight_hints,
         match_threshold=resolved,
+        leave_out_excluded=True,
     )
     # Checked by the builder above, so this only converts: `matched` and
     # `explain()` then read the float the model was built with, not the
@@ -514,7 +583,8 @@ def evaluate(
 
     ``ground_truth`` and ``prediction`` must be pydantic instances of the same
     class (or a compatible superset, so extra/missing fields are tolerated). The
-    comparison config is inferred from their class.
+    comparison config is inferred from their class. A plain model's
+    ``Field(exclude=True)`` is left out of the evaluation; aliases have no effect.
 
     Args:
         ground_truth: The reference instance.
@@ -547,13 +617,132 @@ def _dump(instance: BaseModel) -> Dict[str, Any]:
 
     ``mode="json"`` is required: it turns ``date``/``datetime`` into ISO
     strings and enums into their values, matching the wire types the inferred
-    comparators expect.
+    comparators expect. The keys are field names, because a shadow declares no
+    aliases.
     """
-    if not isinstance(instance, BaseModel):
-        raise TypeError(
-            f"expected a pydantic BaseModel instance, got {type(instance)!r}"
-        )
-    return instance.model_dump(mode="json")
+    return instance.model_dump(mode="json", by_alias=False)
+
+
+def _keep_structured_models(value: Any, dumped: Any, cls: Type[BaseModel]) -> Any:
+    """``dumped`` with each ``StructuredModel`` in ``value`` as a copy of it.
+
+    A dump follows serialization settings, which are not part of how a
+    ``StructuredModel`` is compared. ``cls`` is the class the enclosing field
+    declares. Only the fields the shadow gives a ``StructuredModel`` type are
+    followed.
+    """
+    if isinstance(value, list) and isinstance(dumped, list):
+        if len(value) != len(dumped):  # a custom serializer
+            return dumped
+        return [_keep_structured_models(v, d, cls) for v, d in zip(value, dumped)]
+    if not isinstance(value, BaseModel) or not isinstance(dumped, dict):
+        return dumped
+    if issubclass(cls, StructuredModel):
+        return _as_declared(value, cls) if isinstance(value, cls) else dumped
+    kept = dict(dumped)
+    for name, field in cls.model_fields.items():
+        child = mirrored_model(field.annotation)
+        if child is not None and name in dumped:
+            kept[name] = _keep_structured_models(
+                getattr(value, name), dumped[name], child
+            )
+    return kept
+
+
+def _as_declared(value: StructuredModel, cls: Type[StructuredModel]) -> StructuredModel:
+    """A copy of ``value`` as an instance of ``cls``, the class it is compared as.
+
+    A copy, because ``EvalResult.non_matches`` is computed when first read, and
+    must not see what the caller did to ``value`` after ``evaluate()``. A field
+    that only a subclass declares is dropped. Nothing is dumped and read back, so
+    aliases cannot blank a value.
+    """
+    value = _copied(value, {})
+    if type(value) is cls:
+        return value
+    declared = cls.model_construct(
+        _fields_set=value.model_fields_set & cls.model_fields.keys()
+    )
+    for name in cls.model_fields:
+        declared.__dict__[name] = getattr(value, name)
+    declared.__pydantic_extra__ = dict(value.__pydantic_extra__ or {})
+    return declared
+
+
+def _copied(value: Any, seen: Dict[int, Any]) -> Any:
+    """A copy of ``value`` that shares only what cannot be copied.
+
+    ``model_copy(deep=True)`` raises on a model that holds a lock, a client or a
+    generator, in a private attribute or in a field. Private attributes are not
+    compared, so they are shared, and so is a field value ``deepcopy`` refuses.
+    A reference back to a value that is still being copied, such as a line's link
+    to its order, becomes ``None``: comparing a cycle would never end. ``seen``
+    maps ``id()`` to the finished copy, or to ``None`` until it is finished.
+    """
+    if id(value) in seen:
+        return seen[id(value)]
+    if isinstance(value, BaseModel):
+        seen[id(value)] = None
+        copied = value.model_copy()
+        for name, item in value.__dict__.items():
+            copied.__dict__[name] = _copied(item, seen)
+        if value.__pydantic_extra__:
+            copied.__pydantic_extra__ = {
+                name: _copied(item, seen)
+                for name, item in value.__pydantic_extra__.items()
+            }
+        seen[id(value)] = copied
+        return copied
+    if type(value) is list:
+        seen[id(value)] = None
+        copied = seen[id(value)] = [_copied(item, seen) for item in value]
+        return copied
+    if type(value) is dict:
+        seen[id(value)] = None
+        copied = seen[id(value)] = {
+            key: _copied(item, seen) for key, item in value.items()
+        }
+        return copied
+    if type(value) is tuple:
+        return tuple(_copied(item, seen) for item in value)
+    try:
+        return copy.deepcopy(value)
+    except Exception:  # whatever the value's own copy hooks raise
+        return value
+
+
+def _reportable(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """``records`` with excluded fields removed from the compared values."""
+    return [
+        {
+            key: _hide_excluded(value) if key in _REPORTED_VALUES else value
+            for key, value in record.items()
+        }
+        for record in records
+    ]
+
+
+def _hide_excluded(value: Any) -> Any:
+    """``value`` with the excluded fields of its plain models removed.
+
+    They are not scored, so a report does not show them. The caller's own
+    instance is left as it is.
+    """
+    if isinstance(value, dict):
+        return {key: _hide_excluded(item) for key, item in value.items()}
+    if type(value) in (list, tuple):
+        return type(value)(_hide_excluded(item) for item in value)
+    if not isinstance(value, BaseModel):
+        return value
+    keeps_all = isinstance(value, StructuredModel)
+    fields = type(value).model_fields
+    shown = value.model_copy()
+    for name, item in value.__dict__.items():
+        if not keeps_all and name in fields and is_left_out(fields[name], item):
+            del shown.__dict__[name]
+        else:
+            shown.__dict__[name] = _hide_excluded(item)
+    return shown
 
 
 def _shared_class(gt: BaseModel, pred: BaseModel) -> Type[BaseModel]:

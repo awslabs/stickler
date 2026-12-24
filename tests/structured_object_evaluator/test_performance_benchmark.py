@@ -1,23 +1,9 @@
-"""Performance benchmark for refactored StructuredModel.
+"""Bounds on the comparison work StructuredModel does.
 
-Performance Thresholds:
------------------------
-The thresholds in these tests are set to accommodate CI environment variability:
-- CI environments (GitHub Actions) are typically 3-5x slower than local development
-- The refactored architecture maintains <1% overhead vs monolithic implementation
-- Thresholds are set to catch significant regressions while allowing for CI variance
-
-Baseline Performance (local development):
-- Simple comparison: ~0.3ms per iteration
-- Nested comparison: ~30-70ms per iteration  
-- Large list (50 contacts, 100 items): ~1.5s per iteration
-
-CI Performance (GitHub Actions):
-- Simple comparison: ~1-2ms per iteration
-- Nested comparison: ~100-250ms per iteration
-- Large list: ~5-7s per iteration
+Each limit is the number of comparator calls one ``compare_with()`` makes today.
+A change that compares anything again fails here on every machine, and one that
+compares less still passes.
 """
-import time
 from typing import List
 
 from stickler.structured_object_evaluator.models.structured_model import StructuredModel
@@ -46,8 +32,8 @@ class Invoice(StructuredModel):
     items: List[str]
 
 
-def test_performance_simple_comparison():
-    """Test performance of simple field comparison."""
+def test_performance_simple_comparison(comparator_calls):
+    """Bound the work of a simple field comparison."""
     # Create test data
     gt = Contact(
         name="John Doe",
@@ -62,26 +48,12 @@ def test_performance_simple_comparison():
         address=Address(street="123 Main St", city="Boston", zip_code="02101")
     )
     
-    # Warm up
-    for _ in range(5):
-        gt.compare_with(pred)
-    
-    # Benchmark
-    iterations = 50
-    start = time.time()
-    for _ in range(iterations):
-        gt.compare_with(pred, include_confusion_matrix=True)
-    elapsed = time.time() - start
-    
-    avg_time = elapsed / iterations
-    print(f"\nSimple comparison: {avg_time*1000:.3f}ms per iteration ({iterations} iterations)")
-    
-    # Should be fast - under 5ms per comparison
-    assert avg_time < 0.005, f"Simple comparison too slow: {avg_time*1000:.3f}ms"
+    gt.compare_with(pred, include_confusion_matrix=True)
+    comparator_calls.assert_at_most(9, "simple comparison")
 
 
-def test_performance_nested_comparison():
-    """Test performance of nested structure comparison."""
+def test_performance_nested_comparison(comparator_calls):
+    """Bound the work of a nested structure comparison."""
     # Create test data with nested structures
     gt = Invoice(
         invoice_id="INV-001",
@@ -123,27 +95,12 @@ def test_performance_nested_comparison():
         items=["Item A", "Item B", "Item C"]
     )
     
-    # Warm up
-    for _ in range(5):
-        gt.compare_with(pred)
-    
-    # Benchmark
-    iterations = 50
-    start = time.time()
-    for _ in range(iterations):
-        gt.compare_with(pred, include_confusion_matrix=True, document_non_matches=True)
-    elapsed = time.time() - start
-    
-    avg_time = elapsed / iterations
-    print(f"\nNested comparison: {avg_time*1000:.3f}ms per iteration ({iterations} iterations)")
-    
-    # Should be reasonably fast - under 300ms per comparison (adjusted for CI environments)
-    # Local development typically sees 50-100ms, CI environments can be 3-5x slower
-    assert avg_time < 0.500, f"Nested comparison too slow: {avg_time*1000:.3f}ms"
+    gt.compare_with(pred, include_confusion_matrix=True, document_non_matches=True)
+    comparator_calls.assert_at_most(75, "nested comparison")
 
 
-def test_performance_large_list_comparison():
-    """Test performance with large lists."""
+def test_performance_large_list_comparison(comparator_calls):
+    """Bound the work of comparing large lists."""
     # Create test data with large lists
     contacts = [
         Contact(
@@ -169,29 +126,6 @@ def test_performance_large_list_comparison():
         items=[f"Item {i}" for i in range(100)]
     )
     
-    # Warm up
-    for _ in range(3):
-        gt.compare_with(pred)
-    
-    # Benchmark
-    iterations = 20
-    start = time.time()
-    for _ in range(iterations):
-        gt.compare_with(pred, include_confusion_matrix=True)
-    elapsed = time.time() - start
-    
-    avg_time = elapsed / iterations
-    print(f"\nLarge list comparison: {avg_time*1000:.3f}ms per iteration ({iterations} iterations)")
-    
-    # Should complete in reasonable time - under 10000ms per comparison (large dataset)
-    # This test involves 50 contacts with nested addresses + 100 items
-    # Local development typically sees 1-2s, CI environments can be 3-5x slower
-    assert avg_time < 10.0, f"Large list comparison too slow: {avg_time*1000:.3f}ms"
-
-
-if __name__ == "__main__":
-    print("Running performance benchmarks...")
-    test_performance_simple_comparison()
-    test_performance_nested_comparison()
-    test_performance_large_list_comparison()
-    print("\nAll performance benchmarks passed!")
+    # 50 contacts with nested addresses, and 100 items.
+    gt.compare_with(pred, include_confusion_matrix=True)
+    comparator_calls.assert_at_most(28_402, "large list comparison")

@@ -4,6 +4,7 @@ This module provides utilities for converting JSON Schema properties to
 Pydantic Field instances with ComparableField functionality.
 """
 
+import json
 import warnings
 from enum import Enum
 from typing import (
@@ -119,6 +120,41 @@ def _exports_as_container(annotation: Any) -> bool:
     return get_origin(inner) is list or ConfigurationHelper.is_mapping_annotation(inner)
 
 
+def _exported_type_holds(
+    annotation: Any, value: Any, *, json_schema: bool = False
+) -> bool:
+    """Whether the type exported for ``annotation`` can hold ``value``.
+
+    Only a collection can be the wrong kind. A list fits a list or a tuple,
+    and a mapping fits a mapping or a plain model, which is written as one.
+    Any other annotation is written as a scalar (``Set[str]`` as ``"str"``).
+    Written where it does not fit, the default rebuilds a field that holds a
+    value it would reject. With ``json_schema`` a list fits only a list, and its
+    elements are checked too: a tuple's default is not written there. Neither is
+    one inside a list with no item type (``List[List]``), because
+    ``to_json_schema()`` writes that inner list as a string, nor any element of
+    a ``List[Any]``, whose items it writes as strings.
+    """
+    inner = ConfigurationHelper.strip_annotation_wrappers(annotation)
+    if json_schema and inner in (Any, object):
+        return False
+    if isinstance(value, dict):
+        return ConfigurationHelper.is_mapping_annotation(
+            inner
+        ) or ConfigurationHelper.is_plain_model_annotation(inner)
+    if isinstance(value, (list, tuple)):
+        if get_origin(inner) is list:
+            if not json_schema:
+                return True
+            item_types = get_args(inner)
+            return bool(item_types) and all(
+                _exported_type_holds(item_types[0], item, json_schema=True)
+                for item in value
+            )
+        return not json_schema and ConfigurationHelper.is_tuple_annotation(inner)
+    return True
+
+
 def add_exportable_default(
     target: Dict[str, Any],
     field_info: FieldInfo,
@@ -131,9 +167,13 @@ def add_exportable_default(
     Every export branch calls this, so the rules live in one place: nothing
     for a required field; a factory's value only where the exported type can
     hold it (:func:`_exports_as_container`) and the factory is one
-    :func:`resolve_exportable_default` will call. A literal ``default=...`` is
-    written only with ``include_literal``: ``to_stickler_config()`` has always
-    exported it and ``to_json_schema()`` never has.
+    :func:`resolve_exportable_default` will call; and no collection the
+    exported type cannot hold (:func:`_exported_type_holds`). A literal
+    ``default=...`` is written with ``include_literal``, as
+    ``to_stickler_config()`` passes. Without it, only a list or mapping field's
+    is, in its JSON form: that is what a factory's default re-imports as, so
+    leaving it out lost the default on the second round trip. One JSON cannot
+    hold, such as a list of model instances, is left out.
 
     With ``stickler_config``, an empty ``[]`` or ``{}`` default on a nullable
     field is not written. A Stickler config has no nullable flag, and
@@ -150,14 +190,22 @@ def add_exportable_default(
     """
     if field_info.is_required():
         return
-    if field_info.default is PydanticUndefined:
+    is_literal = field_info.default is not PydanticUndefined
+    if not (is_literal and include_literal):
         if not _exports_as_container(field_info.annotation):
             return
-    elif not include_literal:
-        return
     has_default, value = resolve_exportable_default(field_info)
-    if not has_default:
+    if not has_default or not _exported_type_holds(
+        field_info.annotation, value, json_schema=not stickler_config
+    ):
         return
+    if is_literal and not include_literal:
+        if value is None:
+            return
+        try:
+            value = json.loads(json.dumps(value, allow_nan=False))
+        except (TypeError, ValueError):
+            return
     if (
         stickler_config
         and isinstance(value, (list, dict))
@@ -313,6 +361,7 @@ class JsonSchemaFieldConverter:
         field_info: FieldInfo,
         is_nullable: bool = False,
         where: str = "field_to_property()",
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Convert Pydantic field to JSON Schema property.
 
@@ -326,6 +375,9 @@ class JsonSchemaFieldConverter:
                 list-form ``["X", "null"]`` type so nullability round-trips.
             where: The model and field a warning names, as the exporter
                 passes them.
+            metadata: The comparison settings to write, as the exporter
+                resolves them. Read off ``field_info`` when not given, which
+                has none for a bare annotation.
 
         Returns:
             JSON Schema property dict with x-aws-stickler-* extensions
@@ -362,7 +414,12 @@ class JsonSchemaFieldConverter:
         # free-form object, which re-imports as `dict`. As "string" it rebuilt
         # as `str` and rejected the original data (#349).
         is_mapping = ConfigurationHelper.is_mapping_annotation(field_type)
-        if is_mapping or ConfigurationHelper.is_plain_model_annotation(field_type):
+        property_schema = StructuredModel._json_union_schema(field_type)
+        if property_schema is not None:
+            pass
+        elif StructuredModel._json_tuple_items(field_type) is not None:
+            property_schema = StructuredModel._json_type_schema(field_type)
+        elif is_mapping or ConfigurationHelper.is_plain_model_annotation(field_type):
             json_type = "object"
         elif field_type in PYTHON_TYPE_TO_JSON_TYPE:
             json_type = PYTHON_TYPE_TO_JSON_TYPE[field_type]
@@ -370,7 +427,10 @@ class JsonSchemaFieldConverter:
             json_type = "string"
             if not string_accepts_every_value(field_type):
                 warn_unmapped_export(field_type, where, '"string"')
-        property_schema = {"type": [json_type, "null"] if is_nullable else json_type}
+        if property_schema is None:
+            property_schema = {"type": json_type}
+        if is_nullable:
+            property_schema = StructuredModel._json_nullable(property_schema)
         if is_mapping:
             value_type = PYTHON_TYPE_TO_JSON_TYPE.get(_mapping_value_type(field_type))
             if value_type:
@@ -380,9 +440,10 @@ class JsonSchemaFieldConverter:
         # Extract metadata and build extensions using consolidated helper.
         # ``Sequence[Model]`` is exported as a scalar; its clip is still the
         # list-of-models default (#691).
-        metadata = ConfigurationHelper.apply_model_list_clip(
-            field_info, self._extract_field_metadata(field_info)
-        )
+        if metadata is None:
+            metadata = ConfigurationHelper.apply_model_list_clip(
+                field_info, self._extract_field_metadata(field_info)
+            )
         extensions = self._build_comparison_extensions(
             metadata, output_format="json_schema"
         )
@@ -411,6 +472,7 @@ class JsonSchemaFieldConverter:
         field_type: Type,
         field_info: FieldInfo,
         where: Optional[str] = "field_to_stickler_config()",
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Convert Pydantic field to Stickler config format.
 
@@ -423,6 +485,7 @@ class JsonSchemaFieldConverter:
             where: The model and field a warning names, as the exporter
                 passes them. None when the caller writes the type itself, as
                 the list branch of ``to_stickler_config()`` does for an element.
+            metadata: As in :meth:`field_to_property`.
 
         Returns:
             Stickler field config dict with type, comparator, threshold, etc.
@@ -459,9 +522,10 @@ class JsonSchemaFieldConverter:
         # Extract metadata and build extensions using consolidated helper.
         # As in field_to_property(): a ``Sequence[Model]`` is written as a
         # scalar, and its clip is the list-of-models default (#691).
-        metadata = ConfigurationHelper.apply_model_list_clip(
-            field_info, self._extract_field_metadata(field_info)
-        )
+        if metadata is None:
+            metadata = ConfigurationHelper.apply_model_list_clip(
+                field_info, self._extract_field_metadata(field_info)
+            )
         extensions = self._build_comparison_extensions(
             metadata, output_format="stickler_config"
         )
@@ -537,6 +601,14 @@ class JsonSchemaFieldConverter:
                 else "clip_under_threshold"
             )
             extensions[clip_key] = metadata["clip_under_threshold"]
+        # Written only when set, as False is what an absent key means.
+        if metadata.get("required_match"):
+            required_key = (
+                f"{prefix}required-match"
+                if output_format == "json_schema"
+                else "required_match"
+            )
+            extensions[required_key] = True
         return extensions
 
     def _extract_field_metadata(self, field_info: FieldInfo) -> Dict[str, Any]:
@@ -572,5 +644,8 @@ class JsonSchemaFieldConverter:
 
         if hasattr(json_func, "_clip_under_threshold"):
             metadata["clip_under_threshold"] = json_func._clip_under_threshold
+
+        if hasattr(json_func, "_required_match"):
+            metadata["required_match"] = json_func._required_match
 
         return metadata
