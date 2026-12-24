@@ -12,7 +12,7 @@ A `ConfidenceMetric` plugs into the existing confidence pipeline. If you need to
 
 ```python
 from typing import Any, Dict, Optional
-from stickler import ComparableField, StructuredModel
+from stickler import ComparableField, NumericComparator, StructuredModel
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
 )
@@ -26,7 +26,7 @@ from stickler.structured_object_evaluator.models.post_comparison_accumulator imp
 
 class Product(StructuredModel):
     name: str = ComparableField()
-    price: float = ComparableField()
+    price: float = ComparableField(comparator=NumericComparator())
 
 
 class FieldCountAccumulator(PostComparisonAccumulator):

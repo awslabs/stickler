@@ -17,11 +17,11 @@ The key mechanism: when predictions are created via `from_json()` with rich valu
 
 ```python
 import json
-from stickler import ComparableField, StructuredModel
+from stickler import ComparableField, NumericComparator, StructuredModel
 
 class Invoice(StructuredModel):
     invoice_number: str = ComparableField()
-    total: float = ComparableField()
+    total: float = ComparableField(comparator=NumericComparator())
 
 dataset = [
     ("doc-1", {"invoice_number": "INV-1", "total": 100.0},
