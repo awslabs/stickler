@@ -161,13 +161,10 @@ class BaseComparator(ABC):
         ``allow_partial_year`` partial credit of ``0.7`` to zero, so adopting
         defaults is not safe.
 
-        Recording it here is the only place that can. Each subclass resolves
-        its own default before calling ``super().__init__``, so by the time a
-        concrete number arrives, comparing it against the signature default
-        cannot tell ``DateComparator()`` from ``DateComparator(threshold=1.0)``
-        -- both hold ``1.0``. Passing ``None`` through preserves the
-        distinction, and it survives a subclass that forwards ``**kwargs``,
-        which signature inspection does not.
+        A subclass passes its ``threshold`` through unresolved and declares its
+        default as :attr:`DEFAULT_THRESHOLD`. Resolving it first would make
+        ``DateComparator()`` and ``DateComparator(threshold=1.0)`` look the same
+        here, since both would arrive as ``1.0``.
 
         Args:
             threshold: Similarity threshold (0.0-1.0), or None to use

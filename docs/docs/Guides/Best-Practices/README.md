@@ -11,12 +11,12 @@ This section covers practical guidance for getting the most out of Stickler: tun
 
 The threshold determines the minimum similarity score required for a field comparison to be classified as a match. Choosing the right threshold depends on the field's role in your business process.
 
-**Start with defaults, then adjust based on your data.** Run an initial evaluation with default thresholds, inspect the field-level scores, and tune from there.
+**Get a baseline first.** `stickler.evaluate(gt, pred).explain()` shows the comparator and threshold chosen for each field. Then tune.
 
 | Field Category               | Threshold Range | Examples                                |
 | ---------------------------- | --------------- | --------------------------------------- |
 | Critical identifiers         | 0.95 -- 1.0     | Invoice IDs, PO numbers, account codes  |
-| Important operational fields | 0.8 -- 0.9      | Names, dates, addresses                 |
+| Important operational fields | 0.8 -- 0.9      | Names, addresses                        |
 | Flexible text fields         | 0.5 -- 0.7      | Descriptions, notes, comments, metadata |
 
 **Guidelines:**
@@ -25,16 +25,16 @@ The threshold determines the minimum similarity score required for a field compa
 - **Monetary amounts**: use `NumericComparator(absolute_tolerance=0.01)` (or `relative_tolerance`). It scores 1.0 or 0.0, so the tolerance decides a match, not the threshold.
 - **Names and addresses** work well at `threshold=0.8` with `LevenshteinComparator`. This tolerates minor typos while catching significant errors.
 - **Free-form text** can use `threshold=0.5-0.7` with `FuzzyComparator`. Variations in phrasing are expected and acceptable.
+- **Dates**: see [DateComparator](../Comparators/date-comparator.md). By default a date inside a range scores 0.5, and a year-less match scores 0.7 only with `allow_partial_year=True`, so a threshold of 0.8 removes both.
 
-Use `clip_under_threshold=True` for binary pass/fail fields where partial similarity scores are meaningless:
+Clipping is on by default, so a field under its threshold scores 0.0. Turn it off to keep partial credit in `overall_score`; the TP/FD verdict is unchanged:
 
 ```python
-class Order(StructuredModel):
-    order_id: str = ComparableField(
-        comparator=ExactComparator(),
-        threshold=1.0,
-        clip_under_threshold=True,  # Score is 1.0 or 0.0, nothing in between
-        weight=3.0,
+class Invoice(StructuredModel):
+    vendor_name: str = ComparableField(
+        comparator=LevenshteinComparator(),
+        threshold=0.8,
+        clip_under_threshold=False,  # "Acme Corp" vs "Acme Corporation" keeps 0.56
     )
 ```
 
@@ -119,32 +119,23 @@ class Invoice(StructuredModel):
 ```
 
 !!! tip "Dataset-level headline: use `weighted_overall_score`"
-    When evaluating a corpus with `BulkStructuredModelEvaluator`, read the headline number from `result.metrics["weighted_overall_score"]` -- it preserves your declared weights across the dataset. `cm_f1` ignores weights and treats every field-match equally, so a high-weight field being wrong can look identical to a low-weight field being wrong in that single number. See [Weighted Overall Score](../Evaluation/bulk-evaluation.md#weighted-overall-score).
+    When evaluating a corpus with `BulkStructuredModelEvaluator`, read the headline number from `result.weighted_overall_score` -- it preserves your declared weights across the dataset. `f1` ignores weights and treats every field-match equally, so a high-weight field being wrong can look identical to a low-weight field being wrong in that single number. See [Weighted Overall Score](../Evaluation/bulk-evaluation.md#weighted-overall-score).
 
 ---
 
 ## Performance Optimization
 
-### Comparator speed ranking
+### Comparator speed
 
-Comparators vary significantly in computational cost. Choose the simplest comparator that meets your accuracy needs.
-
-| Comparator                | Relative Speed | When to Use                                |
-| ------------------------- | -------------- | ------------------------------------------ |
-| `ExactComparator`       | Fastest        | IDs, codes, booleans, enums                |
-| `NumericComparator`     | Fast           | Prices, quantities, measurements           |
-| `LevenshteinComparator` | Fast           | Names, addresses, short text               |
-| `FuzzyComparator`       | Moderate       | Descriptions, token-order-independent text |
-| `BERTComparator`        | Slow           | Deep semantic similarity                   |
-| `SemanticComparator`    | Slow           | Embedding-based semantic comparison        |
-| `LLMComparator`         | Slowest        | Complex semantic evaluation with reasoning |
+Comparators vary significantly in computational cost. Choose the simplest comparator that meets your accuracy needs: the [selection table](../Comparators/README.md#which-comparator-should-i-use) gives each comparator's speed.
 
 ### Use bulk evaluation for large datasets
 
-`BulkStructuredModelEvaluator` is designed for evaluating hundreds or thousands of document pairs. It avoids repeated model creation overhead and provides streaming progress metrics.
+!!! tip "Recommended for production"
+    **`BulkStructuredModelEvaluator` is the recommended default for evaluating test sets in production.** It handles streaming aggregation, progress reporting, and metrics export. See the [Bulk Evaluation](../Evaluation/bulk-evaluation.md) guide for the full reference.
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import BulkStructuredModelEvaluator
+from stickler import BulkStructuredModelEvaluator
 
 evaluator = BulkStructuredModelEvaluator(target_schema=MyModel, verbose=True)
 
@@ -156,9 +147,6 @@ result = evaluator.compute()
 
 For very large datasets, use `update_batch()` to process groups of document pairs at once.
 
-!!! tip "Recommended for production"
-    **`BulkStructuredModelEvaluator` is the recommended default for evaluating test sets in production.** It handles streaming aggregation, progress reporting, and metrics export. See the [Bulk Evaluation](../Evaluation/bulk-evaluation.md) guide for the full reference.
-
 ### General tips
 
 - Avoid `LLMComparator` and `SemanticComparator` unless you genuinely need semantic understanding. `LevenshteinComparator` and `FuzzyComparator` handle most text comparison needs at a fraction of the cost.
@@ -169,11 +157,22 @@ For very large datasets, use `update_batch()` to process groups of document pair
 
 ## Debugging Tips
 
+### Start with `print(result)`
+
+```python
+result = stickler.evaluate(ground_truth, prediction)
+
+print(result)                # what failed and why, then every field
+result.explain()["vendor"]   # the comparator and threshold behind one score
+```
+
+This works for plain Pydantic models and configured `StructuredModel` classes, and shows most problems without any flags. See [Result Objects](../../API-Reference/results.md).
+
 ### Enable detailed output flags
 
-Stickler provides several flags to expose what is happening during evaluation:
+When you call `compare_with()` directly, Stickler provides several flags to expose what is happening during evaluation:
 
-- **`document_non_matches=True`** -- Shows which objects in a list could not be matched. Essential for diagnosing why list-level scores are low.
+- **`document_non_matches=True`** -- Lists every field that did not match: scalars, nested leaves and list items.
 - **`document_field_comparisons=True`** -- Shows individual field comparison results for each pair. Reveals which specific fields are dragging scores down.
 - **`include_confusion_matrix=True`** -- Produces TP/FP/FN/TN counts for classification analysis.
 
@@ -189,9 +188,9 @@ result = ground_truth.compare_with(
 ### Debugging workflow
 
 1. **Check overall score first.** If it is unexpectedly low, proceed to field-level analysis.
-2. **Inspect `field_scores`** to find which fields have low scores.
-3. **Enable `document_field_comparisons`** to see the raw similarity values for problem fields.
-4. **For list fields**, enable `document_non_matches` to see which items were not paired.
+2. **Read `result.failures`** for each wrong value, with its raw similarity and the reason. With `compare_with()`, enable `document_field_comparisons`.
+3. **Look up the field**, such as `result["line_items.price"]`, to see its threshold and its counts across every list item.
+4. **Read `result.non_matches`** when a list item matched but something nested inside it is wrong. With `compare_with()`, enable `document_non_matches`.
 5. **Check comparator and threshold** for the problem field. A common mistake is using `ExactComparator` where `LevenshteinComparator` would be appropriate, or setting a threshold too high for the natural variation in your data.
 
 ### Common mistakes
@@ -217,7 +216,7 @@ class FlatInvoice(StructuredModel):
     invoice_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)
     vendor_name: str = ComparableField(comparator=LevenshteinComparator(), weight=1.5)
     vendor_address: str = ComparableField(comparator=LevenshteinComparator(), weight=1.0)
-    total_amount: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=2.5)
+    total_amount: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=2.5)
 ```
 
 ### Use nested models for naturally hierarchical data
@@ -229,7 +228,7 @@ class LineItem(StructuredModel):
     match_threshold = 0.7  # Minimum similarity for Hungarian pairing
 
     description: str = ComparableField(comparator=FuzzyComparator(), weight=1.0)
-    amount: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=1.5)
+    amount: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=1.5)
 
 class Invoice(StructuredModel):
     invoice_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)
@@ -242,6 +241,7 @@ When your evaluation criteria need to change without code modifications -- for e
 
 ```python
 import json
+import stickler
 from stickler import StructuredModel
 
 with open("invoice_schema.json") as f:
@@ -251,7 +251,7 @@ InvoiceModel = StructuredModel.from_json_schema(schema)
 
 gt = InvoiceModel(**ground_truth_data)
 pred = InvoiceModel(**prediction_data)
-result = gt.compare_with(pred)
+result = stickler.evaluate(gt, pred)
 ```
 
 This pattern is particularly useful for:
@@ -261,9 +261,6 @@ This pattern is particularly useful for:
 - Runtime configuration changes without redeployment
 - Automated pipelines where schemas are generated programmatically
 
-Note that this is the other of Stickler's two configuration paths, not a refinement of the ones
-above: `from_json_schema` takes a schema dict, reads structure rather than field names, and
-thresholds the four primitives at `0.5`. See [Choosing a Configuration
-Path](../../Getting-Started/choosing-a-configuration-path.md).
+This is a separate configuration path; see [Choosing a Configuration Path](../../Getting-Started/choosing-a-configuration-path.md).
 
 See the [Evaluation](../Evaluation/README.md) documentation for the complete extension reference.
