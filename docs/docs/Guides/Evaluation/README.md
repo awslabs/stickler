@@ -190,7 +190,7 @@ for field, score in result['field_scores'].items():
 
 The default output contains two keys:
 
-- **`overall_score`** (float) -- Weighted average of all field scores (0.0 to 1.0).
+- **`overall_score`** (`float | None`) -- Weighted average of all field scores (0.0 to 1.0), or `None` when no field was scored.
 - **`field_scores`** (dict) -- Maps each field name to its similarity score.
 
 ### Key Parameters

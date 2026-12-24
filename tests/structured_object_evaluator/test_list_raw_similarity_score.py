@@ -383,9 +383,9 @@ def test_unasked_row_preference_never_overrides_asked_score_difference():
 
     asked = Group(w1=True, w2=True, w3=True)
     unasked = Group(items=[DecisionItem()])
-    # pred0 gives asked=0.1, unasked=1.0; pred1 gives asked=0.2, unasked=0.0
-    pred0 = Group(w1=True, items=[DecisionItem()])
-    pred1 = Group(w2=True, items=[DecisionItem(urgent=True, intent="ask")])
+    # asked: 0.05 vs 0.1; unasked: 0.0 vs 1.0, so both rows prefer pred1
+    pred0 = Group(w1=True, items=[DecisionItem(), DecisionItem(urgent=True)])
+    pred1 = Group(w2=True, items=[DecisionItem()])
 
     pairs, _ = HungarianHelper().get_scorable_first_matching_info(
         [asked, unasked], [pred0, pred1]

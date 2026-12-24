@@ -176,6 +176,9 @@ def test_public_evaluate_returns_none_for_document_with_nothing_asked():
     assert result.accuracy is None
     assert result.matched is False
     assert "overall_score=None" in repr(result)
+    text = str(result)
+    assert "overall_score -" in text
+    assert "precision -  recall -  f1 -" in text
 
 
 def test_evaluator_format_returns_none_metrics_for_document_with_nothing_asked():

@@ -379,11 +379,15 @@ def _partly_wrong(result: Any) -> List[str]:
     ]
 
 
+def _fmt_score(value: Optional[float]) -> str:
+    return "-" if value is None else f"{value:.3f}"
+
+
 def _rates_line(result: Any) -> str:
     c = result.overall
     return (
-        f"  precision {result.precision:.3f}  recall {result.recall:.3f}  "
-        f"f1 {result.f1:.3f}  (tp {c.tp}, fd {c.fd}, fa {c.fa}, fn {c.fn}, tn {c.tn})"
+        f"  precision {_fmt_score(result.precision)}  recall {_fmt_score(result.recall)}  "
+        f"f1 {_fmt_score(result.f1)}  (tp {c.tp}, fd {c.fd}, fa {c.fa}, fn {c.fn}, tn {c.tn})"
     )
 
 
@@ -440,7 +444,7 @@ def render(result: Any, max_failures: int = 10) -> str:
     title = "EvalResult" if result.doc_id is None else f"EvalResult {result.doc_id}"
     lines = [
         f"{title}: {'matched' if result.matched else 'not matched'}",
-        f"  overall_score {result.overall_score:.3f} "
+        f"  overall_score {_fmt_score(result.overall_score)} "
         f"(match_threshold {result.match_threshold:g})",
         _rates_line(result),
         "",
