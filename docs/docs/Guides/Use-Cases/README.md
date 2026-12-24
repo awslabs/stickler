@@ -97,6 +97,7 @@ To score a whole test set, use [`BulkStructuredModelEvaluator`](../Evaluation/bu
 | OCR | Text blocks, page numbers, positions | `LevenshteinComparator`, `NumericComparator` | Set `absolute_tolerance` in the units of the coordinates. For boxes, see [Bounding Box mAP](../../Advanced/bbox-map-metrics.md) |
 | Entity extraction | Entity name, entity type | `LevenshteinComparator`, `ExactComparator` | Model confidence is metadata, not a field to compare. See [Confidence Evaluation](../Evaluation/confidence-evaluation.md) |
 | ML predictions | Labels, scores, regression values | `ExactComparator`, `NumericComparator` | `NumericComparator` scores 1.0 or 0.0, so the tolerance decides a match, not the threshold |
+| Tool calls | Tool name and arguments | `ExactComparator` | Require exact arguments and optionally check order. See [Evaluating tool calls](evaluating-tool-calls.md) |
 | Object detection | Class, position or box | `ExactComparator`, `NumericComparator`, `BBoxIoUComparator` | Stop a wrong class from pairing with `required_match=True`. See [Object Detections](object-detection.md) |
 | ETL validation | Keys, categories, dates, computed totals | `ExactComparator`, `DateComparator`, `NumericComparator` | Output is deterministic, so keep tolerances tight |
 | Data quality monitoring | IDs, names, status, balances | `ExactComparator`, `LevenshteinComparator`, `NumericComparator` | Keep the model fixed between runs, or scores are not comparable over time |
