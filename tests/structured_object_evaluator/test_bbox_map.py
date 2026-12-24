@@ -143,6 +143,17 @@ class TestBBoxIoUComparator:
         assert self.cmp.compare(np.array([[0, 0], [10, 10]]), [0, 0, 10, 10]) == 1.0
         assert self.cmp.compare(np.array([0, 0, 10]), [0, 0, 10, 10]) == 0.0
 
+    def test_two_point_box_of_numpy_rows(self):
+        box = [np.array([0, 0]), np.array([10, 10])]
+        assert self.cmp.compare(box, [0, 0, 10, 10]) == 1.0
+        box = (np.array([0.0, 0.0], dtype=np.float32), [10, 10])
+        assert self.cmp.compare(box, [0, 0, 10, 10]) == 1.0
+        assert self.cmp.compare([np.array([0, 0, 1]), [10, 10]], [0, 0, 10, 10]) == 0.0
+
+    def test_flat_string_coordinates_score_zero(self):
+        assert self.cmp.compare(["0", "0", "10", "10"], [0, 0, 10, 10]) == 0.0
+        assert self.cmp.compare([0, 0, 10, 10], [0, "0", 10, 10]) == 0.0
+
     def test_coordinate_too_large_for_float_scores_zero(self):
         assert self.cmp.compare([0, 0, 10**400, 10], [0, 0, 10, 10]) == 0.0
         assert self.cmp.compare([[0, 0], [10**400, 10]], [0, 0, 10, 10]) == 0.0
@@ -652,8 +663,15 @@ class TestBulkIntegration:
             list(np.array([0, 0, 100, 20], dtype=np.float32)),
             np.array([0, 0, 100, 20]),
             np.array([[0, 0], [100, 20]]),
+            [np.array([0, 0]), np.array([100, 20])],
         ],
-        ids=["flat-int64", "flat-float32", "array-flat", "array-two-point"],
+        ids=[
+            "flat-int64",
+            "flat-float32",
+            "array-flat",
+            "array-two-point",
+            "list-of-rows",
+        ],
     )
     def test_jsonl_replay_parity_numpy_bbox(self, tmp_path, pred_bbox):
         """A NumPy box replayed from the JSONL scores as it did in update()."""

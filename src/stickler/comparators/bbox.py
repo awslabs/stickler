@@ -22,8 +22,9 @@ class BBoxIoUComparator(BaseComparator):
         - Two-point: [[x1, y1], [x2, y2]]
         - Flat: [x1, y1, x2, y2]
 
-    Lists, tuples and NumPy arrays are accepted. Flat coordinates must be
-    ``numbers.Real`` values, which includes NumPy scalars. Coordinates must
+    The box, and each point of a two-point box, may be a list, a tuple or a
+    NumPy array. Flat coordinates must be ``numbers.Real`` values, which
+    includes NumPy scalars; strings are not accepted and score 0.0. Coordinates must
     be finite; non-finite values (NaN, inf) and values too large for a float
     are treated as malformed input and score 0.0. Booleans are accepted as
     coordinates (``bool`` is a subclass of ``int``: ``True`` == 1, ``False``
@@ -106,6 +107,15 @@ class BBoxIoUComparator(BaseComparator):
             if not isinstance(bbox, (list, tuple)):
                 return None
 
+            if len(bbox) == 2:
+                # A point may itself be a NumPy array (e.g. a list of rows).
+                bbox = [
+                    p.tolist()
+                    if not isinstance(p, (list, tuple))
+                    and callable(getattr(p, "tolist", None))
+                    else p
+                    for p in bbox
+                ]
             if len(bbox) == 2 and all(
                 isinstance(p, (list, tuple)) and len(p) == 2 for p in bbox
             ):

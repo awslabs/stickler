@@ -428,8 +428,8 @@ Each release links to full notes on the
   ([#717](https://github.com/awslabs/stickler/issues/717)).
 - **`BBoxIoUComparator` reads boxes held in NumPy.** A flat box
   `[x1, y1, x2, y2]` whose coordinates were NumPy scalars (`np.int64`,
-  `np.float32`, for example from `list(array)`), or a box passed as a NumPy
-  array, scored 0.0 even against an identical box, so a correct detection
+  `np.float32`, for example from `list(array)`), a box passed as a NumPy
+  array, or a two-point box whose points were NumPy arrays, scored 0.0 even against an identical box, so a correct detection
   counted as a miss in `bbox_metrics`. Flat coordinates are now any
   `numbers.Real` and an array is read with `tolist()`, as
   `PointDistanceComparator` does. A coordinate too large for a float, such as
