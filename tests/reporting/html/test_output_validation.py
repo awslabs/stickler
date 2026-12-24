@@ -439,6 +439,27 @@ class TestFileSystemValidation:
                 
         finally:
             shutil.rmtree(source_dir)
+
+    def test_document_gallery_is_visible_without_individual_results(self):
+        """A static gallery must not depend on the interactive per-document selector."""
+        image_path = os.path.join(self.temp_dir, "page.png")
+        with open(image_path, "wb") as image_file:
+            image_file.write(b"fake image")
+        output_path = os.path.join(self.temp_dir, "static_gallery.html")
+
+        result = self.reporter.generate_report(
+            evaluation_results={"overall": {"cm_f1": 0.85}},
+            output_path=output_path,
+            document_files={"d1": image_path},
+            config=ReportConfig(document_file_type="image"),
+        )
+
+        assert result.success is True
+        soup = BeautifulSoup(open(output_path, encoding="utf-8").read(), "html.parser")
+        gallery = soup.find("div", class_="document-gallery")
+        assert gallery is not None
+        assert "visible" in gallery["class"]
+        assert soup.find("img", alt="d1") is not None
     
     def test_file_path_handling(self):
         """Test handling of various file path formats."""
