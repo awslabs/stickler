@@ -167,15 +167,11 @@ class TestAnnotationIsNullable:
         assert annotation_is_nullable(NewType("StrictStr", str)) is False
         assert annotation_is_nullable(Literal["a", "b"]) is False
 
-    def test_shared_with_type_resolver_and_auto_inference(self):
+    def test_shared_with_auto_inference(self):
         from stickler.auto.inference import unwrap_optional as auto_unwrap
-        from stickler.structured_object_evaluator.models.type_resolver import (
-            is_optional_type,
-        )
 
         maybe_str = TypeAliasType("MaybeStr", str | None)
         for ann in (maybe_str, NewType("NS", Optional[str]), Literal["a", None]):
-            assert is_optional_type(ann) is True
             assert auto_unwrap(ann)[1] is True
 
     def test_a_union_without_none_or_a_bare_type_is_not_nullable(self):

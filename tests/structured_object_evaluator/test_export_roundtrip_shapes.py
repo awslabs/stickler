@@ -447,7 +447,7 @@ def _unmapped_warnings(export):
     return exported, str(unmapped[0].message)
 
 
-def test_json_schema_writes_a_tuple_as_a_string_and_warns():
+def test_json_schema_writes_a_variable_length_tuple_as_a_string_and_warns():
     class Holder(StructuredModel):
         ids: Tuple[int, ...] = ComparableField(comparator=ExactComparator())
 
@@ -480,6 +480,9 @@ def test_json_schema_writes_a_tuple_as_a_string_and_warns():
 def test_an_unmapped_type_is_written_as_a_string_and_warns(
     path, written_as, annotation
 ):
+    if path == "json_schema" and annotation == Union[int, str]:
+        pytest.skip("JSON Schema has a type for it: test_json_schema_unions.py")
+
     class Holder(StructuredModel):
         value: annotation = ComparableField(comparator=ExactComparator())
 
@@ -513,7 +516,7 @@ def test_an_unmapped_type_is_written_as_a_string_and_warns(
         (Plain, {"type": "object"}, "dict"),
     ],
 )
-def test_a_mapped_type_exports_as_before_without_a_warning(
+def test_a_mapped_type_exports_its_type_without_a_warning(
     annotation, json_schema, stickler_type
 ):
     class Holder(StructuredModel):
@@ -523,11 +526,13 @@ def test_a_mapped_type_exports_as_before_without_a_warning(
         warnings.simplefilter("error")
         prop = Holder.to_json_schema()["properties"]["value"]
         field = Holder.to_stickler_config()["fields"]["value"]
+    # The comparison settings are covered in test_export_resolved_settings.py.
+    prop = {k: v for k, v in prop.items() if not k.startswith("x-aws-stickler-")}
     # Serialized, so key order is pinned too.
     assert json.dumps(prop) == json.dumps(json_schema)
-    assert json.dumps(field) == json.dumps(
-        {"type": stickler_type, "required": False, "default": None}
-    )
+    assert field["type"] == stickler_type
+    assert field["required"] is False
+    assert field["default"] is None
 
 
 class Letter(str, enum.Enum):
@@ -575,8 +580,10 @@ def test_a_type_a_string_field_holds_is_written_as_a_string_without_a_warning(
     [
         # String items reject a Decimal; `List[Decimal]` is no config type.
         (List[Decimal], True, True),
-        # String items reject a tuple; `List[Tuple]` holds one.
-        (List[Tuple[int, int]], True, False),
+        # String items reject a tuple; `List[Tuple[int, ...]]` holds one.
+        (List[Tuple[int, ...]], True, False),
+        # Both formats have a type for a fixed-length tuple.
+        (List[Tuple[int, int]], False, False),
         # String items hold "a"; `List[Literal]` is no config type.
         (List[Literal["a"]], False, True),
     ],
@@ -797,7 +804,7 @@ def test_required_and_optional_nested_card_round_trip_none():
 @pytest.mark.parametrize(
     "annotation",
     [
-        Union[Annotated[Optional[int], "m"], Literal["b"]],
+        Union[Annotated[Optional[Decimal], "m"], Literal["b"]],
         Literal["a", None],
     ],
 )

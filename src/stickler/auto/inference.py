@@ -91,6 +91,8 @@ class InferredSpec:
     threshold: float = 0.5
     weight: float = 1.0
     clip_under_threshold: bool = True
+    # Never inferred: only a StructuredModel field can set it.
+    required_match: bool = False
     # Human-readable trail of how this spec was chosen, e.g.
     # ["type:float -> NumericComparator@0.95", "name-token:amount -> weight 2.5"].
     provenance: List[str] = field(default_factory=list)
@@ -395,8 +397,8 @@ def _gate(
     """Ensure ``comparator_name`` can actually be built in this environment.
 
     Falls back to Levenshtein (or Exact for Date) and records the degrade if
-    the comparator is unregistered or fails to instantiate (e.g. rapidfuzz or
-    python-dateutil not installed). ``_NEVER_AUTO`` comparators should never
+    the comparator is unregistered or fails to instantiate. ``_NEVER_AUTO``
+    comparators should never
     reach here, but are also downgraded defensively.
     """
     if comparator_name in _NEVER_AUTO:

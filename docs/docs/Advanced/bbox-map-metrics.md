@@ -100,9 +100,7 @@ prediction = Invoice.from_json({
 Pass a `BBoxMAPAccumulator` to `BulkStructuredModelEvaluator`. The accumulator extracts bounding-box pairs from each comparison, accumulates them across documents, and exposes the result under its name, `bbox_map_metrics`.
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator
 from stickler.structured_object_evaluator.models.bbox import (
     BBoxMAPAccumulator,
 )
@@ -127,7 +125,7 @@ print(f"Coverage: {bbox_metrics['coverage']}")
 
 ### Combining with confidence metrics
 
-Because each accumulator is independent, you can evaluate localization and confidence calibration in the same pass:
+Because each accumulator is independent, you can evaluate localization and confidence quality in the same pass:
 
 ```python
 from stickler.structured_object_evaluator.models.confidence.accumulator import (
@@ -280,6 +278,6 @@ print(f"IoU: {iou:.3f}")
 ## See Also
 
 - [Rich Value Pattern](rich-value-pattern.md) — how fields carry `_value`, `_confidence`, and `_bbox` metadata
-- [Confidence Metrics](confidence-metrics.md) — evaluating prediction confidence calibration
+- [Confidence Metrics](confidence-metrics.md) — evaluating prediction confidence quality
 - [Classification Logic](classification-logic.md) — how match/no-match is determined
 - [Comparators](../Guides/Comparators/README.md) — all available comparators

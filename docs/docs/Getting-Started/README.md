@@ -58,6 +58,8 @@ print(f"Shipment ID: {result['field_scores']['shipment_id']:.3f}")  # 1.000 - ex
 print(f"Line Items: {result['field_scores']['line_items']:.3f}")  # 0.926 - Hungarian optimal matching
 ```
 
+`compare_with()` returns a dictionary. For a typed result that prints what failed and why, pass the same objects to `stickler.evaluate(ground_truth, prediction)`. It uses the comparators, thresholds and weights you configured. See [Result Objects](../API-Reference/results.md).
+
 ??? example "Sample Output"
 
     **Console output:**
