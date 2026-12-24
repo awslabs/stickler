@@ -217,7 +217,7 @@ def create_sample_json_files():
                     "price": {
                         "type": "float",
                         "comparator": "NumericComparator",
-                        "comparator_config": {"tolerance": 0.05},
+                        "comparator_config": {"relative_tolerance": 0.05},
                         "threshold": 0.9,
                         "weight": 1.2,
                     },
@@ -258,7 +258,7 @@ def create_sample_json_files():
                     "sku": "MONITOR-003",  # Reordered
                     "name": '4K UHD Monitor 27"',  # Slight variation
                     "category": "Displays",
-                    "price": 419.99,  # Price difference within tolerance
+                    "price": 419.98,  # Price difference within tolerance
                 },
                 {
                     "sku": "LAPTOP-001",  # Reordered

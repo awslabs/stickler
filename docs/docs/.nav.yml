@@ -1,6 +1,7 @@
 nav:
   - Home:
     - index.md
+  - Examples: Examples.md
   - Getting-Started/
   - Guides/
   - Advanced/
