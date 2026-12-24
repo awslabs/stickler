@@ -16,7 +16,7 @@ from .configuration_helper import ConfigurationHelper
 from .null_helper import NullHelper
 from .reporting_context import ReportingContext
 from .result_helper import ResultHelper
-from .structured_model import StructuredModel
+from .structured_model import StructuredModel, _coerce_sequence_field_value
 
 
 class ComparisonDispatcher:
@@ -137,6 +137,12 @@ class ComparisonDispatcher:
         info = self.model._get_comparison_info(field_name)
         weight = info.weight
         threshold = info.threshold
+
+        field_info = self.model.__class__.model_fields.get(field_name)
+        if field_info is not None:
+            annotation = field_info.annotation
+            gt_val = _coerce_sequence_field_value(annotation, gt_val)
+            pred_val = _coerce_sequence_field_value(annotation, pred_val)
 
         # ============================================================================
         # STEP 2: Determine field type and null states

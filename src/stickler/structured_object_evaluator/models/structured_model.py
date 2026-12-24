@@ -272,6 +272,36 @@ def _annotation_is_list(annotation: Any) -> bool:
     return any(_annotation_is_list(arg) for arg in union_args(annotation))
 
 
+def _annotation_is_parameterized_sequence(annotation: Any) -> bool:
+    """Whether ``annotation`` names ``Sequence[...]`` with a type parameter.
+
+    Includes ``Sequence[Any]``: a tuple there is still a finite sequence of
+    elements, not one opaque value (#664). Bare ``Sequence`` without ``[...]``
+    does not qualify. ``str`` and ``bytes`` are not coerced at the value layer.
+    """
+    annotation = unwrap_annotated(_unalias(annotation))
+    args = get_args(annotation)
+    if get_origin(annotation) is collections.abc.Sequence and args:
+        return True
+    return any(
+        _annotation_is_parameterized_sequence(arg) for arg in union_args(annotation)
+    )
+
+
+def _coerce_sequence_field_value(annotation: Any, value: Any) -> Any:
+    """If ``value`` is a tuple in a ``Sequence[...]`` field, compare it as a list.
+
+    ``List[...]`` already normalizes through pydantic; ``Sequence[...]`` keeps
+    tuples as given (#664). Only ``tuple`` instances are rewritten so ``str``
+    and ``bytes``, which are also ``Sequence`` values, stay scalar.
+    """
+    if not isinstance(value, tuple):
+        return value
+    if not _annotation_is_parameterized_sequence(annotation):
+        return value
+    return list(value)
+
+
 def _arms(annotation: Any) -> tuple:
     """The types ``annotation`` allows apart from ``None``, unwrapped."""
     annotation = unwrap_annotated(_unalias(annotation))
