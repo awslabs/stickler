@@ -23,9 +23,6 @@ HUNGARIAN_SIZE_WARNING_THRESHOLD = 10000
 # between two assignments' similarity totals.
 _TIE_BREAK_WEIGHT = 1e-9
 
-# Global Munkres instance for optimization
-_MUNKRES = Munkres()
-
 
 class ScoreOutOfRangeError(ValueError):
     """A comparator returned a score outside 0.0 to 1.0 (#684)."""
@@ -344,10 +341,11 @@ class HungarianMatcher:
                 for i, j in excluded_pairs:
                     cost_matrix[i][j] = excluded_cost
 
-            # Compute the optimal assignment
+            # Compute the optimal assignment. A solver keeps its working matrix on
+            # itself, so sharing one between threads corrupts both results.
             matched_indices = [
                 pair
-                for pair in _MUNKRES.compute(cost_matrix)
+                for pair in Munkres().compute(cost_matrix)
                 if tuple(pair) not in excluded_pairs
             ]
 

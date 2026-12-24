@@ -122,6 +122,14 @@ Each release links to full notes on the
   `TypeError` with `document_field_comparisons=True`, so the bulk evaluator
   recorded an error and left the document out. A string gave one row per
   character. Scores and counts do not change.
+- **Comparing documents with list fields from several threads is safe.** Every
+  comparison shared one assignment solver, and munkres 1.1.4 keeps its working
+  matrix on the solver. Threads overwrote each other's matrix, which raised
+  `IndexError` or `UnsolvableMatrix`, or rarely gave a wrong score with no
+  error. Every earlier release has this. The bulk evaluator records the
+  exception in `errors` and leaves the document out of its metrics, and Strands
+  Evals, whose `run_evaluations_async()` scores in threads, reports the case as
+  a score of 0. Results from a single thread do not change.
 - **Strict clustering keeps generated error IDs separate from real groups.**
   Upgrade note: scores may decrease when a correctly classified page has a
   group ID like `ERROR_ROW_0` that previously matched an error ID (#768).

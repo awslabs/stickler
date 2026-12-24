@@ -4,7 +4,10 @@ This module tests the functionality of the Hungarian algorithm implementation
 to ensure it works correctly and maintains compatibility with existing code.
 """
 
+import random
 import signal
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, List
 
 import pytest
@@ -444,3 +447,25 @@ class TestOneItemListsAreRangeCheckedToo:
         captured = capsys.readouterr()
         assert "Error in Hungarian matching" not in captured.out
         assert "Traceback" not in captured.out + captured.err
+
+
+def test_threads_match_lists_as_one_thread_does():
+    """Matchers in different threads must not share a solver's working matrix."""
+    rng = random.Random(3)
+
+    def words():
+        return ["".join(rng.choices("abcd", k=5)) for _ in range(12)]
+
+    pairs = [(words(), words()) for _ in range(80)]
+
+    def match(pair):
+        return HungarianMatcher(LevenshteinComparator()).match(*pair)[0]
+
+    expected = [match(pair) for pair in pairs]
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-5)  # switch often, so a shared solver fails every run
+    try:
+        with ThreadPoolExecutor(8) as pool:
+            assert list(pool.map(match, pairs)) == expected
+    finally:
+        sys.setswitchinterval(interval)
