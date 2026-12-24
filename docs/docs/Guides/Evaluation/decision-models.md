@@ -36,6 +36,7 @@ To declare the model by hand, use `Choice`, `Score` and `Noul` from `stickler.de
 
 ```python
 from typing import Optional
+import stickler
 from stickler import StructuredModel
 from stickler.decisions import Choice, Noul, Score
 
@@ -88,7 +89,7 @@ The predicted side of `Triage.from_json(...)` is a System One answer object per 
 
 - **Only `probabilities` (Choice, Score) or `noul` is read.** `choice`, `score`, `confidence` and `legend` may be present and are ignored. The predicted answer is the argmax, in question order on ties; a Noul is yes when `noul >= 0.5`.
 - **Confidence is the probability of the predicted answer**: the top value in `probabilities`, or `max(p, 1 - p)` for a Noul. An answer's own `confidence` field measures how peaked the distribution is, not P(correct), so it is never used. The same value feeds `res.confidence_metrics`.
-- **Score keys** may be level numbers (`"0"`) or level names (`"low"`). A key of ASCII digits is always a level number, so a level may be named after a number only if it is its own position: `Score(["2", "1", "0"])` raises.
+- **Score keys** may be level numbers (`"0"`) or level names (`"low"`). A key of ASCII digits is always a level number, so a level may be named after a number only if it is its own position: `Score(["2", "1", "0"])` raises. Level names must be unique, as Choice options must be: `Score(["low", "low", "high"])` raises.
 - **A prediction must be an answer object.** A bare value such as `{"queue": "billing"}` has no probabilities to score, so the bulk evaluator rejects it (`AnswerError`, recorded in `res.errors`) rather than scoring it as a certain answer. With `on_invalid="missing"` it counts as rejected instead (see below).
 
 `stickler.decisions.AnswerError` (a `ValueError`) is raised by `from_json` when an answer cannot be scored against its question:
@@ -122,8 +123,8 @@ Leaving the omitted options out and relying on `on_invalid="missing"` instead wo
 
 ```python
 gold = Triage(queue="sales", urgent=True, severity=None)   # severity not asked
-r = gold.compare_with(Triage.from_json({"queue": {"type": "choice", "probabilities": {"billing": 0.6, "sales": 0.3, "retail": 0.1}}}))
-r["field_scores"]   # {'queue': 0.0, 'urgent': 0.0}
+r = stickler.evaluate(gold, Triage.from_json({"queue": {"type": "choice", "probabilities": {"billing": 0.6, "sales": 0.3, "retail": 0.1}}}))
+r.field_scores   # {'queue': 0.0, 'urgent': 0.0}
 ```
 
 `queue` is wrong and `urgent` is missing; `severity` does not appear.
@@ -142,7 +143,7 @@ The examples use four tickets; the fourth has no `queue` answer.
 `BulkStructuredModelEvaluator` detects decision fields in `target_schema` and needs no configuration:
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import BulkStructuredModelEvaluator
+from stickler import BulkStructuredModelEvaluator
 
 ev = BulkStructuredModelEvaluator(target_schema=Triage)
 for doc_id, gold, answers in tickets:
@@ -187,7 +188,7 @@ urgent  (n=4, AURC=0.062)
 - `aurc` runs over every asked decision, with missing answers accepted last as errors, so a model cannot improve it by not answering;
 - `aurc_answered` is the standard selective-prediction AURC over answered decisions only. The two are equal when nothing is missing.
 
-`ops.fields[name]` holds the same numbers (`rows`, `aurc`, `aurc_answered`, `coverage_at_target`, `tau_at_target`); `ops.to_dict()` is JSON-serialisable. `taus` may be a dict of field to thresholds. `pool=True` pools all fields into one entry, and `fields=[...]` selects some.
+`ops.fields[name]` holds the same numbers (`rows`, `aurc`, `aurc_answered`, `coverage_at_target`, `tau_at_target`); `ops.to_dict()` is JSON-serialisable. `taus` may be a dict of field to thresholds. Each threshold, and `target_accuracy`, must be in [0, 1]; NaN or a value outside raises `ValueError`. `pool=True` pools all fields into one entry, and `fields=[...]` selects some.
 
 Stickler measures at the thresholds you give it; it does not choose one. A `tau_at_target` read off the run it is reported on is optimistic, so pick it on a dev run and report it on a held-out test run:
 

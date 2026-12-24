@@ -7,15 +7,24 @@ title: Evaluating a Strands Agent
 [Strands](https://strandsagents.com/) agents produce structured output by handing the agent a Pydantic model:
 
 ```python
+from pydantic import BaseModel
 from strands import Agent
 
+
+class Invoice(BaseModel):
+    invoice_id: str
+    total_amount: float
+
+
 agent = Agent(model="us.anthropic.claude-sonnet-4-5-20250929-v1:0")
-result = agent("Extract the invoice from this document: ...", structured_output_model=Invoice)
+result = agent("Extract the invoice: INV-2024-0042, total $1,247.50", structured_output_model=Invoice)
 invoice = result.structured_output
 # `invoice` is a validated Invoice instance
 ```
 
 The question this guide answers: **how accurate is that output, and do the errors matter?**
+
+Running inside a Strands Evals `Experiment`? See [Strands Evals](../Integrations/strands-evals.md).
 
 There are two supported ways to wire Stickler into this, and neither is second-class:
 
@@ -25,7 +34,7 @@ There are two supported ways to wire Stickler into this, and neither is second-c
 | evaluation | `stickler.evaluate()` infers comparators | your explicit comparators, thresholds, weights |
 | choose it when | you want a baseline in one line | you need per-field control over scoring |
 
-Start with Flow 1; graduate to Flow 2 when you outgrow the inferred defaults. With Flow 1 the integration is a single line — you do not write a `StructuredModel`, pick comparators, or annotate anything.
+Start with Flow 1; move to Flow 2 when you outgrow the inferred defaults.
 
 ## Flow 1: the whole integration
 
@@ -35,7 +44,7 @@ import stickler
 prediction = agent(prompt, structured_output_model=Invoice).structured_output  # your agent, unchanged
 result = stickler.evaluate(ground_truth, prediction)     # <-- the entire integration
 
-print(result.overall_score, result.f1, result.field_scores)
+print(result)     # verdict, what failed and why, every field
 ```
 
 `ground_truth` is your labeled expected output (same `Invoice` type). Everything else is inferred from the model: which comparator each field gets, sensible thresholds, and order-independent list matching. See [Ultra Quick Start](../../Getting-Started/ultra-quick-start.md) for how that inference works.
@@ -99,11 +108,14 @@ ground_truth = Invoice(
 
 # 4. Score it.
 result = stickler.evaluate(ground_truth, prediction)
-print(f"Overall: {result.overall_score:.3f}")
-print(f"F1:      {result.f1:.3f}")
-for field, score in result.field_scores.items():
-    print(f"  {field:14} {score:.3f}")
+print(result)
+
+# Or handle each wrong value in code:
+for row in result.failures:
+    print(row.expected_key, row.expected_value, row.actual_value, row.reason)
 ```
+
+[Result Objects](../../API-Reference/results.md) lists every attribute, and shows how to save a result as JSON or gate a build on it.
 
 ## Scoring a whole evaluation set
 
@@ -116,9 +128,7 @@ applies exactly as documented:
 
 ```python
 from stickler import StructuredModel
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator
 
 InvoiceEval = StructuredModel.from_pydantic(Invoice)
 evaluator = BulkStructuredModelEvaluator(target_schema=InvoiceEval)
@@ -127,13 +137,14 @@ for doc, expected in labeled_dataset:           # your (document, ground_truth) 
     prediction = agent(
         f"Extract the invoice:\n{doc}", structured_output_model=Invoice
     ).structured_output
+    # from_json converts a plain Invoice to the generated class
     evaluator.update(
         InvoiceEval.from_json(expected.model_dump()),
         InvoiceEval.from_json(prediction.model_dump()),
     )
 
 corpus = evaluator.compute()
-print(f"Corpus F1: {corpus.metrics['cm_f1']:.3f} over {corpus.document_count} docs")
+print(f"Corpus F1: {corpus.f1:.3f} over {corpus.document_count} docs")
 ```
 
 This accumulates true corpus-level precision/recall/F1 (confusion-matrix
@@ -145,12 +156,12 @@ ordinary `StructuredModel`, you can export its inferred config
 (`to_stickler_config()`), edit any comparator or threshold, and rebuild, no
 zero-config-specific API needed. For a closer look at any single pair,
 `stickler.evaluate(expected, prediction)` returns the per-document
-[`EvalResult`](#defending-the-numbers).
+[`EvalResult`](../../API-Reference/results.md).
 
 ## Defending the numbers
 
-When someone asks "why did `vendor_name` score zero?", you don't guess. You
-ask the single-pair result from the end-to-end example above:
+Suppose the agent returned `Acme Corp` in the end-to-end example above. To see why
+`vendor_name` scored zero, ask the single-pair result:
 
 ```python
 result.explain()["vendor_name"]
@@ -159,7 +170,7 @@ result.explain()["vendor_name"]
 #  'verdict': 'raw 0.56 < threshold 0.85 -> clipped to 0.0', 'why': [...]}
 ```
 
-"Acme Corporation" vs "Acme Corp" fell below the `0.85` similarity threshold Stickler chose for a name field. If that is too strict for your use case, graduate to a hand-authored [`StructuredModel`](../../Getting-Started/README.md) where you set the comparator, threshold, and weight per field explicitly. `stickler.evaluate` gets you a defensible baseline in one line; the full API is there when you outgrow it. That graduation is Flow 2, below.
+"Acme Corporation" vs "Acme Corp" fell below the `0.85` similarity threshold Stickler chose for a name field. If that is too strict for your use case, set the threshold yourself with Flow 2.
 
 ## Flow 2: one configured class, two jobs
 
@@ -168,6 +179,7 @@ Because `StructuredModel` extends `pydantic.BaseModel`, the class that carries y
 ```python
 from typing import List, Optional
 
+import stickler
 from stickler import (
     ComparableField,
     ExactComparator,
@@ -178,15 +190,15 @@ from stickler import (
 
 class LineItem(StructuredModel):
     product: str = ComparableField()
-    qty: int = ComparableField()
+    qty: int = ComparableField(comparator=NumericComparator())
 
 
 class Invoice(StructuredModel):
-    shipment_id: str = ComparableField(
+    invoice_id: str = ComparableField(
         comparator=ExactComparator(),                 # IDs must match exactly
         weight=3.0,                                   # and matter most
-        description="The carrier shipment tracking identifier",
-        examples=["1Z999AA10123456784"],
+        description="The invoice number, as printed",
+        examples=["INV-2024-0042"],
     )
     amount: float = ComparableField(comparator=NumericComparator())
     line_items: List[LineItem] = ComparableField()
@@ -197,13 +209,13 @@ class Invoice(StructuredModel):
 prediction = agent(prompt, structured_output_model=Invoice).structured_output
 
 # ...and the evaluation, with your configured comparators.
-result = ground_truth.compare_with(prediction)
-print(result["overall_score"], result["field_scores"])
+result = stickler.evaluate(ground_truth, prediction)
+print(result)
 ```
 
-The schema the agent receives is clean: `shipment_id`, `amount`, and `line_items` are `required` exactly as a plain `BaseModel` twin would declare them, no comparison metadata rides along, and `description` / `examples` / `alias` reach the model, where they genuinely help extraction. Requiredness in the schema follows your annotations — `notes: Optional[str]` is optional, everything else is required — while evaluation stays tolerant: a prediction that omits a field still constructs and scores, it just scores as missing.
+The schema the agent receives is clean: `invoice_id`, `amount`, and `line_items` are `required` exactly as a plain `BaseModel` twin would declare them, no comparison metadata rides along, and `description` / `examples` / `alias` reach the model, where they genuinely help extraction. Requiredness in the schema follows your annotations — `notes: Optional[str]` is optional, everything else is required — while evaluation stays tolerant: a prediction that omits a field still constructs and scores, it just scores as missing.
 
-Which fields are required is decided by the **annotation**, so write `Optional[...]` on fields the model may legitimately skip and leave the rest bare. This is ordinary Pydantic; there is nothing Stickler-specific to learn.
+In the schema the agent receives, the **annotation** decides which fields are required, so write `Optional[...]` on fields the model may legitimately skip and leave the rest bare. Stickler's own `to_json_schema()` export uses a different rule; see [Which fields are required](../../Advanced/model-export.md#which-fields-are-required).
 
 ## Requirements
 

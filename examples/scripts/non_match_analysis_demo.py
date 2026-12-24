@@ -12,7 +12,12 @@ Usage:
 import json
 from typing import List
 
-from stickler import ComparableField, LevenshteinComparator, StructuredModel
+from stickler import (
+    ComparableField,
+    LevenshteinComparator,
+    NumericComparator,
+    StructuredModel,
+)
 
 
 # Define our data structures
@@ -24,7 +29,8 @@ class Product(StructuredModel):
     )
 
     price: float = ComparableField(
-        threshold=0.9,  # Strict threshold for price matching
+        comparator=NumericComparator(),  # Prices must be equal
+        threshold=0.9,
         weight=1.5,
     )
 
@@ -48,6 +54,8 @@ class Order(StructuredModel):
         weight=3.0  # Most important field
     )
 
+    returns: List[Product] = ComparableField(weight=1.0)
+
 
 def create_sample_data():
     """Create sample ground truth and prediction data."""
@@ -63,7 +71,10 @@ def create_sample_data():
     ]
 
     gt_order = Order(
-        order_id="ORD-2024-001", customer="John Smith", products=gt_products
+        order_id="ORD-2024-001",
+        customer="John Smith",
+        products=gt_products,
+        returns=[],
     )
 
     print("Ground Truth Order:")
@@ -84,13 +95,16 @@ def create_sample_data():
         Product(
             name="Legal Pad", price=9.99, category="Office Supplies"
         ),  # Different product (FD)
-        Product(
-            name="Water Bottle", price=18.50, category="Drinkware"
-        ),  # Extra product (FA)
+        # The Coffee Mug is missing (FN)
     ]
 
     pred_order = Order(
-        order_id="ORD-2024-001", customer="John Smith", products=pred_products
+        order_id="ORD-2024-001",
+        customer="John Smith",
+        products=pred_products,
+        returns=[
+            Product(name="Water Bottle", price=18.50, category="Drinkware")
+        ],  # Nothing was returned (FA)
     )
 
     print("\nPredicted Order:")
@@ -118,7 +132,7 @@ def demonstrate_basic_evaluation(gt_order, pred_order):
 
     print("\nField Scores:")
     for field, metrics in result["fields"].items():
-        if field == "products":
+        if field in ("products", "returns"):
             overall_score = metrics.get("overall", {}).get("anls_score", "N/A")
             print(f"  {field:12}: {overall_score:.3f} (overall)")
         else:

@@ -77,7 +77,6 @@ class ANLSTree(abc.ABC):
             ValueError: If the object type is unsupported or if a tuple is used in a prediction.
         """
         # Import locally to avoid circular imports
-        # These classes will be implemented in separate files
         from .dict_tree import ANLSDict
         from .leaf_tree import ANLSLeaf
         from .list_tree import ANLSList
@@ -131,10 +130,6 @@ class ANLSTree(abc.ABC):
         nls_list, closest_gt, key_scores = self.nls_list(other, (), [])
         length = self.pairwise_len(other)
         return (sum(nls_list) / length) if length > 0 else 1.0, closest_gt, key_scores
-
-    def __str__(self) -> str:
-        """Return a string representation of the ANLSTree."""
-        return f"{self.__class__.__name__}({repr(self.obj)})"
 
     def __repr__(self) -> str:
         """Return a string representation of the ANLSTree."""
