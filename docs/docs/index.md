@@ -70,6 +70,10 @@ See the [Ultra Quick Start](Getting-Started/ultra-quick-start.md) for the walkth
 
 ---
 
+See the [ordered examples index](Examples.md) for all notebooks and runnable scripts, their requirements, and whether they need credentials.
+
+---
+
 ## How Stickler Works
 
 Stickler uses a layered architecture where each layer builds on the one below it. **Comparators** handle primitive value comparison (exact, numeric, fuzzy, semantic). **ComparableFields** attach a comparator, threshold, and weight to each field. **StructuredModels** compose fields into nested, evaluation-aware data structures with Hungarian list matching. **BulkStructuredModelEvaluator** aggregates results across an entire test set.
