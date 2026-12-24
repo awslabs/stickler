@@ -14,100 +14,6 @@ Stickler provides three methods for exporting model schemas. Two support round-t
 | `to_stickler_config()` | Custom Stickler JSON | Yes | `model_from_json()` | Hand-editing, version control |
 | `model_json_schema()` | Pydantic JSON Schema | No | N/A | API docs, LLM tool specs, runtime inspection |
 
-A plain Pydantic `BaseModel` field, or a list of them, is scored as one object and exports as a
-free-form object (`{"type": "object"}`, `"dict"` in a Stickler config). It re-imports as `dict` with
-its comparison settings, but its own field types are not exported, so the re-imported field does
-not coerce values. A list of lists exports as nested arrays; `to_stickler_config()` writes it as
-`List[List]`, without the inner element type. A plain model inside a nested list comes back as a
-`dict`, which can score slightly differently there. `to_stickler_config()` has no type for a union
-with a model arm (`Union[Card, Bank]`, `Union[Plain, str]`), including as a list element
-(`List[Union[Card, Bank]]`), or for a `StructuredModel` inside a nested list (`List[List[Card]]`),
-so both methods raise `ValueError` for them, naming the model and the field. That includes the union
-`from_json_schema()` builds from a multi-arm `anyOf` of objects, so a model imported from such a
-schema raises when it is exported again. Declare a union as a single model type, wrap the inner list
-in its own `StructuredModel` (a list of rows, each holding a list of models), or leave the field out
-of the exported model.
-
-A `Dict` field exports as `{"type": "object"}`, with `additionalProperties` for a primitive value
-type, and as `"Dict[str, int]"` in a Stickler config (`"dict"` when a key or value type has no config
-name). Through JSON Schema it re-imports as `dict`, so the value type is not enforced. A
-`default_factory` of `list`, `dict` or `set` on a list or mapping field exports as the value it
-produces (`[]`, `{}`, a set as a list) and re-imports as that default. Any other factory, or one on
-a field exported as a scalar such as `Set[str]`, exports no default and re-imports as `None`.
-
-A `Tuple` of `str`, `int`, `float`, `bool`, `Any` or such tuples exports to a Stickler config as
-its typing string (`"Tuple[float, float, float, float]"`, `"Tuple[int, ...]"`,
-`"Tuple[Tuple[float, float], Tuple[float, float]]"`), as does a list of one
-(`"List[Tuple[float, float, float, float]]"`), and re-imports as that type. Any other tuple, such
-as `Tuple[Optional[int], int]`, is written as `tuple`: it re-imports as a tuple without the length
-and element checks. `model_from_json()` reads `...` only as the second of two `Tuple` arguments.
-The default of a tuple field becomes a list in JSON and re-imports as a tuple, nested tuples
-included, and so does a tuple inside a list default, as in `List[Tuple[int, int]]`.
-`to_json_schema()` writes a fixed-length tuple as an array with one `prefixItems` schema per element
-and `minItems` and `maxItems` at its length, on its own, in a list and in another tuple:
-
-```json
-{"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "minItems": 2, "maxItems": 2}
-```
-
-It re-imports as that `Tuple`, with its length and element checks. A tuple is compared whole, so a
-model or mapping inside one is written as a free-form object and re-imports as `dict`. A
-variable-length tuple (`Tuple[int, ...]`), a bare `tuple`, and a tuple with an element JSON Schema
-has no type for, such as `Tuple[Decimal, int]`, are still written as `"string"`.
-
-`to_json_schema()` writes a union of built-in scalars as a list of types, and one with a mapping or
-list arm as `anyOf`. Both re-import as that union, on their own or as a list element:
-
-```json
-{"type": ["integer", "string"]}
-{"anyOf": [{"type": "object"}, {"type": "string"}]}
-```
-
-A union with a tuple arm, an arm JSON Schema has no type for, or a list of models as an arm
-(`Union[List[Card], str]`) is still written as `"string"`.
-
-A field type an exporter does not map is written as a string (`"string"`, `"str"`, or `string`
-items for a list element). It emits a `UserWarning` naming the model, the field and the type when
-the re-imported string field rejects some of the original's values: `Decimal`, `UUID`, `date`,
-`datetime`, `Set`, a tuple or union `to_json_schema()` writes as a string, `bytes` (non-UTF-8 bytes
-are rejected), `Any`, `Union[int, str]` in `to_stickler_config()` (a number is rejected), an enum with a non-string value such as an `IntEnum`
-(the raw `1` is rejected), and a list, nested or not, of any of these in `to_json_schema()`. An enum whose values
-are all strings, and a `Literal` of strings or of such members, are accepted by a string field and
-do not warn. A `NewType` or `type` alias is judged as the type it names, and a union by its arms:
-it warns when any arm other than `None` would. Such a union can still score differently after the
-round trip: the rebuilt `str` field stores a member as its string value, the original keeps the
-member, and `ExactComparator` compares `str()` of each, which is `"A.X"` for a member. On
-`Union[A, B]` of two string enums, `A.X` against `B.X` of the same value scores `0.0` on the
-original and `1.0` rebuilt.
-`to_stickler_config()` writes a list element by its type name, so it warns when
-`model_from_json()` cannot read that name, as for `List[Decimal]`, `List[Literal["a"]]` or
-`List[Union]`.
-
-A Stickler config has no nullable flag: `model_from_json()` makes a field `Optional` only when its
-default is `None`. So on an `Optional` field `to_stickler_config()` writes no empty `[]` or `{}`
-default, from a factory or written literally. The field re-imports nullable with a `None` default,
-which scores the same as the original's `[]` or `{}`, though the rebuilt instance holds `None`
-(`model_dump()` shows `null`). This covers an empty list or mapping default only. Any other default
-on an `Optional` field, such as `Optional[List[int]] = [1]` or `Optional[str] = ""`, is written and
-re-imports non-nullable, rejecting `None`. A `List[Model]` field is the exception: a non-empty
-literal (`[Sub(...)]`), a tuple, or a factory other than `list`, `dict` or `set` is not written, so
-the field re-imports as `Optional` with a `None` default and accepts `None`, which scores the same
-as `[]`. That holds whether or not the original was `Optional`.
-
-Both round-trip methods are also reachable from a plain Pydantic `BaseModel` that was never written
-as a `StructuredModel`, by converting first:
-
-```python
-StructuredModel.from_pydantic(Invoice).to_json_schema()
-```
-
-`from_pydantic()` infers a comparator and threshold per field from the Python type *and* the field
-name, so the exported schema is a full configuration rather than a bare shape — `invoice_id` comes
-out as `ExactComparator` at `1.0`, `customer_name` as `LevenshteinComparator` at `0.85`, `notes` as
-`FuzzyComparator` at `0.6`. This is the supported way to turn a Pydantic model into a schema with
-`x-aws-stickler-*` extensions; `Invoice.model_json_schema()` gives you the shape with none of them.
-See [Choosing a Configuration Path](../Getting-Started/choosing-a-configuration-path.md).
-
 ## Common Workflow: Export, Customize, Re-import
 
 ```python
@@ -138,6 +44,8 @@ CustomProduct = StructuredModel.model_from_json(config)
 ```
 
 This is useful for starting with sensible defaults and then tuning thresholds, sharing configurations across teams, or A/B testing comparison strategies.
+
+Both round-trip methods are also reachable from a plain Pydantic `BaseModel` by converting first with `StructuredModel.from_pydantic(Model).to_json_schema()`. `from_pydantic()` infers a comparator and threshold per field from the Python type and field name, whereas `Model.model_json_schema()` gives you the shape with none of the `x-aws-stickler-*` extensions. See [Choosing a Configuration Path](../Getting-Started/choosing-a-configuration-path.md).
 
 ## to_json_schema()
 
@@ -178,13 +86,27 @@ schema = Product.to_json_schema()
 The export is complete, not minimal: every field carries its weight, clip flag, and comparator
 configuration even where those were left at their defaults, and the root carries its match
 threshold. `price` has no `x-aws-stickler-comparator-config` only because
-`NumericComparator()` was constructed with no arguments to record. Fields declared `Optional` export
-as `{"type": ["string", "null"]}`; see [Optional fields and `null`](dynamic-models.md#optional-fields-and-null).
-Re-importing an export preserves comparison settings. They are the ones the field is scored with, so a
-bare annotation (`name: str`) is written with the defaults it
-[resolves to](../Getting-Started/thresholds-and-metrics.md#precedence-in-one-line), not left for the
-importer's own defaults. A field that is not required (a bare `T`
-without `default=...`) is currently re-imported as nullable `Optional[T]`.
+`NumericComparator()` was constructed with no arguments to record. See
+[Optional fields and `null`](dynamic-models.md#optional-fields-and-null) for how `Optional` and
+required fields export and re-import.
+
+### Which fields are required
+
+Pass `default=...` to make a `ComparableField()` required. With no default, a missing field is `None`
+and scores as missing, and `to_json_schema()` leaves the field out of `required`:
+
+```python
+class Doc(StructuredModel):
+    a: str = ComparableField()
+    b: str = ComparableField(default=...)
+
+Doc.to_json_schema()["required"]      # ['b']
+Doc.model_json_schema()["required"]   # ['a', 'b']
+```
+
+`model_json_schema()`, the schema an agent framework sends to a model, goes by the annotation
+instead: every field that is not `Optional` and has no default other than `None` is required. A bare
+annotation such as `name: str` is required in both schemas.
 
 ## to_stickler_config()
 
@@ -222,27 +144,15 @@ config = Product.to_stickler_config()
 }
 ```
 
-The same completeness applies here, and `required` is explicit per field rather than collected into
-a list as JSON Schema does.
+The same completeness applies here, and `required` is explicit per field rather than collected into a list as JSON Schema does.
 
 ## model_json_schema()
 
-Inherited from Pydantic. Describes the model's *shape* only: no comparison
-configuration is emitted, so the output matches what an equivalent plain
-`BaseModel` would produce. That is what makes a configured `StructuredModel`
-usable directly as an LLM structured-output schema.
+Inherited from Pydantic. Describes the model's *shape* only: no comparison configuration is emitted, so the output matches what an equivalent plain `BaseModel` would produce. That is what makes a configured `StructuredModel` usable directly as an LLM structured-output schema.
 
-This method is **not** round-trip compatible. Use `to_json_schema()` or
-`to_stickler_config()` when you need the configuration back.
+This method is **not** round-trip compatible. Use `to_json_schema()` or `to_stickler_config()` when you need the configuration back.
 
-Feeding its output to `from_json_schema()` parses without error — `Optional`
-fields render as `anyOf: [{"type": ...}, {"type": "null"}]` and are read
-correctly — but the result misleads. The rebuilt model is named `DynamicModel`
-and every field carries default comparators, thresholds and weights, because the
-shape alone does not describe them. A field configured
-`ExactComparator` at threshold `1.0` and weight `3.0` comes back as
-`LevenshteinComparator` at `0.5` and `1.0`, so the round trip scores differently
-while raising nothing to tell you.
+Feeding its output to `from_json_schema()` parses without error, but the rebuilt model is named `DynamicModel` and every field carries default comparators, thresholds, and weights because the shape alone does not describe them. A field configured with `ExactComparator` at threshold `1.0` and weight `3.0` comes back as `LevenshteinComparator` at `0.5` and `1.0`, so it scores differently while raising nothing to tell you.
 
 ```python
 schema = Product.model_json_schema()
@@ -276,51 +186,56 @@ schema = Order.to_json_schema()
 config = Order.to_stickler_config()
 ```
 
-A list of mappings (`List[Dict[str, str]]`, `List[Mapping[...]]`) exports free-form object items:
-`items: {"type": "object"}` from `to_json_schema()`, `List[Dict]` from `to_stickler_config()`. An
-optional element exports as `["object", "null"]` and `List[Optional[Dict]]`. They re-import as
-`List[dict]` and `List[Dict]` respectively (`List[Optional[dict]]` and `List[Optional[Dict]]` for an
-optional element) with the comparator, threshold, weight and clip the field resolves, declared or
-default, so it scores as the original did. The value type is not exported, so the re-imported
-field does not coerce its values.
+A `ComparableField()` with no comparator is `LevenshteinComparator` at `0.5` on any scalar type, so `config["fields"]["items"]["fields"]["quantity"]` exports as:
 
-A model built with `from_pydantic()` exports the same way, with two differences. Its element accepts
-any value, so a malformed prediction is scored rather than rejected; `to_stickler_config()` keeps
-that by writing `List[Any]`, but the `to_json_schema()` re-import validates each element as a dict,
-so a prediction element that is not a mapping raises instead of scoring `0.0`. An `Optional` written
-inside `Annotated` (`List[Annotated[Optional[Dict], ...]]`) loses its `null`; write
-`Optional[Annotated[...]]` instead.
-
-A list whose element is a union of built-in scalars, such as `List[Union[int, str]]`, including an
-`Optional` element, round-trips through both exports. A list whose element is any other union
-without a model arm, such as `List[Union[Dict, str]]`, exports `List[Union]` from
-`to_stickler_config()`, which `model_from_json()` rejects. Neither format can carry a
-`union_mode` set on the element, so `List[Annotated[Union[int, str], Field(union_mode=...)]]`
-rebuilds with Pydantic's default smart mode.
-
-## Round-Trip Examples
-
-### JSON Schema
-
-```python
-schema = Product.to_json_schema()
-Reconstructed = StructuredModel.from_json_schema(schema)
-
-p1 = Product(name="Laptop", price=999.99)
-p2 = Reconstructed(name="Laptop", price=999.99)
-
-r1 = p1.compare_with(p1)
-r2 = p2.compare_with(p2)
-assert r1["overall_score"] == r2["overall_score"]
+```json
+{
+  "type": "int",
+  "comparator": "LevenshteinComparator",
+  "comparator_config": {"normalize": true},
+  "threshold": 0.5,
+  "weight": 1.0,
+  "clip_under_threshold": true,
+  "required": true
+}
 ```
 
-### Stickler Config
+## What Does Not Round-Trip
+
+Not every Python type or field option survives export and re-import unchanged:
+
+| Field type or option | JSON Schema export | Config export | Re-imports as | Scores the same? |
+|---|---|---|---|---|
+| Plain `BaseModel` or `List[BaseModel]` | `{"type": "object"}` | `"dict"` or `"List[dict]"` | `dict` or `List[dict]` without field coercion | Yes, except inside a nested list |
+| `List[Dict[str, T]]` / `List[Mapping[...]]` | `{"type": "object"}` items | `"List[Dict]"` (from `from_pydantic()`: `"List[Any]"`) | `List[dict]` / `List[Dict]` (JSON Schema rejects non-mappings) | Yes, when inputs are mappings |
+| `Dict[K, V]` | `{"type": "object"}` with `additionalProperties` | `"Dict[K, V]"` or `"dict"` | `dict` (JSON Schema) or `Dict` (config) | Yes, without value coercion in JSON Schema |
+| Fixed-length `Tuple[...]` (e.g. `Tuple[float, float]`) | `array` with `prefixItems`, `minItems`, `maxItems` | Typing string for scalar/nested tuples, else `"tuple"` | `Tuple` (models/mappings inside become `dict`) | Yes |
+| Variable-length `Tuple[int, ...]`, bare `tuple`, or `Tuple[Decimal, int]` | `"string"` (warns) | `"Tuple[int, ...]"` or `"tuple"` | `str` (JSON Schema) or `Tuple` (config; `...` only as 2nd of 2 args) | Config: yes. JSON Schema: rejects tuples |
+| `List[List[T]]` | Nested arrays | `"List[List]"` | Nested list without inner element type | Yes for primitives; plain models become `dict` |
+| `Union` with a model arm, or `List[List[StructuredModel]]` | Raises `ValueError` | Raises `ValueError` | Cannot export (declare one model type, wrap the inner list in its own `StructuredModel`, or omit the field) | N/A |
+| `Union` / `List[Union[int, str]]` (built-in scalars) | `type` list or `anyOf` (e.g. `["integer", "string"]`) | `"List[Union[int, str]]"` (scalar `Union[int, str]` exports as `"str"`, warns) | `Union[int, str]` / `List[Union[int, str]]` (`union_mode` resets to smart) | Yes (except scalar `Union` in config) |
+| `Union[Dict, str]` / `List[Union[Dict, str]]` (with mapping or list arm) | `anyOf` (no warning) | `"str"` (warns); in a list, `"List[Union]"` (warns; re-import rejects) | JSON Schema: same union. Config: `str` | JSON Schema: yes. Config: no |
+| `Union` with tuple arm, unmapped arm, or `List[Model]` arm (`Union[List[Card], str]`) | `"string"` (warns) | `"str"` (warns); in a list, `"List[Union]"` (warns; re-import rejects) | `str` / `List[str]` (JSON Schema); `str` (config) | No |
+| Unmapped scalar types (`Decimal`, `UUID`, `date`, `datetime`, `Set`, `bytes`, `IntEnum`, `Any`) | `"string"` (warns) | `"str"` (warns; `List[Decimal]` etc. warn and fail on re-import) | `str` (rejects values that are not strings) | No: non-strings are rejected; `Union` of string enums compares values instead of enum names |
+| `Optional` with empty `[]` or `{}` default | Dict: nullable; List: `{"type": "array", "default": []}` (no `null`) | Omits empty default | JSON Schema list: `[]`; Config: nullable with `None` default (`model_dump(mode="json")` shows `null`) | Yes (`None` scores like `[]` or `{}`) |
+| `Optional` with non-empty default (`[1]`, `""`) | List/mapping: keeps default (no `null`); Scalar: drops default (nullable) | Writes default without nullable flag | JSON Schema: `[1]` kept, scalar `""` becomes `None`; Config: non-nullable (rejects `None`) | Config: no on `None` |
+| Non-`Optional` scalar with literal default (`count: int = 3`) | Drops default | Writes default | JSON Schema: `None` default; Config: keeps default | Depends on whether `None` is expected |
+| `List[Model]` with non-empty literal, tuple, or custom `default_factory` | Omits default | Omits default | `Optional` with `None` default | Yes |
+| `default_factory` other than `list`, `dict`, or `set` (or on scalar-exported `Set`) | Omits default | Omits default | `None` default | Depends on whether `None` is expected |
+
+- **String enums and `Literal` of strings:** `str`-valued `Enum` and `Literal` fields re-import as `str` without warning, though `Union[A, B]` of two string enums scores `A.X` vs `B.X` as `1.0` after re-import instead of `0.0` (because the original `ExactComparator` compares `"A.X"` vs `"B.X"`).
+- **`Optional` inside `Annotated`:** `List[Annotated[Optional[Dict], ...]]` loses its `null`; write `Optional[Annotated[...]]` instead.
+
+## Round-Trip Check
+
+Exporting and re-importing preserves the schema and field configuration:
 
 ```python
-config = Product.to_stickler_config()
-Reconstructed = StructuredModel.model_from_json(config)
+FromSchema = StructuredModel.from_json_schema(Product.to_json_schema())
+FromConfig = StructuredModel.model_from_json(Product.to_stickler_config())
 
-# Comparison behavior is identical
+assert FromSchema.to_json_schema()["properties"] == Product.to_json_schema()["properties"]
+assert FromConfig.to_stickler_config()["fields"] == Product.to_stickler_config()["fields"]
 ```
 
 A field that sets `required_match` exports it as `"x-aws-stickler-required-match": true` or `"required_match": true`. Other fields leave the key out.
@@ -331,13 +246,13 @@ A field that sets `required_match` exports it as `"x-aws-stickler-required-match
 import json
 
 # Save
-with open('product_schema.json', 'w') as f:
+with open("product_schema.json", "w") as f:
     json.dump(Product.to_json_schema(), f, indent=2)
 
 # Load
-with open('product_schema.json') as f:
+with open("product_schema.json") as f:
     schema = json.load(f)
-Product = StructuredModel.from_json_schema(schema)
+LoadedProduct = StructuredModel.from_json_schema(schema)
 ```
 
 ## See Also

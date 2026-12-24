@@ -20,7 +20,7 @@ result.failures                       # rows with expected, actual and reason
 result["billing.city"].f1             # one field, by path
 ```
 
-`compare_with()` returns the same numbers as a dictionary, whose keys depend on the arguments. The rest of this page explains those numbers and shows the dictionary form.
+`compare_with()` returns the same numbers as a dictionary, whose keys depend on the arguments ([key by key](../../API-Reference/results.md#coming-from-compare_with)). The rest of this page explains those numbers and shows the dictionary form.
 
 A default call returns two keys:
 
@@ -230,7 +230,7 @@ Of all the values that should have been found, what fraction did the model find 
 
 Note: When `recall_with_fd=True` is passed to `compare_with()`, the formula changes to `TP / (TP + FN + FD)`, penalizing incorrect values in addition to missing ones.
 
-Under the default (`recall_with_fd=False`), be aware that a pair *becoming* an FD moves recall in opposite directions depending on what it was before: a TP that becomes an FD lowers recall, while an FN that becomes an FD **raises** it. See [Two moves that push recall in opposite directions](../../Getting-Started/thresholds-and-metrics.md#two-moves-that-push-recall-in-opposite-directions) before comparing recall across releases or threshold changes.
+Under the default (`recall_with_fd=False`), be aware that a pair *becoming* an FD moves recall in opposite directions depending on what it was before: a TP that becomes an FD lowers recall, while an FN that becomes an FD **raises** it. See [Two moves that push recall in opposite directions](../../Advanced/hungarian-matching.md#two-moves-that-push-recall-in-opposite-directions) before comparing recall across releases or threshold changes.
 
 ### F1 Score
 

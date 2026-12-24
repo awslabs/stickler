@@ -22,11 +22,11 @@ from stickler import ExactComparator, NumericComparator, LevenshteinComparator
 class LineItem(StructuredModel):
     product: str = ComparableField(comparator=LevenshteinComparator(), weight=1.0)
     quantity: int = ComparableField(weight=0.8)
-    price: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=1.2)
+    price: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=1.2)
 
 class Invoice(StructuredModel):
     shipment_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)  # Critical
-    amount: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=2.0)
+    amount: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=2.0)
     line_items: List[LineItem] = ComparableField(weight=2.0)  # Hungarian matching!
 
 # JSON from your systems (agent output, ground truth, etc.)

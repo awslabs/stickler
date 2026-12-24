@@ -1,7 +1,8 @@
 # Result Objects
 
 `stickler.evaluate()` returns an [`EvalResult`](#stickler.auto.facade.EvalResult), a Pydantic model
-with the same attributes for every document. This page is the reference for each one. To learn what
+with the same attributes for every document. The bulk evaluator returns a
+[`ProcessEvaluation`](#bulk-results). This page is the reference for both. To learn what
 the numbers mean, read [Understanding Results](../Guides/Evaluation/understanding-results.md).
 
 ```text
@@ -119,6 +120,45 @@ import pandas as pd
 rows = pd.DataFrame([row.model_dump() for row in result.field_comparisons])
 ```
 
+## Bulk results
+
+`BulkStructuredModelEvaluator.compute()` returns a `ProcessEvaluation`, which reads the same way:
+
+```text
+ProcessEvaluation
+├── weighted_overall_score, precision, recall, f1, accuracy, document_count
+├── overall                 Counts
+├── fields                  path -> FieldMetrics  (Counts, mean_score)
+└── documents               DocumentSummary rows, with keep_documents=True
+```
+
+`print(result)`, `result["billing.city"]` and `model_dump_json()` work as they do on an `EvalResult`.
+See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) for examples and
+[the reference below](#stickler.utils.process_evaluation.ProcessEvaluation) for every attribute. The
+[JSON Schema](process-evaluation.schema.json) describes the saved form.
+
+## Coming from `compare_with()`
+
+`compare_with()` still works and returns the same numbers. With its dict in `raw`:
+
+| `compare_with()` | `evaluate()` |
+|---|---|
+| `raw["overall_score"]` | `result.overall_score` |
+| `raw["field_scores"]["vendor"]` | `result["vendor"].threshold_applied_score` |
+| `raw["confusion_matrix"]["overall"]["derived"]["cm_f1"]` | `result.f1` |
+| `raw["confusion_matrix"]["aggregate"]["derived"]["cm_f1"]` | `result.aggregate.f1` |
+| `raw["confusion_matrix"]["fields"]["items"]["overall"]["fn"]` | `result["items"].overall.fn` |
+| `raw["confusion_matrix"]["fields"]["billing"]["fields"]["city"]["overall"]["fd"]` | `result["billing.city"].overall.fd` |
+| `raw["field_comparisons"][0]["expected_key"]` | `result.field_comparisons[0].expected_key` |
+
+`failures` takes the place of `non_matches`, with different rows: `expected_key`, `expected_value`
+and `actual_value` instead of `field_path`, `ground_truth_value` and `prediction_value`. When a list
+item matched but an object or list nested inside it holds a wrong value, that value is only in
+`result.non_matches`.
+
+`evaluate()` takes none of the `compare_with()` options. [Which call do I use?](../Guides/Evaluation/README.md#which-call-do-i-use)
+lists what still needs `compare_with()`.
+
 ## Reference
 
 ::: stickler.auto.facade.EvalResult
@@ -138,6 +178,24 @@ rows = pd.DataFrame([row.model_dump() for row in result.field_comparisons])
       show_source: false
 
 ::: stickler.results.Counts
+    options:
+      heading_level: 3
+      show_source: false
+      inherited_members: [precision, recall, f1, accuracy]
+
+::: stickler.utils.process_evaluation.ProcessEvaluation
+    options:
+      heading_level: 3
+      show_source: false
+      inherited_members: [precision, recall, f1, accuracy]
+
+::: stickler.results.FieldMetrics
+    options:
+      heading_level: 3
+      show_source: false
+      inherited_members: [precision, recall, f1, accuracy]
+
+::: stickler.results.DocumentSummary
     options:
       heading_level: 3
       show_source: false

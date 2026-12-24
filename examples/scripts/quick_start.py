@@ -12,6 +12,7 @@ Usage:
 
 from typing import List
 
+import stickler
 from stickler import ComparableField, LevenshteinComparator, StructuredModel
 
 
@@ -74,16 +75,16 @@ def demo_individual_comparison():
     )
 
     # Compare them
-    result = gt_product.compare_with(pred_product)
+    result = stickler.evaluate(gt_product, pred_product)
 
     print("\n📊 Results:")
-    print(f"  Overall Score: {result['overall_score']:.3f}")
+    print(f"  Overall Score: {result.overall_score:.3f}")
 
     print("\n📋 Field Scores:")
-    for field, score in result["field_scores"].items():
+    for field, score in result.field_scores.items():
         print(f"  {field:10}: {score:.3f}")
 
-    return result["overall_score"]
+    return result.overall_score
 
 
 def demo_list_comparison():
@@ -132,41 +133,34 @@ def demo_list_comparison():
         print(f"    {i}. {p.name} | ${p.price} | {p.category}")
 
     # Compare the orders
-    result = gt_order.compare_with(pred_order, include_confusion_matrix=True)
+    result = stickler.evaluate(gt_order, pred_order)
 
     print("\n📊 Comparison Results:")
-    print(f"  Overall Score: {result['overall_score']:.3f}")
+    print(f"  Overall Score: {result.overall_score:.3f}")
 
     print("\n📋 Field Scores:")
-    for field, score in result["field_scores"].items():
+    for field, score in result.field_scores.items():
         print(f"  {field:10}: {score:.3f}")
 
-    # Show confusion matrix for the products list
-    if "confusion_matrix" in result:
-        cm = result["confusion_matrix"]
-        if "fields" in cm and "products" in cm["fields"]:
-            prod_metrics = cm["fields"]["products"]["overall"]
+    # Counts for the products list: how many items were matched, wrong or missed
+    products = result["products"]
 
-            print("\n🎯 Products List Analysis:")
-            print(f"  True Positives:  {prod_metrics.get('tp', 0)} (correct matches)")
-            print(f"  False Positives: {prod_metrics.get('fp', 0)} (incorrect/extra)")
-            print(f"  False Negatives: {prod_metrics.get('fn', 0)} (missed)")
+    print("\n🎯 Products List Analysis:")
+    print(f"  True Positives:  {products.overall.tp} (correct matches)")
+    print(f"  False Positives: {products.overall.fp} (incorrect/extra)")
+    print(f"  False Negatives: {products.overall.fn} (missed)")
 
-            print("\n📈 List Metrics:")
-            print(
-                f"  Precision: {prod_metrics.get('derived', {}).get('cm_precision', 0):.3f}"
-            )
-            print(
-                f"  Recall:    {prod_metrics.get('derived', {}).get('cm_recall', 0):.3f}"
-            )
-            print(f"  F1 Score:  {prod_metrics.get('derived', {}).get('cm_f1', 0):.3f}")
+    print("\n📈 List Metrics:")
+    print(f"  Precision: {products.precision:.3f}")
+    print(f"  Recall:    {products.recall:.3f}")
+    print(f"  F1 Score:  {products.f1:.3f}")
 
-    return result["overall_score"]
+    return result.overall_score
 
 
-def demo_evaluator_detailed_analysis():
-    """Show how to use the evaluator for detailed analysis."""
-    print("\n📈 DETAILED ANALYSIS WITH EVALUATOR")
+def demo_what_failed():
+    """Show what failed and why."""
+    print("\n📈 WHAT FAILED AND WHY")
     print("=" * 50)
 
     # Simple case for clear demonstration
@@ -194,26 +188,16 @@ def demo_evaluator_detailed_analysis():
 
     print("Evaluating similar but not identical orders...")
 
-    result = gt_order.compare_with(
-        pred_order,
-        include_confusion_matrix=True,
-        evaluator_format=True,
-        document_non_matches=True,
-    )
+    result = stickler.evaluate(gt_order, pred_order)
 
-    print("\n📊 Overall Metrics:")
-    print(f"  Precision: {result['overall']['precision']:.3f}")
-    print(f"  Recall:    {result['overall']['recall']:.3f}")
-    print(f"  F1 Score:  {result['overall']['f1']:.3f}")
-    print(f"  ANLS:      {result['overall']['anls_score']:.3f}")
+    # The whole report: verdict, failures, every field
+    print()
+    print(result)
 
-    print("\n📋 Field Analysis:")
-    for field, metrics in result["fields"].items():
-        if isinstance(metrics, dict):
-            if "anls_score" in metrics:
-                print(f"  {field:10}: {metrics['anls_score']:.3f}")
-            elif "overall" in metrics and "anls_score" in metrics["overall"]:
-                print(f"  {field:10}: {metrics['overall']['anls_score']:.3f} (list)")
+    # The same failures as rows, for use in code
+    print("\n📋 Failures:")
+    for row in result.failures:
+        print(f"  {row.expected_key}: {row.reason}")
 
 
 def main():
@@ -229,8 +213,8 @@ def main():
     # Demo 2: List comparison (the main strength)
     demo_list_comparison()
 
-    # Demo 3: Detailed evaluator analysis
-    demo_evaluator_detailed_analysis()
+    # Demo 3: What failed and why
+    demo_what_failed()
 
     # Summary
     print("\n🎯 SUMMARY")

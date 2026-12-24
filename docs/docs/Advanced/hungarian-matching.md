@@ -4,7 +4,7 @@ title: Hungarian Matching
 
 # Hungarian Matching
 
-When Stickler compares `List[StructuredModel]` fields, it uses the Hungarian algorithm to find the optimal one-to-one pairing between ground-truth (GT) and prediction (Pred) elements. This page walks through the algorithm and a concrete example.
+Stickler pairs list elements, of models or of primitives, with the Hungarian algorithm. This page walks through the algorithm and a concrete example.
 
 ## Overview
 
@@ -31,7 +31,7 @@ The Hungarian algorithm solves the assignment problem in O(n^3) time, producing 
 
 ### 4. Threshold-Gated Classification
 
-Each matched pair is classified using `StructuredModel.match_threshold`, with `>=` as described in [Meeting a Threshold](../Getting-Started/thresholds-and-metrics.md#meeting-a-threshold):
+Each matched pair is classified using `>=` as described in [Meeting a Threshold](../Getting-Started/thresholds-and-metrics.md#meeting-a-threshold). For a list of models the bar is the element class's `match_threshold`; for a primitive list it is the field's threshold.
 
 | Condition | Classification | Nested analysis? |
 |-----------|---------------|-----------------|
@@ -41,19 +41,12 @@ Each matched pair is classified using `StructuredModel.match_threshold`, with `>
 | Pred item unmatched | **FA** | No |
 
 The threshold splits matched pairs into TP and FD; it does not un-match them.
-A pair the algorithm assigned is a match, so **similarity magnitude never
-changes the classification** -- a pair at similarity `0.0` is still an assigned
-pair and is therefore FD, not FN + FA. Only items with no partner at all
-become FN or FA. An excluded pair is never assigned, so an item left with no
-allowed partner is an FN or an FA, never an FD. Both items of an excluded pair
-can still be paired with someone else. This holds identically for a one-item list and a hundred-item
-one; see `tests/common/algorithms/test_hungarian_path_parity.py`.
-
-`HungarianMatcher.calculate_metrics` returns these same four counts if you call
-it directly (matching the contract in
-`tests/common/algorithms/test_hungarian_fd_contract.py`). Its `recall` key,
-however, follows the `recall_with_fd=True` row of the table below rather than
-the default, so do not recompute it from the `fn` in the same dict.
+An excluded pair is never assigned, so an item left with no allowed partner is
+an FN or an FA, never an FD; both items of an excluded pair can still be paired
+with someone else. A pair the algorithm assigned is never FN or FA, however low
+its score; only an element with no partner is.
+`HungarianMatcher.calculate_metrics` returns the same counts, but its `recall`
+is `TP / (TP + FN + FD)`.
 
 ### FD and recall
 
@@ -76,27 +69,29 @@ wholly wrong scores recall `0.667` if that field is FN + FA, but `1.000` if it
 is an FD, because the FD leaves both numerator and denominator untouched.
 Precision is unaffected either way, since FD is part of FP.
 
-Two different moves are easy to conflate here, and they push recall in
-opposite directions:
+#### Two moves that push recall in opposite directions
 
 | move | numerator | denominator | default recall |
 |---|---|---|---|
 | TP → FD (raise `match_threshold`) | `-1` | `-1` | falls, or stays equal |
-| FN → FD (reclassify unmatched as below-threshold pair) | unchanged | `-1` | **rises** |
+| FN → FD (an unmatched item becomes a below-threshold pair) | unchanged | `-1` | **rises** |
 
-Raising `match_threshold` moves pairs from TP to FD, which lowers both default
-recall and precision. The move that *raises* default recall is reclassifying an
-unmatched item (FN) as a matched-but-below-threshold pair (FD), because that
-drops a denominator term while leaving the numerator alone.
-
-Either way an FD is invisible to default recall, which is the reason to set
-`recall_with_fd=True` if you track recall over time.
+Set `recall_with_fd=True` if you track recall over time so both moves count against it.
 
 ## Concrete Example: Transaction Matching
 
 ### Model Definition
 
 ```python
+from typing import List
+from stickler import (
+    ComparableField,
+    ExactComparator,
+    LevenshteinComparator,
+    NumericComparator,
+    StructuredModel,
+)
+
 class Transaction(StructuredModel):
     transaction_id: str = ComparableField(
         comparator=ExactComparator(), threshold=1.0, weight=3.0
@@ -104,7 +99,9 @@ class Transaction(StructuredModel):
     description: str = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.7, weight=2.0
     )
-    amount: float = ComparableField(threshold=0.9, weight=1.0)
+    amount: float = ComparableField(
+        comparator=NumericComparator(), threshold=0.9, weight=1.0
+    )
 
     match_threshold = 0.8  # Controls Hungarian recursion gating
 
@@ -138,30 +135,30 @@ class Account(StructuredModel):
 | GT | Pred | Similarity | >= 0.8? |
 |----|------|-----------|---------|
 | GT[0] | Pred[0] | 0.860 | Yes |
-| GT[0] | Pred[1] | 0.137 | No |
-| GT[0] | Pred[2] | 0.154 | No |
-| GT[1] | Pred[0] | 0.130 | No |
-| GT[1] | Pred[1] | 0.572 | No |
-| GT[1] | Pred[2] | 0.135 | No |
-| GT[2] | Pred[0] | 0.097 | No |
-| GT[2] | Pred[1] | 0.056 | No |
-| GT[2] | Pred[2] | 0.124 | No |
+| GT[0] | Pred[1] | 0.070 | No |
+| GT[0] | Pred[2] | 0.088 | No |
+| GT[1] | Pred[0] | 0.103 | No |
+| GT[1] | Pred[1] | 0.544 | No |
+| GT[1] | Pred[2] | 0.051 | No |
+| GT[2] | Pred[0] | 0.030 | No |
+| GT[2] | Pred[1] | 0.022 | No |
+| GT[2] | Pred[2] | 0.091 | No |
 
 ### Step 2: Optimal Assignment
 
 The Hungarian algorithm produces:
 
 - GT[0] -> Pred[0]: 0.860
-- GT[1] -> Pred[1]: 0.572
-- GT[2] -> Pred[2]: 0.124
+- GT[1] -> Pred[1]: 0.544
+- GT[2] -> Pred[2]: 0.091
 
 ### Step 3: Classification
 
 | Pair | Similarity | vs. threshold (0.8) | Classification | Nested analysis |
 |------|-----------|---------------------|---------------|----------------|
 | GT[0] -> Pred[0] | 0.860 | Above | **TP** | Yes |
-| GT[1] -> Pred[1] | 0.572 | Below | **FD** | No |
-| GT[2] -> Pred[2] | 0.124 | Below | **FD** | No |
+| GT[1] -> Pred[1] | 0.544 | Below | **FD** | No |
+| GT[2] -> Pred[2] | 0.091 | Below | **FD** | No |
 
 **Result:** TP=1, FD=2, FN=0, FA=0
 
@@ -174,8 +171,8 @@ The list's score is the sum of the pair scores over the longer list's length ([S
 | Pair | Pairing similarity | Pair score |
 |------|-------------------|-----------|
 | GT[0] -> Pred[0] | 0.860 | 0.667 (`description` 0.579 is below 0.7, so it contributes 0.0) |
-| GT[1] -> Pred[1] | 0.572 | 0.500 |
-| GT[2] -> Pred[2] | 0.124 | 0.000 |
+| GT[1] -> Pred[1] | 0.544 | 0.500 |
+| GT[2] -> Pred[2] | 0.091 | 0.000 |
 
 `field_scores["transactions"]` = (0.667 + 0.5 + 0.0) / 3 = **0.3889**, and the account scores (2 x 1.0 + 3 x 0.3889) / 5 = 0.6333.
 
@@ -192,35 +189,33 @@ pred = Account(account_id="ACC-1", transactions=[
     Transaction(transaction_id="TXN-002", description="Online purchase", amount=89.99),
     Transaction(transaction_id="TXN-004", description="Restaurant", amount=23.45),
 ])
-result = gt.compare_with(pred, include_confusion_matrix=True)
-result["confusion_matrix"]["fields"]["transactions"]
+import stickler
+
+result = stickler.evaluate(gt, pred)
+for path in ("transactions", "transactions.transaction_id", "transactions.description", "transactions.amount"):
+    counts = result[path].overall
+    print(f"{path:28}", {k: getattr(counts, k) for k in ("tp", "fd", "fa", "fn")})
 ```
 
-With other keys left out, the counts are:
-
-```json
-{
-  "overall": { "tp": 1, "fd": 2, "fa": 0, "fn": 0, "fp": 2 },
-  "fields": {
-    "transaction_id": { "overall": { "tp": 1, "fd": 0, "fa": 0, "fn": 0 } },
-    "description":    { "overall": { "tp": 0, "fd": 1, "fa": 0, "fn": 0 } },
-    "amount":         { "overall": { "tp": 1, "fd": 0, "fa": 0, "fn": 0 } }
-  }
-}
+```text
+transactions                 {'tp': 1, 'fd': 2, 'fa': 0, 'fn': 0}
+transactions.transaction_id  {'tp': 1, 'fd': 0, 'fa': 0, 'fn': 0}
+transactions.description     {'tp': 0, 'fd': 1, 'fa': 0, 'fn': 0}
+transactions.amount          {'tp': 1, 'fd': 0, 'fa': 0, 'fn': 0}
 ```
 
-The `fields` counts come only from the TP pair (GT[0] -> Pred[0]). A TP pair can still hold a failing leaf: the pair cleared `match_threshold`, and its `description` (0.579) did not clear its own `threshold` of 0.7.
+The field counts come only from the TP pair (GT[0] -> Pred[0]). A TP pair can still hold a failing leaf: the pair cleared `match_threshold`, and its `description` (0.579) did not clear its own `threshold` of 0.7.
 
 ## Key Architectural Principles
 
 ### Threshold Source
 
-The threshold for Hungarian classification comes from the element model's `match_threshold` class attribute (default 0.7). It is **not** taken from the `ComparableField` on the parent list field: `ComparableField(threshold=...)` on a `List[StructuredModel]` raises `ValueError` in Python, and `x-aws-stickler-threshold` on an array of models is ignored.
+For a list of models the bar is the element class's `match_threshold` (default 0.7); `ComparableField(threshold=...)` on a `List[StructuredModel]` raises `ValueError` in Python, and `x-aws-stickler-threshold` on an array of models is ignored. For a primitive list it is the field's threshold.
 
 ### Metric Separation
 
 - **Object-level metrics** count whole objects (TP=1 means one matched object, not three matched fields).
-- **Field-level metrics** count individual field comparisons within TP-matched objects only.
+- **Field-level metrics** count individual field comparisons within TP-matched list items only.
 
 ### Recursion Gating
 
@@ -242,4 +237,4 @@ ELSE:
 ## See Also
 
 - [Classification Logic](classification-logic.md) -- full definitions of TP, FD, FA, FN, TN
-- [How Below-Threshold Pairs Are Classified](threshold-gated-evaluation.md) -- the recursive evaluation model in detail
+- [Threshold-Gated Evaluation](threshold-gated-evaluation.md) -- the recursive evaluation model in detail

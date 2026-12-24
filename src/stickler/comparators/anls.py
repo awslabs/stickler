@@ -228,6 +228,20 @@ class ANLSStarComparator(BaseComparator):
             earns credit for incidental character overlap, so a wholly wrong
             value scores above zero.
 
+            Character similarity scales with length, so the same cutoff is
+            lenient for a short value and strict for a long one::
+
+                kind         | gt                    | pred                 | 0.5    | 0.7    | 0.85
+                -------------|-----------------------|----------------------|--------|--------|-------
+                state code   | "CA"                  | "CO"                 | 0.5000 | 0.0000 | 0.0000
+                status       | "PAID"                | "PEND"               | 0.5000 | 0.0000 | 0.0000
+                vendor name  | "Acme Corporation"    | "Acme Corp"          | 0.5625 | 0.0000 | 0.0000
+                description  | "blue widget, 3 inch" | "blue widget 3in"    | 0.7895 | 0.7895 | 0.0000
+
+            Raise it toward 0.7 if the dict holds short codes; keep the default
+            for names or free text. Because the 0.5 and 0.7 columns disagree,
+            declare the fields you care about if one dict holds both kinds.
+
     Leaves are text:
         Every leaf is compared as a string, whatever its Python type. That is
         canonical ANLS*: the metric comes from scene-text VQA, where every answer
