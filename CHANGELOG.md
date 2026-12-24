@@ -426,6 +426,19 @@ Each release links to full notes on the
   `[(1, 2)]` vs `[(2, 1)]` scores `0.0` (an FD), equal sets score `1.0`, and a
   tuple scores `0.0` against a set or a string element
   ([#717](https://github.com/awslabs/stickler/issues/717)).
+- **`BBoxIoUComparator` reads boxes held in NumPy.** A flat box
+  `[x1, y1, x2, y2]` whose coordinates were NumPy scalars (`np.int64`,
+  `np.float32`, for example from `list(array)`), a box passed as a NumPy
+  array, or a two-point box whose points were NumPy arrays, scored 0.0 even
+  against an identical box, so a correct detection
+  counted as a miss in `bbox_metrics`. Flat coordinates are now any
+  `numbers.Real` and an array is read with `tolist()`, as
+  `PointDistanceComparator` does. A coordinate too large for a float, such as
+  `10**400`, scores 0.0 instead of raising `OverflowError`. Upgrade note:
+  scores and `mean_ap` rise for boxes given this way. The `ground_truth_bboxes`
+  and `prediction_bboxes` maps from `compare_with()` now hold these boxes as
+  built-in lists and numbers, so a run replayed from its JSONL scores them
+  the same as `update()` did.
 
 ### Documentation
 
