@@ -6,6 +6,7 @@ as the similarity measure. It supports both two-point format
 """
 
 import math
+import numbers
 from typing import Any, Optional, Tuple
 
 from stickler.comparators.base import BaseComparator
@@ -21,8 +22,10 @@ class BBoxIoUComparator(BaseComparator):
         - Two-point: [[x1, y1], [x2, y2]]
         - Flat: [x1, y1, x2, y2]
 
-    Coordinates must be finite numbers; non-finite values (NaN, inf) are
-    treated as malformed input and score 0.0. Booleans are accepted as
+    Lists, tuples and NumPy arrays are accepted. Flat coordinates must be
+    ``numbers.Real`` values, which includes NumPy scalars. Coordinates must
+    be finite; non-finite values (NaN, inf) and values too large for a float
+    are treated as malformed input and score 0.0. Booleans are accepted as
     coordinates (``bool`` is a subclass of ``int``: ``True`` == 1, ``False``
     == 0), so guard upstream if that is not intended. Note that a zero-area
     box (a point, e.g. ``[[5, 5], [5, 5]]``) has no area to intersect, so it
@@ -95,6 +98,11 @@ class BBoxIoUComparator(BaseComparator):
             (x_min, y_min, x_max, y_max) or None if the input is invalid.
         """
         try:
+            # Duck-typed so a NumPy array is accepted without importing NumPy.
+            if not isinstance(bbox, (list, tuple)) and callable(
+                getattr(bbox, "tolist", None)
+            ):
+                bbox = bbox.tolist()
             if not isinstance(bbox, (list, tuple)):
                 return None
 
@@ -104,7 +112,7 @@ class BBoxIoUComparator(BaseComparator):
                 # Two-point format: [[x1, y1], [x2, y2]]
                 x1, y1 = float(bbox[0][0]), float(bbox[0][1])
                 x2, y2 = float(bbox[1][0]), float(bbox[1][1])
-            elif len(bbox) == 4 and all(isinstance(v, (int, float)) for v in bbox):
+            elif len(bbox) == 4 and all(isinstance(v, numbers.Real) for v in bbox):
                 # Flat format: [x1, y1, x2, y2]
                 x1, y1, x2, y2 = (float(v) for v in bbox)
             else:
@@ -116,7 +124,8 @@ class BBoxIoUComparator(BaseComparator):
                 return None
 
             return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
-        except (TypeError, ValueError, IndexError):
+        except (TypeError, ValueError, IndexError, OverflowError):
+            # OverflowError: an int beyond float range, such as 10**400.
             return None
 
     @staticmethod

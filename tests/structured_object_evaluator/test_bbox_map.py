@@ -19,6 +19,7 @@ _confidence).
 import warnings
 from typing import List, Optional
 
+import numpy as np
 import pytest
 
 from stickler.comparators import LevenshteinComparator, NumericComparator
@@ -129,6 +130,21 @@ class TestBBoxIoUComparator:
         inf = float("inf")
         iou = self.cmp.compare([0, 0, inf, 10], [0, 0, 10, 10])
         assert iou == 0.0
+
+    def test_numpy_scalar_coordinates_flat(self):
+        box = [np.int64(0), np.int64(0), np.int64(10), np.int64(10)]
+        assert self.cmp.compare(box, [0, 0, 10, 10]) == 1.0
+        box = list(np.array([0, 0, 10, 10], dtype=np.float32))
+        assert self.cmp.compare(box, [0, 0, 10, 10]) == 1.0
+
+    def test_numpy_array_boxes(self):
+        assert self.cmp.compare(np.array([0, 0, 10, 10]), [0, 0, 10, 10]) == 1.0
+        assert self.cmp.compare(np.array([[0, 0], [10, 10]]), [0, 0, 10, 10]) == 1.0
+        assert self.cmp.compare(np.array([0, 0, 10]), [0, 0, 10, 10]) == 0.0
+
+    def test_coordinate_too_large_for_float_scores_zero(self):
+        assert self.cmp.compare([0, 0, 10**400, 10], [0, 0, 10, 10]) == 0.0
+        assert self.cmp.compare([[0, 0], [10**400, 10]], [0, 0, 10, 10]) == 0.0
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -716,6 +732,26 @@ class TestCompareWithBBoxMetrics:
                 "vendor_name": {
                     "_value": "Acme",
                     "_bbox": [0, 0, 100, 20],
+                    "_confidence": 0.9,
+                }
+            }
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            result = gt.compare_with(
+                pred, add_bbox_metrics=True, document_field_comparisons=True
+            )
+        assert result["bbox_metrics"]["mean_ap"] == 1.0
+
+    def test_numpy_bbox_single_doc(self):
+        gt = DocumentField.from_json(
+            {"vendor_name": {"_value": "Acme", "_bbox": [0, 0, 100, 20]}}
+        )
+        pred = DocumentField.from_json(
+            {
+                "vendor_name": {
+                    "_value": "Acme",
+                    "_bbox": list(np.array([0, 0, 100, 20])),
                     "_confidence": 0.9,
                 }
             }
