@@ -123,6 +123,11 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`field_comparisons` now reports raw scores and expands nested lists and
+  objects inside `List[StructuredModel]` items the same way as at top level,
+  and reports a `None` list against a populated list per element like `[]`**
+  ([#418](https://github.com/awslabs/stickler/issues/418)). Scores and
+  confusion-matrix counts are unchanged.
 - **`evaluate_dataframe()` records rows that fail to parse or validate.** A bad
   row was skipped silently, with no entry in `errors`, no `fn`, and a message
   only with `verbose=True`, so metrics were computed over fewer documents than

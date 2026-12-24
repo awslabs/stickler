@@ -88,6 +88,10 @@ class FieldComparisonCollector:
             pred_is_empty = isinstance(
                 pred_val, list
             ) and NullHelper.is_effectively_null_for_lists(pred_val)
+            both_list_or_none = all(
+                v is None or isinstance(v, list) for v in (gt_val, pred_val)
+            )
+            at_least_one_list = isinstance(gt_val, list) or isinstance(pred_val, list)
 
             # A list read as one value, such as a box, is one row from the
             # value branch below, also against an absent side (#635).
@@ -98,14 +102,17 @@ class FieldComparisonCollector:
                 gt_val,
                 pred_val,
             )
-            # Handle null list cases. An empty list against a value that is not a
-            # list is one pair, as scoring counted it, and has no items to list.
+            # Handle null list cases (None vs populated list matches [] vs populated list).
+            # An empty list against a value that is not a list is one pair, as scoring
+            # counted it, and has no items to list.
             if (
                 not scored_as_one_value
-                and (gt_is_empty or pred_is_empty)
+                and both_list_or_none
+                and at_least_one_list
+                and (gt_val is None or gt_is_empty or pred_val is None or pred_is_empty)
                 and not field_result.get("not_comparable")
             ):
-                # GT empty, pred has items → use helper for FA entries
+                # GT empty/None, pred has items → use helper for FA entries (and vice versa)
                 null_comparisons = self.helper.process_null_cases(
                     field_name, gt_val, pred_val
                 )
@@ -147,9 +154,10 @@ class FieldComparisonCollector:
                         nested_comp["expected_key"] = (
                             f"{field_name}.{nested_comp['expected_key']}"
                         )
-                        nested_comp["actual_key"] = (
-                            f"{field_name}.{nested_comp['actual_key']}"
-                        )
+                        if nested_comp["actual_key"] is not None:
+                            nested_comp["actual_key"] = (
+                                f"{field_name}.{nested_comp['actual_key']}"
+                            )
                         all_field_comparisons.append(nested_comp)
 
                 # Create field-level comparison entries for primitive fields

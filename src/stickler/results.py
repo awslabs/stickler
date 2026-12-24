@@ -199,8 +199,7 @@ class FieldComparison(BaseModel):
     match: bool
     """Whether the pair matched. Two absent values match."""
     score: Optional[float] = None
-    """Similarity from 0.0 to 1.0 before the threshold is applied. Inside a list item
-    it is the score after."""
+    """Similarity from 0.0 to 1.0 before the threshold is applied."""
     weighted_score: Optional[float] = None
     """The score after the threshold, times the field's weight. A list item's row
     leaves out the list's weight."""

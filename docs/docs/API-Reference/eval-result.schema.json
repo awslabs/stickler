@@ -95,7 +95,7 @@
             }
           ],
           "default": null,
-          "description": "Similarity from 0.0 to 1.0 before the threshold is applied. Inside a list item\nit is the score after.",
+          "description": "Similarity from 0.0 to 1.0 before the threshold is applied.",
           "title": "Score"
         },
         "weighted_score": {
@@ -357,7 +357,7 @@
     },
     "field_comparisons": {
       "default": [],
-      "description": "Each expected value next to the value it was compared with. A nested object or\nlist inside a list item is one row, not one per value.",
+      "description": "Each expected value next to the value it was compared with.",
       "items": {
         "$ref": "#/$defs/FieldComparison"
       },

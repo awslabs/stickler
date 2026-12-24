@@ -195,15 +195,17 @@ def test_a_mistyped_path_suggests_the_closest(result):
     assert "billing.cty" not in result
 
 
-def test_print_points_at_wrong_values_failures_cannot_show():
-    """The engine gives an object inside a list item one row, matched as a whole."""
+def test_print_shows_wrong_values_inside_nested_list_item():
+    """A nested object inside a list item expands to leaf rows, so failures show it."""
     items = [{"name": "cable", "qty": 5, "origin": HOME}]
     wrong = [{**items[0], "origin": {**HOME, "city": "Denver"}}]
     result = stickler.evaluate(order(items=items), order(items=wrong))
-    assert result.failures == []
+    assert [(r.expected_key, r.expected_value, r.actual_value) for r in result.failures] == [
+        ("items[0].origin.city", "Boston", "Denver")
+    ]
     assert result.non_matches
-    assert "items.origin: matched, but holds wrong values" in str(result)
-    assert "holds wrong values" not in str(stickler.evaluate(order(), order()))
+    assert "items[0].origin.city" in str(result)
+    assert "holds wrong values" not in str(result)
 
 
 def test_print_caps_long_failure_lists():
