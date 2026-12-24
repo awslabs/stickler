@@ -62,6 +62,17 @@ Each release links to full notes on the
 - `print_confusion_matrix` accepts `show_aggregates` to control the
   `[aggregate]` marker on rows with child field metrics (#784).
 
+- **`SticklerScorer` for MLflow GenAI evaluation**
+  ([#372](https://github.com/awslabs/stickler/issues/372)).
+  `pip install "stickler-eval[mlflow]"`, then
+  `SticklerScorer(model=Invoice)` in `mlflow.genai.evaluate` grades
+  structured output field by field: one numeric Feedback per top-level
+  field plus overall/precision/recall/f1, so each field gets its own
+  metric and `result_df` column. A prediction that fails validation
+  scores 0 on every field instead of dropping out of the means.
+  In-process only; `.register()` needs an upstream MLflow allowlist
+  change.
+
 ### Changed
 
 - **Matching a list with `required_match` fields is faster.** A pair that a

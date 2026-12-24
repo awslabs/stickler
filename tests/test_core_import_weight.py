@@ -35,6 +35,7 @@ FORBIDDEN_ON_CORE_PATH = {
     "transformers": "bert",
     "strands": "llm",
     "boto3": "semantic",
+    "mlflow": "mlflow",
 }
 
 

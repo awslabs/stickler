@@ -1,6 +1,6 @@
 # stickler.integrations
 
-Adapters between Stickler and other systems' wire formats. Each subpackage is thin: it converts shapes and builds models, and leaves scoring to the core. None adds a runtime dependency on the system it adapts.
+Adapters between Stickler and other systems' wire formats. Each subpackage is thin: it converts shapes and builds models, and leaves scoring to the core. None adds a runtime dependency on the system it adapts, with one exception: `mlflow/` subclasses MLflow's `Scorer`, so it imports MLflow, gated behind the `[mlflow]` extra and kept out of this package's `__init__` so `import stickler` never loads MLflow.
 
 ## systemone
 
@@ -10,3 +10,13 @@ For System One decision models (Strands Decider, OpenJev, Jev).
 - `from_systemone(response)` returns `response["answers"]` unchanged, from a dict or an object with `.answers`.
 
 Contract tests: `tests/integrations/test_systemone.py`, pinned to Decider's published answer shapes. Fixture: `examples/notebooks/fixtures/systemone/`.
+
+## mlflow
+
+`SticklerScorer` for `mlflow.genai.evaluate`: grades structured output field by field inside MLflow instead of with an LLM judge.
+
+- `SticklerScorer(model=Invoice)` builds an `EvalSpec` once via `eval_for()`; per row it returns one numeric `Feedback` per top-level field (`stickler/<field>`) plus `stickler/overall`, `/precision`, `/recall`, `/f1`, so each field gets its own MLflow metric and `result_df` column.
+- `expectation_key` names the ground-truth key when expectations come from trace assessments; unset means `expectations` is the ground-truth dict itself.
+- In-process only: `.register()` needs an upstream MLflow allowlist change. Model class only, no JSON Schema configuration.
+
+Contract tests: `tests/integrations/test_mlflow.py`. Guide: `docs/docs/Guides/Integrations/mlflow.md`.
