@@ -16,6 +16,7 @@ Bounding boxes ride on the underscore rich-value keys (_value / _bbox /
 _confidence).
 """
 
+import json
 import warnings
 from typing import List, Optional
 
@@ -641,6 +642,52 @@ class TestBulkIntegration:
         from_jsonl.update_from_comparison_result(result, doc_id="d1")
         got = from_jsonl.compute().accumulator_metrics["bbox_map_metrics"]
 
+        assert got["mean_ap"] == expected["mean_ap"]
+        assert got["coverage"] == expected["coverage"]
+
+    @pytest.mark.parametrize(
+        "pred_bbox",
+        [
+            list(np.array([0, 0, 100, 20])),
+            list(np.array([0, 0, 100, 20], dtype=np.float32)),
+            np.array([0, 0, 100, 20]),
+            np.array([[0, 0], [100, 20]]),
+        ],
+        ids=["flat-int64", "flat-float32", "array-flat", "array-two-point"],
+    )
+    def test_jsonl_replay_parity_numpy_bbox(self, tmp_path, pred_bbox):
+        """A NumPy box replayed from the JSONL scores as it did in update()."""
+        gt = DocumentField.from_json(
+            {"vendor_name": {"_value": "Acme", "_bbox": [0, 0, 100, 20]}}
+        )
+        pred = DocumentField.from_json(
+            {
+                "vendor_name": {
+                    "_value": "Acme",
+                    "_bbox": pred_bbox,
+                    "_confidence": 0.9,
+                }
+            }
+        )
+        jsonl = tmp_path / "results.jsonl"
+
+        direct = BulkStructuredModelEvaluator(
+            DocumentField,
+            individual_results_jsonl=str(jsonl),
+            accumulators=[BBoxMAPAccumulator(0.5)],
+        )
+        direct.update(gt, pred, "d1")
+        expected = direct.compute().accumulator_metrics["bbox_map_metrics"]
+        direct.close()
+
+        record = json.loads(jsonl.read_text().splitlines()[0])
+        replay = BulkStructuredModelEvaluator(
+            DocumentField, accumulators=[BBoxMAPAccumulator(0.5)]
+        )
+        replay.update_from_comparison_result(record["comparison_result"], "d1")
+        got = replay.compute().accumulator_metrics["bbox_map_metrics"]
+
+        assert expected["mean_ap"] == 1.0
         assert got["mean_ap"] == expected["mean_ap"]
         assert got["coverage"] == expected["coverage"]
 

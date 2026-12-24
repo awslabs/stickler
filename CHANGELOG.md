@@ -434,7 +434,10 @@ Each release links to full notes on the
   `numbers.Real` and an array is read with `tolist()`, as
   `PointDistanceComparator` does. A coordinate too large for a float, such as
   `10**400`, scores 0.0 instead of raising `OverflowError`. Upgrade note:
-  scores and `mean_ap` rise for boxes given this way.
+  scores and `mean_ap` rise for boxes given this way. The `ground_truth_bboxes`
+  and `prediction_bboxes` maps from `compare_with()` now hold these boxes as
+  built-in lists and numbers, so a run replayed from its JSONL scores them
+  the same as `update()` did.
 
 ### Documentation
 

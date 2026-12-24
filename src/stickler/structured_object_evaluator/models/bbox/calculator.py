@@ -38,6 +38,7 @@ Bounding boxes ride on the rich value pattern under the ``_bbox`` key, e.g.::
     {"_value": "John Doe", "_bbox": [[x1, y1], [x2, y2]], "_confidence": 0.9}
 """
 
+import numbers
 import re
 from bisect import bisect_left
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Union
@@ -150,12 +151,32 @@ class MAPCalculator:
 
         Returns:
             Mapping of field path -> bbox for fields that had a ``_bbox``.
+            NumPy arrays and scalars are converted to built-in lists and
+            numbers, so the maps survive a JSON round trip (the JSONL writer
+            and the map step) and replay scores them as ``update()`` does.
         """
         bboxes: Dict[str, Any] = {}
         for field_path, field_extras in extras.items():
             if isinstance(field_extras, dict) and BBOX_KEY in field_extras:
-                bboxes[field_path] = field_extras[BBOX_KEY]
+                bboxes[field_path] = MAPCalculator._plain_bbox(field_extras[BBOX_KEY])
         return bboxes
+
+    @staticmethod
+    def _plain_bbox(value: Any) -> Any:
+        """Convert NumPy arrays and number types in a bbox to built-in values.
+
+        Anything else (malformed input included) is returned as it is, so the
+        comparator keeps deciding what is a valid box.
+        """
+        if hasattr(value, "tolist") and not isinstance(value, (list, tuple)):
+            value = value.tolist()
+        if isinstance(value, (list, tuple)):
+            return type(value)(MAPCalculator._plain_bbox(v) for v in value)
+        if isinstance(value, numbers.Integral) and not isinstance(value, int):
+            return int(value)
+        if isinstance(value, numbers.Real) and not isinstance(value, (int, float)):
+            return float(value)
+        return value
 
     def extract(
         self,
