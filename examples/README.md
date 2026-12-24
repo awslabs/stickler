@@ -1,222 +1,38 @@
-# Examples Directory
+# Examples
 
-This directory contains comprehensive examples demonstrating the core functionality of the stickler library for structured object evaluation and comparison.
+Start with the first row for the shortest path from a Pydantic model to an evaluation. The table is ordered from first use through advanced workflows. It covers every top-level notebook and runnable Python script; fixture helpers and image/data assets support those examples and are not standalone examples.
 
-## 🚀 Quick Start
+Install the core package with `uv sync` from the repository root, or install the project before running an example. Install the listed extra only when you need it.
 
-**Too lazy to configure anything? Start here:**
-- [`notebooks/Ultra_Quick_Start.ipynb`](notebooks/Ultra_Quick_Start.ipynb) - Score a vanilla Pydantic model with **zero configuration** via `stickler.evaluate(gt, pred)`
-- [`scripts/strands_agent_eval_demo.py`](scripts/strands_agent_eval_demo.py) - Evaluate a Strands agent's structured output in one line
-
-**Want to see the full comparator API:**
-- [`scripts/quick_start.py`](scripts/quick_start.py) - Essential functionality demonstration
-- [`notebooks/Quick_start.ipynb`](notebooks/Quick_start.ipynb) - Interactive Jupyter notebook
-
-## 📚 Example Files
-
-### 0. Zero-Config Evaluation (No Setup)
-- **`scripts/strands_agent_eval_demo.py`** - Evaluate a Strands agent with `stickler.evaluate`
-  - No `StructuredModel`, comparators, thresholds, or schema
-  - Comparator/threshold inferred per field from the Pydantic model
-  - `.explain()` shows (and lets you defend) every decision
-  - Runs with or without the `[llm]` extra (falls back to a fabricated prediction)
-
-### 1. Basic Usage
-- **`scripts/quick_start.py`** - Core functionality in 5 minutes
-  - Individual object comparison
-  - List comparison with Hungarian algorithm
-  - Basic evaluation metrics
-
-### 2. Advanced Features  
-- **`scripts/non_match_analysis_demo.py`** - Debugging and error analysis
-  - Detailed non-match reporting
-  - Error classification (FD, FA, FN)
-  - Actionable debugging insights
-  
-- **`scripts/bulk_evaluation_demo.py`** - Large-scale evaluation
-  - Memory-efficient processing
-  - Batch processing capabilities
-  - Performance comparison
-
-- **`scripts/print_results_demo.py`** - Beautiful results formatting
-  - Colored terminal output with visual bars
-  - Works with all evaluation result types
-  - Field filtering and sorting options
-
-- **`scripts/model_from_json_demo.py`** - Dynamic model creation
-  - Configuration-driven model creation
-  - A/B testing different field configurations
-  - JSON/YAML configuration loading
-  - Error handling and validation examples
-
-- **`scripts/json_to_evaluation_demo.py`** - Complete JSON workflow (NEW!)
-  - Zero Python object construction required
-  - JSON configuration + JSON data → evaluation
-  - Complex nested structures and list matching
-  - Production-ready JSON-driven evaluation
-
-- **`scripts/bert_comparator_demo.py`** - BERTComparator for document extraction eval
-  - Semantic similarity via BERTScore (token-level embedding matching)
-  - Threshold tuning for paraphrased LLM outputs
-  - StructuredModel integration with mixed comparators
-  - Requires `--extra bert` (torch, bert-score, evaluate)
-
-### 3. Interactive Notebooks
-- **`notebooks/Ultra_Quick_Start.ipynb`** - Zero-config evaluation of a vanilla Pydantic model
-  - `stickler.evaluate(gt, pred)` with no `StructuredModel`, comparators, or thresholds
-  - Handles enums, dates, optionals, and nested lists automatically
-  - `.explain()` to inspect and defend every inferred decision
-
-- **`notebooks/Quick_start.ipynb`** - Interactive introduction
-  - Step-by-step guided examples  
-  - Individual and list comparison
-  - Metrics interpretation
-
-- **`notebooks/Complex_nested_structure.ipynb`** - Advanced structures
-  - Deeply nested object evaluation
-  - Optional field handling
-  - Complex error analysis
-
-- **`notebooks/Confidence_Estimation.ipynb`** - Single-document confidence evaluation
-  - Rich value pattern in JSON (confidence, bbox, or value-only)
-  - Per-field confidence metrics and coverage
-  - Nested object path handling
-
-- **`notebooks/Bulk_Confidence_AUROC.ipynb`** - Dataset-level confidence evaluation
-  - Bulk AUROC, Brier Score, ECE with bin data
-  - Per-field breakdowns and side-by-side model comparison
-  - State merge for distributed evaluation
-
-- **`notebooks/Map_Reduce_Evaluation.ipynb`** - Production map/reduce pattern
-  - Compare individual docs (map), save to JSONL
-  - Aggregate from JSONL (reduce) with full confidence metrics
-  - Verify direct bulk vs JSONL replay produce identical results
-
-- **`notebooks/Strands_Evals_Offline_Agent.ipynb`** - What a Strands agent actually returns
-  - Tool spec, raw tool-use JSON, parsed object, score — one step per cell
-  - A stored exchange replayed through a stub model provider: real code path, no credentials
-  - The stored response is hand-authored to the Bedrock wire format, not captured; one command re-records it
-  - Scores with `stickler.evaluate()` directly, so no Strands Evals install is needed
-
-- **`notebooks/Strands_Evals_Evaluator.ipynb`** - The `StructuredOutputSimilarity` evaluator for Strands Evals
-  - Six invoices broken six different ways, offline and deterministic
-  - `report.per_case()` field scores and `report.metrics()` five-category confusion matrix, via `report_cls`
-  - Why `test_pass` gates on recall as well as score
-  - Needs the evaluator: `pip install "strands-agents-evals[stickler]>=1.6.0"`
-
-- **`notebooks/Evaluate_A_Decider_Model.ipynb`** - Evaluate a decision model (Strands Decider, OpenJev, Jev)
-  - 100 support tickets; the System One questions are the eval schema (`model_from_questions`)
-  - Per-question accuracy and coverage, per-class metrics, confusion matrix, calibration
-  - Accept-or-escalate at a target accuracy, and bootstrap confidence intervals
-  - Stored responses are synthetic placeholders, so the scores measure no model; an optional cell runs Strands Decider locally
-
-- **`notebooks/Strands_Evals_FCC_Live_Agent.ipynb`** - The same evaluator against a live agent
-  - Five real FCC invoices, downloaded from the HuggingFace datasets server at run time
-  - Extracted by Claude Haiku through Bedrock, so it needs `AWS_PROFILE` with Bedrock access
-  - Runs on inferred configuration first, then repeats it with declared comparators and thresholds
-  - Outputs are empty until you run it yourself
-
-## 🎯 What Each Example Demonstrates
-
-| Example | Individual Objects | List Comparison | Nested Structures | Error Analysis | Large Scale | Pretty Print |
-|---------|:------------------:|:---------------:|:-----------------:|:--------------:|:-----------:|:------------:|
-| `strands_agent_eval_demo.py` | ✅ | ✅ | ✅ | ✅ | ➖ | ➖ |
-| `Ultra_Quick_Start.ipynb` | ✅ | ✅ | ✅ | ✅ | ➖ | ➖ |
-| `quick_start.py` | ✅ | ✅ | ➖ | ➖ | ➖ | ➖ |
-| `non_match_analysis_demo.py` | ✅ | ✅ | ✅ | ✅ | ➖ | ➖ |
-| `bulk_evaluation_demo.py` | ✅ | ➖ | ➖ | ➖ | ✅ | ➖ |
-| `print_results_demo.py` | ✅ | ➖ | ➖ | ➖ | ➖ | ✅ |
-| `Quick_start.ipynb` | ✅ | ✅ | ➖ | ➖ | ➖ | ✅ |
-| `Complex_nested_structure.ipynb` | ✅ | ✅ | ✅ | ✅ | ➖ | ✅ |
-
-## 🏃‍♂️ Running the Examples
-
-### Python Scripts
-```bash
-# Basic functionality
-python examples/scripts/quick_start.py
-
-# Error analysis and debugging
-python examples/scripts/non_match_analysis_demo.py
-
-# Large-scale evaluation  
-python examples/scripts/bulk_evaluation_demo.py
-```
-
-### Jupyter Notebooks
-```bash
-# Start Jupyter
-jupyter notebook
-
-# Open notebooks in examples/notebooks/
-# - Quick_start.ipynb
-# - Complex_nested_structure.ipynb
-```
-
-## 🎯 Key Concepts Demonstrated
-
-### 1. **Individual Object Comparison**
-Compare two structured objects field-by-field:
-- Configure comparison rules per field
-- Weight fields by importance
-- Get detailed similarity scores
-
-### 2. **List Comparison (Main Strength!)**
-Optimally match objects in lists using Hungarian algorithm:
-- Handle different ordering
-- Manage missing/extra objects  
-- Classify matches vs. non-matches
-
-### 3. **Complex Nested Structures**
-Evaluate hierarchical data with multiple nesting levels:
-- Nested objects within objects
-- Lists of objects within objects
-- Optional fields and missing data
-
-### 4. **Error Analysis & Debugging**
-Identify specific issues in your data:
-- False Discoveries (wrong values)
-- False Alarms (extra fields)
-- False Negatives (missing fields)
-
-### 5. **Scalable Evaluation**
-Process large datasets efficiently:
-- Memory-efficient streaming
-- Batch processing capabilities
-- Progress tracking and metrics
-
-## 🚀 Perfect Use Cases
-
-The examples demonstrate evaluation scenarios for:
-
-- **Document Extraction** - Invoices, forms, receipts
-- **OCR Quality Assessment** - Text extraction accuracy
-- **Entity Extraction** - Named entity recognition
-- **ML Model Evaluation** - Structured output validation
-- **Data Quality Monitoring** - Production system assessment
-
-## 💡 Next Steps
-
-1. **Start with `quick_start.py`** to understand the basics
-2. **Explore notebooks** for interactive learning
-3. **Use `non_match_analysis_demo.py`** for debugging real data
-4. **Scale up with `bulk_evaluation_demo.py`** for production use
-5. **Adapt examples** to your specific data structures
-
-## 📖 Documentation
-
-For comprehensive documentation, see:
-- [Main README](../README.md)
-- [Comparators Guide](../src/stickler/comparators/Comparators.md)
-- [StructuredModel README](../src/stickler/structured_object_evaluator/README.md)
-
-## 🔧 Troubleshooting
-
-If examples don't run:
-1. Install dependencies: `uv sync` (if developing) or `pip install stickler-eval` (if using from PyPI)
-2. Check Python version: Requires Python 3.10 or later
-3. Verify installation: `python -c "import stickler; print('Success!')"`
-
-## 🎉 Key Insight
-
-The **Hungarian algorithm for list matching** is what makes this library special - it finds optimal pairings between objects even when they're in different orders or partially missing. This is demonstrated throughout the examples and is the core strength for real-world structured data evaluation.
+| Order | Example | What it teaches | Additional install | Credentials / network |
+| ---: | --- | --- | --- | --- |
+| 1 | [`notebooks/Ultra_Quick_Start.ipynb`](notebooks/Ultra_Quick_Start.ipynb) | Evaluate an existing Pydantic model with inferred field comparators and explainable results. | None beyond core Stickler dependencies. | No. |
+| 2 | [`scripts/quick_start.py`](scripts/quick_start.py) | Define a `StructuredModel`, compare objects and lists, and read evaluation metrics. | None. | No. |
+| 3 | [`notebooks/Quick_start.ipynb`](notebooks/Quick_start.ipynb) | Interactive introduction to structured models, object and list comparison, and metrics. | Jupyter. | No. |
+| 4 | [`notebooks/Complex_nested_structure.ipynb`](notebooks/Complex_nested_structure.ipynb) | Evaluate nested objects, optional fields, lists, and error details. | Jupyter. | No. |
+| 5 | [`scripts/json_schema_demo.py`](scripts/json_schema_demo.py) | Build and evaluate models from JSON Schema. | None. | No. |
+| 6 | [`notebooks/StructuredModel_Export.ipynb`](notebooks/StructuredModel_Export.ipynb) | Import a JSON Schema and export a model schema. | Jupyter. | No. |
+| 7 | [`scripts/model_from_json_demo.py`](scripts/model_from_json_demo.py) | Create models dynamically from JSON configuration. | None. | No. |
+| 8 | [`scripts/json_to_evaluation_demo.py`](scripts/json_to_evaluation_demo.py) | Run a full JSON configuration and data evaluation workflow. | None. | No. |
+| 9 | [`notebooks/Custom_Comparator_Demo.ipynb`](notebooks/Custom_Comparator_Demo.ipynb) | Implement a custom comparator and compare it with built-in comparators. | Jupyter and `pandas` (available in the `dev` extra). | No. |
+| 10 | [`notebooks/Date_Comparator_Demo.ipynb`](notebooks/Date_Comparator_Demo.ipynb) | Compare normalized, partial, ranged, and ambiguous dates deterministically. | Jupyter and `pandas` (available in the `dev` extra). | No. |
+| 11 | [`scripts/date_comparator_examples.py`](scripts/date_comparator_examples.py) | Generate a CSV of date-comparison cases for review. | None. | No. |
+| 12 | [`scripts/non_match_analysis_demo.py`](scripts/non_match_analysis_demo.py) | Diagnose false discoveries, false alarms, and missing predictions. | None. | No. |
+| 13 | [`scripts/confidence_score_demo.py`](scripts/confidence_score_demo.py) | Work with rich values and field confidence metadata. | None. | No. |
+| 14 | [`notebooks/Confidence_Estimation.ipynb`](notebooks/Confidence_Estimation.ipynb) | Check whether single-document confidence tracks correctness. | Jupyter. | No. |
+| 15 | [`notebooks/Bulk_Confidence_AUROC.ipynb`](notebooks/Bulk_Confidence_AUROC.ipynb) | Measure confidence calibration across documents and fields. | Jupyter. | No. |
+| 16 | [`notebooks/Review_Efficiency_Exploration.ipynb`](notebooks/Review_Efficiency_Exploration.ipynb) | Visualize confidence-guided review against random sampling. | Jupyter and `matplotlib` (available in the `dev` extra). | No. |
+| 17 | [`scripts/bulk_evaluation_demo.py`](scripts/bulk_evaluation_demo.py) | Evaluate larger datasets with streaming and aggregate metrics. | None. | No. |
+| 18 | [`notebooks/Map_Reduce_Evaluation.ipynb`](notebooks/Map_Reduce_Evaluation.ipynb) | Save per-document results and aggregate them into bulk metrics. | Jupyter. | No. |
+| 19 | [`scripts/aggregate_metrics_demo.py`](scripts/aggregate_metrics_demo.py) | Inspect hierarchical aggregate field metrics. | None. | No. |
+| 20 | [`scripts/print_results_demo.py`](scripts/print_results_demo.py) | Format evaluation results and confusion matrices for terminal output. | None. | No. |
+| 21 | [`scripts/html_report_demo.py`](scripts/html_report_demo.py) | Create a browsable HTML report from evaluation results. | `reporting` extra. | No. |
+| 22 | [`notebooks/Document_Packet_Splitting.ipynb`](notebooks/Document_Packet_Splitting.ipynb) | Compare classification and clustering/order metrics for packet splits. | `docsplit` extra. | No. |
+| 23 | [`scripts/doc_split_demo.py`](scripts/doc_split_demo.py) | Evaluate a simulated document packet split. | `docsplit` extra. | No. |
+| 24 | [`scripts/bert_comparator_demo.py`](scripts/bert_comparator_demo.py) | Compare extracted text semantically with BERTScore. | `bert` extra; first run downloads model weights. | No credentials; network needed for model download. |
+| 25 | [`scripts/llm_comparator_demo.py`](scripts/llm_comparator_demo.py) | Use an LLM comparator for semantic field matching. | `llm` extra. | AWS credentials and Bedrock model access. |
+| 26 | [`scripts/strands_agent_eval_demo.py`](scripts/strands_agent_eval_demo.py) | Score structured output from a Strands agent; falls back to a fabricated prediction when no live call works. | `llm` extra for the live agent. | AWS credentials and Bedrock access for live inference; fallback is offline. |
+| 27 | [`notebooks/Strands_Evals_Offline_Agent.ipynb`](notebooks/Strands_Evals_Offline_Agent.ipynb) | Inspect a recorded-format agent exchange and score it without live inference. | `llm` extra. | No. |
+| 28 | [`notebooks/Strands_Evals_Evaluator.ipynb`](notebooks/Strands_Evals_Evaluator.ipynb) | Use Stickler as an offline Strands Evals evaluator. | `strands-agents-evals[stickler]>=1.6.0`. | No. |
+| 29 | [`notebooks/Evaluate_A_Decider_Model.ipynb`](notebooks/Evaluate_A_Decider_Model.ipynb) | Evaluate decision models, confidence thresholds, calibration, and intervals offline; includes an optional live section. | Jupyter; optional live section needs `strands-decider`. | No credentials; optional live section downloads several GB of model weights from Hugging Face. |
+| 30 | [`notebooks/Strands_Evals_FCC_Live_Agent.ipynb`](notebooks/Strands_Evals_FCC_Live_Agent.ipynb) | Run a live extraction agent over FCC invoices and inspect field-level results. | Jupyter and `strands-agents-evals[stickler]>=1.6.0`. | AWS credentials with Bedrock access; downloads dataset files from Hugging Face. |
