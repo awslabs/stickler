@@ -112,6 +112,14 @@ out as `ExactComparator` at `1.0`, `customer_name` as `LevenshteinComparator` at
 `x-aws-stickler-*` extensions; `Invoice.model_json_schema()` gives you the shape with none of them.
 See [Choosing a Configuration Path](../Getting-Started/choosing-a-configuration-path.md).
 
+!!! warning "Round-trip limitation for `from_pydantic()` models"
+    The exported config carries each field's comparator, threshold, and weight,
+    but not the wire-normalizers that let the in-memory class accept
+    `model_dump()` output directly. Feed a rebuilt class JSON-form values
+    (`model_dump(mode="json", by_alias=False)`), and note that `dict` and `set` fields do not
+    survive the round-trip at all: re-declare those explicitly on the rebuilt
+    class, or edit inference by hand-authoring the field instead.
+
 ## Common Workflow: Export, Customize, Re-import
 
 ```python
@@ -186,7 +194,7 @@ threshold. `price` has no `x-aws-stickler-comparator-config` only because
 as `{"type": ["string", "null"]}`; see [Optional fields and `null`](dynamic-models.md#optional-fields-and-null).
 Re-importing an export preserves comparison settings. They are the ones the field is scored with, so a
 bare annotation (`name: str`) is written with the defaults it
-[resolves to](../Getting-Started/thresholds-and-metrics.md#precedence-in-one-line), not left for the
+[resolves to](../Getting-Started/thresholds-and-metrics.md#threshold-precedence), not left for the
 importer's own defaults. A field that is not required is currently re-imported as nullable `Optional[T]`.
 
 ### Which fields are required

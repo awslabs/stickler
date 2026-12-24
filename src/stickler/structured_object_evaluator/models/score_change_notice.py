@@ -22,7 +22,7 @@ _MESSAGE = (
     "differently, usually lower. Before upgrading, re-check any threshold you "
     "apply to overall_score, matched or weighted_overall_score. Scores have not "
     "changed yet. This is shown once per process. See "
-    "https://awslabs.github.io/stickler/Getting-Started/thresholds-and-metrics/"
+    "https://awslabs.github.io/stickler/Guides/Best-Practices/"
     "#sparse-objects"
 )
 

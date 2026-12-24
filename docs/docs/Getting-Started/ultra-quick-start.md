@@ -154,16 +154,16 @@ for field, info in result.explain().items():
 ```
 
 ```text
-invoice_id             ExactComparator                          threshold=1.0  src=name-token
+invoice_id             ExactComparator                          threshold=1.0 src=name-token
 vendor_name            LevenshteinComparator                    threshold=0.85 src=name-token
 invoice_date           DateComparator                           threshold=0.95 src=name-token
 total_amount           NumericComparator                        threshold=0.95 src=name-token
-priority               ExactComparator                          threshold=1.0  src=type
-notes                  FuzzyComparator                          threshold=0.6  src=name-token
-line_items             Hungarian (per-element StructuredModel)  threshold=0.7  src=type
-line_items.sku         ExactComparator                          threshold=1.0  src=name-token
-line_items.description FuzzyComparator                          threshold=0.6  src=name-token
-line_items.quantity    NumericComparator                        threshold=1.0  src=name-token
+priority               ExactComparator                          threshold=1.0 src=type
+notes                  FuzzyComparator                          threshold=0.6 src=name-token
+line_items             Hungarian (per-element StructuredModel)  threshold=0.7 src=type
+line_items.sku         ExactComparator                          threshold=1.0 src=name-token
+line_items.description FuzzyComparator                          threshold=0.6 src=name-token
+line_items.quantity    NumericComparator                        threshold=1.0 src=name-token
 line_items.unit_price  NumericComparator                        threshold=0.95 src=name-token
 ```
 
@@ -176,7 +176,7 @@ result.explain()["vendor_name"]["verdict"]
 # 'raw 0.56 < threshold 0.85 -> clipped to 0.0'
 ```
 
-"Acme Corporation" vs "Acme Corp" was 56% similar, **below** the `0.85` similarity threshold Stickler picked for a name field, and by default scores under the threshold are clipped to zero. A near-miss and a total mismatch are distinguishable at a glance. If you disagree with a decision, graduate that model to a hand-authored [`StructuredModel`](README.md) where you set the comparator, threshold, and weight per field explicitly.
+"Acme Corporation" vs "Acme Corp" was 56% similar, **below** the `0.85` similarity threshold Stickler picked for a name field, and by default scores under the threshold are clipped to zero. A near-miss and a total mismatch are distinguishable at a glance. If you disagree with a decision, see [Getting Started: configure fields by hand](README.md) where you set the comparator, threshold, and weight per field explicitly.
 
 `src` tells you where each decision came from:
 
@@ -202,18 +202,23 @@ result.explain()["vendor_name"]["verdict"]
 
 Full rules and rationale live in [`src/stickler/auto/README.md`](https://github.com/awslabs/stickler/blob/main/src/stickler/auto/README.md).
 
-## The two knobs (still optional)
+## Options
 
 The defaults are meant to be enough, but if you want a little more control without defining a `StructuredModel`:
 
 ```python
-# Reuse the compiled evaluator across pairs (faster than evaluate() per pair):
+# Reuse across many pairs (faster than evaluate() per pair):
 spec = stickler.eval_for(Invoice)
 result = spec.evaluate(ground_truth, prediction)
+
+# Set the bar for result.matched and for pairing list items:
+result = stickler.evaluate(ground_truth, prediction, match_threshold=0.8)
 
 # Let field names hint at business importance (id/amount weigh more):
 result = stickler.evaluate(ground_truth, prediction, weight_hints=True)
 ```
+
+By default every field weighs the same (`weight=1.0`), because business-criticality is not something a plain model encodes and we would rather not guess it silently. `weight_hints=True` turns on name-based weighting (for example, `invoice_id` at 3x and `total_amount` at 2.5x), and, as always, `.explain()` shows you exactly what changed.
 
 Scoring a whole dataset? The same inference is available as a regular
 `StructuredModel` constructor, so the standard
@@ -239,24 +244,12 @@ print(evaluator.compute().metrics["cm_f1"])   # corpus-level F1
 
 If `Invoice` sets `serialize_by_alias=True`, use `model_dump(by_alias=False)`: `InvoiceEval` reads field names.
 
-`InvoiceEval` is an ordinary `StructuredModel` subclass: if you disagree with
-an inferred decision, export it (`to_stickler_config()`), edit the comparator
-or threshold, and rebuild with `StructuredModel.model_from_json(config)`.
-
-!!! warning "Round-trip limitation"
-    The exported config carries each field's comparator, threshold, and weight,
-    but not the wire-normalizers that let the in-memory class accept
-    `model_dump()` output directly. Feed a rebuilt class JSON-form values
-    (`model_dump(mode="json")`), and note that `dict` and `set` fields do not
-    survive the round-trip at all: re-declare those explicitly on the rebuilt
-    class, or edit inference by hand-authoring the field instead.
-
-By default every field weighs the same (`weight=1.0`), because business-criticality is not something a plain model encodes and we would rather not guess it silently. `weight_hints=True` turns on name-based weighting (for example, `invoice_id` at 3x and `total_amount` at 2.5x), and, as always, `.explain()` shows you exactly what changed.
+To change an inferred decision, see [Model Export](../Advanced/model-export.md).
 
 !!! tip "Want full control?"
-    When you outgrow inference, graduate to a hand-authored [`StructuredModel`](README.md) with explicit `ComparableField` comparators, thresholds, and weights. `stickler.evaluate` is the on-ramp, not a ceiling.
+    When you outgrow inference, move to [Getting Started: configure fields by hand](README.md) with explicit `ComparableField` comparators, thresholds, and weights. `stickler.evaluate` is the on-ramp, not a ceiling.
 
-    JSON Schema is not that next step. It is Stickler's *other* configuration path: it takes a schema dict rather than a Pydantic class, reads structure rather than field names, and thresholds the primitives at `0.5`. See [Choosing a Configuration Path](choosing-a-configuration-path.md).
+    Configuring from a file instead? See [Choosing a Configuration Path](choosing-a-configuration-path.md).
 
 ## Next steps
 
@@ -265,4 +258,4 @@ By default every field weighs the same (`weight=1.0`), because business-critical
 - **Understanding thresholds and metrics?** See [Thresholds and Metrics](thresholds-and-metrics.md).
 - **Evaluating a Strands agent?** See [Evaluating a Strands Agent](../Guides/Use-Cases/evaluate-strands-agent.md).
 - **Scoring a whole test set?** See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md).
-- **Want to tune comparators by hand?** See [Getting Started](README.md).
+- **Want to tune comparators by hand?** See [Getting Started: configure fields by hand](README.md).
