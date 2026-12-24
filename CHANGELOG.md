@@ -374,6 +374,14 @@ Each release links to full notes on the
   exactly a number in scientific notation, with an exponent of at most five
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
+- **`NumericComparator` reads a minus sign such as U+2212 in a number in
+  scientific notation.** Upgrade note: scores move for these values:
+  `"−1.5E+3"` against `"-1500"` goes from 0.0 to 1.0, and against `"-1.53"`
+  from 1.0 to 0.0. `"−1.5E+3"` read as -1.53 and `"1.5E−3"` as 1.53. Either
+  sign of a number in scientific notation may now be one of the minus signs
+  that read as `-` in a value such as `"−1250"`. A negative number in
+  parentheses or after such a minus sign is also no longer rounded to 28
+  digits when it is read.
 
 - A warning that two objects are of different classes, or that a comparator
   cannot score one, is given only for list elements that end up paired. A list
