@@ -410,17 +410,31 @@ class BulkStructuredModelEvaluator:
         """Raise unless plain inputs are of related classes, as evaluate() does.
 
         An unrelated class, such as a wrapper passed instead of its payload,
-        would load into a schema of optional fields as a blank document.
+        would load into a schema of optional fields as a blank document. A
+        ``from_pydantic()`` schema knows the class it mirrors. A hand-written one
+        does not, so there a class is unrelated if it shares no field name.
         """
-        plain = [v for v in (gt_model, pred_model) if _is_plain_model_class(type(v))]
-        expected = self._source_class or (type(plain[0]) if len(plain) == 2 else None)
-        if expected is None:
+        inputs = [
+            (name, type(value))
+            for name, value in (("gt_model", gt_model), ("pred_model", pred_model))
+            if _is_plain_model_class(type(value))
+        ]
+        if not inputs:
             return
-        for name, value in (("gt_model", gt_model), ("pred_model", pred_model)):
-            cls = type(value)
-            if _is_plain_model_class(cls) and not (
-                issubclass(cls, expected) or issubclass(expected, cls)
-            ):
+        source_ref = getattr(self.target_schema, "_source_ref", None)
+        expected = self._source_class or (source_ref and source_ref())
+        if expected is None:
+            declared = self.target_schema.model_fields.keys() - {"extra_fields"}
+            for name, cls in inputs:
+                if declared.isdisjoint(cls.model_fields):
+                    raise TypeError(
+                        f"{name} is a {cls.__name__}, which has no field in common "
+                        f"with {self._schema_name}. Pass the object that holds the "
+                        f"fields to compare."
+                    )
+            expected = inputs[0][1]
+        for name, cls in inputs:
+            if not (issubclass(cls, expected) or issubclass(expected, cls)):
                 raise TypeError(
                     f"{name} is a {cls.__name__}, which is not related to "
                     f"{expected.__name__}. Pass instances of the same (or a "
@@ -476,7 +490,7 @@ class BulkStructuredModelEvaluator:
         Raises:
             TypeError: If either input is not a pydantic model (or ``None``), is a
                 plain one and the evaluator has no ``target_schema``, or is a plain
-                one of a class unrelated to the schema's or to the other input's.
+                one of a class unrelated to the schema or to the other input's.
         """
         self._check_input("gt_model", gt_model)
         self._check_input("pred_model", pred_model)
@@ -697,6 +711,10 @@ class BulkStructuredModelEvaluator:
 
         Args:
             batch_data: List of tuples containing (gt_model, pred_model, doc_id)
+
+        Raises:
+            TypeError: As :meth:`update` does, at the first pair it rejects. The
+                pairs before it stay counted, and those after it are not scored.
         """
         batch_start = self._processed_count
 

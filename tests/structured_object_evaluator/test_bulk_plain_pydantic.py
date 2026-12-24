@@ -229,11 +229,44 @@ def test_a_nested_structured_model_keeps_its_aliased_and_excluded_fields():
         assert result.field_scores == expected.field_scores
 
 
-def test_two_documents_of_a_class_unrelated_to_a_plain_schema_raise():
-    bulk = BulkStructuredModelEvaluator(target_schema=Invoice)
+class HandWritten(StructuredModel):
+    invoice_id: Optional[str] = ComparableField(default=None)
+
+
+class ExtendedInvoiceEval(StructuredModel.from_pydantic(Invoice)):
+    pass
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [Invoice, StructuredModel.from_pydantic(Invoice), ExtendedInvoiceEval, HandWritten],
+    ids=["plain", "derived", "derived-subclass", "hand-written"],
+)
+@pytest.mark.parametrize("sides", ["both", "prediction", "ground-truth", "missing"])
+def test_an_unrelated_class_raises_against_every_schema(schema, sides):
+    bulk = BulkStructuredModelEvaluator(target_schema=schema)
     reply = Reply(output=_invoice())
-    with pytest.raises(TypeError, match="Reply.*Invoice"):
-        bulk.update(reply, reply)
+    scored = _invoice() if schema is Invoice else schema(**_invoice().model_dump())
+    gt, pred = {
+        "both": (reply, reply),
+        "prediction": (scored, reply),
+        "ground-truth": (reply, scored),
+        "missing": (None, reply),
+    }[sides]
+    with pytest.raises(TypeError, match="Reply.*(Invoice|HandWritten)"):
+        bulk.update(gt, pred)
+    assert bulk.compute().document_count == 0
+
+
+def test_a_class_that_shares_only_some_fields_with_a_derived_schema_raises():
+    class Envelope(BaseModel):
+        invoice_id: str
+        payload: Invoice
+
+    envelope = Envelope(invoice_id="INV-1", payload=_invoice())
+    bulk = BulkStructuredModelEvaluator(target_schema=StructuredModel.from_pydantic(Invoice))
+    with pytest.raises(TypeError, match="Envelope.*Invoice"):
+        bulk.update(envelope, envelope)
 
 
 def test_update_returns_what_evaluate_returns():

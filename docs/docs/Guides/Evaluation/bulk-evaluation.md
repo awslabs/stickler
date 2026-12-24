@@ -81,7 +81,7 @@ evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
 
 The `target_schema` argument accepts a `StructuredModel` subclass or a plain Pydantic class. For a plain class, comparators and thresholds are inferred as [`stickler.evaluate()`](../../Getting-Started/ultra-quick-start.md) infers them, and you pass your ordinary instances to `update()`.
 
-Passing anything else to `update()`, such as a dict or an instance of an unrelated class, raises `TypeError`.
+Passing anything else to `update()`, such as a dict or an instance of an unrelated class, raises `TypeError`. Against a hand-written `StructuredModel`, a plain class is unrelated when it shares no field name with it.
 
 ---
 

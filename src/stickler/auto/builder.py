@@ -131,6 +131,9 @@ def structured_model_for(
             _building=set(),
         )
 
+    if shadow is not cls:
+        # Weak, because ``_CACHE`` drops a class nothing else holds.
+        shadow._source_ref = weakref.ref(cls)
     _CACHE.setdefault(cls, {})[key] = shadow
     return shadow
 
