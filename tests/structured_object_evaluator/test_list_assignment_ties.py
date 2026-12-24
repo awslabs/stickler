@@ -108,3 +108,43 @@ def test_hungarian_matcher_keeps_1_1_0_positional_signature():
     assert matcher.is_pair_excluded is excluded
     pairs, _ = matcher.match(["a", "b"], ["a", "b"])
     assert (0, 0) not in pairs
+
+
+_MODEL_TIE_SIMILARITY = {
+    ("g0", "p0"): 0.625,
+    ("g0", "p1"): 0.25,
+    ("g1", "p0"): 0.75,
+    ("g1", "p1"): 0.625,
+    ("g2", "p0"): 0.25,
+    ("g2", "p1"): 0.5,
+}
+
+
+class _ModelTieComparator(BaseComparator):
+    """Similarities with two optimal pairings: (g0,p0)+(g1,p1) and (g1,p0)+(g2,p1)."""
+
+    def _compare(self, a, b):
+        return _MODEL_TIE_SIMILARITY.get((a, b), _MODEL_TIE_SIMILARITY.get((b, a), 0.0))
+
+
+def test_model_list_tie_follows_the_locked_solver():
+    """A model list does not break ties, so munkres 1.1.4 decides its counts.
+
+    munkres 2.x and 3.x pick the other optimum, TP 2 and FN 1. This fails if the
+    pin moves before model lists break ties themselves (#736).
+    """
+
+    class Item(StructuredModel):
+        match_threshold = 0.6
+        key: str = ComparableField(comparator=_ModelTieComparator(), threshold=0.6)
+
+    class Doc(StructuredModel):
+        items: List[Item] = ComparableField()
+
+    result = Doc(items=[Item(key=k) for k in ("g0", "g1", "g2")]).compare_with(
+        Doc(items=[Item(key=k) for k in ("p0", "p1")]), include_confusion_matrix=True
+    )
+    overall = result["confusion_matrix"]["fields"]["items"]["overall"]
+
+    assert (overall["tp"], overall["fd"], overall["fn"]) == (1, 1, 1)
+    assert result["field_scores"]["items"] == pytest.approx(0.25)
