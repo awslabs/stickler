@@ -27,7 +27,7 @@ import pytest
 from pydantic import BaseModel
 
 import stickler
-from stickler import ANLSStarComparator
+from stickler import ANLSStarComparator, StructuredModel
 
 GT = {"vendor": "Acme Corporation", "terms": "Net 30", "po": "PO-88231"}
 
@@ -259,6 +259,32 @@ class TestValuesWithNoJsonForm:
         with pytest.warns(UserWarning, match="no JSON representation"):
             result = ANLSStarComparator().compare({"v": value}, {"v": value})
         assert result == pytest.approx(0.0)
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            np.datetime64("2024-01-01T00:00:00", "ns"),
+            np.datetime64("2024-01-01"),
+            np.timedelta64(5, "ns"),
+        ],
+    )
+    def test_a_numpy_date_or_duration_is_refused(self, value):
+        """`.item()` on a nanosecond one is a bare count, so two different dates
+        scored 0.789 by edit distance with no warning."""
+        with pytest.warns(UserWarning, match="no JSON representation"):
+            result = ANLSStarComparator().compare(value, value + 1)
+        assert result == pytest.approx(0.0)
+
+    def test_numpy_scalars_score_in_a_list_and_through_a_model(self):
+        class Invoice(StructuredModel):
+            totals: Dict[str, Any]
+
+        row = {"quantities": [np.int64(3), np.int64(4)], "paid": np.bool_(True)}
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert ANLSStarComparator().compare([np.int64(3)], [3]) == pytest.approx(1.0)
+            result = Invoice(totals=row).compare_with(Invoice(totals=dict(row)))
+        assert result["overall_score"] == pytest.approx(1.0)
 
     def test_even_an_object_with_a_good_repr_is_refused(self):
         """The refusal keys on JSON-representability, not on repr quality.
