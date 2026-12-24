@@ -47,7 +47,9 @@ Each release links to full notes on the
   a `ProcessEvaluation` with `overall`, `fields`, `weighted_overall_score`,
   `precision`, `recall`, `f1` and `accuracy`, and `result["billing.city"]`
   lookup. `update()` returns the document's `EvalResult` instead of `None`, and
-  `keep_documents=True` keeps a summary of every document. `print(result)` now
+  `keep_documents=True` keeps a summary of every document. `get_state()` and
+  `save_metrics()` now always carry a `"documents"` key (`None` unless
+  `keep_documents=True`). `print(result)` now
   shows a report. `metrics`, `field_metrics` and the other attributes keep their
   values. `BulkStructuredModelEvaluator`, `FieldMetrics` and `DocumentSummary`
   are exported from `stickler`

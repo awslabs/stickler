@@ -83,11 +83,39 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
             self.overall = counts_from_metrics(metrics)
         if "weighted_overall_score" not in given:
             score = metrics.get("weighted_overall_score")
-            if isinstance(score, (int, float)):
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
                 self.weighted_overall_score = float(score)
         if "fields" not in given and self.field_metrics:
             self.fields = build_field_metrics(self.field_metrics, self.field_metrics)
         return self
+
+    def model_copy(
+        self,
+        *,
+        update: Optional[Dict[str, Any]] = None,
+        deep: bool = False,
+    ) -> "ProcessEvaluation":
+        copy = super().model_copy(update=update, deep=deep)
+        if not update:
+            return copy
+        if "metrics" in update:
+            metrics = copy.metrics or {}
+            if "overall" not in update:
+                copy.overall = counts_from_metrics(metrics)
+            if "weighted_overall_score" not in update:
+                score = metrics.get("weighted_overall_score")
+                copy.weighted_overall_score = (
+                    float(score)
+                    if isinstance(score, (int, float)) and not isinstance(score, bool)
+                    else 0.0
+                )
+        if "field_metrics" in update and "fields" not in update:
+            copy.fields = (
+                build_field_metrics(copy.field_metrics, copy.field_metrics)
+                if copy.field_metrics
+                else {}
+            )
+        return copy
 
     if TYPE_CHECKING:
 

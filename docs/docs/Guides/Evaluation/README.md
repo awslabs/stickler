@@ -162,6 +162,21 @@ class Invoice(StructuredModel):
 ## Run the Evaluation
 
 ```python
+import stickler
+
+ground_truth = Invoice(
+    invoice_id="INV-1001",
+    customer_name="Acme Corporation",
+    total_amount=1250.00,
+    notes="Net 30",
+)
+prediction = Invoice(
+    invoice_id="INV-1001",
+    customer_name="Acme Corp",
+    total_amount=1250.00,
+    notes="Net 30 days",
+)
+
 result = stickler.evaluate(ground_truth, prediction)
 
 print(result)                           # verdict, what failed and why, every field
