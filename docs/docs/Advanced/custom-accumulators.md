@@ -12,10 +12,7 @@ A `ConfidenceMetric` plugs into the existing confidence pipeline. If you need to
 
 ```python
 from typing import Any, Dict, Optional
-from stickler import ComparableField, NumericComparator, StructuredModel
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator, ComparableField, NumericComparator, StructuredModel
 from stickler.structured_object_evaluator.models.confidence.accumulator import (
     ConfidenceAccumulator,
 )
