@@ -165,17 +165,22 @@ class MAPCalculator:
     def _plain_bbox(value: Any) -> Any:
         """Convert NumPy arrays and number types in a bbox to built-in values.
 
-        Anything else (malformed input included) is returned as it is, so the
-        comparator keeps deciding what is a valid box.
+        Sequences (namedtuples included) become lists, as they would after a
+        JSON round trip. Anything else (malformed input, datetime or
+        timedelta values, numbers too large for a float) is returned as it
+        is, so the comparator keeps deciding what is a valid box.
         """
+        if getattr(getattr(value, "dtype", None), "kind", None) in ("m", "M"):
+            return value
         if hasattr(value, "tolist") and not isinstance(value, (list, tuple)):
             value = value.tolist()
         if isinstance(value, (list, tuple)):
-            return type(value)(MAPCalculator._plain_bbox(v) for v in value)
-        if isinstance(value, numbers.Integral) and not isinstance(value, int):
-            return int(value)
+            return [MAPCalculator._plain_bbox(v) for v in value]
         if isinstance(value, numbers.Real) and not isinstance(value, (int, float)):
-            return float(value)
+            try:
+                return float(value)
+            except OverflowError:
+                return value
         return value
 
     def extract(

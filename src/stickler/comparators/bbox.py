@@ -12,6 +12,20 @@ from typing import Any, Optional, Tuple
 from stickler.comparators.base import BaseComparator
 
 
+def _array_to_list(value: Any) -> Any:
+    """Read a NumPy array as a list, duck-typed so NumPy isn't imported.
+
+    Lists, tuples and other values are returned as they are. A datetime or
+    timedelta array returns None: its ``tolist()`` can give plain integers
+    (nanosecond units), which are not coordinates.
+    """
+    if isinstance(value, (list, tuple)) or not callable(getattr(value, "tolist", None)):
+        return value
+    if getattr(getattr(value, "dtype", None), "kind", None) in ("m", "M"):
+        return None
+    return value.tolist()
+
+
 class BBoxIoUComparator(BaseComparator):
     """Comparator for bounding boxes using Intersection over Union.
 
@@ -99,23 +113,13 @@ class BBoxIoUComparator(BaseComparator):
             (x_min, y_min, x_max, y_max) or None if the input is invalid.
         """
         try:
-            # Duck-typed so a NumPy array is accepted without importing NumPy.
-            if not isinstance(bbox, (list, tuple)) and callable(
-                getattr(bbox, "tolist", None)
-            ):
-                bbox = bbox.tolist()
+            bbox = _array_to_list(bbox)
             if not isinstance(bbox, (list, tuple)):
                 return None
 
             if len(bbox) == 2:
                 # A point may itself be a NumPy array (e.g. a list of rows).
-                bbox = [
-                    p.tolist()
-                    if not isinstance(p, (list, tuple))
-                    and callable(getattr(p, "tolist", None))
-                    else p
-                    for p in bbox
-                ]
+                bbox = [_array_to_list(p) for p in bbox]
             if len(bbox) == 2 and all(
                 isinstance(p, (list, tuple)) and len(p) == 2 for p in bbox
             ):

@@ -18,7 +18,8 @@ _confidence).
 
 import json
 import warnings
-from typing import List, Optional
+from fractions import Fraction
+from typing import List, NamedTuple, Optional
 
 import numpy as np
 import pytest
@@ -45,6 +46,23 @@ from stickler.structured_object_evaluator.models.structured_model import (
 )
 
 # ── Test models ──
+
+
+class _Box(NamedTuple):
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+
+
+class _Pt(NamedTuple):
+    x: float
+    y: float
+
+
+class _Corners(NamedTuple):
+    top_left: _Pt
+    bottom_right: _Pt
 
 
 class DocumentField(StructuredModel):
@@ -149,6 +167,14 @@ class TestBBoxIoUComparator:
         box = (np.array([0.0, 0.0], dtype=np.float32), [10, 10])
         assert self.cmp.compare(box, [0, 0, 10, 10]) == 1.0
         assert self.cmp.compare([np.array([0, 0, 1]), [10, 10]], [0, 0, 10, 10]) == 0.0
+
+    def test_datetime_coordinates_score_zero(self):
+        gt = [0, 0, 100, 20]
+        box = np.array(gt, dtype="datetime64[ns]")
+        assert self.cmp.compare(gt, box) == 0.0
+        assert self.cmp.compare(gt, list(box)) == 0.0
+        assert self.cmp.compare(gt, [box[:2], box[2:]]) == 0.0
+        assert self.cmp.compare(gt, np.array(gt, dtype="timedelta64[ns]")) == 0.0
 
     def test_flat_string_coordinates_score_zero(self):
         assert self.cmp.compare(["0", "0", "10", "10"], [0, 0, 10, 10]) == 0.0
@@ -664,6 +690,9 @@ class TestBulkIntegration:
             np.array([0, 0, 100, 20]),
             np.array([[0, 0], [100, 20]]),
             [np.array([0, 0]), np.array([100, 20])],
+            _Box(0, 0, 100, 20),
+            [_Pt(0, 0), _Pt(100, 20)],
+            _Corners(_Pt(0, 0), _Pt(100, 20)),
         ],
         ids=[
             "flat-int64",
@@ -671,6 +700,9 @@ class TestBulkIntegration:
             "array-flat",
             "array-two-point",
             "list-of-rows",
+            "namedtuple-flat",
+            "namedtuple-points",
+            "namedtuple-corners",
         ],
     )
     def test_jsonl_replay_parity_numpy_bbox(self, tmp_path, pred_bbox):
@@ -708,6 +740,66 @@ class TestBulkIntegration:
         assert expected["mean_ap"] == 1.0
         assert got["mean_ap"] == expected["mean_ap"]
         assert got["coverage"] == expected["coverage"]
+
+    def test_bbox_maps_hold_builtin_numbers(self):
+        extras = {
+            "a": {"_bbox": [np.longdouble(0), np.longdouble(0), 10, 10]},
+            "b": {"_bbox": [Fraction(0), Fraction(1, 2), 10, 10]},
+            "c": {"_bbox": np.array([[0, 0], [10, 10]], dtype=np.int32)},
+        }
+        bboxes = MAPCalculator.bboxes_from_extras(extras)
+        assert bboxes == {
+            "a": [0.0, 0.0, 10, 10],
+            "b": [0.0, 0.5, 10, 10],
+            "c": [[0, 0], [10, 10]],
+        }
+        for box in bboxes.values():
+            flat = box[0] + box[1] if isinstance(box[0], list) else box
+            assert all(type(v) in (int, float) for v in flat)
+        json.dumps(bboxes)
+
+    @pytest.mark.parametrize("as_list", [False, True], ids=["array", "list"])
+    def test_datetime_bbox_scores_zero_in_bulk(self, as_list):
+        gt_box = [0, 0, 100, 20]
+        box = np.array(gt_box, dtype="datetime64[ns]")
+        gt = DocumentField.from_json(
+            {"vendor_name": {"_value": "Acme", "_bbox": gt_box}}
+        )
+        pred = DocumentField.from_json(
+            {
+                "vendor_name": {
+                    "_value": "Acme",
+                    "_bbox": list(box) if as_list else box,
+                    "_confidence": 0.9,
+                }
+            }
+        )
+        evaluator = BulkStructuredModelEvaluator(
+            DocumentField, accumulators=[BBoxMAPAccumulator(0.5)]
+        )
+        evaluator.update(gt, pred, "d1")
+        metrics = evaluator.compute().accumulator_metrics["bbox_map_metrics"]
+        assert metrics["mean_ap"] == 0.0
+
+    def test_bbox_too_large_for_float_does_not_break_compare_with(self):
+        gt = DocumentField.from_json(
+            {"vendor_name": {"_value": "Acme", "_bbox": [0, 0, 100, 20]}}
+        )
+        pred = DocumentField.from_json(
+            {
+                "vendor_name": {
+                    "_value": "Acme",
+                    "_bbox": [0, 0, Fraction(10**400), 20],
+                    "_confidence": 0.9,
+                }
+            }
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            result = gt.compare_with(
+                pred, add_bbox_metrics=True, document_field_comparisons=True
+            )
+        assert result["bbox_metrics"]["mean_ap"] == 0.0
 
 
 # ══════════════════════════════════════════════════════════════════════
