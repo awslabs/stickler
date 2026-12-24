@@ -118,15 +118,17 @@ Each release links to full notes on the
 ### Fixed
 
 - **The same lists give the same counts on every install.** Stickler now
-  requires `munkres<2`. munkres 2.x and 3.x are a rewrite with a native kernel
-  and a pure-Python fallback, and each of the three solvers breaks a tie
-  between equally good assignments differently. So which ground truth item
-  ended up an FN, FD or TP could depend on the platform, and 1.1.0 tested a
-  different solver (1.1.4, from `uv.lock`) than a fresh install got (3.0.0).
-  Upgrade note: counts for a single object, or for a slice built from
-  `non_matches`, can move on an install that had munkres 2.x or 3.x, when a
-  list has tied assignments
-  ([#736](https://github.com/awslabs/stickler/issues/736)).
+  requires `munkres==1.1.4`. munkres 2.x and 3.x are a rewrite with a native
+  kernel and a pure-Python fallback, published under the same name by a new
+  maintainer, and each of the three solvers can pick a different one of two
+  equally good assignments. 1.1.0 tested 1.1.4, from `uv.lock`, but a fresh
+  install got 3.0.0. Upgrade note: on an install that had munkres 2.x or 3.x,
+  a tied `List[StructuredModel]` field can pair differently, and when the tied
+  pairings fall on different sides of the threshold, its counts and score
+  move, and so do bulk totals. In a tied list of values, which item is the FN
+  or FD can change, but its counts do not. Lists without ties don't change.
+  munkres 1.1.4 is pure Python, so a large list can match more slowly than on
+  3.x ([#736](https://github.com/awslabs/stickler/issues/736)).
 - **An `Any` field holding an empty list against a value that is not a list is
   one `field_comparisons` row, `not comparable`.** A number or a boolean raised
   `TypeError` with `document_field_comparisons=True`, so the bulk evaluator
