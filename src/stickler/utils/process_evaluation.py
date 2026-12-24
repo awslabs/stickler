@@ -10,6 +10,7 @@ from stickler.results import (
     _Rates,
     build_field_metrics,
     counts_from_metrics,
+    merge_paths,
     render_bulk,
 )
 from stickler.utils.markdown_util import MarkdownUtil
@@ -110,11 +111,8 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
                     else 0.0
                 )
         if "field_metrics" in update and "fields" not in update:
-            copy.fields = (
-                build_field_metrics(copy.field_metrics, copy.field_metrics)
-                if copy.field_metrics
-                else {}
-            )
+            entries = copy.field_metrics or {}
+            copy.fields = build_field_metrics(merge_paths(self.fields, entries), entries)
         return copy
 
     if TYPE_CHECKING:

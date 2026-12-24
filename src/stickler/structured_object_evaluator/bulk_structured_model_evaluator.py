@@ -303,6 +303,13 @@ class BulkStructuredModelEvaluator:
                     f"Individual results will be appended to: {self.individual_results_jsonl}"
                 )
 
+    def __getstate__(self) -> Dict[str, Any]:
+        return {**self.__dict__, "_specs": None}
+
+    def __setstate__(self, state: Dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        self._specs = weakref.WeakKeyDictionary()
+
     def _jsonl_default(self, value: Any) -> Any:
         """Serialise non-JSON values in a JSONL record.
 

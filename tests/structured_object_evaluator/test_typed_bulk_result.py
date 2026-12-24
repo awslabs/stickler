@@ -373,6 +373,56 @@ def test_specs_cache_uses_weak_keys_and_clears_on_reset():
     assert len(evaluator._specs) == 0
 
 
+def test_bulk_evaluator_pickles_through_joblib_workers():
+    from joblib import Parallel, delayed
+
+    class LineItem(StructuredModel):
+        description: Optional[str] = None
+
+    class Invoice(StructuredModel):
+        total: Optional[str] = None
+        line_items: Optional[List[LineItem]] = None
+
+    def score(ev, chunk):
+        for doc_id, (g, p) in chunk:
+            ev.update(Invoice(total=g), Invoice(total=p), doc_id=doc_id)
+        return ev.get_state()
+
+    chunks = [[("d1", ("10", "10"))], [("d2", ("20", "99"))]]
+    ev = BulkStructuredModelEvaluator(target_schema=Invoice)
+    for state in Parallel(n_jobs=2)(delayed(score)(ev, chunk) for chunk in chunks):
+        ev.merge_state(state)
+
+    result = ev.compute()
+    assert result.document_count == 2
+    assert result.overall.tp == 1
+    assert result.overall.fd == 1
+
+
+def test_process_evaluation_model_copy_preserves_declared_empty_schema_paths():
+    class LineItem(StructuredModel):
+        description: Optional[str] = None
+
+    class Invoice(StructuredModel):
+        total: Optional[str] = None
+        line_items: Optional[List[LineItem]] = None
+
+    ev = BulkStructuredModelEvaluator(target_schema=Invoice)
+    ev.update(Invoice(total="10"), Invoice(total="10"))
+    result = ev.compute()
+
+    same = result.model_copy(update={"field_metrics": result.field_metrics})
+    assert list(same.fields) == list(result.fields)
+    assert same["line_items.description"].overall.tp == 0
+    assert same["line_items.description"].overall.fp == 0
+    assert same["line_items.description"].overall.fn == 0
+
+    dropped = result.model_copy(update={"field_metrics": {}})
+    assert list(dropped.fields) == list(result.fields)
+    assert dropped["total"].overall.tp == 0
+    assert dropped["line_items.description"].overall.tp == 0
+
+
 def test_process_evaluation_model_copy_syncs_typed_view():
     base = ProcessEvaluation(
         metrics={"tp": 1, "fp": 0, "fn": 0, "weighted_overall_score": 0.5},
