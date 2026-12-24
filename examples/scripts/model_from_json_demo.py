@@ -198,7 +198,6 @@ def demo_custom_comparators():
             "name": {
                 "type": "str",
                 "comparator": "LevenshteinComparator",
-                "comparator_config": {"case_sensitive": False},
                 "threshold": 0.8,
                 "weight": 1.0,
             },
@@ -211,7 +210,7 @@ def demo_custom_comparators():
             "price": {
                 "type": "float",
                 "comparator": "NumericComparator",
-                "comparator_config": {"tolerance": 0.05},  # 5% tolerance
+                "comparator_config": {"relative_tolerance": 0.05},  # 5% tolerance
                 "threshold": 0.9,
                 "weight": 1.5,
             },
@@ -245,7 +244,7 @@ def demo_custom_comparators():
     product2 = Product(
         name="Wireless Bluetooth Headphone",  # Slight name difference
         sku="WBH-001",  # Same SKU
-        price=104.99,  # 5% price difference
+        price=104.98,  # 5% price difference
         description="Premium wireless headphones featuring noise cancellation technology",  # Different description
         tags=["electronics", "audio", "wireless"],  # Missing "bluetooth" tag
     )

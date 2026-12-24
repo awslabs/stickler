@@ -114,7 +114,7 @@ The veto does not apply to a `Det` held in a `Union` arm, a `Dict` value or a ne
 - An object left with no allowed partner counts as a False Negative (ground truth) or a False Alarm (prediction), never as a False Discovery, and adds nothing to the list score. The two objects of a vetoed pair can still pair with others: with `label` required, `[a, b]` against `[b, a]` is 2 TP.
 - A value that is null on one side fails; null on both sides passes.
 - When the two objects have different classes, a field required by either class can veto the pair, whichever of them is the ground truth. Each required field is scored ground truth first, as the field itself is.
-- Only `str`, `int`, `float` and `bool` fields (optionally `Optional`) may be required, and a class may not hold a nested `StructuredModel` field whose class has required fields. Both raise `ValueError` when the class is defined, or, for a nested class defined further down, when the class is rebuilt, at the latest on its first instantiation. Only a direct, `Optional` or `Annotated` nested field is checked; one reached through a `Dict` or a `Union` is not, and its required fields are ignored.
+- A required field can be a `str`, `int`, `float`, `bool`, `Enum` or `Literal`, including their `Optional` forms. Required `Enum` and `Literal` labels default to `ExactComparator` at 1.0. An explicit comparator or threshold takes precedence. A class may not hold a nested `StructuredModel` field whose class has required fields. An unsupported type or nesting raises `ValueError` when the class is defined, or, for a nested class defined further down, when the class is rebuilt, at the latest on its first instantiation. Only a direct, `Optional` or `Annotated` nested field is checked; one reached through a `Dict` or a `Union` is not, and its required fields are ignored.
 - The veto applies where objects are paired in a `List[StructuredModel]`. A single nested object has no pairing step, so it is not vetoed. Neither are the objects in a `List[List[Det]]`, which compares each inner list as one value. A list that mixes objects with primitives is paired as objects, with the veto, only when the ground truth list's first element that is not `None` is an object.
 - In a JSON Schema the key is `x-aws-stickler-required-match`, and in a Stickler config it is `required_match`. Both exports write it and both imports read it, with the same field rules.
 
@@ -162,6 +162,21 @@ class Invoice(StructuredModel):
 ## Run the Evaluation
 
 ```python
+import stickler
+
+ground_truth = Invoice(
+    invoice_id="INV-1001",
+    customer_name="Acme Corporation",
+    total_amount=1250.00,
+    notes="Net 30",
+)
+prediction = Invoice(
+    invoice_id="INV-1001",
+    customer_name="Acme Corp",
+    total_amount=1250.00,
+    notes="Net 30 days",
+)
+
 result = stickler.evaluate(ground_truth, prediction)
 
 print(result)                           # verdict, what failed and why, every field

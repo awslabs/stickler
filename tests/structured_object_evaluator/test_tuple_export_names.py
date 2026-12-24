@@ -380,3 +380,39 @@ def test_nested_set_defaults_rebuild_and_serialize_to_json(
     assert Rebuilt().value == expected_default
     dumped = json.dumps(Rebuilt.to_stickler_config())
     assert json.loads(dumped)["fields"]["value"]["default"] == raw_default
+
+
+def test_coerce_default_falls_back_when_mapping_keys_collapse():
+    Rebuilt = StructuredModel.model_from_json(
+        {
+            "model_name": "CollapsedKeys",
+            "fields": {
+                "value": {
+                    "type": "Dict[int, Tuple[int, int]]",
+                    "default": {"1": [1, 2], "01": [3, 4]},
+                    "comparator": "auto",
+                }
+            },
+        }
+    )
+    assert Rebuilt().value == {"1": [1, 2], "01": [3, 4]}
+
+
+def test_coerce_default_falls_back_when_coercion_introduces_bytes():
+    import json
+
+    Rebuilt = StructuredModel.model_from_json(
+        {
+            "model_name": "TupleBytes",
+            "fields": {
+                "value": {
+                    "type": "Tuple[bytes, int]",
+                    "default": ["hello", 1],
+                    "comparator": "auto",
+                }
+            },
+        }
+    )
+    assert Rebuilt().value == ("hello", 1)
+    dumped = json.dumps(Rebuilt.to_stickler_config())
+    assert json.loads(dumped)["fields"]["value"]["default"] == ["hello", 1]

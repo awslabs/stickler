@@ -2,12 +2,21 @@
 
 from unittest.mock import Mock
 
+import pandas as pd
 import pytest
 
+from stickler.comparators.exact import ExactComparator
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
 )
+from stickler.structured_object_evaluator.models.comparable_field import ComparableField
 from stickler.structured_object_evaluator.models.structured_model import StructuredModel
+
+
+class RowItem(StructuredModel):
+    """Minimal schema for DataFrame row failure tests."""
+
+    name: str = ComparableField(comparator=ExactComparator(), threshold=1.0, weight=1.0)
 
 
 @pytest.mark.parametrize("entry_point", ["update", "update_from_comparison_result"])
@@ -47,6 +56,52 @@ def test_verbose_document_failure(entry_point, elide_errors, capsys, monkeypatch
             }
         ]
         assert list(evaluator._errors[0]) == ["doc_id", "error", "error_type"]
+
+
+@pytest.mark.parametrize("elide_errors", [False, True])
+def test_evaluate_dataframe_records_failed_rows(elide_errors):
+    df = pd.DataFrame(
+        [
+            {
+                "doc_id": "good",
+                "expected": '{"name": "a"}',
+                "predicted": '{"name": "a"}',
+            },
+            {
+                "doc_id": "bad-json",
+                "expected": "{not json",
+                "predicted": '{"name": "a"}',
+            },
+            {
+                "doc_id": "bad-schema",
+                "expected": '{"name": ["not a string"]}',
+                "predicted": '{"name": "a"}',
+            },
+        ]
+    )
+    evaluator = BulkStructuredModelEvaluator(
+        RowItem, elide_errors=elide_errors, accumulators=[]
+    )
+
+    result = evaluator.evaluate_dataframe(df)
+
+    assert evaluator._processed_count == 1
+    assert result.document_count == 1
+    assert result.overall.tp == 1
+    if elide_errors:
+        assert result.errors == []
+        assert result.overall.fn == 0
+    else:
+        assert [error["doc_id"] for error in result.errors] == [
+            "bad-json",
+            "bad-schema",
+        ]
+        assert [error["error_type"] for error in result.errors] == [
+            "JSONDecodeError",
+            "ValidationError",
+        ]
+        assert list(result.errors[0]) == ["doc_id", "error", "error_type"]
+        assert result.overall.fn == 2
 
 
 @pytest.mark.parametrize("elide_errors", [False, True])

@@ -14,6 +14,10 @@ Each release links to full notes on the
 
 ### Added
 
+- `ComparableField(required_match=True)` now accepts `Enum` and `Literal`
+  fields, including their `Optional` forms, for labels used in list
+  matching. These labels default to exact comparison at threshold 1.0
+  ([#682](https://github.com/awslabs/stickler/issues/682)).
 - **A union field round-trips through JSON Schema.** `to_json_schema()` writes
   `Union[int, str]` as `"type": ["integer", "string"]` and a union with a
   mapping or list arm as `anyOf`, on its own and as a list element at any
@@ -47,7 +51,9 @@ Each release links to full notes on the
   a `ProcessEvaluation` with `overall`, `fields`, `weighted_overall_score`,
   `precision`, `recall`, `f1` and `accuracy`, and `result["billing.city"]`
   lookup. `update()` returns the document's `EvalResult` instead of `None`, and
-  `keep_documents=True` keeps a summary of every document. `print(result)` now
+  `keep_documents=True` keeps a summary of every document. `get_state()` and
+  `save_metrics()` now always carry a `"documents"` key (`None` unless
+  `keep_documents=True`). `print(result)` now
   shows a report. `metrics`, `field_metrics` and the other attributes keep their
   values. `BulkStructuredModelEvaluator`, `FieldMetrics` and `DocumentSummary`
   are exported from `stickler`
@@ -126,10 +132,19 @@ Each release links to full notes on the
   that name a tuple or set, `TypeAdapter.validate_python()` also applies
   Pydantic's standard lax coercion to the default (for example `Tuple[int, int]`
   with `["1", "2"]` becomes `(1, 2)`, and `Optional[Union[bool, Set[str]]]` with
-  `"false"` becomes `False`), while validation failures fall back to the legacy
-  tuple walker. Nested set defaults (`Dict[str, Set[int]]`, `List[Set[int]]`)
-  also serialize recursively in `to_stickler_config()` and `to_json_schema()`
+  `"false"` becomes `False`), while validation failures, collapsed mapping keys,
+  or coercions that introduce `bytes` fall back to the legacy tuple walker.
+  Nested set defaults (`Dict[str, Set[int]]`, `List[Set[int]]`) also serialize
+  recursively in `to_stickler_config()` and `to_json_schema()`
   ([#714](https://github.com/awslabs/stickler/issues/714)).
+- **`evaluate_dataframe()` records rows that fail to parse or validate.** A bad
+  row was skipped silently, with no entry in `errors`, no `fn`, and a message
+  only with `verbose=True`, so metrics were computed over fewer documents than
+  the frame held. Failed rows are now recorded as document failures the same way
+  `update()` records them
+  ([#851](https://github.com/awslabs/stickler/issues/851)). Upgrade note: a
+  frame with bad rows now reports a higher `fn` and lower recall and F1; pass
+  `elide_errors=True` to keep the old counts.
 - **An `Any` field holding an empty list against a value that is not a list is
   one `field_comparisons` row, `not comparable`.** A number or a boolean raised
   `TypeError` with `document_field_comparisons=True`, so the bulk evaluator
@@ -387,6 +402,14 @@ Each release links to full notes on the
   exactly a number in scientific notation, with an exponent of at most five
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
+- **`NumericComparator` reads a minus sign such as U+2212 in a number in
+  scientific notation.** Upgrade note: scores move for these values:
+  `"−1.5E+3"` against `"-1500"` goes from 0.0 to 1.0, and against `"-1.53"`
+  from 1.0 to 0.0. `"−1.5E+3"` read as -1.53 and `"1.5E−3"` as 1.53. Either
+  sign of a number in scientific notation may now be one of the minus signs
+  that read as `-` in a value such as `"−1250"`. A negative number in
+  parentheses or after such a minus sign is also no longer rounded to 28
+  digits when it is read.
 
 - A warning that two objects are of different classes, or that a comparator
   cannot score one, is given only for list elements that end up paired. A list
@@ -439,6 +462,19 @@ Each release links to full notes on the
   `[(1, 2)]` vs `[(2, 1)]` scores `0.0` (an FD), equal sets score `1.0`, and a
   tuple scores `0.0` against a set or a string element
   ([#717](https://github.com/awslabs/stickler/issues/717)).
+- **`BBoxIoUComparator` reads boxes held in NumPy.** A flat box
+  `[x1, y1, x2, y2]` whose coordinates were NumPy scalars (`np.int64`,
+  `np.float32`, for example from `list(array)`), a box passed as a NumPy
+  array, or a two-point box whose points were NumPy arrays, scored 0.0 even
+  against an identical box, so a correct detection
+  counted as a miss in `bbox_metrics`. Flat coordinates are now any
+  `numbers.Real` and an array is read with `tolist()`, as
+  `PointDistanceComparator` does. A coordinate too large for a float, such as
+  `10**400`, scores 0.0 instead of raising `OverflowError`. Upgrade note:
+  scores and `mean_ap` rise for boxes given this way. The `ground_truth_bboxes`
+  and `prediction_bboxes` maps from `compare_with()` now hold these boxes as
+  built-in lists and numbers, so a run replayed from its JSONL scores them
+  the same as `update()` did.
 
 ### Documentation
 

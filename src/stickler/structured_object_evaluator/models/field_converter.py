@@ -129,6 +129,37 @@ def _tuple_default(value: Any, annotation: Any) -> Any:
     return tuple(_tuple_default(item, arg) for item, arg in zip(value, args))
 
 
+def _contains_bytes(obj: Any) -> bool:
+    """Whether ``obj`` contains a ``bytes`` or ``bytearray`` at any depth."""
+    if isinstance(obj, (bytes, bytearray)):
+        return True
+    if isinstance(obj, dict):
+        return any(
+            _contains_bytes(k) or _contains_bytes(v) for k, v in obj.items()
+        )
+    if isinstance(obj, (list, tuple, set, frozenset)):
+        return any(_contains_bytes(item) for item in obj)
+    return False
+
+
+def _collapsed_mapping_keys(raw: Any, coerced: Any) -> bool:
+    """Whether coercion merged distinct keys in any nested mapping."""
+    if isinstance(raw, dict) and isinstance(coerced, dict):
+        if len(coerced) < len(raw):
+            return True
+        return any(
+            _collapsed_mapping_keys(rv, cv)
+            for rv, cv in zip(raw.values(), coerced.values())
+        )
+    if (
+        isinstance(raw, (list, tuple))
+        and isinstance(coerced, (list, tuple))
+        and len(raw) == len(coerced)
+    ):
+        return any(_collapsed_mapping_keys(ri, ci) for ri, ci in zip(raw, coerced))
+    return False
+
+
 def _coerce_default(value: Any, annotation: Any) -> Any:
     """Validate a config default against its resolved field type when it names a tuple or set (#714).
 
@@ -138,14 +169,19 @@ def _coerce_default(value: Any, annotation: Any) -> Any:
     at any nesting depth (``Tuple``, ``Set``, ``FrozenSet``, ``List``, ``Dict``,
     ``Optional``, multi-arm ``Union``) while leaving all other annotations'
     defaults untouched and falling back to ``_tuple_default`` on validation
-    failure.
+    failure, collapsed mapping keys, or newly introduced ``bytes`` values.
     """
     if value is None or value is ... or not _has_tuple_or_set(annotation):
         return value
     try:
-        return TypeAdapter(annotation).validate_python(value)
+        coerced = TypeAdapter(annotation).validate_python(value)
     except (ValidationError, PydanticSchemaGenerationError):
         return _tuple_default(value, annotation)
+    if _collapsed_mapping_keys(value, coerced) or (
+        _contains_bytes(coerced) and not _contains_bytes(value)
+    ):
+        return _tuple_default(value, annotation)
+    return coerced
 
 
 def _infer_spec(
