@@ -1275,8 +1275,7 @@ class BulkStructuredModelEvaluator:
                 self.update(gt_model, pred_model, doc_id)
 
             except Exception as e:
-                if self.verbose:
-                    print(f"Error processing row {idx}: {e}")
+                self._record_document_failure(doc_id, e)
                 continue
 
         return self.compute()

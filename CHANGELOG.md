@@ -121,6 +121,14 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`evaluate_dataframe()` records rows that fail to parse or validate.** A bad
+  row was skipped silently, with no entry in `errors`, no `fn`, and a message
+  only with `verbose=True`, so metrics were computed over fewer documents than
+  the frame held. Failed rows are now recorded as document failures the same way
+  `update()` records them
+  ([#851](https://github.com/awslabs/stickler/issues/851)). Upgrade note: a
+  frame with bad rows now reports a higher `fn` and lower recall and F1; pass
+  `elide_errors=True` to keep the old counts.
 - **An `Any` field holding an empty list against a value that is not a list is
   one `field_comparisons` row, `not comparable`.** A number or a boolean raised
   `TypeError` with `document_field_comparisons=True`, so the bulk evaluator
