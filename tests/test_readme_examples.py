@@ -37,7 +37,7 @@ def readme():
 @pytest.fixture(scope="module")
 def extension_reference():
     return (
-        REPO_ROOT / "docs" / "docs" / "Guides" / "Evaluation" / "README.md"
+        REPO_ROOT / "docs" / "docs" / "Advanced" / "dynamic-models.md"
     ).read_text(encoding="utf-8")
 
 

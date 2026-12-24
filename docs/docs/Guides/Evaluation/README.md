@@ -238,61 +238,7 @@ For configuration-driven evaluation -- where you want to define models and compa
 
 ### Extension Reference
 
-Add these extensions to any property in your JSON Schema to control comparison behavior:
-
-| Extension | Type | Default | Purpose |
-|-----------|------|---------|---------|
-| `x-aws-stickler-comparator` | string | Type-dependent | Comparison algorithm (e.g., `"ExactComparator"`, `"LevenshteinComparator"`). On an object with `properties`, which is scored field by field, it has no effect except for a threshold it names, and warns |
-| `x-aws-stickler-threshold` | number (0.0--1.0) | see below | Match classification cutoff. Read on a scalar, an object, and an array of scalars. **Ignored on an array of models** -- an array whose `items` declare `properties` -- where pairing is gated by the element class's `x-aws-stickler-match-threshold`, and a declared value from 0.0 to 1.0 other than 0.5 warns there (in Python, `ComparableField(threshold=...)` on a `List[StructuredModel]` raises `ValueError`); any other value raises, naming `x-aws-stickler-match-threshold`. Read, not ignored, on an array of free-form `{"type": "object"}` items |
-| `x-aws-stickler-weight` | number (> 0.0) | 1.0 | Field importance multiplier |
-| `x-aws-stickler-clip-under-threshold` | boolean | `true`; `false` on a free-form object, an array of them, or an array of models | Zero out scores below threshold. An inferred property takes it from inference (see below) |
-| `x-aws-stickler-required-match` | boolean | `false` | `required_match` for this property, with the same field rules. See [How Each Parameter Affects Scoring](#how-each-parameter-affects-scoring) |
-| `x-aws-stickler-model-name` | string | `"DynamicModel"` | Name of the generated Python class (root level) |
-| `x-aws-stickler-match-threshold` | number (0.0--1.0) | 0.7 | Model-level matching threshold for Hungarian algorithm (root level) |
-| `x-aws-stickler-infer-unspecified` | boolean | `false` | Infer a comparator, threshold, weight and clip setting for any property that names none, using the same rules `stickler.evaluate()` uses (root level) |
-| `x-aws-stickler-comparator-config` | object | `{}` | Keyword arguments passed to the named comparator. On an object with `properties` only its `threshold` is read; on an array of models nothing is. Every key not read warns |
-
-An unstated `x-aws-stickler-threshold` does not resolve to one number. It depends
-on the position, because different positions fall back to different defaults:
-
-| Position | Default threshold | Where it comes from |
-|---|---|---|
-| plain scalar (`string`, `number`, ...) | `0.5` | `ComparableField`'s own default |
-| object with `properties` (a nested model) | `0.7` | a fixed importer default; the nested class's own `x-aws-stickler-match-threshold` does not change it |
-| free-form `{"type": "object"}` (a `Dict`), or an array of them | `1.0` | the mapping default |
-| array of plain scalars | `0.5` | `ComparableField`'s own default |
-| array of models | `0.5`, and never read from the schema | the element class's `match_threshold` gates instead |
-| `enum` or `const` on any type, or a string `format` of `date`/`date-time`/`uri`/`uuid`/`time`, on the property or its array `items` | `1.0` | the type that keyword parses to, even when a comparator is declared |
-
-A scalar is plain when it has none of the keywords in the last row. Any other
-`format` (`email`, `hostname`, ...) leaves it plain. Declaring the key explicitly
-overrides the default in every position that reads it. Without it, a threshold
-named on the comparator, in `x-aws-stickler-comparator-config` or by a custom
-comparator's constructor, overrides the default instead, as it does on the
-Python path. Whichever the field uses must be a number from 0.0 to 1.0;
-any other value raises `ValueError` on import, quoting the key as written:
-
-```text
-ValueError: Invalid threshold for field 'total' of model 'Invoice': the field sets no "x-aws-stickler-threshold", so it adopts its comparator's: "x-aws-stickler-comparator-config": {"threshold": 85}. A threshold is the minimum similarity score for a match, from 0.0 to 1.0. 85 is above 1.0, so even identical values would not match. If 85 is a percentage, write "x-aws-stickler-comparator-config": {"threshold": 0.85}, or "x-aws-stickler-threshold": 0.85 on the property, which wins over the comparator's.
-```
-
-When `x-aws-stickler-threshold` is set, the comparator's threshold is not read
-and not checked. See [Valid Threshold Values](../../Getting-Started/thresholds-and-metrics.md#valid-threshold-values).
-
-`x-aws-stickler-clip-under-threshold` defaults to `true`, except on a free-form
-object or an array of them, where it defaults to `false` so a comparator such as
-`ANLSStarComparator` keeps its partial credit. The default `ExactComparator`
-scores each object `0.0` or `1.0`, so clipping does not change them. On an array
-of models it also defaults to `false`, so an item below the element class's
-`x-aws-stickler-match-threshold` keeps its partial score; set it to `true` to
-score such an item `0.0`.
-
-With `x-aws-stickler-infer-unspecified`, a scalar, a free-form object, or an
-array of either that names no comparator takes any threshold or clip setting it
-leaves unstated from
-[inference](../../Advanced/dynamic-models.md#what-inference-chooses) instead.
-Inference turns clip off for a free-form object, a free-text string such as
-`notes` or `description`, and an array of either, and leaves it on elsewhere.
+See [Dynamic Model Creation](../../Advanced/dynamic-models.md#json-schema-extension-reference) for the `x-aws-stickler-*` extensions, and [Default comparators and thresholds](../../Advanced/dynamic-models.md#default-comparators-and-thresholds) for the default comparator and threshold-by-position tables.
 
 ### Example Schema
 
