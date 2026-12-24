@@ -56,6 +56,9 @@ def test_bad_output_fails_without_echoing_input(context, bad):
     assert grade["pass"] is False
     assert grade["score"] == 0
     assert "A1" not in grade["reason"]
+    assert grade["namedScores"] == {"invoice_id": 0, "vendor": 0}
+    assert grade["namedScoreWeights"] == {"invoice_id": 3, "vendor": 1}
+    assert grade["componentResults"][0]["metadata"] == grade["metadata"]
 
 
 def test_bad_reference_is_not_a_model_failure(context):
@@ -72,11 +75,24 @@ def test_missing_schema(context):
 
 @pytest.mark.skipif(not shutil.which("promptfoo"), reason="Promptfoo CLI not installed")
 def test_promptfoo_metrics(tmp_path):
-    shutil.copy(ASSERTION, tmp_path)
-    (tmp_path / "invoice.schema.json").write_text(example("json"))
-    (tmp_path / "promptfooconfig.yaml").write_text(example("yaml"))
-    subprocess.run(
-        ["promptfoo", "eval", "--no-cache", "--no-write", "-o", "result.json"],
+    project = tmp_path / "project"
+    project.mkdir()
+    shutil.copy(ASSERTION, project)
+    (project / "invoice.schema.json").write_text(example("json"))
+    config = example("yaml")
+    invalid = config.split("tests:\n")[1].replace(',"vendor":"Beta"', "")
+    (project / "promptfooconfig.yaml").write_text(config + invalid)
+    run = subprocess.run(
+        [
+            "promptfoo",
+            "eval",
+            "-c",
+            "project/promptfooconfig.yaml",
+            "--no-cache",
+            "--no-write",
+            "-o",
+            "result.json",
+        ],
         cwd=tmp_path,
         env=dict(
             os.environ,
@@ -86,17 +102,22 @@ def test_promptfoo_metrics(tmp_path):
             PROMPTFOO_DISABLE_TELEMETRY="1",
             PROMPTFOO_DISABLE_UPDATE="1",
         ),
-        check=True,
+        check=False,
         timeout=90,
     )
     results = json.loads((tmp_path / "result.json").read_text())["results"]
-    grade = results["results"][0]["gradingResult"]
+    assert run.returncode == 100  # One intentional assertion failure.
+    rows = sorted(results["results"], key=lambda row: row["testIdx"])
+    grade, failed = [row["gradingResult"] for row in rows]
+    assert failed["pass"] is False
+    assert failed["namedScores"] == {"invoice_id": 0, "vendor": 0}
     assert grade["score"] == 0.875
     assert grade["namedScores"] == {"invoice_id": 1, "vendor": 0}
     assert grade["namedScoreWeights"] == {"invoice_id": 3, "vendor": 1}
     metrics = results["prompts"][0]["metrics"]
     assert metrics["namedScores"] == {"invoice_id": 3, "vendor": 0}
-    assert metrics["namedScoreWeights"] == grade["namedScoreWeights"]
+    assert metrics["namedScoreWeights"] == {"invoice_id": 6, "vendor": 2}
+    assert metrics["namedScoresCount"] == {"invoice_id": 2, "vendor": 2}
 
 
 @pytest.mark.parametrize("weight", [0, -1])
@@ -124,3 +145,54 @@ def test_nested_fields_and_reordered_lists(context):
         "tags": 1,
     }
     assert grade["namedScoreWeights"]["address"] == 1
+
+
+def test_literal_names_and_collisions(context):
+    fields = ["_id", "id", "a.b", "pfkey_612e62"]
+    schema = {
+        "type": "object",
+        "properties": {
+            k: {"type": "string", "x-aws-stickler-weight": i}
+            for i, k in enumerate(fields, 1)
+        },
+        "required": fields,
+    }
+    context["config"]["schema"] = schema
+    context["vars"]["expected"] = dict.fromkeys(fields, "x")
+    actual = dict.fromkeys(fields, "x")
+    actual["a.b"] = "y"
+    grade = get_assert(actual, context)
+    assert grade["namedScores"] == {"_id": 1, "id": 1, "a.b": 0, "pfkey_612e62": 1}
+    assert grade["namedScoreWeights"] == dict(zip(fields, range(1, 5)))
+    assert grade["metadata"]["fieldScores"] == grade["namedScores"]
+    del actual["_id"]
+    failed = get_assert(actual, context)
+    assert failed["namedScores"] == dict.fromkeys(fields, 0)
+    assert failed["namedScoreWeights"] == grade["namedScoreWeights"]
+
+
+def test_nested_literal_keys(context):
+    context["config"]["schema"]["properties"]["lines"] = {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {"_sku.id": {"type": "string"}},
+            "required": ["_sku.id"],
+        },
+    }
+    context["vars"]["expected"] = dict(REFERENCE, lines=[{"_sku.id": "x"}])
+    assert get_assert(context["vars"]["expected"], context)["namedScores"]["lines"] == 1
+    assert get_assert({}, context)["namedScores"]["lines"] == 0
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_schema_is_relative_to_assertion(tmp_path, monkeypatch, context, absolute):
+    project = tmp_path / "project"
+    project.mkdir()
+    script = shutil.copy(ASSERTION, project)
+    path = project / "invoice.schema.json"
+    path.write_text(example("json"))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / path.name).write_text("invalid shadow file")
+    context["config"]["schema"] = "file://" + str(path if absolute else path.name)
+    assert runpy.run_path(str(script))["get_assert"](REFERENCE, context)["score"] == 1

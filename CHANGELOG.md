@@ -14,6 +14,10 @@ Each release links to full notes on the
 
 ### Added
 
+- The separate [Promptfoo integration](docs/docs/Guides/Integrations/promptfoo.md)
+  scores JSON output against a reference and reports a weighted metric for
+  each top-level field (#375).
+
 - `ComparableField(required_match=True)` now accepts `Enum` and `Literal`
   fields, including their `Optional` forms, for labels used in list
   matching. These labels default to exact comparison at threshold 1.0

@@ -64,7 +64,13 @@ model validation, which does not enforce every JSON Schema constraint.
 
 `namedScoreWeights` carries the field weights into Promptfoo. The assertion
 also copies field scores and F1 into component metadata for comparison runs.
-Invalid JSON and model validation failures score zero without field metrics.
+Invalid JSON or an output that fails model validation gives every field zero
+with its configured weight. This keeps failed rows in metric averages.
+Literal field names such as `_id` and `customer.name` remain separate metrics.
+
+Relative schema paths resolve beside `stickler_assert.py`. Keep the script
+next to the YAML file when sharing a relative path with `is-json`, or use
+an absolute path.
 A missing schema or malformed reference raises an error so configuration
 mistakes are distinguishable from model failures.
 
