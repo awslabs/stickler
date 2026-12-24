@@ -8,6 +8,7 @@ from typing import List, Optional
 import pytest
 from pydantic import create_model
 
+import stickler
 from stickler import ComparableField, StructuredModel
 from stickler.decisions import Choice, Noul, confidence_intervals
 from stickler.decisions.primitives import decision_paths, has_decision_fields
@@ -64,7 +65,9 @@ def test_forward_reference_is_not_cached_empty():
 def test_path_cache_does_not_keep_classes_alive():
     refs = []
     for i in range(20):
-        cls = create_model(f"M{i}", __base__=StructuredModel, a=(Optional[str], ComparableField()))
+        cls = create_model(
+            f"M{i}", __base__=StructuredModel, a=(Optional[str], ComparableField())
+        )
         cls.from_json({"a": "x"})
         refs.append(weakref.ref(cls))
         del cls
@@ -72,28 +75,42 @@ def test_path_cache_does_not_keep_classes_alive():
     assert sum(r() is not None for r in refs) == 0
 
 
-def test_document_with_nothing_asked_scores_one():
+def test_document_with_nothing_asked_has_no_evaluation_score():
     r = Flat().compare_with(Flat.from_json({}))
-    assert r["overall_score"] == pytest.approx(1.0)
+
+    assert r["overall_score"] is None
+    assert r["field_scores"] == {}
     assert Flat().compare(Flat.from_json({})) == pytest.approx(1.0)
 
 
 def test_unasked_adds_no_counts_and_no_confidence_pair():
     gold = Flat(intent="ask")  # urgent not asked
     pred = Flat.from_json({"intent": choice(0.9), "urgent": noul(0.9)})
-    r = gold.compare_with(pred, include_confusion_matrix=True, document_field_comparisons=True)
+    r = gold.compare_with(
+        pred, include_confusion_matrix=True, document_field_comparisons=True
+    )
     overall = r["confusion_matrix"]["overall"]
     assert (overall["tp"], overall["fa"], overall["fp"], overall["tn"]) == (1, 0, 0, 0)
     assert [row["expected_key"] for row in r["field_comparisons"]] == ["intent"]
 
 
 def test_list_inside_missing_nested_object_counts_as_missing():
-    gold = Doc(cust=Cust(vip=True, msgs=[Msg(text="a", intent="ask"), Msg(text="b", intent="complain")]))
+    gold = Doc(
+        cust=Cust(
+            vip=True,
+            msgs=[Msg(text="a", intent="ask"), Msg(text="b", intent="complain")],
+        )
+    )
     ev = BulkStructuredModelEvaluator(target_schema=Doc)
     ev.update(gold, Doc.from_json({}))
     fields = ev.compute().decision_metrics["fields"]
     assert fields["cust.vip"]["correctness"]["coverage"]["missing"] == 1
-    assert fields["cust.msgs[].intent"]["correctness"]["coverage"] == {"ratio": 0.0, "ok": 0, "missing": 2, "rejected": 0}
+    assert fields["cust.msgs[].intent"]["correctness"]["coverage"] == {
+        "ratio": 0.0,
+        "ok": 0,
+        "missing": 2,
+        "rejected": 0,
+    }
 
 
 def test_alias_is_rejected():
@@ -112,14 +129,21 @@ def test_non_optional_decision_field_is_rejected():
 def test_jsonl_round_trip_keeps_missing_decisions(tmp_path, pred):
     gold = Doc(msgs=[Msg(text="a", intent="ask"), Msg(text="b", intent="complain")])
     path = tmp_path / "results.jsonl"
-    live = BulkStructuredModelEvaluator(target_schema=Doc, individual_results_jsonl=str(path))
+    live = BulkStructuredModelEvaluator(
+        target_schema=Doc, individual_results_jsonl=str(path)
+    )
     live.update(gold, Doc.from_json(pred), doc_id="d1")
     expected = live.compute().decision_metrics["fields"]["msgs[].intent"]["records"]
     replay = BulkStructuredModelEvaluator(target_schema=Doc)
     for line in path.read_text().splitlines():
         rec = json.loads(line)
-        replay.update_from_comparison_result(rec["comparison_result"], doc_id=rec["doc_id"])
-    assert replay.compute().decision_metrics["fields"]["msgs[].intent"]["records"] == expected
+        replay.update_from_comparison_result(
+            rec["comparison_result"], doc_id=rec["doc_id"]
+        )
+    assert (
+        replay.compute().decision_metrics["fields"]["msgs[].intent"]["records"]
+        == expected
+    )
 
 
 def test_jsonl_unchanged_for_models_without_decisions(tmp_path):
@@ -127,7 +151,9 @@ def test_jsonl_unchanged_for_models_without_decisions(tmp_path):
         name: Optional[str] = ComparableField()
 
     path = tmp_path / "plain.jsonl"
-    ev = BulkStructuredModelEvaluator(target_schema=Plain, individual_results_jsonl=str(path))
+    ev = BulkStructuredModelEvaluator(
+        target_schema=Plain, individual_results_jsonl=str(path)
+    )
     assert ev._has_decisions is False
     assert ev._jsonl_default(Plain(name="x")) == str(Plain(name="x"))
 
@@ -137,3 +163,121 @@ def test_confidence_intervals_unknown_field():
     ev.update(Flat(intent="ask"), Flat.from_json({"intent": choice(0.9)}))
     with pytest.raises(ValueError, match="Unknown decision fields"):
         confidence_intervals(ev.compute(), fields=["nope"])
+
+
+def test_public_evaluate_returns_none_for_document_with_nothing_asked():
+    result = stickler.evaluate(Flat(), Flat.from_json({}))
+
+    assert result.overall_score is None
+    assert result.field_scores == {}
+    assert result.precision is None
+    assert result.recall is None
+    assert result.f1 is None
+    assert result.accuracy is None
+    assert result.matched is False
+    assert "overall_score=None" in repr(result)
+    text = str(result)
+    assert "overall_score -" in text
+    assert "precision -  recall -  f1 -" in text
+
+
+def test_evaluator_format_returns_none_metrics_for_document_with_nothing_asked():
+    result = Flat().compare_with(
+        Flat.from_json({}),
+        evaluator_format=True,
+    )
+
+    assert result["overall"] == {
+        "precision": None,
+        "recall": None,
+        "f1": None,
+        "accuracy": None,
+        "anls_score": None,
+    }
+    assert result["fields"] == {}
+
+
+def test_bulk_evaluator_excludes_unasked_document_from_weighted_overall_score():
+    ev = BulkStructuredModelEvaluator(target_schema=Flat)
+    # Wrong answer scores 0.0; unasked document scores None and is excluded.
+    ev.update(
+        Flat(intent="ask"),
+        Flat.from_json({"intent": choice(0.1)}),
+        doc_id="d1",
+    )
+    ev.update(
+        Flat(),
+        Flat.from_json({"urgent": noul(0.9)}),
+        doc_id="d2",
+    )
+    metrics = ev.compute().metrics
+    assert metrics["weighted_overall_score"] == pytest.approx(0.0)
+
+
+def test_nested_unasked_decision_model_does_not_raise_in_compare_or_list():
+    class Outer(StructuredModel):
+        name: Optional[str] = ComparableField(default=None)
+        inner: Optional[Flat] = ComparableField(default=None)
+
+    class ListOfOuters(StructuredModel):
+        items: Optional[List[Outer]] = ComparableField(default=None)
+
+    outer_gt = Outer(name="a", inner=Flat())
+    outer_pred = Outer.from_json({"name": "a", "inner": {}})
+    assert outer_gt.compare(outer_pred) == pytest.approx(1.0)
+
+    # An unscored nested model is left out of total_weight in compare() too.
+    wrong_name_pred = Outer.from_json({"name": "b", "inner": {}})
+    assert outer_gt.compare(wrong_name_pred) == pytest.approx(0.0)
+
+    outer_cmp = outer_gt.compare_with(outer_pred)
+    assert outer_cmp["overall_score"] == pytest.approx(1.0)
+    assert outer_cmp["field_scores"] == {"name": pytest.approx(1.0)}
+
+    list_gt = ListOfOuters(items=[Outer(name="a", inner=Flat())])
+    list_pred = ListOfOuters.from_json({"items": [{"name": "a", "inner": {}}]})
+    list_cmp = list_gt.compare_with(list_pred)
+    assert list_cmp["overall_score"] == pytest.approx(1.0)
+    assert list_cmp["field_scores"] == {"items": pytest.approx(1.0)}
+
+
+def test_document_with_only_nested_unasked_decisions_scores_none():
+    class OnlyInner(StructuredModel):
+        inner: Optional[Flat] = ComparableField(default=None)
+
+    gt = OnlyInner(inner=Flat())
+    pred = OnlyInner.from_json({"inner": {}})
+
+    cmp_result = gt.compare_with(pred)
+    assert cmp_result["overall_score"] is None
+    assert cmp_result["field_scores"] == {}
+    assert gt.compare(pred) == pytest.approx(1.0)
+
+    eval_result = stickler.evaluate(gt, pred)
+    assert eval_result.overall_score is None
+    assert eval_result.field_scores == {}
+    assert eval_result.matched is False
+
+
+def test_list_item_any_field_with_unasked_model_of_different_class_does_not_raise():
+    from typing import Any
+
+    class ActionA(StructuredModel):
+        urgent: Optional[bool] = Noul()
+
+    class ActionB(StructuredModel):
+        url: Optional[str] = ComparableField(default=None)
+
+    class Item(StructuredModel):
+        name: Optional[str] = ComparableField(default=None)
+        action: Any = ComparableField(default=None)
+
+    class DocWithAny(StructuredModel):
+        items: Optional[List[Item]] = ComparableField(default=None)
+
+    gt = DocWithAny(items=[Item(name="x", action=ActionA())])
+    pred = DocWithAny(items=[Item(name="x", action=ActionB(url="u"))])
+
+    result = gt.compare_with(pred, include_confusion_matrix=True)
+    assert result["overall_score"] == pytest.approx(1.0)
+    assert result["field_scores"] == {"items": pytest.approx(1.0)}

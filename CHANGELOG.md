@@ -117,6 +117,20 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **A document (or list of models) with no asked decision fields now returns
+  `overall_score=None` instead of `1.0`.** This is a breaking change: code that
+  assumes `overall_score` or `EvalResult` derived metrics (`precision`, `recall`,
+  `f1`, `accuracy`) are always `float` (for example arithmetic or `:.3f`
+  formatting) must check for `None` first. `compare_with()` returns
+  `overall_score=None` and `field_scores={}` when every field is an unasked
+  decision (`None` gold), an unscored nested model, or an unscored list of
+  models with no unmatched scorable gold or extra predicted items;
+  `evaluator_format=True` and `stickler.evaluate()` return `None` for derived
+  overall metrics (`matched=False` in `EvalResult`), and
+  `BulkStructuredModelEvaluator` excludes `overall_score=None` documents from
+  `weighted_overall_score`. Scalar `compare()` leaves unscored nested models
+  out of `total_weight` and returns `1.0` when nothing was scored
+  ([#706](https://github.com/awslabs/stickler/issues/706)).
 - **An `Any` field holding an empty list against a value that is not a list is
   one `field_comparisons` row, `not comparable`.** A number or a boolean raised
   `TypeError` with `document_field_comparisons=True`, so the bulk evaluator

@@ -165,7 +165,7 @@ class Invoice(StructuredModel):
 result = stickler.evaluate(ground_truth, prediction)
 
 print(result)                           # verdict, what failed and why, every field
-print(result.overall_score)             # weighted average of the field scores
+print(result.overall_score)             # weighted average of the field scores (or None if nothing was scored)
 print(result["total_amount"].overall)   # counts for one field
 for row in result.failures:
     print(row.expected_key, row.expected_value, row.actual_value, row.reason)
@@ -190,7 +190,7 @@ for field, score in result['field_scores'].items():
 
 The default output contains two keys:
 
-- **`overall_score`** (float) -- Weighted average of all field scores (0.0 to 1.0).
+- **`overall_score`** (`float | None`) -- Weighted average of all field scores (0.0 to 1.0), or `None` when no field was scored.
 - **`field_scores`** (dict) -- Maps each field name to its similarity score.
 
 ### Key Parameters
