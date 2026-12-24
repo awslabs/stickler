@@ -29,11 +29,14 @@ from stickler.structured_object_evaluator.models.hungarian_helper import (
 )
 
 from .test_required_match import (
+    MATCHED_PAIR,
+    UNMATCHED_PAIR,
     Detection,
     Frame,
     LooseDetection,
     detection,
     exact,
+    list_counts,
 )
 
 TWO_OBJECTS_ONE_VETOED = (
@@ -332,13 +335,80 @@ def test_a_list_of_models_with_a_required_field_is_allowed():
 
 class Color(Enum):
     RED = "red"
+    BLUE = "blue"
+
+
+class StringColor(str, Enum):
+    RED = "red"
+    BLUE = "blue"
+
+
+@pytest.mark.parametrize("annotation", [Color, StringColor, Literal["red", "reds"]])
+def test_required_labels_default_to_exact_matching(annotation):
+    class Item(StructuredModel):
+        label: Optional[annotation] = ComparableField(required_match=True)
+        note: str = exact(weight=3.0)
+
+    class Batch(StructuredModel):
+        detections: List[Item] = ComparableField()
+
+    red = [{"label": "red", "note": "same"}]
+    other = "blue" if annotation in (Color, StringColor) else "reds"
+    assert list_counts(Batch, red, red) == MATCHED_PAIR
+    assert list_counts(Batch, red, [{"label": other, "note": "same"}]) == UNMATCHED_PAIR
+    missing = [{"label": None, "note": "same"}]
+    assert list_counts(Batch, red + missing, missing + red) == {**MATCHED_PAIR, "tp": 2}
+
+    field = Item.to_json_schema()["properties"]["label"]
+    assert field["x-aws-stickler-comparator"] == "ExactComparator"
+    assert field["x-aws-stickler-threshold"] == 1.0
+
+
+def test_required_label_keeps_an_explicit_comparator_and_threshold():
+    class Item(StructuredModel):
+        label: Literal["red", "RED"] = ComparableField(
+            required_match=True,
+            comparator=ExactComparator(case_sensitive=False),
+            threshold=0.8,
+        )
+
+    assert not Item(label="red")._fails_required_match(Item(label="RED"))
+    assert Item._get_comparison_info("label").threshold == 0.8
+
+
+@pytest.mark.parametrize("annotation", [Color, Literal["red", "blue"]])
+def test_required_label_decides_whether_the_objects_can_pair(annotation):
+    class Item(StructuredModel):
+        label: annotation = exact(required_match=True)
+        # Even a wrong label would score 0.75 overall without the veto.
+        note: str = exact(weight=3.0)
+
+    class Batch(StructuredModel):
+        detections: List[Item] = ComparableField()
+
+    red = [{"label": "red", "note": "same"}]
+    blue = [{"label": "blue", "note": "same"}]
+    assert list_counts(Batch, red, red) == MATCHED_PAIR
+    assert list_counts(Batch, red, blue) == UNMATCHED_PAIR
+
+
+@pytest.mark.parametrize("annotation", [Color, Literal["red", "blue"]])
+def test_optional_required_label_uses_the_same_null_rule(annotation):
+    class Item(StructuredModel):
+        label: Optional[annotation] = exact(required_match=True)
+
+    missing = Item(label=None)
+    red = Item(label="red")
+    assert not missing._fails_required_match(missing)
+    assert missing._fails_required_match(red)
+    assert red._fails_required_match(missing)
 
 
 @pytest.mark.parametrize(
     "annotation",
-    [Literal["a", "b"], Color, date, Decimal, Union[int, str], List[str]],
+    [date, Decimal, Union[int, str], List[str]],
 )
-def test_a_non_primitive_required_annotation_is_refused(annotation):
+def test_an_unsupported_required_annotation_is_refused(annotation):
     with pytest.raises(ValueError, match="required_match"):
 
         class Row(StructuredModel):

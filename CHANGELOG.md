@@ -14,6 +14,10 @@ Each release links to full notes on the
 
 ### Added
 
+- `ComparableField(required_match=True)` now accepts `Enum` and `Literal`
+  fields, including their `Optional` forms, for labels used in list
+  matching. These labels default to exact comparison at threshold 1.0
+  ([#682](https://github.com/awslabs/stickler/issues/682)).
 - **A union field round-trips through JSON Schema.** `to_json_schema()` writes
   `Union[int, str]` as `"type": ["integer", "string"]` and a union with a
   mapping or list arm as `anyOf`, on its own and as a list element at any
