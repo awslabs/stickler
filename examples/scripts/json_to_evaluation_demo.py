@@ -258,7 +258,7 @@ def create_sample_json_files():
                     "sku": "MONITOR-003",  # Reordered
                     "name": '4K UHD Monitor 27"',  # Slight variation
                     "category": "Displays",
-                    "price": 419.99,  # Price difference within tolerance
+                    "price": 419.98,  # Price difference within tolerance
                 },
                 {
                     "sku": "LAPTOP-001",  # Reordered

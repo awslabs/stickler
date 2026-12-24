@@ -244,7 +244,7 @@ def demo_custom_comparators():
     product2 = Product(
         name="Wireless Bluetooth Headphone",  # Slight name difference
         sku="WBH-001",  # Same SKU
-        price=104.99,  # 5% price difference
+        price=104.98,  # 5% price difference
         description="Premium wireless headphones featuring noise cancellation technology",  # Different description
         tags=["electronics", "audio", "wireless"],  # Missing "bluetooth" tag
     )
