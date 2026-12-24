@@ -139,8 +139,9 @@ Each release links to full notes on the
   before, element order decided. Upgrade note: for such a list the score or the
   counts can move, and so can bulk totals. The score of a dict field that holds
   a list can move too, because its ties may now fall the other way; there
-  element order still decides. Lists without ties do not change. Matching long
-  lists that have little in common is much faster
+  element order still decides. Totals that differ by less than about 2e-9 can
+  count as tied. Other lists do not change. Matching long lists that have
+  little in common is much faster
   ([#736](https://github.com/awslabs/stickler/issues/736)).
 - **Strict clustering keeps generated error IDs separate from real groups.**
   Upgrade note: scores may decrease when a correctly classified page has a

@@ -83,6 +83,7 @@ def test_a_cost_that_is_not_finite_raises(value):
         solve_assignment([[0.0, value], [1.0, 0.0]])
 
 
-def test_rows_of_different_lengths_raise():
+@pytest.mark.parametrize("cost", [[[0.0, 1.0], [1.0]], [[1.0], []], [[], [1.0]]])
+def test_rows_of_different_lengths_raise(cost):
     with pytest.raises(ValueError, match="rectangular"):
-        solve_assignment([[0.0, 1.0], [1.0]])
+        solve_assignment(cost)

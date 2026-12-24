@@ -25,10 +25,10 @@ def solve_assignment(cost: Sequence[Sequence[float]]) -> List[Tuple[int, int]]:
     makes the cheapest chain optimal for all the rows placed so far.
     """
     rows = [[float(value) for value in row] for row in cost]
-    if not rows or not rows[0]:
-        return []
     if any(len(row) != len(rows[0]) for row in rows):
         raise ValueError("cost must be rectangular: its rows differ in length")
+    if not rows or not rows[0]:
+        return []
     if not all(math.isfinite(value) for row in rows for value in row):
         raise ValueError("every cost must be a finite number")
 
