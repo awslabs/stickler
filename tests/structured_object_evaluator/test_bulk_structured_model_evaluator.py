@@ -996,7 +996,10 @@ class TestWeightedOverallScore:
         assert score == 0.0
         assert not math.isnan(score)
 
-    def test_merge_state_sums_weighted_score_accumulators(self):
+    @pytest.mark.parametrize(
+        "reverse", [False, True], ids=["one-into-two", "two-into-one"]
+    )
+    def test_merge_state_sums_weighted_score_accumulators(self, reverse):
         a_pair = self._make_invoice_pair(
             {"invoice_id": "INV-1", "note": "hi", "total": 10.0},
             {"invoice_id": "INV-9", "note": "hi", "total": 10.0},
@@ -1006,22 +1009,32 @@ class TestWeightedOverallScore:
             {"invoice_id": "INV-2", "note": "hi", "total": 20.0},
         )
 
-        a = BulkStructuredModelEvaluator(target_schema=_WeightedInvoice)
-        a.update(*a_pair)
-        b = BulkStructuredModelEvaluator(target_schema=_WeightedInvoice)
-        b.update(*b_pair)
+        c_pair = self._make_invoice_pair(
+            {"invoice_id": "INV-3", "note": "hi", "total": 30.0},
+            {"invoice_id": "INV-3", "note": "hi", "total": 30.0},
+        )
 
-        a.merge_state(b.get_state())
-        merged_result = a.compute()
+        # Unequal shard sizes expose a merge that averages the two shard means.
+        small = BulkStructuredModelEvaluator(target_schema=_WeightedInvoice)
+        small.update(*a_pair)
+        large = BulkStructuredModelEvaluator(target_schema=_WeightedInvoice)
+        large.update(*b_pair)
+        large.update(*c_pair)
+
+        target, source = (small, large) if reverse else (large, small)
+        target.merge_state(source.get_state())
+        merged = target.compute()
 
         direct = BulkStructuredModelEvaluator(target_schema=_WeightedInvoice)
-        direct.update(*a_pair)
-        direct.update(*b_pair)
-        direct_result = direct.compute()
+        for pair in (a_pair, b_pair, c_pair):
+            direct.update(*pair)
+        single = direct.compute()
 
-        assert merged_result.metrics["weighted_overall_score"] == pytest.approx(
-            direct_result.metrics["weighted_overall_score"]
-        )
+        assert merged.document_count == single.document_count == 3
+        expected = pytest.approx(single.weighted_overall_score)
+        assert merged.weighted_overall_score == expected
+        assert merged.metrics["weighted_overall_score"] == expected
+        assert single.metrics["weighted_overall_score"] == expected
 
     def test_merge_state_tolerates_old_peer_without_score_keys(self):
         """Merging an old state dict (no score keys) must not raise."""
