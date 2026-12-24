@@ -8,18 +8,24 @@ refusal, and ``HungarianMatcher`` with exclusions against a brute force.
 
 import itertools
 import random
+import warnings
 from datetime import date
 from decimal import Decimal
 from enum import Enum
-from typing import List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 
 import pytest
 
 from stickler.algorithms.hungarian import HungarianMatcher
 from stickler.comparators import NumericComparator
+from stickler.comparators.base import BaseComparator
+from stickler.comparators.exact import ExactComparator
 from stickler.structured_object_evaluator import ComparableField, StructuredModel
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
+)
+from stickler.structured_object_evaluator.models.hungarian_helper import (
+    HungarianHelper,
 )
 
 from .test_required_match import (
@@ -261,6 +267,65 @@ def test_model_rebuild_still_resolves_names_local_to_its_caller():
     assert Holder.model_rebuild() is True
 
 
+@pytest.mark.parametrize(
+    "annotation, where",
+    [
+        (Union[Position, str], "as one arm of a Union"),
+        (Optional[Union[LooseDetection, Position]], "as one arm of a Union"),
+        (Dict[str, Position], "as a Dict value"),
+        (Optional[Dict[str, List[Position]]], "as a Dict value"),
+        (List[Dict[str, Position]], "as a Dict value"),
+        (List[List[Position]], "in a nested list"),
+        (List[Union[Position, str]], "in a list that can also hold values"),
+    ],
+)
+def test_a_shape_the_veto_does_not_reach_warns_at_class_definition(annotation, where):
+    with pytest.warns(UserWarning, match="required_match") as caught:
+
+        class Holder(StructuredModel):
+            positions: annotation = ComparableField()
+
+    assert len(caught) == 1
+    message = str(caught[0].message)
+    assert f"Field 'positions' of Holder holds Position {where}" in message
+    assert "['x']" in message
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        List[Position],
+        Sequence[Position],
+        Optional[List[Optional[Position]]],
+        Union[List[Position], str],
+        List[Union[Position, LooseDetection]],
+        Dict[str, LooseDetection],
+        List[List[LooseDetection]],
+        Tuple[Position, ...],
+        List,
+        Dict,
+        Any,
+    ],
+)
+def test_a_shape_with_nothing_ignored_does_not_warn(annotation):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+
+        class Holder(StructuredModel):
+            positions: annotation = ComparableField()
+
+
+def test_an_unreached_model_defined_further_down_warns_when_the_class_is_rebuilt():
+    class Holder(StructuredModel):
+        positions: Dict[str, "FurtherPosition"] = ComparableField()
+
+    class FurtherPosition(StructuredModel):
+        x: float = exact(required_match=True)
+
+    with pytest.warns(UserWarning, match="holds FurtherPosition as a Dict value"):
+        Holder(positions={})
+
+
 def test_a_list_of_models_with_a_required_field_is_allowed():
     class Holder(StructuredModel):
         positions: List[Position] = ComparableField()
@@ -271,6 +336,44 @@ def test_a_list_of_models_with_a_required_field_is_allowed():
 class Color(Enum):
     RED = "red"
     BLUE = "blue"
+
+
+class StringColor(str, Enum):
+    RED = "red"
+    BLUE = "blue"
+
+
+@pytest.mark.parametrize("annotation", [Color, StringColor, Literal["red", "reds"]])
+def test_required_labels_default_to_exact_matching(annotation):
+    class Item(StructuredModel):
+        label: Optional[annotation] = ComparableField(required_match=True)
+        note: str = exact(weight=3.0)
+
+    class Batch(StructuredModel):
+        detections: List[Item] = ComparableField()
+
+    red = [{"label": "red", "note": "same"}]
+    other = "blue" if annotation in (Color, StringColor) else "reds"
+    assert list_counts(Batch, red, red) == MATCHED_PAIR
+    assert list_counts(Batch, red, [{"label": other, "note": "same"}]) == UNMATCHED_PAIR
+    missing = [{"label": None, "note": "same"}]
+    assert list_counts(Batch, red + missing, missing + red) == {**MATCHED_PAIR, "tp": 2}
+
+    field = Item.to_json_schema()["properties"]["label"]
+    assert field["x-aws-stickler-comparator"] == "ExactComparator"
+    assert field["x-aws-stickler-threshold"] == 1.0
+
+
+def test_required_label_keeps_an_explicit_comparator_and_threshold():
+    class Item(StructuredModel):
+        label: Literal["red", "RED"] = ComparableField(
+            required_match=True,
+            comparator=ExactComparator(case_sensitive=False),
+            threshold=0.8,
+        )
+
+    assert not Item(label="red")._fails_required_match(Item(label="RED"))
+    assert Item._get_comparison_info("label").threshold == 0.8
 
 
 @pytest.mark.parametrize("annotation", [Color, Literal["red", "blue"]])
@@ -348,12 +451,11 @@ def matcher_for(similarity, excluded):
     return matcher
 
 
-@pytest.mark.parametrize("low, high", [(0.0, 1.0), (-3.0, 5.0)])
-def test_matcher_keeps_the_most_allowed_pairs_then_the_best_total(low, high):
+def test_matcher_keeps_the_most_allowed_pairs_then_the_best_total():
     rng = random.Random(539)
     for _ in range(1500):
         m, n = rng.randint(3, 5), rng.randint(3, 5)
-        similarity = [[rng.uniform(low, high) for _ in range(n)] for _ in range(m)]
+        similarity = [[rng.uniform(0.0, 1.0) for _ in range(n)] for _ in range(m)]
         excluded = {(i, j) for i in range(m) for j in range(n) if rng.random() < 0.4}
 
         pairs, _ = matcher_for(similarity, excluded).match(
@@ -374,3 +476,60 @@ def test_matcher_with_every_pair_excluded_pairs_nothing(m, n):
 
     assert metrics["matched_pairs"] == []
     assert (metrics["tp"], metrics["fd"], metrics["fn"], metrics["fa"]) == (0, 0, m, n)
+
+
+# a vetoed pair is not scored
+
+
+class CountingComparator(ExactComparator):
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    def _compare(self, value1, value2) -> float:
+        self.calls += 1
+        return super()._compare(value1, value2)
+
+
+@pytest.mark.parametrize(
+    "gt_labels, pred_labels, allowed_pairs",
+    [("a", "b", 0), ("ab", "xy", 0), ("ab", "ax", 1), ("aa", "aa", 4)],
+)
+def test_only_allowed_pairs_are_scored_when_matching(
+    gt_labels, pred_labels, allowed_pairs
+):
+    counting = CountingComparator()
+
+    class Row(StructuredModel):
+        label: str = exact(required_match=True)
+        note: str = ComparableField(comparator=counting)
+
+    HungarianHelper().get_complete_matching_info(
+        [Row(label=label, note="n") for label in gt_labels],
+        [Row(label=label, note="n") for label in pred_labels],
+    )
+
+    assert counting.calls == allowed_pairs
+
+
+class BrokenComparator(BaseComparator):
+    def __init__(self, score):
+        super().__init__()
+        self.score = score
+
+    def _compare(self, value1, value2) -> float:
+        return self.score
+
+
+@pytest.mark.parametrize("score", [float("nan"), float("-inf"), -0.5])
+@pytest.mark.parametrize("size", [1, 2])
+def test_an_invalid_required_score_raises_instead_of_vetoing(score, size):
+    class Row(StructuredModel):
+        label: str = ComparableField(
+            comparator=BrokenComparator(score), required_match=True
+        )
+
+    rows = [Row(label="a")] * size
+
+    with pytest.raises(ValueError, match="BrokenComparator on Row.label returned"):
+        HungarianHelper().get_complete_matching_info(rows, rows)

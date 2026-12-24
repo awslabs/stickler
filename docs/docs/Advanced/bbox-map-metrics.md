@@ -100,9 +100,7 @@ prediction = Invoice.from_json({
 Pass a `BBoxMAPAccumulator` to `BulkStructuredModelEvaluator`. The accumulator extracts bounding-box pairs from each comparison, accumulates them across documents, and exposes the result under its name, `bbox_map_metrics`.
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator
 from stickler.structured_object_evaluator.models.bbox import (
     BBoxMAPAccumulator,
 )
@@ -127,7 +125,7 @@ print(f"Coverage: {bbox_metrics['coverage']}")
 
 ### Combining with confidence metrics
 
-Because each accumulator is independent, you can evaluate localization and confidence calibration in the same pass:
+Because each accumulator is independent, you can evaluate localization and confidence quality in the same pass:
 
 ```python
 from stickler.structured_object_evaluator.models.confidence.accumulator import (
@@ -227,7 +225,7 @@ This is a different universe from `coverage`, which counts per-(document, field)
 
 This implementation matches the COCO/pycocotools **AP definition** — precision envelope, 101-point interpolation, and averaging over the IoU-threshold range. It is **not** a full object-detection evaluator: there is no greedy assignment of many predicted boxes to many ground-truth boxes per image. Each document field carries at most one ground-truth box and one predicted box, and they are paired by the field path (`expected_key` / `actual_key`) that the comparison already establishes. This is the right model for document field localization (each field has a single location), but it means the metric is not interchangeable with COCO mAP on detection datasets where a field/class can contain multiple instances per image.
 
-Boxes have no page. They are compared by coordinates alone, and a key such as `_page` is ignored, so a box on page 1 and a prediction with the same coordinates on page 3 score IoU `1.0`. For a multi-page document, compare each page as its own document ([#339](https://github.com/awslabs/stickler/issues/339)).
+Boxes have no page. They are compared by coordinates alone, and a key such as `_page` is ignored, so a box on page 1 and a prediction with the same coordinates on page 3 score IoU `1.0`. For a multi-page document, compare each page as its own document.
 
 ## Result Structure
 
@@ -280,6 +278,6 @@ print(f"IoU: {iou:.3f}")
 ## See Also
 
 - [Rich Value Pattern](rich-value-pattern.md) — how fields carry `_value`, `_confidence`, and `_bbox` metadata
-- [Confidence Metrics](confidence-metrics.md) — evaluating prediction confidence calibration
+- [Confidence Metrics](confidence-metrics.md) — evaluating prediction confidence quality
 - [Classification Logic](classification-logic.md) — how match/no-match is determined
 - [Comparators](../Guides/Comparators/README.md) — all available comparators

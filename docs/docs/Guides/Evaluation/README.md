@@ -6,14 +6,24 @@ title: Customizing Your Evaluation
 
 Stickler gives you fine-grained control over how every field in your structured data is compared. You can tune comparison algorithms, thresholds, and weights at the field level -- whether you define your models in Python or through JSON Schema configuration files.
 
-This guide covers four ways to configure evaluation behavior:
+## Which call do I use?
 
-1. **Inference from a Pydantic class** — no configuration at all; `stickler.evaluate` picks a comparator and threshold per field from the type and field name. Start here if you already have a model
-2. **ComparableField parameters** in Python model definitions
-3. **The `compare_with()` method** for running comparisons
-4. **JSON Schema extensions** for configuration-driven evaluation
+| You want to | Call | You get |
+|---|---|---|
+| Score one document | `stickler.evaluate(ground_truth, prediction)` | A typed [`EvalResult`](../../API-Reference/results.md) with the same attributes every time |
+| Score a test set | [`BulkStructuredModelEvaluator`](bulk-evaluation.md) | A typed [`ProcessEvaluation`](../../API-Reference/results.md#bulk-results) with totals over every document |
+| Get confidence or bounding-box metrics for one document, count false discoveries in recall (`recall_with_fd`), or save raw results for [map/reduce](bulk-evaluation.md#mapreduce-single-doc-compare-bulk-aggregate) | [`ground_truth.compare_with(prediction, ...)`](#the-compare_with-method) | A dict whose keys depend on the arguments |
 
-Options 1 and 4 are independent paths that infer differently, not two steps of one workflow — see [Choosing a Configuration Path](../../Getting-Started/choosing-a-configuration-path.md).
+Start with `evaluate()`. It takes plain Pydantic models and `StructuredModel`s, and scores a `StructuredModel` exactly as you configured it. If you have code that reads the `compare_with()` dict, see [Coming from `compare_with()`](../../API-Reference/results.md#coming-from-compare_with).
+
+How you configure the fields is a separate choice:
+
+| Goal | Path |
+|------|------|
+| Have a Pydantic model? | `stickler.evaluate(gt, pred)` |
+| Need per-field control? | A `StructuredModel` with `ComparableField`, or a JSON Schema |
+
+Inference and JSON Schema infer differently, not as two steps of one workflow — see [Choosing a Configuration Path](../../Getting-Started/choosing-a-configuration-path.md).
 
 !!! tip "Evaluating a test set?"
     If you need to evaluate many document pairs (not just one), use **`BulkStructuredModelEvaluator`** — it handles streaming aggregation, progress reporting, and metrics export. See the [Bulk Evaluation](bulk-evaluation.md) guide.
@@ -36,9 +46,9 @@ Stickler evaluates structured data from the inside out. At the innermost layer, 
 ```mermaid
 graph LR
     A["Comparator<br/>(raw score 0.0–1.0)"] --> B["ComparableField<br/>(threshold + clip + weight)"]
-    B --> C["StructuredModel<br/>(weighted average)"]
-    C --> D["List matching<br/>(Hungarian algorithm)"]
-    D --> E["Overall Score"]
+    B --> C["List fields<br/>(Hungarian pairing)"]
+    C --> D["StructuredModel<br/>(weighted average)"]
+    D --> E["overall_score"]
 ```
 
 ---
@@ -64,7 +74,7 @@ When defining a `StructuredModel` subclass in Python, each field is declared wit
 - `LevenshteinComparator` for names and addresses (edit-distance based)
 - `ExactComparator` for IDs and codes (binary match)
 - `NumericComparator` for prices and quantities (tolerance-based)
-- `FuzzyComparator` for descriptions (token-based, order-independent)
+- `FuzzyComparator` for descriptions (word order matters unless you pass `method="token_sort_ratio"` or `"token_set_ratio"`)
 
 See the [Comparators](../Comparators/README.md) section for the complete list and detailed descriptions.
 
@@ -82,7 +92,7 @@ See [Valid Threshold Values](../../Getting-Started/thresholds-and-metrics.md#val
 overall_score = sum(field_score * weight) / sum(weights)
 ```
 
-Fields with higher weights pull the overall score toward their individual result. At the dataset level, `BulkStructuredModelEvaluator.compute()` exposes this weight-aware aggregate as `metrics["weighted_overall_score"]` -- prefer it over `cm_f1` when weights are non-uniform, since `cm_f1` treats every field-match equally. See [Weighted Overall Score](bulk-evaluation.md#weighted-overall-score) in the bulk-evaluation guide.
+Fields with higher weights pull the overall score toward their individual result. At the dataset level, `BulkStructuredModelEvaluator.compute()` exposes this weight-aware aggregate as `weighted_overall_score` -- prefer it over `f1` when weights are non-uniform, since `f1` treats every field-match equally. See [Weighted Overall Score](bulk-evaluation.md#weighted-overall-score) in the bulk-evaluation guide.
 
 **`clip_under_threshold`** -- When enabled (the default, except on dict and plain-model fields), a field that scores below its threshold contributes 0.0 to the weighted average instead of its partial similarity. This prevents low-confidence matches from inflating the overall score. A list field follows the [Score](../../Advanced/classification-logic.md#list-contract) rule of the list contract instead.
 
@@ -92,19 +102,21 @@ Fields with higher weights pull the overall score toward their individual result
 class Det(StructuredModel):
     match_threshold = 0.5
     cls: str = ComparableField(threshold=1.0, required_match=True)
-    x: float = ComparableField(threshold=0.9)
+    x: float = ComparableField(comparator=NumericComparator(), threshold=0.9)
 ```
 
 In a `List[Det]`, a `Det` with `cls="tote"` against one with `cls="pallet"` and the same `x` counts as one FN plus one FA, and the list scores `0.0`. Without `required_match` the pair is a TP and the list scores `0.5`.
+
+The veto does not apply to a `Det` held in a `Union` arm, a `Dict` value or a nested list, and applies only sometimes in a list that mixes `Det` with other values. A class with such a field warns when it is defined.
 
 - A required field that is not at or above its resolved threshold (the field's `threshold`, else one named on the comparator, else `0.5`) vetoes the pair before the Hungarian assignment. A threshold of `0.0` never vetoes a pair whose values are both present.
 - A veto takes priority over similarity: the assignment keeps as many allowed pairs as it can, even at lower scores. Mark every field that identifies an object as required. A field that is not required can be traded off by the matcher, so similar objects may be paired with each other.
 - An object left with no allowed partner counts as a False Negative (ground truth) or a False Alarm (prediction), never as a False Discovery, and adds nothing to the list score. The two objects of a vetoed pair can still pair with others: with `label` required, `[a, b]` against `[b, a]` is 2 TP.
 - A value that is null on one side fails; null on both sides passes.
 - When the two objects have different classes, a field required by either class can veto the pair, whichever of them is the ground truth. Each required field is scored ground truth first, as the field itself is.
-- A required field can be a `str`, `int`, `float`, `bool`, `Enum` or `Literal`, including their `Optional` forms. A class may not hold a nested `StructuredModel` field whose class has required fields. An unsupported type or nesting raises `ValueError` when the class is defined, or, for a nested class defined further down, when the class is rebuilt, at the latest on its first instantiation. Only a direct, `Optional` or `Annotated` nested field is checked; one reached through a `Dict` or a `Union` is not, and its required fields are ignored.
+- A required field can be a `str`, `int`, `float`, `bool`, `Enum` or `Literal`, including their `Optional` forms. Required `Enum` and `Literal` labels default to `ExactComparator` at 1.0. An explicit comparator or threshold takes precedence. A class may not hold a nested `StructuredModel` field whose class has required fields. An unsupported type or nesting raises `ValueError` when the class is defined, or, for a nested class defined further down, when the class is rebuilt, at the latest on its first instantiation. Only a direct, `Optional` or `Annotated` nested field is checked; one reached through a `Dict` or a `Union` is not, and its required fields are ignored.
 - The veto applies where objects are paired in a `List[StructuredModel]`. A single nested object has no pairing step, so it is not vetoed. Neither are the objects in a `List[List[Det]]`, which compares each inner list as one value. A list that mixes objects with primitives is paired as objects, with the veto, only when the ground truth list's first element that is not `None` is an object.
-- The setting is Python only: `to_json_schema()` and `to_stickler_config()` do not write it, and `model_from_json()` and `from_json_schema()` do not read it.
+- In a JSON Schema the key is `x-aws-stickler-required-match`, and in a Stickler config it is `required_match`. Both exports write it and both imports read it, with the same field rules.
 
 ### Example Model
 
@@ -147,9 +159,23 @@ class Invoice(StructuredModel):
 
 ---
 
+## Run the Evaluation
+
+```python
+result = stickler.evaluate(ground_truth, prediction)
+
+print(result)                           # verdict, what failed and why, every field
+print(result.overall_score)             # weighted average of the field scores
+print(result["total_amount"].overall)   # counts for one field
+for row in result.failures:
+    print(row.expected_key, row.expected_value, row.actual_value, row.reason)
+```
+
+---
+
 ## The `compare_with()` Method
 
-Once you have two model instances -- a ground truth and a prediction -- call `compare_with()` to evaluate them.
+`compare_with()` returns a dictionary and takes options that `evaluate()` does not. See [Which call do I use?](#which-call-do-i-use)
 
 ### Basic Usage
 
@@ -220,6 +246,7 @@ Add these extensions to any property in your JSON Schema to control comparison b
 | `x-aws-stickler-threshold` | number (0.0--1.0) | see below | Match classification cutoff. Read on a scalar, an object, and an array of scalars. **Ignored on an array of models** -- an array whose `items` declare `properties` -- where pairing is gated by the element class's `x-aws-stickler-match-threshold`, and a declared value from 0.0 to 1.0 other than 0.5 warns there (in Python, `ComparableField(threshold=...)` on a `List[StructuredModel]` raises `ValueError`); any other value raises, naming `x-aws-stickler-match-threshold`. Read, not ignored, on an array of free-form `{"type": "object"}` items |
 | `x-aws-stickler-weight` | number (> 0.0) | 1.0 | Field importance multiplier |
 | `x-aws-stickler-clip-under-threshold` | boolean | `true`; `false` on a free-form object, an array of them, or an array of models | Zero out scores below threshold. An inferred property takes it from inference (see below) |
+| `x-aws-stickler-required-match` | boolean | `false` | `required_match` for this property, with the same field rules. See [How Each Parameter Affects Scoring](#how-each-parameter-affects-scoring) |
 | `x-aws-stickler-model-name` | string | `"DynamicModel"` | Name of the generated Python class (root level) |
 | `x-aws-stickler-match-threshold` | number (0.0--1.0) | 0.7 | Model-level matching threshold for Hungarian algorithm (root level) |
 | `x-aws-stickler-infer-unspecified` | boolean | `false` | Infer a comparator, threshold, weight and clip setting for any property that names none, using the same rules `stickler.evaluate()` uses (root level) |
@@ -304,8 +331,10 @@ The two fields that a document may not show are typed `["string", "null"]` and `
 ### Loading a Schema
 
 ```python
-from stickler import StructuredModel
 import json
+
+import stickler
+from stickler import StructuredModel
 
 with open("invoice_schema.json") as f:
     schema = json.load(f)
@@ -315,26 +344,30 @@ Invoice = StructuredModel.from_json_schema(schema)
 ground_truth = Invoice(**{"invoice_id": "INV-001", "customer_name": "Acme Corp", "total_amount": 1250.00})
 prediction = Invoice(**{"invoice_id": "INV-001", "customer_name": "ACME Corporation", "total_amount": 1250.00})
 
-result = ground_truth.compare_with(prediction)
-print(f"Overall Score: {result['overall_score']:.3f}")
+print(stickler.evaluate(ground_truth, prediction))
 ```
 
 ??? example "Sample Output"
 
-    ```json
-    {
-      "field_scores": {
-        "invoice_id": 1.0,
-        "customer_name": 0.0,
-        "total_amount": 1.0
-      },
-      "overall_score": 0.786
-    }
+    ```text
+    EvalResult: matched
+      overall_score 0.786 (match_threshold 0.75)
+      precision 0.667  recall 1.000  f1 0.800  (tp 2, fd 1, fa 0, fn 0, tn 0)
+
+      failures: 1
+        customer_name: below threshold (0.562 < 0.8)
+          expected 'Acme Corp'
+          got      'ACME Corporation'
+
+      field          score     f1   tp  fd  fa  fn  tn
+      invoice_id     1.000  1.000    1   0   0   0   0
+      customer_name  0.000  0.000    0   1   0   0   0
+      total_amount   1.000  1.000    1   0   0   0   0
     ```
 
     Note that `customer_name` scores 0.0: "Acme Corp" vs "ACME Corporation" produces a Levenshtein similarity below the 0.8 threshold, so `clip_under_threshold` zeros it out.
 
-Per-extension detail, default comparators by type, and a full production example are in the [JSON Schema Extensions](https://github.com/awslabs/stickler#json-schema-extensions-x-aws-stickler--complete-reference) section in the project README.
+Per-extension detail, default comparators by type, and a full production example are in [Dynamic Model Creation](../../Advanced/dynamic-models.md#json-schema-extension-reference).
 
 ---
 
@@ -381,11 +414,9 @@ For the `ground_truth` and `prediction` above, where `customer_name` is a false 
 Key differences from the default output:
 
 - The top-level key is `overall` (a dict of metrics), not `overall_score` (a float).
-- `overall`, and the `overall` of each list field, take precision, recall, F1 and accuracy from the confusion counts, as in [Derived Metrics](understanding-results.md#derived-metrics), so they equal that node's `derived` block whether or not `include_confusion_matrix=True` was passed. The false discovery above counts as an FP, so it lowers precision, not recall (`recall_with_fd=True` counts it in recall too). This needs at least one TP, FP or FN: a node with none (both sides empty) keeps the score conversion below, except that `overall` reads `derived` when `include_confusion_matrix=True` (precision, recall and F1 `0.0`, accuracy `1.0`). `anls_score` is the score.
-- A list field nests that `overall` beside per-item `items` (filled for a list of models). Which shape a field gets follows the ground-truth value: a list field whose ground truth is `None` comes back flat, with converted metrics.
-- Any other field's metrics are a conversion of its score, not counts: a score of at least 0.5 reads precision equal to the score and recall `1.0`, a lower one `0.0` for both. `customer_name` scores `0.0`, so reads `0.0`; a true positive at `0.94` would read precision `0.94`.
+- `overall` and list-field `overall` take precision, recall, F1, and accuracy from the confusion counts in [Derived Metrics](understanding-results.md#derived-metrics) whenever at least one TP, FP, or FN exists (and `overall` reads `derived` when `include_confusion_matrix=True`). Other fields convert their score: ≥ 0.5 gives precision equal to the score and recall `1.0`; below 0.5 gives `0.0` for both.
 - `confusion_matrix` is `{}` unless `include_confusion_matrix=True`.
-- `non_matches` is present only with `document_non_matches=True`, as in the default output. Read it with `result.get("non_matches")`: a missing key means the records were not collected, and `[]` means none were found.
+- `non_matches` is present only with `document_non_matches=True`, as in the default output (`result.get("non_matches")` is `None` when not collected, `[]` when none were found).
 
 This format is what `BulkStructuredModelEvaluator` expects when aggregating results across many documents.
 

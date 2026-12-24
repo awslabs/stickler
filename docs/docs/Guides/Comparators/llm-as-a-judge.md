@@ -45,6 +45,7 @@ export AWS_DEFAULT_REGION=us-east-1
 ### Example
 
 ```python
+import stickler
 from stickler import StructuredModel, ComparableField
 from stickler import SemanticComparator
 
@@ -60,8 +61,8 @@ class DeliveryNote(StructuredModel):
 gt = DeliveryNote(description="Package left at front door")
 pred = DeliveryNote(description="Delivered to the entrance")
 
-result = gt.compare_with(pred)
-print(result["field_scores"]["description"])  # High similarity score
+result = stickler.evaluate(gt, pred)
+print(result["description"].raw_similarity_score)  # High similarity score
 ```
 
 ### Custom Embedding Function
@@ -118,6 +119,7 @@ The model is loaded globally as `distilbert-base-uncased` via the `evaluate` lib
 ### Example
 
 ```python
+import stickler
 from stickler import StructuredModel, ComparableField
 from stickler import BERTComparator
 
@@ -130,8 +132,8 @@ class Article(StructuredModel):
 gt = Article(headline="The cat sat on the mat")
 pred = Article(headline="A feline was sitting on a rug")
 
-result = gt.compare_with(pred)
-print(result["field_scores"]["headline"])  # Semantic similarity via BERTScore
+result = stickler.evaluate(gt, pred)
+print(result["headline"].raw_similarity_score)  # Semantic similarity via BERTScore
 ```
 
 ### Cost and Latency
@@ -151,8 +153,8 @@ The `LLMComparator` sends both values to a Large Language Model and asks it to d
 1. A prompt is constructed with both values and optional evaluation guidelines using a Jinja2 template.
 2. The prompt is sent to an LLM via the `strands-agents` library and AWS Bedrock.
 3. The LLM is asked to reply with one word, `true` or `false`.
-4. The reply is normalized: surrounding whitespace, quotes, backticks and markdown emphasis (`*`, `_`) and any trailing `.` `,` `;` `:` `!` `?` are stripped, and case is ignored. Exactly `true` scores 1.0 and exactly `false` scores 0.0, so `**True**.` and `"false"` are read as verdicts.
-5. Any other reply, such as `untrue`, `Not true` or `True, they are equivalent.`, scores 0.0 and emits a `UserWarning` showing the start of the reply. It does not raise, so one verbose reply does not stop a bulk run.
+4. Only the reply's text blocks are read, so a reasoning model's reasoning is skipped. The reply is normalized: surrounding whitespace, quotes, backticks and markdown emphasis (`*`, `_`) and any trailing `.` `,` `;` `:` `!` `?` are stripped, and case is ignored. Exactly `true` scores 1.0 and exactly `false` scores 0.0, so `**True**.` and `"false"` are read as verdicts.
+5. Any other reply, such as `untrue`, `Not true` or `True, they are equivalent.`, scores 0.0 and emits a `UserWarning` showing the start of the reply. It does not raise, so one verbose reply does not stop a bulk run. A reply with no text block, including one that holds only reasoning, raises `ValueError` from `compare()`, `evaluate()` and `compare_with()`.
 
 ### Setup
 
@@ -188,13 +190,14 @@ comparator = LLMComparator(
 )
 ```
 
-Guidelines should only shape the judgment, not the reply format: the model must still answer with one word, and a reply that adds reasoning scores 0.0 with a warning (see step 5 above).
+Guidelines should only shape the judgment, not the reply format: the model must still answer with one word, and a reply whose text adds reasoning scores 0.0 with a warning (see step 5 above).
 
 ### Example
 
 This example is based on the [`examples/scripts/llm_comparator_demo.py`](https://github.com/awslabs/stickler/blob/main/examples/scripts/llm_comparator_demo.py) script.
 
 ```python
+import stickler
 from stickler import StructuredModel, ComparableField
 from stickler import ExactComparator, LevenshteinComparator, LLMComparator
 
@@ -221,7 +224,8 @@ class CustomerAddress(StructuredModel):
 gt = CustomerAddress(street="123 Main Street", city="Seattle", zip_code="98101")
 pred = CustomerAddress(street="123 Main St", city="Seattle", zip_code="98101")
 
-result = gt.compare_with(pred)
+result = stickler.evaluate(gt, pred)
+print(result.field_scores)
 # street field: 1.0 (LLM recognizes abbreviation)
 # city field:   1.0 (exact Levenshtein match)
 # zip_code:     1.0 (exact match)
@@ -238,10 +242,15 @@ comparator = LLMComparator(
 )
 
 details = comparator.get_comparison_details("St. John's Street", "Saint John's St")
-print(details["prompt"])              # The formatted prompt sent to the LLM
-print(details["llm_response"])        # Raw reply, not normalized
-print(details["comparison_result"])   # Score of that same reply (1.0 or 0.0)
+if "error" in details:
+    print(details["error"])               # The call failed, for example no Bedrock access
+else:
+    print(details["prompt"])              # The formatted prompt sent to the LLM
+    print(details["llm_response"])        # Raw reply, not normalized
+    print(details["comparison_result"])   # Score of that same reply (1.0 or 0.0)
 ```
+
+When the call fails, `details` holds only `error` and `comparison_result`.
 
 ### Cost and Latency
 

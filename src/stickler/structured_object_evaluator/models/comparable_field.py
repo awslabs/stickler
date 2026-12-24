@@ -165,7 +165,8 @@ def ComparableField(
                   discovery. A field that is null on one side fails, null on
                   both passes.
                   Supported fields are str, int, float, bool, Enum and Literal,
-                  including their Optional forms.
+                  including their Optional forms. Required Enum and Literal
+                  fields default to ExactComparator at 1.0.
         alias: Pydantic field alias for serialization (default: None)
         description: Field description for documentation (default: None)
         examples: Example values for the field (default: None)
@@ -247,12 +248,19 @@ def ComparableField(
         "clip_under_threshold": clip_under_threshold,
     }
 
-    # Create json_schema_extra function that stores runtime data
+    caller_extra = field_kwargs.pop("json_schema_extra", None)
+
+    # Create json_schema_extra function that stores runtime data, after whatever
+    # the caller's own json_schema_extra writes.
     def json_schema_extra_func(schema: Dict[str, Any]) -> None:
+        if callable(caller_extra):
+            caller_extra(schema)
+        elif isinstance(caller_extra, dict):
+            schema.update(caller_extra)
         schema["x-comparison"] = serializable_metadata
 
-    # HYBRID APPROACH: Store runtime instances as function attributes
-    # This works around FieldInfo's __slots__ restriction
+    # Store runtime instances as function attributes: FieldInfo's __slots__
+    # cannot hold them directly.
     json_schema_extra_func._comparator_instance = actual_comparator
     json_schema_extra_func._comparator_explicit = comparator_was_explicit
     json_schema_extra_func._clip_explicit = clip_was_explicit
@@ -264,57 +272,8 @@ def ComparableField(
     json_schema_extra_func._comparison_metadata = serializable_metadata
     # `file:line` of this call, for the threshold error, which is raised when
     # the class is defined and so would otherwise point only at its `class` line.
-    set_at = caller_location()
-    json_schema_extra_func._set_at = set_at
+    json_schema_extra_func._set_at = caller_location()
     json_schema_extra_func._threshold_as_written = threshold_as_written
-
-    # Merge with existing json_schema_extra if provided
-    existing_json_schema_extra = field_kwargs.get("json_schema_extra", {})
-    if callable(existing_json_schema_extra):
-
-        def enhanced_json_schema_extra(schema: Dict[str, Any]) -> None:
-            existing_json_schema_extra(schema)
-            json_schema_extra_func(schema)
-
-        # Copy our runtime data to the enhanced function
-        enhanced_json_schema_extra._comparator_instance = actual_comparator
-        enhanced_json_schema_extra._comparator_explicit = comparator_was_explicit
-        enhanced_json_schema_extra._clip_explicit = clip_was_explicit
-        enhanced_json_schema_extra._threshold_explicit = threshold_was_explicit
-        enhanced_json_schema_extra._threshold = threshold
-        enhanced_json_schema_extra._weight = weight
-        enhanced_json_schema_extra._required_match = required_match
-        enhanced_json_schema_extra._clip_under_threshold = clip_under_threshold
-        enhanced_json_schema_extra._comparison_metadata = serializable_metadata
-        enhanced_json_schema_extra._set_at = set_at
-        enhanced_json_schema_extra._threshold_as_written = threshold_as_written
-        final_json_schema_extra = enhanced_json_schema_extra
-    elif isinstance(existing_json_schema_extra, dict):
-
-        def enhanced_json_schema_extra(schema: Dict[str, Any]) -> None:
-            schema.update(existing_json_schema_extra)
-            json_schema_extra_func(schema)
-
-        # Copy our runtime data to the enhanced function
-        enhanced_json_schema_extra._comparator_instance = actual_comparator
-        enhanced_json_schema_extra._comparator_explicit = comparator_was_explicit
-        enhanced_json_schema_extra._clip_explicit = clip_was_explicit
-        enhanced_json_schema_extra._threshold_explicit = threshold_was_explicit
-        enhanced_json_schema_extra._threshold = threshold
-        enhanced_json_schema_extra._weight = weight
-        enhanced_json_schema_extra._required_match = required_match
-        enhanced_json_schema_extra._clip_under_threshold = clip_under_threshold
-        enhanced_json_schema_extra._comparison_metadata = serializable_metadata
-        enhanced_json_schema_extra._set_at = set_at
-        enhanced_json_schema_extra._threshold_as_written = threshold_as_written
-        final_json_schema_extra = enhanced_json_schema_extra
-    else:
-        final_json_schema_extra = json_schema_extra_func
-
-    # Remove json_schema_extra from field_kwargs to avoid duplication
-    clean_field_kwargs = {
-        k: v for k, v in field_kwargs.items() if k != "json_schema_extra"
-    }
 
     # Pydantic rejects default and default_factory together. Forward our own
     # default only when the caller did not supply a factory; an explicitly
@@ -328,10 +287,10 @@ def ComparableField(
     # default_factory=None, not absence), so a caller that forwards kwargs
     # through -- e.g. copying an existing field's default_factory -- can pass
     # it explicitly without meaning anything by it. `"default_factory" in
-    # clean_field_kwargs` would read that as "a real factory was supplied"
+    # field_kwargs` would read that as "a real factory was supplied"
     # and drop our default, silently turning an optional field required
     # (awslabs/stickler#360).
-    if clean_field_kwargs.get("default_factory") is not None:
+    if field_kwargs.get("default_factory") is not None:
         default_kwarg = {} if default is _DEFAULT_UNSET else {"default": default}
     else:
         default_kwarg = {"default": None if default is _DEFAULT_UNSET else default}
@@ -342,8 +301,8 @@ def ComparableField(
         alias=alias,
         description=description,
         examples=examples,
-        json_schema_extra=final_json_schema_extra,
-        **clean_field_kwargs,
+        json_schema_extra=json_schema_extra_func,
+        **field_kwargs,
     )
 
     return field
@@ -416,12 +375,6 @@ def _reconstruct_comparator_from_type(
 
     # Default fallback
     return LevenshteinComparator()
-
-
-# Backward compatibility: Keep some legacy helper functions if needed by existing code
-def add_comparison_schema(schema: Dict[str, Any], info: Dict[str, Any]) -> None:
-    """Add comparison info to a schema."""
-    schema["x-comparison"] = info
 
 
 __all__ = ["ComparableField"]
