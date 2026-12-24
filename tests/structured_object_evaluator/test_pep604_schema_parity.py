@@ -244,4 +244,7 @@ class TestAnOptionalListElementIsUnwrappedBeforeExport:
 
         items = OptInts.to_json_schema()["properties"]["nums"]["items"]
         assert items == {"type": ["integer", "null"]}
-        assert OptInts.to_stickler_config()["fields"]["nums"]["type"] == "List[int]"
+        assert (
+            OptInts.to_stickler_config()["fields"]["nums"]["type"]
+            == "List[Optional[int]]"
+        )

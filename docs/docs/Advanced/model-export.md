@@ -218,13 +218,13 @@ Not every Python type or field option survives export and re-import unchanged:
 | `Union` with tuple arm, unmapped arm, or `List[Model]` arm (`Union[List[Card], str]`) | `"string"` (warns) | `"str"` (warns); in a list, `"List[Union]"` (warns; re-import rejects) | `str` / `List[str]` (JSON Schema); `str` (config) | No |
 | Unmapped scalar types (`Decimal`, `UUID`, `date`, `datetime`, `Set`, `bytes`, `IntEnum`, `Any`) | `"string"` (warns) | `"str"` (warns; `List[Decimal]` etc. warn and fail on re-import) | `str` (rejects values that are not strings) | No: non-strings are rejected; `Union` of string enums compares values instead of enum names |
 | `Optional` with empty `[]` or `{}` default | Dict: nullable; List: `{"type": "array", "default": []}` (no `null`) | Omits empty default | JSON Schema list: `[]`; Config: nullable with `None` default (`model_dump(mode="json")` shows `null`) | Yes (`None` scores like `[]` or `{}`) |
-| `Optional` with non-empty default (`[1]`, `""`) | List/mapping: keeps default (no `null`); Scalar: drops default (nullable) | Writes default without nullable flag | JSON Schema: `[1]` kept, scalar `""` becomes `None`; Config: non-nullable (rejects `None`) | Config: no on `None` |
+| `Optional` with non-empty default (`[1]`, `""`) or required `Optional` | Preserves `null` (list/mapping keeps default; scalar drops default) | Writes `Optional[...]` or `optional_structured_model` (required `Optional[List[Model]]` exports `list_structured_model` with `required: true` and warns) | Nullable (`None` accepted), except required `Optional[List[Model]]` in config | Yes (except required `Optional[List[Model]]` in config) |
 | Non-`Optional` scalar with literal default (`count: int = 3`) | Drops default | Writes default | JSON Schema: `None` default; Config: keeps default | Depends on whether `None` is expected |
 | `List[Model]` with non-empty literal, tuple, or custom `default_factory` | Omits default | Omits default | `Optional` with `None` default | Yes |
 | `default_factory` other than `list`, `dict`, or `set` (or on scalar-exported `Set`) | Omits default | Omits default | `None` default | Depends on whether `None` is expected |
 
 - **String enums and `Literal` of strings:** `str`-valued `Enum` and `Literal` fields re-import as `str` without warning, though `Union[A, B]` of two string enums scores `A.X` vs `B.X` as `1.0` after re-import instead of `0.0` (because the original `ExactComparator` compares `"A.X"` vs `"B.X"`).
-- **`Optional` inside `Annotated`:** `List[Annotated[Optional[Dict], ...]]` loses its `null`; write `Optional[Annotated[...]]` instead.
+- **`Optional` inside `Annotated`:** Both `List[Annotated[Optional[Dict], ...]]` and `Optional[Annotated[...]]` preserve their `null` (`["object", "null"]` in JSON Schema and `List[Optional[...]]` in Stickler config).
 
 ## Round-Trip Check
 

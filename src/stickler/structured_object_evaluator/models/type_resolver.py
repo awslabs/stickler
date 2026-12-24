@@ -187,7 +187,6 @@ class TypeResolver:
 
         return args
 
-
 # Global resolver instance
 _global_resolver = TypeResolver()
 
