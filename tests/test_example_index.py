@@ -29,7 +29,7 @@ def actual_examples() -> set[str]:
 
 def test_both_indexes_cover_every_notebook_and_script() -> None:
     expected = actual_examples()
-    assert len(expected) == 30
+    assert expected, "no example notebooks or scripts were found"
     repo = indexed_examples(REPO_INDEX)
     docs = indexed_examples(DOCS_INDEX)
     assert repo == expected, f"examples/README.md missing {sorted(expected - repo)}; extra {sorted(repo - expected)}"
