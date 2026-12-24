@@ -123,6 +123,20 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`model_from_json()` now rebuilds tuple and set defaults inside `Set`, `Dict`,
+  and `Union` annotations (such as `Set[Tuple[int, int]]`,
+  `Dict[str, Tuple[int, int]]`, and `Union[List[str], List[Tuple[int, int]]]`)
+  via `TypeAdapter`.** Upgrade note: a document that falls back on such a
+  default now scores `1.0` against an identical ground truth where it previously
+  scored `0.0` because the JSON list default stayed a `list`. For annotations
+  that name a tuple or set, `TypeAdapter.validate_python()` also applies
+  Pydantic's standard lax coercion to the default (for example `Tuple[int, int]`
+  with `["1", "2"]` becomes `(1, 2)`, and `Optional[Union[bool, Set[str]]]` with
+  `"false"` becomes `False`), while validation failures, collapsed mapping keys,
+  or coercions that introduce `bytes` fall back to the legacy tuple walker.
+  Nested set defaults (`Dict[str, Set[int]]`, `List[Set[int]]`) also serialize
+  recursively in `to_stickler_config()` and `to_json_schema()`
+  ([#714](https://github.com/awslabs/stickler/issues/714)).
 - **`evaluate_dataframe()` records rows that fail to parse or validate.** A bad
   row was skipped silently, with no entry in `errors`, no `fn`, and a message
   only with `verbose=True`, so metrics were computed over fewer documents than
