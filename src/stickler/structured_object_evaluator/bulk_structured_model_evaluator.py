@@ -14,6 +14,7 @@ import logging
 import math
 import operator
 import time
+import weakref
 from collections import Counter, defaultdict
 from typing import (
     IO,
@@ -21,6 +22,7 @@ from typing import (
     Any,
     Callable,
     Dict,
+    FrozenSet,
     List,
     Optional,
     Tuple,
@@ -285,7 +287,9 @@ class BulkStructuredModelEvaluator:
         if duplicates:
             raise ValueError(f"duplicate accumulator names: {duplicates}")
 
-        self._specs: Dict[type, "EvalSpec"] = {}
+        self._specs: "weakref.WeakKeyDictionary[type, Tuple[Dict[str, Dict[str, Any]], FrozenSet[str]]]" = (
+            weakref.WeakKeyDictionary()
+        )
 
         # Initialize state
         self.reset()
@@ -298,6 +302,13 @@ class BulkStructuredModelEvaluator:
                 print(
                     f"Individual results will be appended to: {self.individual_results_jsonl}"
                 )
+
+    def __getstate__(self) -> Dict[str, Any]:
+        return {**self.__dict__, "_specs": None}
+
+    def __setstate__(self, state: Dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        self._specs = weakref.WeakKeyDictionary()
 
     def _jsonl_default(self, value: Any) -> Any:
         """Serialise non-JSON values in a JSONL record.
@@ -348,6 +359,7 @@ class BulkStructuredModelEvaluator:
         self._accumulator_errors: Dict[str, int] = defaultdict(int)
 
         # Processing statistics
+        self._specs.clear()
         self._processed_count = 0
         self._rejected_count = 0  # documents an accumulator rejected, counted nowhere
         self._start_time = time.time()
@@ -451,11 +463,15 @@ class BulkStructuredModelEvaluator:
 
     def _spec_for(self, cls: Type[StructuredModel]) -> "EvalSpec":
         """The compiled spec for a schema, which knows every path it declares."""
-        if cls not in self._specs:
-            from stickler.auto import eval_for
+        from stickler.auto import eval_for
 
-            self._specs[cls] = eval_for(cls)
-        return self._specs[cls]
+        spec = eval_for(cls)
+        cached = self._specs.get(cls)
+        if cached is None:
+            self._specs[cls] = (spec._schema_fields, spec._decision_fields)
+        else:
+            spec.__dict__["_schema_fields"], spec.__dict__["_decision_fields"] = cached
+        return spec
 
     def update_from_comparison_result(
         self,
@@ -1128,7 +1144,60 @@ class BulkStructuredModelEvaluator:
                 "This evaluator has keep_documents=True, but the state came from one "
                 "without it, so its documents are missing. Use the same setting on both."
             )
-        return [tuple(row) for row in rows or []]
+        if rows is None:
+            return []
+        if not isinstance(rows, (list, tuple)):
+            raise ValueError(
+                "state['documents'] must be a list of 8-item document rows."
+            )
+        parsed: List[Tuple[Any, ...]] = []
+        for idx, row in enumerate(rows):
+            if not isinstance(row, (list, tuple)) or len(row) != 8:
+                got = len(row) if isinstance(row, (list, tuple)) else type(row).__name__
+                raise ValueError(
+                    f"Malformed documents row at index {idx}: expected 8 fields, got {got}."
+                )
+            doc_id, score, matched, tp, fd, fa, fn, tn = row
+            if not isinstance(doc_id, (str, int)) or isinstance(doc_id, bool):
+                raise ValueError(
+                    f"Malformed documents row at index {idx}: doc_id must be str or int."
+                )
+            if score is not None and (
+                not isinstance(score, (int, float))
+                or isinstance(score, bool)
+                or not math.isfinite(score)
+            ):
+                raise ValueError(
+                    f"Malformed documents row at index {idx}: overall_score must be a finite number or None."
+                )
+            if matched is not None and not isinstance(matched, bool):
+                raise ValueError(
+                    f"Malformed documents row at index {idx}: matched must be bool or None."
+                )
+            for name, count in (
+                ("tp", tp),
+                ("fd", fd),
+                ("fa", fa),
+                ("fn", fn),
+                ("tn", tn),
+            ):
+                if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+                    raise ValueError(
+                        f"Malformed documents row at index {idx}: {name} must be a non-negative int."
+                    )
+            parsed.append(
+                (
+                    doc_id,
+                    float(score) if score is not None else None,
+                    matched,
+                    tp,
+                    fd,
+                    fa,
+                    fn,
+                    tn,
+                )
+            )
+        return parsed
 
     def load_state(self, state: Dict[str, Any]) -> None:
         """
