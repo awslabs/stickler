@@ -18,7 +18,7 @@ the model.
 The whole module goes through Strands' own ``convert_pydantic_to_tool_spec``
 and skips when strands is not installed (the ``llm`` extra; CI installs it).
 The equivalent schema-shape assertions that need no strands live in
-``test_model_schema.py`` and ``test_structured_model_schema.py``.
+``test_model_schema.py``.
 """
 
 import json

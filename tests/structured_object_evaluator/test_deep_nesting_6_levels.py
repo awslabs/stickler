@@ -690,20 +690,3 @@ class TestDeepNesting6Levels:
             print(
                 f"✅ {scenario_name} handled gracefully: Score = {result['overall']['anls_score']:.3f}"
             )
-
-
-def test_integration_with_evaluator():
-    """Test integration between deep nesting and compare_with() method."""
-    # Quick integration test to ensure everything works together
-    test_instance = TestDeepNesting6Levels()
-
-    # Run a few key tests
-    test_instance.test_perfect_match_6_levels()
-    test_instance.test_deep_field_path_generation()
-
-    print("✅ Deep nesting integration test passed!")
-
-
-if __name__ == "__main__":
-    # Run the integration test when file is executed directly
-    test_integration_with_evaluator()

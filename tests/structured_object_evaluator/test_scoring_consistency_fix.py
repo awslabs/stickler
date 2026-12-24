@@ -148,25 +148,6 @@ class TestScoringConsistencyFix:
             "Difference calculation should produce a valid result"
         )
 
-    def test_raw_vs_threshold_applied_scores_on_same_data(self):
-        """Direct test showing raw vs threshold-applied scoring difference."""
-        print("\n=== RAW VS THRESHOLD-APPLIED SCORES ===")
-
-        for i, (gt, pred) in enumerate(zip(self.gt_invoices, self.pred_invoices)):
-            # Raw score (what .compare() returns)
-            raw_score = gt.compare(pred)
-
-            # Threshold-applied score (what .compare_with() returns)
-            threshold_result = gt.compare_with(pred)
-            threshold_score = threshold_result["overall_score"]
-
-            print(f"  Invoice {i + 1}:")
-            print(f"    Raw score:       {raw_score:.3f}")
-            print(f"    Threshold score: {threshold_score:.3f}")
-            print(f"    Difference:      {abs(raw_score - threshold_score):.3f}")
-
-        # The fix ensures list comparison uses threshold scores, not raw scores
-
     def test_expected_behavior_after_fix(self):
         """Test what we expect to happen after the scoring fix is applied."""
 
@@ -198,15 +179,9 @@ class TestScoringConsistencyFix:
         # This is the key test - after fix, invoices field should match individual average
         print(f"  Invoices vs Individual difference: {invoices_difference:.3f}")
 
-        # SUCCESS CRITERIA: After fix, this difference should be small (≤ 0.05)
-        if invoices_difference <= 0.05:
-            print("  ✅ SUCCESS: List and individual scoring are now consistent!")
-            assert True, "Scoring consistency has been achieved"
-        else:
-            print(
-                "  ❌ BUG STILL EXISTS: List scoring doesn't match individual scoring"
-            )
-            # Note: This test documents the current behavior and may fail until fix is implemented
+        assert invoices_difference <= 0.05, (
+            f"Invoices score differs from individual average by {invoices_difference:.3f}"
+        )
 
     def test_confusion_matrix_unchanged_by_fix(self):
         """Verify that confusion matrix metrics are NOT affected by the scoring fix."""
@@ -247,21 +222,15 @@ if __name__ == "__main__":
     print("\n📊 Testing individual scores...")
     test_instance.test_individual_invoice_scores_with_thresholds()
 
-    print("\n📊 Testing raw vs threshold-applied scores...")
-    test_instance.test_raw_vs_threshold_applied_scores_on_same_data()
-
     print("\n📊 Testing list vs individual comparison...")
     difference = test_instance.test_list_comparison_before_fix_demonstration()
 
     print("\n📊 Testing expected behavior after fix...")
-    success = test_instance.test_expected_behavior_after_fix()
+    test_instance.test_expected_behavior_after_fix()
 
     print("\n📊 Verifying confusion matrix unchanged...")
     test_instance.test_confusion_matrix_unchanged_by_fix()
 
     print("=" * 60)
-    if success:
-        print("✅ SCORING CONSISTENCY FIX: WORKING CORRECTLY")
-    else:
-        print("❌ SCORING CONSISTENCY FIX: STILL NEEDED")
+    print("✅ SCORING CONSISTENCY FIX: WORKING CORRECTLY")
     print("=" * 60)
