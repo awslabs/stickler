@@ -123,6 +123,16 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`ANLSStarComparator` scores a NumPy number or boolean as its Python
+  value.** A `numpy.int64`, `numpy.float32` or `numpy.bool_` inside a `Dict[str, Any]`
+  field was refused as having no JSON form, so it warned and scored 0.0
+  against an identical copy. A float32 is read by its shortest decimal, so
+  `numpy.float32(12.99)` matches `12.99`. `numpy.float64` already scored,
+  because it subclasses `float`. Upgrade note: fields holding these values
+  score higher, 1.0 instead of 0.0 when both sides are equal.
+  `numpy.datetime64` and `numpy.timedelta64` still warn and score 0.0
+  ([#765](https://github.com/awslabs/stickler/pull/765)).
+
 - **`evaluate_dataframe()` records rows that fail to parse or validate.** A bad
   row was skipped silently, with no entry in `errors`, no `fn`, and a message
   only with `verbose=True`, so metrics were computed over fewer documents than
