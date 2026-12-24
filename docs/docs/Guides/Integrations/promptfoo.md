@@ -1,0 +1,79 @@
+# Promptfoo
+
+Compare an invoice to a reference and chart one metric per top-level field.
+The echo provider runs offline. No Python code or API key is needed.
+
+From the Stickler checkout, activate a Python 3.10+ environment and run
+`python -m pip install . ./integrations/promptfoo`. The adapter is a separate
+distribution. With Promptfoo installed, run the remaining commands from the
+directory containing both files below.
+
+## Share one schema
+
+Save as `invoice.schema.json`. The ID must match exactly and carries three
+times the vendor's weight. Vendor similarities below 0.9 score zero.
+
+```json
+{
+  "type": "object",
+  "required": ["invoice_id", "vendor"],
+  "properties": {
+    "invoice_id": {"type": "string", "x-aws-stickler-comparator": "ExactComparator", "x-aws-stickler-weight": 3},
+    "vendor": {"type": "string", "x-aws-stickler-threshold": 0.9}
+  }
+}
+```
+
+Save as `promptfooconfig.yaml`. Replace `echo` and the prompt for a real provider.
+Keep the reference in `vars.expected`. The assertion accepts a JSON object or
+JSON text for both the reference and the provider response.
+
+```yaml
+providers: [echo]
+prompts:
+  - '{{payload}}'
+tests:
+  - vars:
+      payload: '{"invoice_id":"A1","vendor":"Beta"}'
+      expected: {invoice_id: A1, vendor: Acme}
+    assert:
+      - type: is-json
+        value: file://invoice.schema.json
+      - type: python
+        value: file://stickler_assert.py
+        config:
+          schema: file://invoice.schema.json
+```
+
+Promptfoo 0.123.1 rejects unknown schema keywords by default. For this run,
+allow extension keywords so `is-json` can validate the standard constraints
+while Stickler reads the [comparison settings](../../Advanced/dynamic-models.md).
+This also relaxes unknown-keyword checks for other schemas in the run.
+
+```bash
+cp "$(python -m stickler_assert)" ./stickler_assert.py
+PROMPTFOO_PYTHON="$(command -v python)" PROMPTFOO_DISABLE_AJV_STRICT_MODE=true promptfoo eval
+promptfoo view
+```
+
+Look for `invoice_id` (1) and `vendor` (0) in the viewer's named metrics.
+Stickler returns 0.75 and passes at the default 0.7 threshold. Promptfoo
+averages this with the passing schema check (1), giving 0.875. Remove the
+`is-json` assertion for just the Stickler score. The adapter uses Stickler's
+model validation, which does not enforce every JSON Schema constraint.
+
+`namedScoreWeights` carries the field weights into Promptfoo. The assertion
+also copies field scores and F1 into component metadata for comparison runs.
+Invalid JSON and model validation failures score zero without field metrics.
+A missing schema or malformed reference raises an error so configuration
+mistakes are distinguishable from model failures.
+
+## Cost per row
+
+Prefer deterministic comparators. Promptfoo 0.123.1 starts Python for each
+assertion, so a local embedding model could reload on every row. On macOS
+arm64 with Python 3.12.15, ten sequential fresh processes per case gave
+median wall times of 22 ms for Python alone, 327 ms with `import stickler`,
+and 458 ms for Promptfoo's `wrapper.py` calling `get_assert` on this invoice
+(including JSON file I/O, excluding Node and provider time). These are
+separate measurements. Model-based comparators were not benchmarked.

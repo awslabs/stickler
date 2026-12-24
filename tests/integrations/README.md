@@ -61,3 +61,8 @@ time, in both the workflow and the command above. `git grep -n 1.6.0` finds the
 remaining references. The cutoff replaces the cooldown for strands-agents-evals,
 so a pin newer than the cutoff never resolves. The e2e checks the copied guard
 against the real evaluator on every case.
+
+## Promptfoo
+
+`test_promptfoo.py` exercises the standalone assertion and runs the guide
+with the echo provider when the `promptfoo` executable is on PATH.
