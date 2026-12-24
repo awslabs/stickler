@@ -498,3 +498,61 @@ class TestZeroFeedbackFieldSet:
         invalid_asked = _by_name(scorer(outputs={"amount": "n/a"}, expectations=asked))
         assert invalid_asked["stickler/queue"].value == 0.0
         assert invalid_asked["stickler/urgent"].value == 0.0
+
+        # Aliased decision field: a dict ground truth is keyed by
+        # alias, so reading it by field name reads "not asked" and the
+        # invalid row omits the field, inflating its mean (review on
+        # PR #822: 1.0 instead of 0.25).
+        class DecAliased(StructuredModel):
+            model_config = ConfigDict(alias_generator=to_camel)
+
+            ticket_queue: str | None = Choice(criteria=["billing", "sales"])
+            amount: float = ComparableField(alias="amount")
+
+        aliased = SticklerScorer(model=DecAliased)
+        asked_aliased = {"ticketQueue": "billing", "amount": 1.0}
+        not_asked_aliased = {"amount": 1.0}
+        for ground_truth in (asked_aliased, not_asked_aliased):
+            valid = aliased(outputs=ground_truth, expectations=ground_truth)
+            invalid = aliased(
+                outputs={"ticketQueue": "billing", "amount": "n/a"},
+                expectations=ground_truth,
+            )
+            assert [item.name for item in invalid] == [item.name for item in valid]
+        invalid_aliased = _by_name(
+            aliased(
+                outputs={"ticketQueue": "billing", "amount": "n/a"},
+                expectations=asked_aliased,
+            )
+        )
+        assert invalid_aliased["stickler/ticket_queue"].value == 0.0
+
+
+class TestReservedFieldNames:
+    """A field named like a derived metric would blend two means."""
+
+    @pytest.mark.parametrize("field", ["overall", "precision", "recall", "f1"])
+    def test_reserved_field_name_rejected_at_construction(self, field):
+        model = type(
+            "Collide",
+            (BaseModel,),
+            {"__annotations__": {field: float, "amount": float}},
+        )
+        with pytest.raises(ValueError, match=field):
+            SticklerScorer(model=model)
+
+    def test_alias_workaround_scores_field_and_derived_separately(self):
+        class Review(BaseModel):
+            overall_rating: str = Field(alias="overall")
+            title: str
+
+        scorer = SticklerScorer(model=Review)
+        feedback = _by_name(
+            scorer(
+                outputs={"overall": "zzzz", "title": "t"},
+                expectations={"overall": "good", "title": "t"},
+            )
+        )
+        assert feedback["stickler/overall_rating"].value == 0.0
+        assert feedback["stickler/title"].value == 1.0
+        assert feedback["stickler/overall"].value == pytest.approx(0.5)

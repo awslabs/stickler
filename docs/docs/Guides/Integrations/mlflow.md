@@ -97,6 +97,10 @@ above.
 - **`SecretStr` fields are not graded by value.** Both sides compare as
   the masked dump (`**********`), so a wrong secret scores 1.0. Do not
   rely on this scorer for credential fields.
+- **Reserved field names.** A top-level field named `overall`,
+  `precision`, `recall` or `f1` would collide with the derived metric
+  of the same name, so such models are rejected at construction.
+  Rename the field; a pydantic alias keeps the JSON name.
 - **Extra keys depend on model flavour.** Hallucinated keys in the
   prediction are counted against precision for a `StructuredModel` (or
   `extra="allow"`), but a plain pydantic model with the default

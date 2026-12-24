@@ -104,6 +104,24 @@ class SticklerScorer(Scorer):
     ) -> None:
         super().__init__(name=name, **kwargs)
         self._spec = eval_for(model, match_threshold=match_threshold)
+        # A field named like a derived metric would emit two Feedbacks
+        # with the same name, and MLflow would average the field score
+        # and the derived metric into one blended mean that is neither
+        # (review on PR #822). Reject rather than rename the derived
+        # metrics, whose names are the agreed shape (#372).
+        clash = {"overall", "precision", "recall", "f1"} & set(
+            self._spec.eval_model.model_fields
+        )
+        if clash:
+            raise ValueError(
+                f"model field(s) {', '.join(sorted(clash))} collide with "
+                "SticklerScorer's derived metric names "
+                "(overall/precision/recall/f1): their feedback would "
+                "share a name with the derived metric, and MLflow would "
+                "average the two into one blended mean. Rename the "
+                "field(s) -- a pydantic alias keeps the JSON name, e.g. "
+                "overall_rating: str = Field(alias='overall')."
+            )
         self._expectation_key = expectation_key
 
     def __call__(
@@ -194,8 +212,15 @@ class SticklerScorer(Scorer):
         (left out of evaluation since #810) out of both. Decision
         fields (Choice/Score/Noul) are reported only when the ground
         truth asked them -- a ``None`` or absent ground truth value
-        means not asked, and a valid row omits the field.
+        means not asked, and a valid row omits the field. The ground
+        truth is first built the way ``evaluate()`` builds it, so an
+        aliased decision field keyed by alias in a dict ground truth
+        still reads as asked (review on PR #822).
         """
+        try:
+            ground_truth = self._spec._coerce(ground_truth)
+        except (ValidationError, TypeError):
+            pass  # both invalid: the row scores 0 either way
         summary = f"prediction failed validation: {exc}"
         decisions = decision_fields(self._spec.source_cls)
         feedback = [
