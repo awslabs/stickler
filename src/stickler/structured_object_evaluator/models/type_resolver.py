@@ -5,9 +5,7 @@ enabling configuration-based type specification in model_from_json().
 """
 
 import re
-from typing import Any, Dict, List, Tuple, Type, Union, get_args, get_origin
-
-from .optional_annotation import is_union, union_args
+from typing import Any, Dict, List, Tuple, Type, Union
 
 
 class TypeResolver:
@@ -48,21 +46,6 @@ class TypeResolver:
         self._type_registry["structured_model"] = "structured_model"
         self._type_registry["list_structured_model"] = "list_structured_model"
         self._type_registry["optional_structured_model"] = "optional_structured_model"
-
-    def register_type(self, name: str, type_class: Type) -> None:
-        """Register a custom type.
-
-        Args:
-            name: String name for the type
-            type_class: Type class to register
-
-        Raises:
-            ValueError: If name is already registered
-        """
-        if name in self._type_registry:
-            raise ValueError(f"Type '{name}' is already registered")
-
-        self._type_registry[name] = type_class
 
     def resolve_type_string(self, type_string: str) -> Type:
         """Resolve a string type specification to a Python type.
@@ -204,104 +187,9 @@ class TypeResolver:
 
         return args
 
-    def is_optional_type(self, type_obj: Type) -> bool:
-        """Check if a type is Optional (Union with None).
-
-        Recognises every spelling: ``Optional[T]``, ``Union[T, None]`` and
-        ``T | None``.
-
-        Args:
-            type_obj: Type to check
-
-        Returns:
-            True if the type is Optional
-        """
-        return is_union(type_obj) and type(None) in get_args(type_obj)
-
-    def get_optional_inner_type(self, type_obj: Type) -> Type:
-        """Get the inner type from an Optional type.
-
-        Args:
-            type_obj: Optional type
-
-        Returns:
-            Inner type (the non-None type)
-
-        Raises:
-            ValueError: If type is not Optional
-        """
-        if not self.is_optional_type(type_obj):
-            raise ValueError(f"Type {type_obj} is not Optional")
-
-        args = union_args(type_obj)
-        if args:
-            return args[0]
-
-        raise ValueError(f"Could not find non-None type in {type_obj}")
-
-    def is_list_type(self, type_obj: Type) -> bool:
-        """Check if a type is a List type.
-
-        Args:
-            type_obj: Type to check
-
-        Returns:
-            True if the type is List
-        """
-        origin = get_origin(type_obj)
-        return origin is list or origin is List
-
-    def get_list_element_type(self, type_obj: Type) -> Type:
-        """Get the element type from a List type.
-
-        Args:
-            type_obj: List type
-
-        Returns:
-            Element type
-
-        Raises:
-            ValueError: If type is not a List
-        """
-        if not self.is_list_type(type_obj):
-            raise ValueError(f"Type {type_obj} is not a List")
-
-        args = get_args(type_obj)
-        if not args:
-            return Any  # Untyped list
-
-        return args[0]
-
-    def list_available_types(self) -> List[str]:
-        """List all available type names.
-
-        Returns:
-            List of registered type names
-        """
-        return list(self._type_registry.keys())
-
 
 # Global resolver instance
 _global_resolver = TypeResolver()
-
-
-def get_global_resolver() -> TypeResolver:
-    """Get the global type resolver instance.
-
-    Returns:
-        Global TypeResolver instance
-    """
-    return _global_resolver
-
-
-def register_type(name: str, type_class: Type) -> None:
-    """Register a type in the global resolver.
-
-    Args:
-        name: String name for the type
-        type_class: Type class to register
-    """
-    _global_resolver.register_type(name, type_class)
 
 
 def resolve_type_string(type_string: str) -> Type:
@@ -314,27 +202,3 @@ def resolve_type_string(type_string: str) -> Type:
         Resolved Python type
     """
     return _global_resolver.resolve_type_string(type_string)
-
-
-def is_optional_type(type_obj: Type) -> bool:
-    """Check if a type is Optional using the global resolver.
-
-    Args:
-        type_obj: Type to check
-
-    Returns:
-        True if the type is Optional
-    """
-    return _global_resolver.is_optional_type(type_obj)
-
-
-def is_list_type(type_obj: Type) -> bool:
-    """Check if a type is a List using the global resolver.
-
-    Args:
-        type_obj: Type to check
-
-    Returns:
-        True if the type is List
-    """
-    return _global_resolver.is_list_type(type_obj)

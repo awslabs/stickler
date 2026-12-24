@@ -6,13 +6,51 @@ title: Confidence Evaluation
 
 How to evaluate whether your model's confidence scores are trustworthy, using Stickler's pluggable confidence metrics.
 
+## Rich Value Pattern
+
+Predictions carry confidence via the Rich Value Pattern. Any JSON dict with a `"_value"` key is a rich value. Confidence is optional metadata:
+
+```json
+{
+  "invoice_id": {"_value": "INV-001", "_confidence": 0.97},
+  "vendor": {"_value": "Acme Corp"},
+  "total": 1247.50
+}
+```
+
+Build predictions with `Model.from_json(data)` so Stickler unwraps rich values and records `_confidence`. Passing a rich-value dict directly to `Model(**data)` raises `ValidationError`, and constructing `Model(**data)` with plain values gives AUROC `None` and coverage `0.0`. Fields without `_confidence` are skipped by the confidence module but still compared normally.
+
 ## Quick Start
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import BulkStructuredModelEvaluator
+from stickler import ComparableField, ExactComparator, LevenshteinComparator, StructuredModel
+from stickler import BulkStructuredModelEvaluator
 from stickler.structured_object_evaluator.models.confidence import (
-    AUROCMetric, BrierScoreMetric, ECEMetric, ErrorCaptureAtBudgetMetric,
+    AUROCMetric, BrierScoreMetric, ErrorCaptureAtBudgetMetric,
 )
+
+
+class Invoice(StructuredModel):
+    invoice_id: str = ComparableField(comparator=ExactComparator(), threshold=1.0)
+    vendor: str = ComparableField(comparator=LevenshteinComparator(), threshold=0.8)
+
+
+dataset = [
+    (
+        Invoice(invoice_id="INV-001", vendor="Acme Corp"),
+        Invoice.from_json({
+            "invoice_id": {"_value": "INV-001", "_confidence": 0.97},
+            "vendor": {"_value": "Acme Corp", "_confidence": 0.92},
+        }),
+    ),
+    (
+        Invoice(invoice_id="INV-002", vendor="Globex Inc"),
+        Invoice.from_json({
+            "invoice_id": {"_value": "INV-999", "_confidence": 0.35},
+            "vendor": {"_value": "Globex", "_confidence": 0.45},
+        }),
+    ),
+]
 
 evaluator = BulkStructuredModelEvaluator(
     target_schema=Invoice,
@@ -20,7 +58,7 @@ evaluator = BulkStructuredModelEvaluator(
         AUROCMetric(),
         BrierScoreMetric(),
         ErrorCaptureAtBudgetMetric(budgets=[0.10, 0.30, 0.50]),
-    ]
+    ],
 )
 
 for gt, pred in dataset:
@@ -41,24 +79,12 @@ for budget, data in ecab["budgets"].items():
 print(results.confidence_metrics["coverage"])
 ```
 
-## Rich Value Pattern
-
-Predictions carry confidence via the Rich Value Pattern. Any JSON dict with a `"_value"` key is a rich value. Confidence is optional metadata:
-
-```json
-{
-  "invoice_id": {"_value": "INV-001", "_confidence": 0.97},
-  "vendor": {"_value": "Acme Corp"},
-  "total": 1247.50
-}
-```
-
-`from_json()` unwraps rich values automatically. Fields without confidence are skipped by the confidence module but still compared normally.
+For one document, `compare_with(add_confidence_metrics=True)` gives the same keys and warns that one document is only a sanity check.
 
 ## Available Metrics
 
-| Metric | What it measures | Key output |
-|--------|-----------------|------------|
+| Metric | What it measures | Illustrative key output |
+|--------|-----------------|-------------------------|
 | `AUROCMetric` | Can confidence separate correct from incorrect? | `{"value": 0.85}` |
 | `BrierScoreMetric` | Mean squared calibration error | `{"value": 0.12}` |
 | `ECEMetric` | Expected calibration error with bin data | `{"value": 0.08, "bins": [...]}` |
@@ -66,9 +92,9 @@ Predictions carry confidence via the Rich Value Pattern. Any JSON dict with a `"
 
 ## Error Capture at Review Budget
 
-The business metric. Sort fields by confidence (lowest first), review the bottom X%, count errors found:
+The business metric. Sort fields by confidence (lowest first), review the bottom X%, and count errors found (illustrative output):
 
-```
+```text
 Review 10% of data: catch 55% of errors (5.5x vs random)
 Review 30% of data: catch 89% of errors (3.0x vs random)
 Review 50% of data: catch 97% of errors (1.9x vs random)
@@ -94,12 +120,12 @@ Not every field has confidence. Coverage tells you how much of your data is bein
 
 ```python
 cov = results.confidence_metrics["coverage"]
-# {"fields_with_confidence": 200, "fields_total": 400, "ratio": 0.5}
+# Illustrative: {"fields_with_confidence": 200, "fields_total": 400, "ratio": 0.5}
 ```
 
 ## Adding Custom Metrics
 
-Subclass `ConfidenceMetric`:
+Subclass `ConfidenceMetric` (see [Confidence Metrics (Advanced)](../../Advanced/confidence-metrics.md#adding-custom-metrics) for the full reference):
 
 ```python
 from typing import Any, Dict
@@ -128,19 +154,39 @@ See [Bulk Evaluation: Map/Reduce](bulk-evaluation.md#mapreduce-single-doc-compar
 
 ## Silencing the legacy AUROC deprecation warning
 
-The legacy single-document `auroc_confidence_metric` result key emits a `DeprecationWarning` to point callers at the structured `confidence_metrics["overall"]["auroc"]["value"]` shape. If you've already migrated and want to silence the warning until it's removed, target it by module:
+`compare_with(add_confidence_metrics=True)` also writes a legacy `auroc_confidence_metric` key and emits a `DeprecationWarning`, whether or not you read that key. Read `confidence_metrics["overall"]["auroc"]["value"]` instead, and silence the warning by its message:
 
 ```python
 import warnings
 
 warnings.filterwarnings(
     "ignore",
+    message="The 'auroc_confidence_metric' result key is deprecated",
     category=DeprecationWarning,
-    module="stickler.structured_object_evaluator.models.comparison_engine",
 )
 ```
 
-This is scoped to the comparison engine, so unrelated `DeprecationWarning`s from other libraries (or other parts of stickler) still surface.
+Under pytest, a `warnings.filterwarnings(...)` call at module import time is overridden by pytest's per-test filters. Set the filter inside a test or a function-scoped fixture (pytest restores the filters after each test, so a session- or module-scoped fixture covers only the first test in its scope), or use the pytest configuration below (including the separate `UserWarning` filter explained next):
+
+```toml
+[tool.pytest.ini_options]
+filterwarnings = [
+    "ignore:The 'auroc_confidence_metric' result key is deprecated:DeprecationWarning",
+    "ignore:Single-document confidence metrics are a quick sanity check:UserWarning",
+]
+```
+
+The same call also emits a `UserWarning` ("Single-document confidence metrics are a quick sanity check..."). The AUROC Python filter above does not cover it; silence it with its own filter:
+
+```python
+warnings.filterwarnings(
+    "ignore",
+    message="Single-document confidence metrics are a quick sanity check",
+    category=UserWarning,
+)
+```
+
+Filtering by message keeps unrelated `DeprecationWarning`s from other libraries (or other parts of stickler) visible.
 
 ## Further Reading
 

@@ -10,7 +10,7 @@ Stickler uses specialized comparators for different data types: exact matching f
 
 Consider an invoice extraction agent that perfectly captures shipment numbers (which must be exact or packages get routed to the wrong warehouse) but sometimes garbles driver notes like "delivered to front door" vs "left at entrance." Those note variations don't affect logistics operations at all. Traditional evaluation treats both error types identically and reports your agent as "95% accurate" without telling you if that 5% error rate matters. Stickler tells you exactly where the errors are and whether they're actually problems.
 
-Whether you're extracting data from documents, performing ETL transformations, evaluating ML model outputs such as [3D detections or decision models](#use-cases), or simply trying to diff complex JSON structures, Stickler transforms evaluation from a technical afterthought into a business-aligned decision tool.
+Whether you're extracting data from documents, performing ETL transformations, evaluating ML model outputs such as [decision models](#use-cases), or simply trying to diff complex JSON structures, Stickler transforms evaluation from a technical afterthought into a business-aligned decision tool.
 
 ## Installation
 ```bash
@@ -39,11 +39,14 @@ import stickler
 
 result = stickler.evaluate(ground_truth, prediction)   # two ordinary Pydantic instances
 
-print(result.overall_score, result.f1, result.field_scores)
+print(result)             # verdict, what failed and why, every field
+result.failures           # each wrong value: expected, predicted, reason
+result["total"].f1        # one field, by path
+result.model_dump_json()  # save it; EvalResult.model_validate_json() loads it back
 print(result.explain())   # per-field: comparator, threshold, weight, and why
 ```
 
-See the [Ultra Quick Start](https://awslabs.github.io/stickler/Getting-Started/ultra-quick-start/) for the full walkthrough.
+See the [Ultra Quick Start](https://awslabs.github.io/stickler/Getting-Started/ultra-quick-start/) for the full walkthrough and [Result Objects](https://awslabs.github.io/stickler/API-Reference/results/) for every attribute.
 
 This is one of two independent configuration paths, not the first rung of one ladder. It takes a live Pydantic class; the [JSON Schema path](#json-schema-extensions-x-aws-stickler--complete-reference) below takes a schema dict, reads structure rather than field names, and uses different thresholds. Neither accepts the other's input — `stickler.evaluate` cannot take a JSON Schema. [Choosing a Configuration Path](https://awslabs.github.io/stickler/Getting-Started/choosing-a-configuration-path/) compares them field by field and shows how far the two scores drift on the same data.
 
@@ -52,6 +55,7 @@ This is one of two independent configuration paths, not the first rung of one la
 ```python
 # pip install stickler-eval
 from typing import List
+import stickler
 from stickler import StructuredModel, ComparableField, ExactComparator, NumericComparator, LevenshteinComparator
 
 # Define your models
@@ -87,12 +91,15 @@ prediction_json = {
 # Construct from JSON and compare
 ground_truth = Invoice(**ground_truth_json)
 prediction = Invoice(**prediction_json)
-result = ground_truth.compare_with(prediction)
+result = stickler.evaluate(ground_truth, prediction)
 
-print(f"Overall Score: {result['overall_score']:.3f}")  # 0.979
-print(f"Shipment ID: {result['field_scores']['shipment_id']:.3f}")  # 1.000 - exact match
-print(f"Line Items: {result['field_scores']['line_items']:.3f}")  # 0.926 - Hungarian optimal matching
+print(f"Overall Score: {result.overall_score:.3f}")  # 0.979
+print(f"Shipment ID: {result.field_scores['shipment_id']:.3f}")  # 1.000 - exact match
+print(f"Line Items: {result.field_scores['line_items']:.3f}")  # 0.926 - Hungarian optimal matching
+print(result)  # verdict, what failed and why, every field
 ```
+
+`evaluate()` is the call to start with, for plain Pydantic models and `StructuredModel`s alike. For confidence metrics, bounding-box metrics, `recall_with_fd` or map/reduce, use `compare_with()`: see [Which call do I use?](https://awslabs.github.io/stickler/Guides/Evaluation/#which-call-do-i-use)
 
 ### Requirements
 - Python 3.10 or later
@@ -128,6 +135,7 @@ pytest tests/
 ### Static Model Definition
 
 ```python
+import stickler
 from stickler import StructuredModel, ComparableField, LevenshteinComparator, NumericComparator
 
 # Define your data structure
@@ -138,12 +146,15 @@ class Invoice(StructuredModel):
     )
     total: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01))
 
-# Compare objects
-result = ground_truth.compare_with(
-    prediction, evaluator_format=True, document_non_matches=True
-)
+ground_truth = Invoice(invoice_number="INV-2024-001", total=1247.50)
+prediction = Invoice(invoice_number="INV-2024-001", total=1274.50)
 
-print(f"Overall Score: {result['overall']['anls_score']:.3f}")
+# Compare objects
+result = stickler.evaluate(ground_truth, prediction)
+
+print(f"Overall Score: {result.overall_score:.3f}")  # 0.500
+for row in result.failures:
+    print(row.expected_key, row.expected_value, row.actual_value)  # total 1247.5 1274.5
 ```
 
 ### Confidence Evaluation
@@ -168,7 +179,7 @@ print(result["confidence_metrics"]["overall"])   # {"auroc": {"value": ...}}
 print(result["confidence_metrics"]["coverage"])  # {"fields_with_confidence": 2, "fields_total": 2, "ratio": 1.0}
 
 # Bulk evaluation (recommended, dataset-level AUROC is statistically meaningful)
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import BulkStructuredModelEvaluator
+from stickler import BulkStructuredModelEvaluator
 from stickler.structured_object_evaluator.models.confidence import AUROCMetric, BrierScoreMetric, ECEMetric
 
 evaluator = BulkStructuredModelEvaluator(
@@ -186,6 +197,7 @@ print(results.confidence_metrics["overall"]["auroc"]["value"])
 Create models from JSON configuration for maximum flexibility:
 
 ```python
+import stickler
 from stickler import StructuredModel
 
 # Define model configuration
@@ -215,8 +227,8 @@ product1 = Product(name="Widget", price=29.99)
 product2 = Product(name="Gadget", price=29.99)
 
 # Full comparison capabilities
-result = product1.compare_with(product2)
-print(f"Similarity: {result['overall_score']:.2f}")
+result = stickler.evaluate(product1, product2)
+print(f"Similarity: {result.overall_score:.2f}")
 ```
 
 ### Complete JSON-to-Evaluation Workflow (New!)
@@ -238,7 +250,7 @@ ground_truth = Model(**data['ground_truth'])
 prediction = Model(**data['prediction'])
 
 # Evaluate - no Python object construction needed!
-result = ground_truth.compare_with(prediction)
+result = stickler.evaluate(ground_truth, prediction)
 ```
 
 **Benefits of JSON-Driven Approach:**
@@ -249,7 +261,7 @@ result = ground_truth.compare_with(prediction)
 - Production-ready JSON-based evaluation pipeline
 - Full Pydantic compatibility with comparison capabilities
 
-See [`examples/scripts/json_to_evaluation_demo.py`](examples/scripts/json_to_evaluation_demo.py) for a complete working example and [`docs/StructuredModel_Dynamic_Creation.md`](docs/StructuredModel_Dynamic_Creation.md) for comprehensive documentation.
+See [`examples/scripts/json_to_evaluation_demo.py`](examples/scripts/json_to_evaluation_demo.py) for a complete working example and [Dynamic Model Creation](https://awslabs.github.io/stickler/Advanced/dynamic-models/) for the full reference.
 
 ## JSON Schema Extensions: `x-aws-stickler-*` Complete Reference
 
@@ -285,7 +297,7 @@ Omitting it is safe but blunt. The fallback reads structure and never field name
 | `"ExactComparator"` | IDs, codes, booleans, exact matches | Returns 1.0 for exact match, 0.0 otherwise |
 | `"NumericComparator"` | Prices, quantities, measurements | Compares numbers with configurable tolerance |
 | `"AngleComparator"` | Heading, yaw, orientation | Matches when the shortest difference around the circle is within `max_angular_difference` |
-| `"FuzzyComparator"` | Flexible text, descriptions | Token-based fuzzy matching (order-independent) |
+| `"FuzzyComparator"` | Flexible text, descriptions | Fuzzy text matching. Word order matters by default; `"method": "token_sort_ratio"` or `"token_set_ratio"` ignores it |
 | `"SemanticComparator"` | Semantic similarity | Embedding-based comparison for meaning |
 | `"BERTComparator"` | Deep semantic understanding | BERT model for contextual similarity. Needs the `[bert]` extra |
 | `"LLMComparator"` | Complex semantic evaluation | LLM-powered comparison with reasoning. Needs the `[llm]` extra |
@@ -367,8 +379,8 @@ ValueError: Invalid threshold for field 'total_amount' of model 'Invoice': the f
 ```
 
 **How Threshold Works:**
-- Similarity score **≥ threshold** → Classified as **MATCH** (True Positive or True Negative)
-- Similarity score **< threshold** → Classified as **NO MATCH** (False Positive or False Negative)
+- Similarity score **≥ threshold** → Classified as **MATCH** (True Positive)
+- Similarity score **< threshold** → Classified as **NO MATCH** (False Discovery, which also counts as a False Positive)
 
 **Threshold Selection Guide:**
 
@@ -481,9 +493,9 @@ Relative importance of this field in aggregate scoring and weighted averages.
 
 **Type:** `boolean`  
 **Required:** No  
-**Default:** `true`, except `false` for a free-form `{"type": "object"}` or an array of them
+**Default:** `true`, except `false` for a free-form `{"type": "object"}`, an array of them, or an array of models
 
-Controls whether similarity scores below threshold are clipped to 0.0. Clipping is **on** for a scalar unless you turn it off, so a field scoring just under its threshold reports `0.0` rather than its raw similarity. A free-form object keeps the partial credit its comparator gives, such as `ANLSStarComparator`'s, unless you set `true`. The default `ExactComparator` scores it `0.0` or `1.0`, so clipping does not change it.
+Controls whether similarity scores below threshold are clipped to 0.0. Clipping is **on** for a scalar unless you turn it off, so a field scoring just under its threshold reports `0.0` rather than its raw similarity. A free-form object keeps the partial credit its comparator gives, such as `ANLSStarComparator`'s, unless you set `true`. The default `ExactComparator` scores it `0.0` or `1.0`, so clipping does not change it. Arrays of models also keep partial credit by default.
 
 **How Clipping Works:**
 - `true`: Scores below threshold are **set to 0.0** (hard cutoff)
@@ -644,8 +656,9 @@ Here's a production-ready invoice schema with all extensions:
 ### Using Your Schema
 
 ```python
-from stickler import StructuredModel
 import json
+import stickler
+from stickler import StructuredModel
 
 # Load schema
 with open('invoice_schema.json') as f:
@@ -678,12 +691,12 @@ prediction = Invoice(**{
 })
 
 # Compare
-result = ground_truth.compare_with(prediction)
+result = stickler.evaluate(ground_truth, prediction)
 
-print(f"Overall Score: {result['overall_score']:.3f}")  # 0.919
-print(f"Invoice ID: {result['field_scores']['invoice_id']:.3f}")  # 1.000 - exact
-print(f"Customer: {result['field_scores']['customer_name']:.3f}")  # 0.562 - below its 0.8 threshold, unclipped because clip is false
-print(f"Line Items: {result['field_scores']['line_items']:.3f}")  # 1.000 - reordered, still matched
+print(f"Overall Score: {result.overall_score:.3f}")  # 0.919
+print(f"Invoice ID: {result.field_scores['invoice_id']:.3f}")  # 1.000 - exact
+print(f"Customer: {result.field_scores['customer_name']:.3f}")  # 0.562 - below its 0.8 threshold, unclipped because clip is false
+print(f"Line Items: {result.field_scores['line_items']:.3f}")  # 1.000 - reordered, still matched
 ```
 
 ### Quick Reference
@@ -693,28 +706,10 @@ Every extension, its default, and the default threshold for each field position 
 ### Additional Resources
 
 - **Complete examples**: [`examples/scripts/json_schema_demo.py`](examples/scripts/json_schema_demo.py)
-- **Dynamic model creation**: [`docs/StructuredModel_Dynamic_Creation.md`](docs/StructuredModel_Dynamic_Creation.md)
+- **Dynamic model creation**: [Dynamic Model Creation](https://awslabs.github.io/stickler/Advanced/dynamic-models/)
 - **Comparator details**: [`src/stickler/comparators/Comparators.md`](src/stickler/comparators/Comparators.md)
 
 ## Use cases
-
-### Physical AI: 3D detection
-
-A detection benchmark counts an object predicted in the wrong place, or with the wrong class, as one miss plus one false alarm. By default Stickler still pairs it when the rest of the object agrees, so a regressed detector can read as a match. `ComparableField(required_match=True)` makes a field a veto when objects are paired in a list: a pair whose required field is below its threshold is excluded, and an object left with no allowed partner counts as a false negative or a false alarm, as a detector benchmark counts it.
-
-```python
-from stickler import ComparableField, ExactComparator, NumericComparator, StructuredModel
-
-class Det(StructuredModel):
-    cls: str = ComparableField(comparator=ExactComparator(), threshold=1.0, required_match=True)
-    x: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.5), required_match=True)
-    y: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.5), required_match=True)
-    z: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.5), required_match=True)
-```
-
-`PointDistanceComparator` scores 2D or 3D points by Euclidean distance, and `AngleComparator` scores headings by their shortest difference around the circle. A point field cannot be `required_match`, which accepts only `str`, `int`, `float` and `bool` fields, so a required position is separate float fields, as above.
-
-Notebook: [`Warehouse_3D_Detection_Regression.ipynb`](examples/notebooks/Warehouse_3D_Detection_Regression.ipynb) scores synthetic regressed predictions against real warehouse ground truth from NVIDIA Physical AI SmartSpaces. It shows a checkpoint that lost about 10% of people passing a CI gate under the default schema, and failing it under `required_match`. It runs on CPU in about 6 minutes, plus a 341 MB download.
 
 ### Decision models
 

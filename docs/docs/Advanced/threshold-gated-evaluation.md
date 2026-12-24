@@ -65,7 +65,13 @@ For each matched pair, compare the similarity score against `StructuredModel.mat
 ## Code Example
 
 ```python
-from stickler import StructuredModel, ComparableField, LevenshteinComparator, ExactComparator
+from stickler import (
+    ComparableField,
+    ExactComparator,
+    LevenshteinComparator,
+    NumericComparator,
+    StructuredModel,
+)
 from typing import List
 
 class Product(StructuredModel):
@@ -75,7 +81,9 @@ class Product(StructuredModel):
     name: str = ComparableField(
         comparator=LevenshteinComparator(), threshold=0.7, weight=2.0
     )
-    price: float = ComparableField(threshold=0.9, weight=1.0)
+    price: float = ComparableField(
+        comparator=NumericComparator(), threshold=0.9, weight=1.0
+    )
 
     match_threshold = 0.8  # Gates recursive evaluation
 
@@ -121,7 +129,7 @@ result = gt.compare_with(pred, include_confusion_matrix=True, document_non_match
 **GT:** `Product("PROD-002", "Mouse", 29.99)`
 **Pred:** `Product("PROD-002", "Different Product", 99.99)`
 
-- Similarity: `(3 * 1.0 + 2 * 0.118 + 1 * 0.8) / 6`, about `0.6725`
+- Similarity: `(3 * 1.0 + 2 * 0.118 + 1 * 0.0) / 6`, about `0.5392`
 - Classification: **FD**
 - No nested field analysis -- the objects are too dissimilar for field-level breakdown to be useful.
 
@@ -130,12 +138,12 @@ result = gt.compare_with(pred, include_confusion_matrix=True, document_non_match
 **GT:** `Product("PROD-003", "Cable", 14.99)`
 **Pred:** `Product("PROD-004", "New Product", 19.99)`
 
-- Similarity: `0.1333`
+- Similarity: `0.0`
 - Classification: **FD**, with no nested analysis
 
 Once `None` elements are removed, Hungarian matching pairs every item when both
 lists have the same length, so these two are paired even though they share
-almost nothing. An item is left unmatched only when one list is longer: without
+nothing. An item is left unmatched only when one list is longer: without
 `New Product` in Pred, `Cable` would be an **FN**, and without `Cable` in GT,
 `New Product` would be an **FA**.
 Neither is broken down into fields.
@@ -160,8 +168,8 @@ left out and scores rounded to four places:
   } } },
   "non_matches": [
     { "field_path": "products[0].name", "non_match_type": "false_discovery", "similarity_score": 0.4 },
-    { "field_path": "products[1]", "non_match_type": "false_discovery", "similarity_score": 0.6725 },
-    { "field_path": "products[2]", "non_match_type": "false_discovery", "similarity_score": 0.1333 }
+    { "field_path": "products[1]", "non_match_type": "false_discovery", "similarity_score": 0.5392 },
+    { "field_path": "products[2]", "non_match_type": "false_discovery", "similarity_score": 0.0 }
   ]
 }
 ```
@@ -194,34 +202,7 @@ Scores percolate upward from leaf fields to the top-level result using weighted 
 3. Clipped scores are multiplied by the field weight and summed.
 4. The overall similarity is `total_weighted_score / total_weight`.
 
-This gating is also why asking "did anything fail" reads both rollup nodes. A
-list item scoring below `match_threshold` is a spurious non-match: it is recorded
-as one `fd` on `overall` and is **not descended into**, so it contributes no leaf
-rows to `aggregate`. Reporting the leaves of an object already rejected as a
-whole would score something the comparison declared not comparable.
-
-```python
-clean = (
-    cm['aggregate']['fp'] + cm['aggregate']['fn'] == 0
-    and cm['overall']['fp'] + cm['overall']['fn'] == 0
-)
-```
-
-Read **both nodes**. That is the fix: the earlier version of this snippet summed
-`fd` on `aggregate` but took `fa` from `overall` only, so a value invented where the
-ground truth is null went unseen. Such a value is `fa` at that leaf and rolls into
-`aggregate`, while `overall` stays clean because the item still paired.
-
-`fa + fd` on a node would work just as well, since `FP = FA + FD` by construction.
-`fp` is preferred only because it is one term instead of two and cannot go stale if a
-class is ever added -- not because the classes are unsafe to read.
-
-So `match_threshold` is also the knob for how much leaf detail you get, for a
-**list item**. If you want a marginal item's leaves scored individually, lower it
-until that item qualifies as comparable. It does nothing for a single nested
-`StructuredModel` field, which is never gated and always reports its leaves; the
-field's own `threshold` decides that verdict. See
-[Aggregate Metrics](aggregate-metrics.md#which-node-answers-which-question).
+Counts exist at every node; see [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#which-node-answers-which-question).
 
 `overall_score` is the scalar summary, and `EvalResult.matched` from
 `stickler.evaluate()` is the object-level verdict
@@ -245,4 +226,4 @@ For the raw object similarity used by Hungarian matching, fields absent on both 
 - [Thresholds and Metrics](../Getting-Started/thresholds-and-metrics.md) -- the explainer: all four thresholds, precedence, the metrics glossary, and the zero-threshold trap
 - [Hungarian Matching](hungarian-matching.md) -- the assignment algorithm that produces pairings
 - [Classification Logic](classification-logic.md) -- full definitions of TP, FD, FA, FN, TN
-- [Aggregate Metrics](aggregate-metrics.md) -- how metrics roll up through the result tree
+- [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate) -- how metrics roll up through the result tree
