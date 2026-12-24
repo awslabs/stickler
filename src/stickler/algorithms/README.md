@@ -1,15 +1,23 @@
 # `stickler.algorithms`: optimal assignment between two lists
 
-One module, one public class. `HungarianMatcher` pairs the items of two lists so
+One public class. `HungarianMatcher` pairs the items of two lists so
 that the total similarity is as high as it can be, which is what lets a list
 field be scored without caring about order. Its internal callers are on
 the traditional evaluation path.
 
 **ANLS Star does not go through this class.** `trees/list_tree.py` calls
-`Munkres` itself in `ANLSList._hungarian` and turns the assignment into averaged
+the solver itself in `ANLSList._hungarian` and turns the assignment into averaged
 NLS scores rather than into the counts below, so nothing here reaches it. That
 is another face of [#135](https://github.com/awslabs/stickler/issues/135), the
 two parallel evaluation paths.
+
+**Both paths share one solver**, `solve_assignment()` in `assignment.py`: pure
+Python, no state between calls, so it is safe in threads and picks the same
+pairing on every install. The tests check it against SciPy. It returns the
+lowest total cost and knows nothing about thresholds. `_ranking_matrix()` in
+`hungarian.py` breaks ties before the solve, by a bonus too small to outrank a
+real difference in similarity. `ANLSList` favors exact matches the same way and
+breaks no other tie, so there element order can still decide.
 
 ```python
 from stickler.algorithms import HungarianMatcher

@@ -9,8 +9,8 @@ import traceback
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
-from munkres import Munkres, make_cost_matrix
 
+from stickler.algorithms.assignment import solve_assignment
 from stickler.comparators.base import BaseComparator
 from stickler.comparators.structured import StructuredModelComparator
 from stickler.utils.canonical import canonicalize_json
@@ -22,9 +22,6 @@ HUNGARIAN_SIZE_WARNING_THRESHOLD = 10000
 # Total weight of the tie-break, small enough not to outrank a real difference
 # between two assignments' similarity totals.
 _TIE_BREAK_WEIGHT = 1e-9
-
-# Global Munkres instance for optimization
-_MUNKRES = Munkres()
 
 
 class ScoreOutOfRangeError(ValueError):
@@ -300,11 +297,8 @@ class HungarianMatcher:
                                 pair_warnings[i, j] = held[:]
                         held.clear()
 
-            # Munkres does not terminate on an inf or nan cost, and a large finite
-            # one hangs it too: its search for the smallest cost starts at
-            # sys.maxsize, so a cost past that shrinks by at most sys.maxsize per
-            # pass. Reject anything outside 0.0..1.0 before the solve, with a
-            # little slack for float rounding.
+            # Reject anything outside 0.0..1.0 before the solve, with a little slack
+            # for float rounding: the tie-break and the counts assume that range.
             in_range = (similarity_matrix >= -1e-6) & (similarity_matrix <= 1.0 + 1e-6)
             if not in_range.all():
                 i, j = np.argwhere(~in_range)[0]
@@ -321,9 +315,7 @@ class HungarianMatcher:
 
             # Convert to cost matrix for the Hungarian algorithm
             # Cost is 1 - similarity (because Hungarian minimizes cost)
-            cost_matrix = make_cost_matrix(
-                self._ranking_matrix(similarity_matrix), lambda x: 1 - x
-            )
+            cost_matrix = (1 - self._ranking_matrix(similarity_matrix)).tolist()
 
             # an excluded pair costs more than every allowed assignment can sum
             # to, so the solver picks one only when no allowed pairing is left,
@@ -347,8 +339,8 @@ class HungarianMatcher:
             # Compute the optimal assignment
             matched_indices = [
                 pair
-                for pair in _MUNKRES.compute(cost_matrix)
-                if tuple(pair) not in excluded_pairs
+                for pair in solve_assignment(cost_matrix)
+                if pair not in excluded_pairs
             ]
 
             # Clean up to help with memory usage
@@ -366,7 +358,7 @@ class HungarianMatcher:
             raise
 
         for pair in matched_indices:
-            for emit in pair_warnings.get(tuple(pair), ()):
+            for emit in pair_warnings.get(pair, ()):
                 warn_if_kept(emit)
         return matched_indices, similarity_matrix
 

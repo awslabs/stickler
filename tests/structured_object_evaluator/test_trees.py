@@ -161,10 +161,8 @@ class TestANLSNone:
 class TestANLSListRejectsAScoreOutsideTheRange:
     """#684: the ANLS* solver must not be handed an inf, nan or large cost.
 
-    ``ANLSList`` runs Munkres itself, separately from ``HungarianMatcher`` (see
-    the ``algorithms`` README), so it needs its own guard before the solve. A
-    large finite cost hangs it too: Munkres shrinks the cost by at most
-    ``sys.maxsize`` per pass.
+    ``ANLSList`` calls the solver itself, separately from ``HungarianMatcher``
+    (see the ``algorithms`` README), so it needs its own guard before the solve.
     """
 
     @pytest.mark.parametrize("value", [float("inf"), float("nan"), 1e30])

@@ -7,6 +7,8 @@ from stickler.comparators.structured import StructuredModelComparator
 
 from .null_helper import NullHelper
 
+DEFAULT_MATCH_THRESHOLD = 0.7
+
 
 def _fails_required_match(gt_item: Any, pred_item: Any) -> bool:
     """Whether a required field vetoes this pair; False for a non-model item."""
@@ -16,11 +18,6 @@ def _fails_required_match(gt_item: Any, pred_item: Any) -> bool:
 
 class HungarianHelper:
     """Helper class for Hungarian matching operations with StructuredModel objects."""
-
-    def __init__(self):
-        self.hungarian = HungarianMatcher(
-            StructuredModelComparator(), is_pair_excluded=_fails_required_match
-        )
 
     def get_complete_matching_info(
         self, gt_list: List[Any], pred_list: List[Any]
@@ -60,8 +57,16 @@ class HungarianHelper:
                 "matched_pred_indices": set(),
             }
 
+        matcher = HungarianMatcher(
+            StructuredModelComparator(), is_pair_excluded=_fails_required_match
+        )
+        # The bar that classifies the pairs also breaks a tie between pairings.
+        matcher._tie_break_threshold = getattr(
+            type(gt_list[gt_present[0]]), "match_threshold", DEFAULT_MATCH_THRESHOLD
+        )
+
         # Single Hungarian algorithm call - this is the only expensive operation.
-        metrics = self.hungarian.calculate_metrics(
+        metrics = matcher.calculate_metrics(
             [gt_list[i] for i in gt_present], [pred_list[j] for j in pred_present]
         )
         matched_pairs = [
