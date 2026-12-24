@@ -123,13 +123,25 @@ Each release links to full notes on the
   recorded an error and left the document out. A string gave one row per
   character. Scores and counts do not change.
 - **Comparing documents with list fields from several threads is safe.** Every
-  comparison shared one assignment solver, and munkres 1.1.4 keeps its working
-  matrix on the solver. Threads overwrote each other's matrix, which raised
-  `IndexError` or `UnsolvableMatrix`, or rarely gave a wrong score with no
-  error. Every earlier release has this. The bulk evaluator records the
-  exception in `errors` and leaves the document out of its metrics, and Strands
-  Evals, whose `run_evaluations_async()` scores in threads, reports the case as
-  a score of 0. Results from a single thread do not change.
+  comparison shared one munkres solver, which kept its working matrix on
+  itself. Threads overwrote each other's matrix, which raised `IndexError` or
+  `UnsolvableMatrix`, or rarely gave a wrong score with no error. Every earlier
+  release has this. The bulk evaluator records the exception in `errors` and
+  leaves the document out of its metrics, and Strands Evals, whose
+  `run_evaluations_async()` scores in threads, reports the case as a score of 0.
+- **The same lists give the same counts on every install, and munkres is no
+  longer a dependency.** Stickler has its own assignment solver. A fresh
+  install could get munkres 3.0.0, a rewrite under the same name by a new
+  maintainer, which can pick a different one of two equally good pairings than
+  1.1.4 did. When pairings of a `List[StructuredModel]` tie on total
+  similarity, the one with more pairs meeting `match_threshold` now wins, then
+  the one where those pairs are more similar, as lists of values already did;
+  before, element order decided. Upgrade note: for such a list the score or the
+  counts can move, and so can bulk totals. The score of a dict field that holds
+  a list can move too, because its ties may now fall the other way; there
+  element order still decides. Lists without ties do not change. Matching long
+  lists that have little in common is much faster
+  ([#736](https://github.com/awslabs/stickler/issues/736)).
 - **Strict clustering keeps generated error IDs separate from real groups.**
   Upgrade note: scores may decrease when a correctly classified page has a
   group ID like `ERROR_ROW_0` that previously matched an error ID (#768).

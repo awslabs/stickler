@@ -201,10 +201,11 @@ class TestHungarianMatcher:
 
 
 # ── A score outside 0.0 to 1.0 must reach the solver as an error, never as a hang (#684) ──
-# munkres does not terminate on an inf or nan cost (nor on a very large one), so a comparator that breaks
-# the 0.0..1.0 contract used to leave compare_with() running forever. The guard
-# is checked before the solve, so the tests run under an alarm: a regression
-# shows up as a TimeoutError, not as a suite that never finishes.
+# A comparator that breaks the 0.0..1.0 contract used to leave compare_with()
+# running forever, because the solver of the time did not terminate on an inf,
+# nan or very large cost. The guard is checked before the solve. The tests run
+# under an alarm: a hang shows up as a TimeoutError, not as a suite that never
+# finishes.
 
 NON_FINITE = {
     "inf": float("inf"),
@@ -246,7 +247,7 @@ class OutOfRangeComparator:
 
 
 class TestOutOfRangeScoreNeverReachesTheSolver:
-    """#684: reject a score outside 0.0 to 1.0 before Munkres sees it."""
+    """#684: reject a score outside 0.0 to 1.0 before the solver sees it."""
 
     @pytest.mark.parametrize("name", sorted(NON_FINITE))
     def test_each_non_finite_value_raises_instead_of_hanging(self, name):
@@ -310,8 +311,7 @@ class TestOutOfRangeScoreNeverReachesTheSolver:
 
     @pytest.mark.parametrize("value", [1.5, -0.25, 1e30])
     def test_a_finite_score_outside_the_range_raises_too(self, value):
-        # A large finite score hangs munkres too, so the guard checks the
-        # documented range rather than finiteness alone.
+        # The guard checks the documented range rather than finiteness alone.
         @_with_timeout(5)
         def run():
             matcher = HungarianMatcher(comparator=OutOfRangeComparator(value))
@@ -358,8 +358,7 @@ class TestOutOfRangeScoreNeverReachesTheSolver:
     @pytest.mark.parametrize("value", [1e30, 1e40, 1e300])
     def test_the_issue_repro_with_a_large_finite_score_raises_promptly(self, value):
         # The issue's models with Weird returning a large finite value for a
-        # mismatch: on the previous head this was still running after 60 s,
-        # since Munkres shrinks the cost by at most sys.maxsize per pass.
+        # mismatch, which was still running after 60 s before the guard.
         @_with_timeout(5)
         def run():
             from stickler import ComparableField, StructuredModel
