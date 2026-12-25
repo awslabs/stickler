@@ -37,13 +37,15 @@ def test_weighted_fields(context, encode):
     assert grade["score"] == 0.75
     assert grade["namedScores"] == {"invoice_id": 1, "vendor": 0}
     assert grade["namedScoreWeights"] == {"invoice_id": 3, "vendor": 1}
-    assert grade["componentResults"][0]["metadata"] == grade["metadata"]
+    assert grade["metadata"]["fieldScores"] == grade["namedScores"]
     json.dumps(grade, allow_nan=False)
 
 
 def test_exact_id_and_threshold(context):
     assert get_assert(REFERENCE, context)["score"] == 1
-    assert get_assert(dict(REFERENCE, invoice_id="A2"), context)["score"] == 0.25
+    wrong = get_assert(dict(REFERENCE, invoice_id="A2"), context)
+    assert wrong["score"] == 0.25
+    assert wrong["pass"] is False
     assert (
         get_assert(dict(REFERENCE, vendor="Acma"), context)["namedScores"]["vendor"]
         == 0
@@ -58,7 +60,7 @@ def test_bad_output_fails_without_echoing_input(context, bad):
     assert "A1" not in grade["reason"]
     assert grade["namedScores"] == {"invoice_id": 0, "vendor": 0}
     assert grade["namedScoreWeights"] == {"invoice_id": 3, "vendor": 1}
-    assert grade["componentResults"][0]["metadata"] == grade["metadata"]
+    assert grade["metadata"]["fieldScores"] == grade["namedScores"]
 
 
 def test_bad_reference_is_not_a_model_failure(context):
@@ -73,15 +75,14 @@ def test_missing_schema(context):
         get_assert(REFERENCE, context)
 
 
-@pytest.mark.skipif(not shutil.which("promptfoo"), reason="Promptfoo CLI not installed")
-def test_promptfoo_metrics(tmp_path):
+def run_promptfoo(tmp_path, schema, config):
+    if not shutil.which("promptfoo"):
+        pytest.skip("Promptfoo CLI not installed")
     project = tmp_path / "project"
     project.mkdir()
     shutil.copy(ASSERTION, project)
-    (project / "invoice.schema.json").write_text(example("json"))
-    config = example("yaml")
-    invalid = config.split("tests:\n")[1].replace(',"vendor":"Beta"', "")
-    (project / "promptfooconfig.yaml").write_text(config + invalid)
+    (project / "invoice.schema.json").write_text(json.dumps(schema))
+    (project / "promptfooconfig.yaml").write_text(config)
     run = subprocess.run(
         [
             "promptfoo",
@@ -107,10 +108,22 @@ def test_promptfoo_metrics(tmp_path):
     )
     results = json.loads((tmp_path / "result.json").read_text())["results"]
     assert run.returncode == 100  # One intentional assertion failure.
+    return results
+
+
+def test_promptfoo_metrics(tmp_path):
+    config = example("yaml")
+    invalid = config.split("tests:\n")[1].replace(',"vendor":"Beta"', "")
+    results = run_promptfoo(tmp_path, json.loads(example("json")), config + invalid)
     rows = sorted(results["results"], key=lambda row: row["testIdx"])
     grade, failed = [row["gradingResult"] for row in rows]
     assert failed["pass"] is False
     assert failed["namedScores"] == {"invoice_id": 0, "vendor": 0}
+    assert len(grade["componentResults"]) == 2
+    component = next(
+        c for c in grade["componentResults"] if c["assertion"]["type"] == "python"
+    )
+    assert component["metadata"]["fieldScores"] == grade["namedScores"]
     assert grade["score"] == 0.875
     assert grade["namedScores"] == {"invoice_id": 1, "vendor": 0}
     assert grade["namedScoreWeights"] == {"invoice_id": 3, "vendor": 1}
@@ -196,3 +209,65 @@ def test_schema_is_relative_to_assertion(tmp_path, monkeypatch, context, absolut
     (tmp_path / path.name).write_text("invalid shadow file")
     context["config"]["schema"] = "file://" + str(path if absolute else path.name)
     assert runpy.run_path(str(script))["get_assert"](REFERENCE, context)["score"] == 1
+
+
+@pytest.fixture
+def sparse():
+    schema = {
+        "type": "object",
+        "properties": {f"f{i}": {"type": "string"} for i in range(10)},
+    }
+    return {
+        "config": {"schema": schema},
+        "vars": {"expected": {"f0": "ACME", "f1": "42"}},
+    }
+
+
+def test_sparse_prediction_needs_recall(sparse):
+    grade = get_assert({}, sparse)
+    assert grade["score"] == 0.8
+    assert grade["metadata"]["f1"] == 0
+    assert grade["pass"] is False
+    partial = {"f0": "ACME"}
+    assert get_assert(partial, sparse)["pass"] is False
+    sparse["config"]["schema"]["x-aws-stickler-match-threshold"] = 0.5
+    assert get_assert(partial, sparse)["pass"] is True
+
+
+def test_empty_reference_rejects_false_alarms(sparse):
+    sparse["vars"]["expected"] = {}
+    assert get_assert({}, sparse)["pass"] is True
+    assert get_assert({"f1": "extra"}, sparse)["pass"] is False
+
+
+def test_promptfoo_sparse_exit(tmp_path, sparse):
+    config = (
+        example("yaml")
+        .replace('{"invoice_id":"A1","vendor":"Beta"}', "{}")
+        .replace("{invoice_id: A1, vendor: Acme}", '{f0: ACME, f1: "42"}')
+    )
+    results = run_promptfoo(tmp_path, sparse["config"]["schema"], config)
+    grade = results["results"][0]["gradingResult"]
+    assert grade["pass"] is False
+    assert grade["score"] == 0.9
+    assert results["prompts"][0]["metrics"]["assertPassCount"] == 1
+    assert results["prompts"][0]["metrics"]["assertFailCount"] == 1
+
+
+@pytest.mark.parametrize("use_ref", [True, False])
+def test_nested_dotted_property(use_ref):
+    child = {
+        "type": "object",
+        "properties": {"a.b": {"type": "string"}},
+        "required": ["a.b"],
+    }
+    schema = {"type": "object", "properties": {}}
+    if use_ref:
+        schema["$defs"] = {"Child": child}
+        schema["properties"]["v"] = {"$ref": "#/$defs/Child"}
+    else:
+        schema["properties"]["v"] = {"anyOf": [child, {"type": "null"}]}
+    expected = {"v": {"a.b": "x"}}
+    context = {"config": {"schema": schema}, "vars": {"expected": expected}}
+    assert get_assert(expected, context)["score"] == 1
+    assert get_assert({"v": {"a.b": "y"}}, context)["score"] == 0

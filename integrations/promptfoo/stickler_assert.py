@@ -32,17 +32,41 @@ def _schema(node):
         }
         if "required" in node:
             result["required"] = [_key(k) for k in node["required"]]
+    for group in ("$defs", "definitions"):
+        if group in node:
+            result[group] = {k: _schema(v) for k, v in node[group].items()}
+    if "anyOf" in node:
+        result["anyOf"] = [_schema(branch) for branch in node["anyOf"]]
     if "items" in node:
         result["items"] = _schema(node["items"])
     return result
 
 
-def _values(value, schema):
+def _values(value, schema, root=None):
+    if root is None:
+        root = schema
+    if not isinstance(schema, dict):
+        return value
+    # Follow nullable objects and local definitions without changing keys
+    # inside arbitrary JSON dictionaries.
+    if "anyOf" in schema:
+        choices = [
+            s
+            for s in schema["anyOf"]
+            if isinstance(s, dict) and s.get("type") != "null"
+        ]
+        if len(choices) == 1:
+            schema = choices[0]
+    ref = schema.get("$ref", "")
+    if ref.startswith(("#/$defs/", "#/definitions/")):
+        _, group, name = ref.split("/", 2)
+        schema = root[group][name.replace("~1", "/").replace("~0", "~")]
+
     if isinstance(value, list) and isinstance(schema.get("items"), dict):
-        return [_values(item, schema["items"]) for item in value]
+        return [_values(item, schema["items"], root) for item in value]
     if isinstance(value, dict) and "properties" in schema:
         fields = schema["properties"]
-        return {_key(k): _values(v, fields.get(k, {})) for k, v in value.items()}
+        return {_key(k): _values(v, fields.get(k, {}), root) for k, v in value.items()}
     return value
 
 
@@ -74,20 +98,30 @@ def get_assert(output, context):
         result = spec.evaluate(expected, actual)
         scores = {names[k]: value for k, value in result.field_scores.items()}
         weights = {names[k]: result[k].weight for k in result.field_scores}
-        passed, score, f1 = result.matched, result.overall_score, result.f1
+        score, f1 = result.overall_score, result.f1
+        # Optional fields absent on both sides can inflate similarity.
+        counts = result.overall
+        findable = counts.tp + counts.fn + counts.fd
+        covered = (
+            result.recall is not None and result.recall >= result.match_threshold
+            if findable
+            else counts.fa == 0
+        )
+        passed = result.matched and covered
         reason = f"Stickler similarity {score:.3f}"
 
-    grade = {
+        if findable and result.recall is not None:
+            reason += f", recall {result.recall:.3f}"
+        elif counts.fa:
+            reason += ", unexpected values for an empty reference"
+
+    return {
         "pass": passed,
         "score": score,
         "reason": reason,
         "metadata": {"fieldScores": scores, "f1": f1},
-    }
-    return {
-        **grade,
         "namedScores": scores,
         "namedScoreWeights": weights,
-        "componentResults": [grade],
     }
 
 

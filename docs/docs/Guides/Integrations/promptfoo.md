@@ -26,7 +26,9 @@ times the vendor's weight. Vendor similarities below 0.9 score zero.
 
 Save as `promptfooconfig.yaml`. Replace `echo` and the prompt for a real provider.
 Keep the reference in `vars.expected`. The assertion accepts a JSON object or
-JSON text for both the reference and the provider response.
+JSON text for both the reference and the provider response. Quote dates in
+YAML, for example `expected: {d: "2024-03-15"}`. An unquoted date can reach
+Python as an empty object.
 
 ```yaml
 providers: [echo]
@@ -62,8 +64,19 @@ averages this with the passing schema check (1), giving 0.875. Remove the
 `is-json` assertion for just the Stickler score. The adapter uses Stickler's
 model validation, which does not enforce every JSON Schema constraint.
 
-`namedScoreWeights` carries the field weights into Promptfoo. The assertion
-also copies field scores and F1 into component metadata for comparison runs.
+## How a row passes
+
+Both similarity and recall must reach the model's match threshold (default
+0.7). When the reference has no values to find, the similarity check still
+applies and any false alarm fails the row.
+
+For example, with ten optional fields and two populated reference values,
+an empty prediction can score 0.8 from the eight fields absent on both sides.
+Recall is zero, so the assertion fails even though the score stays 0.8.
+See [sparse objects](../../Getting-Started/thresholds-and-metrics.md#sparse-objects).
+
+`namedScoreWeights` carries the field weights into Promptfoo. Promptfoo stores
+the assertion's field scores and F1 in its component metadata automatically.
 Invalid JSON or an output that fails model validation gives every field zero
 with its configured weight. This keeps failed rows in metric averages.
 Literal field names such as `_id` and `customer.name` remain separate metrics.
