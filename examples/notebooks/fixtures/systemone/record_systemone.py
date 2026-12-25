@@ -38,6 +38,7 @@ import ipaddress
 import json
 import os
 import pathlib
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -64,10 +65,26 @@ def _is_loopback_host(host):
         return False  # not an IP literal, and not "localhost"
 
 
+_HOST_RE = re.compile(r"(?:\[([^\[\]]+)\]|([^:@\[\]]+))(?::\d+)?")
+
+
 def url_safe_for_key(url):
-    """Whether an API key may be sent to ``url``: https, or a loopback host on any scheme."""
-    parsed = urllib.parse.urlsplit(url)
-    return parsed.scheme == "https" or _is_loopback_host(parsed.hostname)
+    """Whether an API key may be sent to ``url``: https, or a loopback host on any scheme.
+
+    Reads the host ``urllib.request.Request`` will actually connect to, not
+    ``urlsplit(url).hostname``: on some supported Python versions the two
+    disagree for a host like ``[::1].evil.example``, where ``urlsplit`` stops
+    at the closing bracket and reports ``::1`` while urllib looks up the whole
+    name in DNS and connects to whatever it resolves to (#733).
+    """
+    try:
+        if urllib.parse.urlsplit(url).scheme == "https":
+            return True
+        host = urllib.request.Request(url).host or ""
+    except ValueError:
+        return False  # malformed URL: not confirmed safe, so refuse
+    match = _HOST_RE.fullmatch(host)
+    return bool(match) and _is_loopback_host((match[1] or match[2]).lower())
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -79,9 +96,6 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_OPENER = urllib.request.build_opener(_NoRedirectHandler)
-
-
 def post(url, body, timeout, api_key):
     headers = {"content-type": "application/json"}
     if api_key:
@@ -91,10 +105,20 @@ def post(url, body, timeout, api_key):
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(), headers=headers, method="POST"
     )
+    # Built per call, not at import, so HTTP_PROXY set after import still takes effect
+    # (and so a test can set it first). The http entry is dropped: urllib does not
+    # exempt a loopback URL from it, so a request this function approved as safe would
+    # otherwise still go to the proxy in plaintext (#733). https/no_proxy are unaffected.
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler(
+            {scheme: proxy for scheme, proxy in urllib.request.getproxies().items() if scheme != "http"}
+        ),
+        _NoRedirectHandler,
+    )
     # The scheme is checked above, so B310's file:// risk does not apply. Redirects
     # are not followed (_NoRedirectHandler), so a response cannot retarget the request.
     # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-    with _OPENER.open(req, timeout=timeout) as resp:  # nosec B310
+    with opener.open(req, timeout=timeout) as resp:  # nosec B310
         return json.loads(resp.read().decode())
 
 

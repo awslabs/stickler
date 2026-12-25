@@ -123,6 +123,12 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`examples/notebooks/fixtures/systemone/record_systemone.py` no longer leaks
+  `TYPESAFE_API_KEY` in plaintext.** With a key set, the script now refuses to
+  start unless `--url` is `https://` or a loopback host (exit code 4), never
+  follows a redirect (which would resend the key to whatever host and scheme
+  the response names), and no longer hands the key to an `HTTP_PROXY`
+  ([#733](https://github.com/awslabs/stickler/issues/733)).
 - **`evaluate_dataframe()` records rows that fail to parse or validate.** A bad
   row was skipped silently, with no entry in `errors`, no `fn`, and a message
   only with `verbose=True`, so metrics were computed over fewer documents than
