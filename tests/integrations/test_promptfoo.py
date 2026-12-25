@@ -271,3 +271,60 @@ def test_nested_dotted_property(use_ref):
     context = {"config": {"schema": schema}, "vars": {"expected": expected}}
     assert get_assert(expected, context)["score"] == 1
     assert get_assert({"v": {"a.b": "y"}}, context)["score"] == 0
+
+
+def test_sparse_all_wrong_values_fail(sparse):
+    grade = get_assert({"f0": "xxxx", "f1": "00"}, sparse)
+    assert grade["score"] == 0.8
+    assert grade["pass"] is False
+
+
+@pytest.mark.parametrize("key", ["_id", "a.b"])
+@pytest.mark.parametrize("required", [False, True])
+@pytest.mark.parametrize(
+    "form", ["allOf", "oneOf", "anyOf", "chain", "nullable", "pointer"]
+)
+def test_wrapped_customer_values(form, required, key):
+    customer = {"type": "object", "properties": {key: {"type": "string"}}}
+    if required:
+        customer["required"] = [key]
+    definitions = {"Customer": customer}
+    ref = {"$ref": "#/$defs/Customer"}
+    if form == "chain":
+        definitions["Alias"] = ref
+        field = {"$ref": "#/$defs/Alias"}
+    elif form == "nullable":
+        definitions["Alias"] = {"anyOf": [ref, {"type": "null"}]}
+        field = {"$ref": "#/$defs/Alias"}
+    elif form == "pointer":
+        definitions["P"] = {"type": "object", "properties": {"k": customer}}
+        field = {"$ref": "#/$defs/P/properties/k"}
+    else:
+        field = {form: [ref]}
+    schema = {"type": "object", "$defs": definitions, "properties": {"customer": field}}
+    expected = {"customer": {key: "C-1001"}}
+    context = {"config": {"schema": schema}, "vars": {"expected": expected}}
+    wrong = get_assert({"customer": {key: "WRONG"}}, context)
+    assert wrong["namedScores"] == {"customer": 0}
+    assert wrong["pass"] is False
+    assert get_assert(expected, context)["namedScores"] == {"customer": 1}
+
+
+def test_promptfoo_optional_customer_id(tmp_path):
+    schema = {
+        "type": "object",
+        "properties": {"customer": {"allOf": [{"$ref": "#/$defs/Customer"}]}},
+        "$defs": {
+            "Customer": {"type": "object", "properties": {"_id": {"type": "string"}}}
+        },
+    }
+    config = (
+        example("yaml")
+        .replace('{"invoice_id":"A1","vendor":"Beta"}', '{"customer":{"_id":"WRONG"}}')
+        .replace("{invoice_id: A1, vendor: Acme}", "{customer: {_id: C-1001}}")
+    )
+    results = run_promptfoo(tmp_path, schema, config)
+    grade = results["results"][0]["gradingResult"]
+    assert grade["pass"] is False
+    assert grade["namedScores"] == {"customer": 0}
+    assert results["prompts"][0]["metrics"]["assertPassCount"] == 1

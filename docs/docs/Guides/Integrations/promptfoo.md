@@ -73,6 +73,10 @@ applies and any false alarm fails the row.
 For example, with ten optional fields and two populated reference values,
 an empty prediction can score 0.8 from the eight fields absent on both sides.
 Recall is zero, so the assertion fails even though the score stays 0.8.
+A missing value lowers recall. A wrong value lowers similarity but does
+not count as missing. For example, with 20 optional fields and five expected
+values, one correct and four completely wrong values can still pass with
+similarity 0.8 and recall 1.0. Check the named scores for critical fields.
 See [sparse objects](../../Getting-Started/thresholds-and-metrics.md#sparse-objects).
 
 `namedScoreWeights` carries the field weights into Promptfoo. Promptfoo stores
