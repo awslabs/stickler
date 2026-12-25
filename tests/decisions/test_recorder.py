@@ -89,6 +89,12 @@ def test_a_run_with_no_answers_fails(recorder, monkeypatch, tmp_path):
         # remote host (#733 review).
         ("http://[::1].evil.example/v1/systemone", False),
         ("http://[::1:8000/v1", False),  # malformed (unbalanced bracket): refuse, don't raise
+        ("http://LOCALHOST:8000/v1/systemone", True),  # hostnames are case-insensitive
+        ("http://[::ffff:127.0.0.1]:8000/v1/systemone", True),  # IPv4-mapped, still this machine
+        # Userinfo-style tricks must stay refused: the regex has no branch for
+        # "user@host", so a literal "@" anywhere in the host never matches it.
+        ("http://evil.example@127.0.0.1/v1/systemone", False),
+        ("http://127.0.0.1@evil.example/v1/systemone", False),
     ],
 )
 def test_url_safe_for_key(recorder, url, safe):
