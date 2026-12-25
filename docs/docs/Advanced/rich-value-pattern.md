@@ -78,7 +78,7 @@ Rich values work at any nesting depth. Paths use dot notation for nested objects
   "items": [
     {
       "product": {"_value": "Laptop", "_confidence": 0.89},
-      "price": {"_value": 1299.99, "_bbox": [0.3, 0.4, 0.5, 0.1]}
+      "price": {"_value": 1299.99, "_bbox": [0.3, 0.1, 0.5, 0.4]}
     }
   ]
 }
@@ -86,12 +86,12 @@ Rich values work at any nesting depth. Paths use dot notation for nested objects
 
 ```python
 pred.get_field_confidence("customer.address.street")  # 0.85
-pred.get_field_extras("items[0].price")               # {"_bbox": [0.3, 0.4, 0.5, 0.1]}
+pred.get_field_extras("items[0].price")               # {"_bbox": [0.3, 0.1, 0.5, 0.4]}
 ```
 
 ## Wrapping Null Values
 
-Rich values support explicit null predictions. This distinguishes "I predicted null" from "the field is missing entirely":
+Rich values support explicit null predictions on `Optional` fields:
 
 ```json
 {
@@ -99,7 +99,7 @@ Rich values support explicit null predictions. This distinguishes "I predicted n
 }
 ```
 
-The model field gets `None` as its value, and the confidence score is preserved.
+The field scores as `None`, the same as a missing field with no declared default. Unlike a missing field, it keeps its confidence, so confidence metrics and coverage treat it like any other predicted value.
 
 ## Value-Only Wrapping
 

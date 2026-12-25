@@ -471,6 +471,12 @@ Each release links to full notes on the
   AUROC measures whether confidence ranks right answers above wrong ones, and
   the page now points to `ECEMetric`'s bins to check calibration
   ([#491](https://github.com/awslabs/stickler/issues/491)).
+- Confidence Metrics no longer says `document_field_comparisons=True` is
+  required: `compare_with(add_confidence_metrics=True)` is enough. Rich Value
+  Pattern now says a wrapped null scores as `None` and keeps its confidence,
+  and its example `_bbox` follows the documented `[x1, y1, x2, y2]` order.
+  Confidence Evaluation no longer calls the Brier score a calibration error
+  ([#491](https://github.com/awslabs/stickler/issues/491)).
 - The README gives `false` as the default `x-aws-stickler-clip-under-threshold`
   for an array of models, as the Evaluation guide does. The README said `true`
   for that case. Scoring is unchanged
