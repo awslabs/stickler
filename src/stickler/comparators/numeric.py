@@ -695,12 +695,11 @@ class NumericComparator(BaseComparator):
             # slightly below Decimal("0.3"), which would fail an exact boundary.
             relative_tolerance = Decimal(str(self.relative_tolerance))
 
-            # Handle zero case
+            # When the reference is zero, scale relative difference by |num2|.
             if num1 == 0:
-                return abs(num2) <= relative_tolerance
-
-            # Calculate relative difference using num1 as base
-            relative_diff = abs(num1 - num2) / abs(num1)
+                relative_diff = abs(num2)
+            else:
+                relative_diff = abs(num1 - num2) / abs(num1)
             if relative_diff <= relative_tolerance:
                 return True
 

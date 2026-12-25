@@ -106,6 +106,16 @@ class TestNumericComparator:
         # Fails both tolerances
         assert self.combined_comparator.compare(100, 116) == 0.0
 
+    def test_zero_reference_with_combined_tolerances(self):
+        """Zero reference must still pass under absolute tolerance when relative fails (#857)."""
+        pairs = [(0, 4), (1, 5), (0, -5), (0, 6)]
+        for rel in (0, 0.1):
+            comparator = NumericComparator(
+                relative_tolerance=rel, absolute_tolerance=5
+            )
+            expected = [1.0, 1.0, 1.0, 0.0]
+            assert [comparator.compare(a, b) for a, b in pairs] == expected
+
     def test_binary_compare_match(self):
         """Test that binary_compare returns (1, 0) for match."""
         assert self.comparator.binary_compare("123", "123") == (1, 0)
