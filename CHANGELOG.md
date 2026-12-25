@@ -461,6 +461,15 @@ Each release links to full notes on the
   and `prediction_bboxes` maps from `compare_with()` now hold these boxes as
   built-in lists and numbers, so a run replayed from its JSONL scores them
   the same as `update()` did.
+- **`ErrorCaptureAtBudgetMetric` reviews the full budget when `n * budget` is
+  a whole number.** The number of fields reviewed was `int(n * budget)` on
+  floats, and the product can land just below a whole number: at budget `0.7`,
+  90 fields gave `62.99999999999999`, so 62 fields were reviewed, not 63. It
+  is now the floor of `n * budget` with the budget read as written. Upgrade
+  note: `fields_reviewed`, `errors_found`, `pct_errors_caught`,
+  `pct_errors_random` and `gain` can move by one field for budgets such as
+  `0.7`, `0.35` or `0.29` at some field counts. The default budgets (`0.1`,
+  `0.3`, `0.5`) give the same counts as before for up to a million fields.
 
 ### Documentation
 
