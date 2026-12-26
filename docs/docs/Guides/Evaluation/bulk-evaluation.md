@@ -149,16 +149,24 @@ It is off by default because memory and `get_state()` then grow with the number 
 
 ### Gate a run
 
-Check each document as it is scored, as in [Gate a build](../../API-Reference/results.md#recipes). `None` means the document raised or was rejected, and `compute().errors` lists it:
+Check each document as it is scored, with the same `gate()` as [Gate a build](../../API-Reference/results.md#recipes). `None` means the document raised or was rejected, and `compute().errors` lists it unless `elide_errors=True`:
 
 ```python
-must_be_right = {"invoice_id", "vendor"}
+def gate(document, must_be_right):
+    """True when the document matched and no path in must_be_right has an error."""
+    return document.matched and not any(
+        document[p].overall.fd + document[p].overall.fa + document[p].overall.fn
+        for p in must_be_right
+    )
+
+
+must_be_right = ["invoice_id", "vendor"]
 failed_docs = []
 
 evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
 for gt_model, pred_model, doc_id in dataset:
     document = evaluator.update(gt_model, pred_model, doc_id=doc_id)
-    if document is None or {row.schema_path for row in document.failures} & must_be_right:
+    if document is None or not gate(document, must_be_right):
         failed_docs.append(doc_id)
 
 print(failed_docs)

@@ -98,19 +98,31 @@ for row in result.failures:
 ```
 
 **Gate a build.** `matched` is a verdict on the average score, so check the fields that must be right
-yourself, by the `schema_path` of each failure. Name each list or nested object as well as its
-leaves: a missing object fails at its own path (`billing`), and an item that is missing, extra or
-below the list's match threshold fails at the list's path (`items`).
+yourself, by counting the errors on each path. Name each list and nested object as well as its
+leaves: a missing item counts on the list (`items`), a missing object on its own path (`billing`),
+and a wrong value inside an object inside a list item does not yet get a row in `failures`.
 
 ```python
-must_be_right = {"vendor", "items", "items.description"}
-failed = {row.schema_path for row in result.failures}
-passed = result.matched and not failed & must_be_right  # False
+def gate(document, must_be_right):
+    """True when the document matched and no path in must_be_right has an error."""
+    return document.matched and not any(
+        document[p].overall.fd + document[p].overall.fa + document[p].overall.fn
+        for p in must_be_right
+    )
+
+
+must_be_right = ["vendor", "billing", "billing.city", "items", "items.description"]
+# With billing right, the only error left is the missing items[1].
+document = stickler.evaluate(expected, predicted.model_copy(update={"billing": expected.billing}))
+print(document.matched, gate(document, must_be_right))
 ```
 
-Do not gate on a field's `f1`. A field null on both sides counts as `tn`, so its f1 is 0.0 on a
-correct document, and a list leaf counts only matched items: here `items.description` has f1 1.0
-while `items[1]` is missing. To gate a bulk run, see
+```text
+True False
+```
+
+Do not gate on a field's `f1`: a field null on both sides counts as `tn`, so its f1 is 0.0 on a
+correct document. To gate a bulk run, see
 [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md#gate-a-run).
 
 **Save and reload.** The [JSON Schema](eval-result.schema.json) describes the saved form.
