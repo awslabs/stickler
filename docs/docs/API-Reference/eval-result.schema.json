@@ -33,6 +33,12 @@
           "title": "Tn",
           "type": "integer"
         },
+        "fp": {
+          "description": "False positives: ``fd + fa``.",
+          "readOnly": true,
+          "title": "Fp",
+          "type": "integer"
+        },
         "precision": {
           "description": "``tp / (tp + fp)``. 0.0 when nothing was predicted.",
           "readOnly": true,
@@ -56,20 +62,14 @@
           "readOnly": true,
           "title": "Accuracy",
           "type": "number"
-        },
-        "fp": {
-          "description": "False positives: ``fd + fa``.",
-          "readOnly": true,
-          "title": "Fp",
-          "type": "integer"
         }
       },
       "required": [
+        "fp",
         "precision",
         "recall",
         "f1",
-        "accuracy",
-        "fp"
+        "accuracy"
       ],
       "title": "Counts",
       "type": "object"
@@ -253,11 +253,11 @@
             "fa": 0,
             "fn": 0,
             "tn": 0,
+            "fp": 0,
             "precision": 0.0,
             "recall": 0.0,
             "f1": 0.0,
-            "accuracy": 0.0,
-            "fp": 0
+            "accuracy": 0.0
           },
           "description": "Counts at this level. A value counts once, an object counts once as a whole,\nand a list counts its items. Inside a list, counts cover matched items only.\nAll zero when the field was not compared."
         },
@@ -269,45 +269,17 @@
             "fa": 0,
             "fn": 0,
             "tn": 0,
+            "fp": 0,
             "precision": 0.0,
             "recall": 0.0,
             "f1": 0.0,
-            "accuracy": 0.0,
-            "fp": 0
+            "accuracy": 0.0
           },
           "description": "Counts of the values underneath this field. Same as ``overall`` for a value."
-        },
-        "precision": {
-          "description": "``tp / (tp + fp)``. 0.0 when nothing was predicted.",
-          "readOnly": true,
-          "title": "Precision",
-          "type": "number"
-        },
-        "recall": {
-          "description": "``tp / (tp + fn)``. 0.0 when nothing was expected.\n\nA wrong value (``fd``) does not lower recall, only a missing one does.",
-          "readOnly": true,
-          "title": "Recall",
-          "type": "number"
-        },
-        "f1": {
-          "description": "Harmonic mean of precision and recall. 0.0 when both are 0.0.",
-          "readOnly": true,
-          "title": "F1",
-          "type": "number"
-        },
-        "accuracy": {
-          "description": "``(tp + tn) / (tp + tn + fp + fn)``. 0.0 when there are no counts.",
-          "readOnly": true,
-          "title": "Accuracy",
-          "type": "number"
         }
       },
       "required": [
-        "path",
-        "precision",
-        "recall",
-        "f1",
-        "accuracy"
+        "path"
       ],
       "title": "FieldResult",
       "type": "object"
@@ -394,11 +366,11 @@
         "fa": 0,
         "fn": 0,
         "tn": 0,
+        "fp": 0,
         "precision": 0.0,
         "recall": 0.0,
         "f1": 0.0,
-        "accuracy": 0.0,
-        "fp": 0
+        "accuracy": 0.0
       },
       "description": "Counts over the top-level fields, where a list counts its items. Also counts\none ``fa`` for each predicted key the model does not declare."
     },
@@ -410,11 +382,11 @@
         "fa": 0,
         "fn": 0,
         "tn": 0,
+        "fp": 0,
         "precision": 0.0,
         "recall": 0.0,
         "f1": 0.0,
-        "accuracy": 0.0,
-        "fp": 0
+        "accuracy": 0.0
       },
       "description": "Counts over the individual values at every depth. Inside a list, covers matched\nitems only."
     },

@@ -56,14 +56,12 @@ Each release links to full notes on the
   `keep_documents=True`). `print(result)` now
   shows a report. `metrics`, `field_metrics` and the other attributes keep their
   values. `BulkStructuredModelEvaluator`, `ProcessEvaluation`, `FieldMetrics` and
-  `DocumentSummary` are exported from `stickler`
-  ([#728](https://github.com/awslabs/stickler/issues/728)).
-- **Every typed result saves its rates.** `model_dump()` and `model_dump_json()`
-  of `Counts`, `FieldResult`, `FieldMetrics`, `DocumentSummary` and
-  `ProcessEvaluation` carry `precision`, `recall`, `f1` and `accuracy`, so saved
-  results need no recomputation. Loading ignores them. Upgrade note: a dumped
-  `ProcessEvaluation` gains top-level `precision`, `recall`, `f1` and `accuracy`
-  keys
+  `DocumentSummary` are exported from `stickler`. In saved JSON, every `Counts` carries
+  `precision`, `recall`, `f1` and `accuracy` beside its counts, so `result.f1`
+  is `overall.f1` in the JSON and `result["vendor"].f1` is
+  `fields.vendor.overall.f1`. Loading recomputes them. Upgrade note: a dumped
+  `ProcessEvaluation` gains `schema_version`, `weighted_overall_score`,
+  `overall`, `fields` and `documents` keys; the keys it had keep their values
   ([#728](https://github.com/awslabs/stickler/issues/728)).
 
 - `print_confusion_matrix` accepts `show_aggregates` to control the

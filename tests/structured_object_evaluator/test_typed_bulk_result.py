@@ -295,7 +295,9 @@ def test_json_round_trip():
     loaded = ProcessEvaluation.model_validate_json(saved)
     assert loaded.model_dump(mode="json") == result.model_dump(mode="json")
     # The rates are saved, so a reader without stickler need not recompute them.
-    assert json.loads(saved)["fields"]["items.sku"]["f1"] == result["items.sku"].f1
+    sku = json.loads(saved)["fields"]["items.sku"]
+    assert sku["overall"]["f1"] == result["items.sku"].f1
+    assert "f1" not in sku  # once per row, in its counts
     assert loaded.f1 == result.f1
     assert loaded["items.sku"] == result["items.sku"]
 
