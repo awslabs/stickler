@@ -122,6 +122,8 @@ result["vendor"].mean_score
 saved = result.model_dump_json()  # stickler.ProcessEvaluation.model_validate_json(saved) loads it
 ```
 
+In `saved`, `result.f1` is `overall.f1` and `result["vendor"].f1` is `fields.vendor.overall.f1`.
+
 `update()` returns `None` for a document that raised. Use its return value to act on a document as it is scored:
 
 ```python
