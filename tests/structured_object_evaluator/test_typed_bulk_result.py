@@ -302,6 +302,31 @@ def test_json_round_trip():
     assert loaded["items.sku"] == result["items.sku"]
 
 
+def _without_rates(node):
+    if isinstance(node, dict):
+        rates = {"precision", "recall", "f1", "accuracy"}
+        return {k: _without_rates(v) for k, v in node.items() if k not in rates}
+    if isinstance(node, list):
+        return [_without_rates(v) for v in node]
+    return node
+
+
+@pytest.mark.parametrize("edit", ["remove the rates", "tamper with one f1"])
+def test_loading_recomputes_the_rates(edit):
+    result = run().compute()
+    saved = json.loads(result.model_dump_json())
+    if edit == "remove the rates":
+        saved = _without_rates(saved)
+    else:
+        saved["fields"]["items.sku"]["overall"]["f1"] = 0.123
+        saved["overall"]["f1"] = 0.123
+        assert 0.123 not in (result["items.sku"].f1, result.f1)
+    loaded = ProcessEvaluation.model_validate_json(json.dumps(saved))
+    assert loaded["items.sku"].f1 == result["items.sku"].f1
+    assert loaded.f1 == result.f1
+    assert loaded.model_dump(mode="json") == result.model_dump(mode="json")
+
+
 def test_schema_snapshot():
     assert SCHEMA.read_text(encoding="utf-8") == schema_text(), (
         "The public result shape changed. If intended, run "
