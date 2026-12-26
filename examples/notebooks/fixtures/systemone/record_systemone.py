@@ -60,9 +60,17 @@ def _is_loopback_host(host):
     if host == "localhost":
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        addr = ipaddress.ip_address(host)
     except ValueError:
         return False  # not an IP literal, and not "localhost"
+    if addr.is_loopback:
+        return True
+    # Whether an IPv4-mapped IPv6 address (::ffff:a.b.c.d) counts as loopback when
+    # a.b.c.d does changed across Python patch releases (e.g. true on 3.11.15 but
+    # not 3.11.9), so check the unwrapped address ourselves instead of relying on
+    # whichever behavior the running interpreter happens to have (#733 review).
+    mapped = getattr(addr, "ipv4_mapped", None)
+    return mapped is not None and mapped.is_loopback
 
 
 _HOST_RE = re.compile(r"(?:\[([^\[\]]+)\]|([^:@\[\]]+))(?::\d+)?")
@@ -106,13 +114,17 @@ def post(url, body, timeout, api_key):
         url, data=json.dumps(body).encode(), headers=headers, method="POST"
     )
     # Built per call, not at import, so HTTP_PROXY set after import still takes effect
-    # (and so a test can set it first). The http entry is dropped: urllib does not
-    # exempt a loopback URL from it, so a request this function approved as safe would
-    # otherwise still go to the proxy in plaintext (#733). https/no_proxy are unaffected.
+    # (and so a test can set it first). When a key is sent, the http entry is dropped:
+    # urllib does not exempt a loopback URL from it, so a request this function
+    # approved as safe would otherwise still go to the proxy in plaintext (#733).
+    # With no key there is nothing to protect, so the proxy is left alone - a network
+    # that requires it to reach the target keeps working (#733 review).
+    # https/no_proxy are unaffected either way.
+    proxies = urllib.request.getproxies()
+    if api_key:
+        proxies = {scheme: proxy for scheme, proxy in proxies.items() if scheme != "http"}
     opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler(
-            {scheme: proxy for scheme, proxy in urllib.request.getproxies().items() if scheme != "http"}
-        ),
+        urllib.request.ProxyHandler(proxies),
         _NoRedirectHandler,
     )
     # The scheme is checked above, so B310's file:// risk does not apply. Redirects

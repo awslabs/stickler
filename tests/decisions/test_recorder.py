@@ -95,6 +95,7 @@ def test_a_run_with_no_answers_fails(recorder, monkeypatch, tmp_path):
         # "user@host", so a literal "@" anywhere in the host never matches it.
         ("http://evil.example@127.0.0.1/v1/systemone", False),
         ("http://127.0.0.1@evil.example/v1/systemone", False),
+        ("http://192.0.2.1/v1/systemone", False),  # a real-looking remote IP, not this machine
     ],
 )
 def test_url_safe_for_key(recorder, url, safe):
@@ -205,15 +206,20 @@ def test_post_does_not_follow_a_redirect(recorder):
 
 
 class _StandInProxy(http.server.BaseHTTPRequestHandler):
-    """Stands in for HTTP_PROXY; records whether it ever received a request."""
+    """Stands in for HTTP_PROXY; records whether it ever received a request, and answers
+    as the target itself with an empty JSON object so a test that lets the request reach
+    it can also assert on what post() returns."""
 
     received: ClassVar[list] = []
 
     def _handle(self):
         _drain_request_body(self)
         type(self).received.append(dict(self.headers))
+        body = b"{}"
         self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        self.wfile.write(body)
 
     do_GET = _handle
     do_POST = _handle
@@ -243,6 +249,26 @@ def test_post_does_not_use_an_http_proxy_for_the_key(recorder, monkeypatch):
         with pytest.raises((urllib.error.URLError, OSError)):
             recorder.post(url, {"state": "s", "questions": {}}, 5, "secret-token")
         assert _StandInProxy.received == []
+    finally:
+        proxy.shutdown()
+        thread.join()
+
+
+def test_post_still_uses_an_http_proxy_with_no_key(recorder, monkeypatch):
+    """With no key there is nothing to protect, so dropping HTTP_PROXY would only break a
+    network that needs it to reach the target - the guard is not this call's business when
+    api_key is falsy (#733 review)."""
+    _StandInProxy.received = []
+    proxy = http.server.HTTPServer(("127.0.0.1", 0), _StandInProxy)
+    thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy.server_port}")
+    try:
+        url = f"http://127.0.0.1:{_unused_port()}/v1/systemone"
+        response = recorder.post(url, {"state": "s", "questions": {}}, 5, None)
+        assert response == {}
+        assert len(_StandInProxy.received) == 1
+        assert "Authorization" not in _StandInProxy.received[0]
     finally:
         proxy.shutdown()
         thread.join()
