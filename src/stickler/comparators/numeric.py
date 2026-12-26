@@ -488,7 +488,8 @@ def _is_negative_beside_currency(text: str) -> bool:
     The parentheses hold one number as ``_wrapped_in_parentheses`` reads it, and
     nothing but a currency stands on either side of them. A label ("Total (12)")
     or a note ("1,250.00 (USD)") keeps the old reading. A typed space may join a
-    currency code to the parentheses, as it may in "−AED 1250"."""
+    currency code to the parentheses, as it may in "−AED 1250". A symbol of ASCII
+    letters only, such as "RM" or "kr", is not taken for a currency here."""
     match = _ONE_PAIR_OF_PARENS.fullmatch(text)
     if not match:
         return False

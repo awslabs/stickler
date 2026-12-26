@@ -402,7 +402,8 @@ Each release links to full notes on the
   against `"1250.00"` from 1.0 to 0.0. `"$(1,250.00)"`, `"USD (1,250.00)"` and
   `"(1,250.00) USD"` read as 1250.00, while `"($1,250.00)"` read as -1250.00.
   Only a currency symbol or code may stand beside the parentheses, so
-  `"Total (12)"` and `"1,250.00 (USD)"` are still positive.
+  `"Total (12)"` and `"1,250.00 (USD)"` are still positive. So is a symbol
+  of ASCII letters only, as in `"RM(1,250.00)"`.
 
 - A warning that two objects are of different classes, or that a comparator
   cannot score one, is given only for list elements that end up paired. A list

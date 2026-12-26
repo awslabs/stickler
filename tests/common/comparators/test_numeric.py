@@ -1135,6 +1135,10 @@ class TestAccountingParenthesesBesideCurrency:
             ("$(12", "12"),
             ("$12)", "12"),
             ("$)12(", "12"),
+            ("\uff085)", "5"),  # a fullwidth and an ASCII parenthesis, no currency
+            # A symbol of ASCII letters only, which may be a unit or a word.
+            ("RM(1,250.00)", "1250.00"),
+            ("kr (100)", "100"),
             # A trailing minus sign.
             ("$(12)-", None),
             ("$(12-)", None),
