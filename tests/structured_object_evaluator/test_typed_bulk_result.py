@@ -28,6 +28,7 @@ from stickler.results import DocumentSummary, FieldMetrics
 from stickler.structured_object_evaluator.models.post_comparison_accumulator import (
     DocumentRejected,
 )
+from stickler.structured_object_evaluator.utils.pretty_print import print_non_matches
 from stickler.utils.process_evaluation import ProcessEvaluation
 
 DOCS = Path(__file__).resolve().parents[2] / "docs/docs"
@@ -274,7 +275,7 @@ def test_state_without_documents_is_refused_when_they_were_requested(method):
     getattr(plain, method)(run().get_state())  # the other way round is fine
 
 
-def test_non_matches_through_state_are_none_not_empty():
+def test_non_matches_through_state_are_none_not_empty(capsys):
     single = run().compute()
     assert len(single.non_matches) > 0  # the rows a merge would lose
     state = json.loads(json.dumps(run(PAIRS[:2]).get_state()))
@@ -286,6 +287,8 @@ def test_non_matches_through_state_are_none_not_empty():
     after = reloaded.compute()
     assert after.non_matches is None
     assert after.errors == [] and after.document_count == 3  # the update still counts
+    print_non_matches(after, use_color=False)
+    assert "merge_state() do not carry them." in capsys.readouterr().out
 
     merged = run()
     merged.merge_state(json.loads(json.dumps(run(PAIRS[2:]).get_state())))

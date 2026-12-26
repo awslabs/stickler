@@ -12,6 +12,8 @@ import re
 import sys
 from typing import Any, Dict, List, Optional, Union
 
+from stickler.utils.process_evaluation import ProcessEvaluation
+
 
 # ANSI color codes for terminal output
 class Colors:
@@ -916,6 +918,9 @@ def _print_no_non_matches(
             "No non-match records in these results. Call compare_with() or the "
             "bulk evaluator with document_non_matches=True."
         )
+        # Only the bulk result can have lost its rows to a load or merge.
+        if isinstance(results, ProcessEvaluation):
+            message += " load_state() and merge_state() do not carry them."
         # Only a default compare_with() dict can be an EvalResult's .raw.
         if isinstance(results, dict) and "overall_score" in results:
             message += " For an EvalResult's .raw, pass the EvalResult itself."
