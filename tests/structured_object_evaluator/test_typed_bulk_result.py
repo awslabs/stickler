@@ -283,11 +283,15 @@ def test_non_matches_through_state_are_none_not_empty():
     reloaded = run([])
     reloaded.load_state(state)
     reloaded.update(*PAIRS[2][1:], doc_id="bad")  # a later row would look complete
-    assert reloaded.compute().non_matches is None
+    after = reloaded.compute()
+    assert after.non_matches is None
+    assert after.errors == [] and after.document_count == 3  # the update still counts
 
     merged = run()
     merged.merge_state(json.loads(json.dumps(run(PAIRS[2:]).get_state())))
     assert merged.compute().non_matches is None
+    merged.update(*PAIRS[2][1:], doc_id="bad2")
+    assert merged.compute().errors == []  # the update after a merge still counts
 
     merged.reset()
     merged.update(*PAIRS[2][1:], doc_id="bad")
@@ -311,14 +315,18 @@ def test_a_state_whose_only_document_raised_loses_the_non_matches(method):
     assert evaluator.compute().non_matches is None
 
 
-@pytest.mark.parametrize("method", ["load_state", "merge_state"])
-def test_an_empty_state_keeps_the_non_matches(method):
+def test_an_empty_state_keeps_the_non_matches():
     evaluator = run()
-    if method == "load_state":
-        evaluator.reset()
     rows = evaluator.compute().non_matches
-    getattr(evaluator, method)(run([]).get_state())
+    evaluator.merge_state(run([]).get_state())
     assert evaluator.compute().non_matches == rows
+
+
+def test_loading_an_empty_state_clears_the_non_matches():
+    evaluator = run()
+    assert len(evaluator.compute().non_matches) > 0
+    evaluator.load_state(run([]).get_state())  # replaces, so the old rows go
+    assert evaluator.compute().non_matches == []
 
 
 # --- built from dicts, saved and loaded --------------------------------------
