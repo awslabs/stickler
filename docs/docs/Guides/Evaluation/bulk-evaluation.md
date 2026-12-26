@@ -131,8 +131,6 @@ for gt_model, pred_model, doc_id in dataset:
         print(document)
 ```
 
-`update()` accepts an optional `doc_id` for tracking errors and labeling per-document output. For legacy pandas workflows, `evaluator.evaluate_dataframe(df)` evaluates a DataFrame directly.
-
 ### Find the worst documents
 
 Pass `keep_documents=True` to keep a summary of each document. `print(result)` then lists the lowest scores, and `result.documents` holds them all:
@@ -146,6 +144,8 @@ for document in evaluator.compute().documents:
 ```
 
 It is off by default because memory and `get_state()` then grow with the number of documents. When merging states, set it on every evaluator.
+
+`update()` accepts an optional `doc_id` for tracking errors and labeling per-document output. For legacy pandas workflows, `evaluator.evaluate_dataframe(df)` evaluates a DataFrame directly.
 
 ### Gate a run
 
