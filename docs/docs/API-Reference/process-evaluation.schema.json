@@ -33,6 +33,30 @@
           "title": "Tn",
           "type": "integer"
         },
+        "precision": {
+          "description": "``tp / (tp + fp)``. 0.0 when nothing was predicted.",
+          "readOnly": true,
+          "title": "Precision",
+          "type": "number"
+        },
+        "recall": {
+          "description": "``tp / (tp + fn)``. 0.0 when nothing was expected.\n\nA wrong value (``fd``) does not lower recall, only a missing one does.",
+          "readOnly": true,
+          "title": "Recall",
+          "type": "number"
+        },
+        "f1": {
+          "description": "Harmonic mean of precision and recall. 0.0 when both are 0.0.",
+          "readOnly": true,
+          "title": "F1",
+          "type": "number"
+        },
+        "accuracy": {
+          "description": "``(tp + tn) / (tp + tn + fp + fn)``. 0.0 when there are no counts.",
+          "readOnly": true,
+          "title": "Accuracy",
+          "type": "number"
+        },
         "fp": {
           "description": "False positives: ``fd + fa``.",
           "readOnly": true,
@@ -41,6 +65,10 @@
         }
       },
       "required": [
+        "precision",
+        "recall",
+        "f1",
+        "accuracy",
         "fp"
       ],
       "title": "Counts",
@@ -95,13 +123,45 @@
             "fa": 0,
             "fn": 0,
             "tn": 0,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "accuracy": 0.0,
             "fp": 0
           },
           "description": "The document's counts, as in ``EvalResult.overall``."
+        },
+        "precision": {
+          "description": "``tp / (tp + fp)``. 0.0 when nothing was predicted.",
+          "readOnly": true,
+          "title": "Precision",
+          "type": "number"
+        },
+        "recall": {
+          "description": "``tp / (tp + fn)``. 0.0 when nothing was expected.\n\nA wrong value (``fd``) does not lower recall, only a missing one does.",
+          "readOnly": true,
+          "title": "Recall",
+          "type": "number"
+        },
+        "f1": {
+          "description": "Harmonic mean of precision and recall. 0.0 when both are 0.0.",
+          "readOnly": true,
+          "title": "F1",
+          "type": "number"
+        },
+        "accuracy": {
+          "description": "``(tp + tn) / (tp + tn + fp + fn)``. 0.0 when there are no counts.",
+          "readOnly": true,
+          "title": "Accuracy",
+          "type": "number"
         }
       },
       "required": [
-        "doc_id"
+        "doc_id",
+        "precision",
+        "recall",
+        "f1",
+        "accuracy"
       ],
       "title": "DocumentSummary",
       "type": "object"
@@ -122,6 +182,10 @@
             "fa": 0,
             "fn": 0,
             "tn": 0,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "accuracy": 0.0,
             "fp": 0
           },
           "description": "Counts summed over the documents, by the rules of ``FieldResult.overall``.\nAll zero when no document had the field."
@@ -138,10 +202,38 @@
           "default": null,
           "description": "Mean of the field's score over the documents that scored it. ``None`` when none\ndid, and for a value inside a list. For an object or list inside a list, each\ndocument contributes only its first matched item.",
           "title": "Mean Score"
+        },
+        "precision": {
+          "description": "``tp / (tp + fp)``. 0.0 when nothing was predicted.",
+          "readOnly": true,
+          "title": "Precision",
+          "type": "number"
+        },
+        "recall": {
+          "description": "``tp / (tp + fn)``. 0.0 when nothing was expected.\n\nA wrong value (``fd``) does not lower recall, only a missing one does.",
+          "readOnly": true,
+          "title": "Recall",
+          "type": "number"
+        },
+        "f1": {
+          "description": "Harmonic mean of precision and recall. 0.0 when both are 0.0.",
+          "readOnly": true,
+          "title": "F1",
+          "type": "number"
+        },
+        "accuracy": {
+          "description": "``(tp + tn) / (tp + tn + fp + fn)``. 0.0 when there are no counts.",
+          "readOnly": true,
+          "title": "Accuracy",
+          "type": "number"
         }
       },
       "required": [
-        "path"
+        "path",
+        "precision",
+        "recall",
+        "f1",
+        "accuracy"
       ],
       "title": "FieldMetrics",
       "type": "object"
@@ -183,6 +275,10 @@
         "fa": 0,
         "fn": 0,
         "tn": 0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "accuracy": 0.0,
         "fp": 0
       },
       "description": "Counts over the top-level fields of every document, plus one ``fn`` for each\ndocument that raised unless ``elide_errors`` is set."
@@ -355,8 +451,38 @@
       "default": null,
       "description": "How many documents each accumulator failed on. ``None`` when none failed. Those\ndocuments still count everywhere else.",
       "title": "Accumulator Errors"
+    },
+    "precision": {
+      "description": "``tp / (tp + fp)``. 0.0 when nothing was predicted.",
+      "readOnly": true,
+      "title": "Precision",
+      "type": "number"
+    },
+    "recall": {
+      "description": "``tp / (tp + fn)``. 0.0 when nothing was expected.\n\nA wrong value (``fd``) does not lower recall, only a missing one does.",
+      "readOnly": true,
+      "title": "Recall",
+      "type": "number"
+    },
+    "f1": {
+      "description": "Harmonic mean of precision and recall. 0.0 when both are 0.0.",
+      "readOnly": true,
+      "title": "F1",
+      "type": "number"
+    },
+    "accuracy": {
+      "description": "``(tp + tn) / (tp + tn + fp + fn)``. 0.0 when there are no counts.",
+      "readOnly": true,
+      "title": "Accuracy",
+      "type": "number"
     }
   },
+  "required": [
+    "precision",
+    "recall",
+    "f1",
+    "accuracy"
+  ],
   "title": "ProcessEvaluation",
   "type": "object"
 }

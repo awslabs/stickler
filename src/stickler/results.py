@@ -56,7 +56,10 @@ def derived_metrics(
 
 
 class _Rates:
-    """``precision``, ``recall``, ``f1`` and ``accuracy`` over ``_rate_counts()``."""
+    """``precision``, ``recall``, ``f1`` and ``accuracy`` over ``_rate_counts()``.
+
+    Computed fields, so JSON carries them. Loading ignores them, as an extra key.
+    """
 
     def _rate_counts(self) -> "Counts":
         raise NotImplementedError
@@ -65,11 +68,13 @@ class _Rates:
         c = self._rate_counts()
         return derived_metrics(tp=c.tp, fp=c.fp, fn=c.fn, tn=c.tn)[key]
 
+    @computed_field
     @property
     def precision(self) -> float:
         """``tp / (tp + fp)``. 0.0 when nothing was predicted."""
         return self._rate("cm_precision")
 
+    @computed_field
     @property
     def recall(self) -> float:
         """``tp / (tp + fn)``. 0.0 when nothing was expected.
@@ -78,11 +83,13 @@ class _Rates:
         """
         return self._rate("cm_recall")
 
+    @computed_field
     @property
     def f1(self) -> float:
         """Harmonic mean of precision and recall. 0.0 when both are 0.0."""
         return self._rate("cm_f1")
 
+    @computed_field
     @property
     def accuracy(self) -> float:
         """``(tp + tn) / (tp + tn + fp + fn)``. 0.0 when there are no counts."""

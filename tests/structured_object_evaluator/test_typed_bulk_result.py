@@ -291,8 +291,11 @@ def test_a_result_built_from_the_dicts_alone_is_typed():
 
 def test_json_round_trip():
     result = run().compute()
-    loaded = ProcessEvaluation.model_validate_json(result.model_dump_json())
+    saved = result.model_dump_json()
+    loaded = ProcessEvaluation.model_validate_json(saved)
     assert loaded.model_dump(mode="json") == result.model_dump(mode="json")
+    # The rates are saved, so a reader without stickler need not recompute them.
+    assert json.loads(saved)["fields"]["items.sku"]["f1"] == result["items.sku"].f1
     assert loaded.f1 == result.f1
     assert loaded["items.sku"] == result["items.sku"]
 
