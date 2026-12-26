@@ -396,6 +396,13 @@ Each release links to full notes on the
   that read as `-` in a value such as `"−1250"`. A negative number in
   parentheses or after such a minus sign is also no longer rounded to 28
   digits when it is read.
+- **`NumericComparator` reads accounting parentheses with the currency outside
+  them as negative.** Upgrade note: scores of existing evaluations move for
+  these values: `"$(1,250.00)"` against `"-1250.00"` goes from 0.0 to 1.0, and
+  against `"1250.00"` from 1.0 to 0.0. `"$(1,250.00)"`, `"USD (1,250.00)"` and
+  `"(1,250.00) USD"` read as 1250.00, while `"($1,250.00)"` read as -1250.00.
+  Only a currency symbol or code may stand beside the parentheses, so
+  `"Total (12)"` and `"1,250.00 (USD)"` are still positive.
 
 - A warning that two objects are of different classes, or that a comparator
   cannot score one, is given only for list elements that end up paired. A list

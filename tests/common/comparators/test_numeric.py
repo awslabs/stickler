@@ -1,6 +1,7 @@
 """Tests for NumericComparator."""
 
 import _pydecimal
+import itertools
 import random
 import re
 import sys
@@ -1049,3 +1050,140 @@ class TestNumericComparatorNonAsciiDigits:
         """Superscripts and circled digits are digits but not decimal digits."""
         assert self.comparator.compare("2", "²") == 0.0
         assert self.comparator.compare("1", "①") == 0.0
+
+
+class TestAccountingParenthesesBesideCurrency:
+    """Accounting parentheses with the currency outside them: "$(1,250.00)" is
+    as negative as "($1,250.00)"."""
+
+    def setup_method(self):
+        self.comparator = NumericComparator()
+
+    def reads_as(self, value):
+        return self.comparator._extract_number(value)
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "$(1,250.00)",
+            "$ (1,250.00)",
+            "US$(1,250.00)",
+            "USD(1,250.00)",
+            "USD (1,250.00)",
+            "USD\u00a0(1,250.00)",
+            "(1,250.00)$",
+            "(1,250.00) USD",
+            " (1,250.00) USD ",
+            "€(1,250.00)",
+            "(1,250.00) €",
+            "£(1,250.00)",
+            "$( 1,250.00 )",
+            "￥（1,250.00）",  # fullwidth parentheses
+            # A currency on both sides, or inside and outside.
+            "$(1,250.00) USD",
+            "($1,250.00) USD",
+            "USD ($1,250.00)",
+            # A minus sign too: the number is negative once, not turned twice.
+            "$(-1,250.00)",
+            "$(−1,250.00)",
+            "€(−1,250.00)",
+            "(-1,250.00) USD",
+            "-$(1,250.00)",
+            "−$(1,250.00)",
+        ],
+    )
+    def test_reads_as_negative(self, value):
+        assert self.reads_as(value) == Decimal("-1250.00")
+        assert self.comparator.compare(value, "-1250.00") == 1.0
+        assert self.comparator.compare("($1,250.00)", value) == 1.0
+        assert self.comparator.compare(value, "$1,250.00") == 0.0
+        assert self.comparator.compare("1250.00", value) == 0.0
+
+    def test_a_leading_decimal_point_belongs_to_the_number(self):
+        assert self.reads_as("$(.75)") == Decimal("-0.75")
+        assert self.reads_as("(.75) €") == Decimal("-0.75")
+
+    def test_a_currency_code_that_is_also_a_word(self):
+        """A known limitation: ALL is the code of the Albanian lek."""
+        assert self.reads_as("ALL (12)") == Decimal("-12")
+
+    @pytest.mark.parametrize(
+        "value, reading",
+        [
+            # The number is outside the parentheses.
+            ("1,250.00 (USD)", "1250.00"),
+            ("1,250.00 ($)", "1250.00"),
+            ("1,250.00 (net)", "1250.00"),
+            ("($) 1,250.00", "1250.00"),
+            # A word that is not a currency beside or inside the parentheses.
+            ("Total (12)", "12"),
+            ("Total: $(12)", "12"),
+            ("VAT (12)", "12"),
+            ("(12) items", "12"),
+            ("$(12) net", "12"),
+            ("$(net 12)", "12"),
+            ("(12)%", "12"),
+            # Two numbers.
+            ("1,250.00 (1,375.00)", None),
+            ("$1,250 ($1,375)", "12501375"),
+            ("$(5) (6)", "56"),
+            ("$(5 6)", "56"),
+            ("$(5/6)", "56"),
+            ("€(5) 6", "56"),
+            # Nested or unbalanced parentheses.
+            ("$((12))", "12"),
+            ("$(12", "12"),
+            ("$12)", "12"),
+            ("$)12(", "12"),
+            # A trailing minus sign.
+            ("$(12)-", None),
+            ("$(12-)", None),
+            # Digits in another script.
+            ("$(١٢٥٠)", None),
+            ("$(1,250.00) ١٬٢٥٠٫٠٠", "1250.00"),
+            ("$(1,250.00 ١٬٢٥٠٫٠٠)", "1250.00"),
+        ],
+    )
+    def test_other_parentheses_read_as_before(self, value, reading):
+        expected = None if reading is None else Decimal(reading)
+        assert self.reads_as(value) == expected
+        assert _reading_before_559(value) == expected
+
+    def test_every_short_value(self):
+        """Every ASCII value of up to five of these parts reads as before, unless
+        ``negative`` matches it. Two earlier exceptions stay: spaces around the
+        value are ignored, and "(-5)" is negative once, not turned twice."""
+        parts = ["$", "USD", "x", "(", ")", "5", "-", " "]
+        symbol = r"[$USDx]*\$[$USDx]*"  # one word with a currency sign
+        currency = f"(?:USD|{symbol})"
+        number = f"(?:5+|{symbol} *5+|5+ *{symbol}|USD5+|5+USD)"
+        negative = re.compile(
+            rf"{currency} *\( *{number} *\) *{currency}?|\( *{number} *\) *{currency}"
+        )
+        negated = 0
+        for length in range(1, 6):
+            for chosen in itertools.product(parts, repeat=length):
+                value = "".join(chosen)
+                stripped = value.strip()
+                expected = _reading_before_559(stripped)
+                if negative.fullmatch(stripped):
+                    assert expected > 0, repr(value)
+                    expected = -expected
+                    negated += 1
+                elif re.fullmatch(r"\(.*\)", stripped) and expected is not None:
+                    expected = -abs(expected)
+                assert self.reads_as(value) == expected, repr(value)
+        # Counted by hand: 4 values of four parts, such as "$(5)", and 54 of five.
+        assert negated == 58
+
+    def test_credit_note_total_in_a_model(self):
+        """A model that lost the minus of a credit note does not match it."""
+
+        class CreditNote(StructuredModel):
+            total: str = ComparableField(comparator=NumericComparator())
+
+        truth = CreditNote(total="$(1,250.00)")
+        kept = truth.compare_with(CreditNote(total="-1250.00"))
+        lost = truth.compare_with(CreditNote(total="$1,250.00"))
+        assert kept["overall_score"] == 1.0
+        assert lost["overall_score"] == 0.0
