@@ -287,7 +287,8 @@ def test_docs_gate_catches_what_matched_and_failures_miss():
     pattern = r"^def gate\(.*?\n\n\n"
     [source] = {re.search(pattern, p.read_text("utf-8"), re.S | re.M)[0] for p in pages}
     scope: dict = {}
-    exec(source, scope)
+    # Runs this repo's own docs code; no external input.
+    exec(source, scope)  # nosec B102
     gate = scope["gate"]
 
     must_be_right = ["vendor", "billing", "billing.city"]
