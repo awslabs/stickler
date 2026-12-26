@@ -98,11 +98,20 @@ for row in result.failures:
 ```
 
 **Gate a build.** `matched` is a verdict on the average score, so check the fields that must be right
-yourself.
+yourself, by the `schema_path` of each failure. Name each list or nested object as well as its
+leaves: a missing object fails at its own path (`billing`), and an item that is missing, extra or
+below the list's match threshold fails at the list's path (`items`).
 
 ```python
-passed = result.matched and result["vendor"].f1 == 1.0
+must_be_right = {"vendor", "items", "items.description"}
+failed = {row.schema_path for row in result.failures}
+passed = result.matched and not failed & must_be_right  # False
 ```
+
+Do not gate on a field's `f1`. A field null on both sides counts as `tn`, so its f1 is 0.0 on a
+correct document, and a list leaf counts only matched items: here `items.description` has f1 1.0
+while `items[1]` is missing. To gate a bulk run, see
+[Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md#gate-a-run).
 
 **Save and reload.** The [JSON Schema](eval-result.schema.json) describes the saved form.
 
