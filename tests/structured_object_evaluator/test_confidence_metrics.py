@@ -1375,6 +1375,34 @@ class TestECARBGainBaseline:
         assert entry["pct_errors_random"] == 1.0
         assert entry["gain"] == 1.0
 
+    @pytest.mark.parametrize(
+        "n,budget,expected_k",
+        [
+            (90, 0.70, 63),  # 90 * 0.7 == 62.99999999999999 in floats
+            (180, 0.35, 63),  # 180 * 0.35 == 62.99999999999999
+            (100, 0.29, 29),  # 100 * 0.29 == 28.999999999999996
+            (90, 0.35, 31),  # 31.5 still floors to 31
+            (90, 1 / 3, 30),  # 90 * (1 / 3) == 29.999999999999996
+            (90, 2 / 3, 60),
+            (300, 2 / 3, 200),
+            (60, 1 / 6, 10),
+            (70, 1 / 7, 10),
+            (90, True, 90),  # a bool budget reads as 1, as before
+        ],
+    )
+    def test_budget_times_n_is_floored_exactly(self, n, budget, expected_k):
+        """k is the floor of n * budget, not of a float product that lands
+        just below a whole number."""
+        from stickler.structured_object_evaluator.models.confidence import (
+            ErrorCaptureAtBudgetMetric,
+        )
+
+        pairs = [cp(i % 2 == 0, i / n) for i in range(n)]
+        metric = ErrorCaptureAtBudgetMetric(budgets=[budget])
+        entry = next(iter(metric.compute(pairs)["budgets"].values()))
+        assert entry["fields_reviewed"] == expected_k
+        assert entry["pct_errors_random"] == expected_k / n
+
 
 # -- 23. Boundary: calculator skips list FN entries without a key --
 
