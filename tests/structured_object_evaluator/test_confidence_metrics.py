@@ -1382,11 +1382,17 @@ class TestECARBGainBaseline:
             (180, 0.35, 63),  # 180 * 0.35 == 62.99999999999999
             (100, 0.29, 29),  # 100 * 0.29 == 28.999999999999996
             (90, 0.35, 31),  # 31.5 still floors to 31
+            (90, 1 / 3, 30),  # 90 * (1 / 3) == 29.999999999999996
+            (90, 2 / 3, 60),
+            (300, 2 / 3, 200),
+            (60, 1 / 6, 10),
+            (70, 1 / 7, 10),
+            (90, True, 90),  # a bool budget reads as 1, as before
         ],
     )
     def test_budget_times_n_is_floored_exactly(self, n, budget, expected_k):
-        """k is the floor of n * budget as written, not of the float
-        product, which can land just below a whole number."""
+        """k is the floor of n * budget, not of a float product that lands
+        just below a whole number."""
         from stickler.structured_object_evaluator.models.confidence import (
             ErrorCaptureAtBudgetMetric,
         )
