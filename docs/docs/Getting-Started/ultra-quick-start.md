@@ -195,7 +195,7 @@ result.explain()["vendor_name"]["verdict"]
 | a field named `*_id`, `sku`, `code` | `ExactComparator` | IDs must be exact |
 | a field named `*amount`, `price`, `total` | `NumericComparator` | money |
 | a field named `notes`, `description` | `FuzzyComparator` | free text, reworded is fine |
-| a field named `address`, `addr`, `street`, `city`, `location` | `FuzzyComparator` (word order ignored), threshold 0.8 | `12 Main St` and `Main St 12` match, and so do `Austin` and `Austix` (0.83); a name token wins, so `vendor_address` uses `LevenshteinComparator` |
+| a field named `address`, `addr`, `street`, `city`, `location` | `FuzzyComparator` (word order ignored), threshold 0.8 | `12 Main St` and `Main St 12` match. A name or email token is checked first: `vendor_address`, `street_name` and `city_name` use `LevenshteinComparator` at 0.85, and `email_address` uses `ExactComparator`. Beware: `Austin` and `Austix` also match (0.83) |
 | name and type disagree (`amount: str`) | the type wins | a comparator that cannot parse the type would mis-score |
 | a nested model | recurse into it | field-by-field |
 | a `List[Model]` | Hungarian matching | order-independent |
@@ -308,7 +308,7 @@ f1 0.769, documents 1, unparsed ['inv-2']
 ```
 
 - `json.loads()` raises `json.JSONDecodeError` on text that is not JSON, including JSON inside a Markdown code fence.
-- `from_json()` raises pydantic's `ValidationError` when a required key is missing or a value does not convert, such as `"1,247.50"` for a `float` or a string for a list. Check for a dict first, as `parse()` does: a JSON list, number or `null` is not a valid input.
+- `from_json()` raises pydantic's `ValidationError` when a required key is missing or null, or a value does not convert, such as `"1,247.50"` for a `float` or a string for a list. Check for a dict first, as `parse()` does: a JSON list, number or `null` is not a valid input.
 - A string the field cannot read, such as `"next week"` for a date, does not raise. It is kept and scores as a wrong value.
 - On a hand-written `StructuredModel`, a missing required top-level key does not raise. It becomes `None` and counts as `fn` ([#189](https://github.com/awslabs/stickler/issues/189)).
 
