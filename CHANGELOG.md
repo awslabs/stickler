@@ -464,6 +464,11 @@ Each release links to full notes on the
 
 ### Documentation
 
+- Result Objects' "Gate a build" recipe gates on `failures` by `schema_path`,
+  not a field's f1. Bulk Evaluation adds gate, weakest-field and compare-runs
+  recipes; Ultra Quick Start adds "From an LLM JSON string" and address and
+  case rows; three snippets that did not run now do
+  ([#728](https://github.com/awslabs/stickler/issues/728)).
 - A new use-case guide, Evaluating Object Detections from Robots and Cameras,
   scores per-frame lists of detected objects against ground truth
   ([#538](https://github.com/awslabs/stickler/issues/538)).
