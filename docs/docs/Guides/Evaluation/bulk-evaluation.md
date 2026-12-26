@@ -131,6 +131,8 @@ for gt_model, pred_model, doc_id in dataset:
         print(document)
 ```
 
+`update()` accepts an optional `doc_id` for tracking errors and labeling per-document output. For legacy pandas workflows, `evaluator.evaluate_dataframe(df)` evaluates a DataFrame directly.
+
 ### Find the worst documents
 
 Pass `keep_documents=True` to keep a summary of each document. `print(result)` then lists the lowest scores, and `result.documents` holds them all:
@@ -145,7 +147,76 @@ for document in evaluator.compute().documents:
 
 It is off by default because memory and `get_state()` then grow with the number of documents. When merging states, set it on every evaluator.
 
-`update()` accepts an optional `doc_id` for tracking errors and labeling per-document output. For legacy pandas workflows, `evaluator.evaluate_dataframe(df)` evaluates a DataFrame directly.
+### Gate a run
+
+Check each document as it is scored, as in [Gate a build](../../API-Reference/results.md#recipes). `None` means the document raised or was rejected, and `compute().errors` lists it:
+
+```python
+must_be_right = {"invoice_id", "vendor"}
+failed_docs = []
+
+evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+for gt_model, pred_model, doc_id in dataset:
+    document = evaluator.update(gt_model, pred_model, doc_id=doc_id)
+    if document is None or {row.schema_path for row in document.failures} & must_be_right:
+        failed_docs.append(doc_id)
+
+print(failed_docs)
+```
+
+```text
+['doc_002']
+```
+
+### Find the weakest fields
+
+Sort by error count, not by `f1` as `pretty_print_metrics()` does:
+
+```python
+evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+evaluator.update_batch(dataset)
+result = evaluator.compute()
+
+
+def field_errors(field):
+    return field.overall.fd + field.overall.fa + field.overall.fn
+
+
+for field in sorted(result.fields.values(), key=field_errors, reverse=True):
+    print(f"{field.path:12} errors {field_errors(field)}  f1 {field.f1:.3f}")
+```
+
+```text
+vendor       errors 1  f1 0.667
+invoice_id   errors 0  f1 1.000
+```
+
+Each field's `f1` has its own denominator, so it does not compare across fields: a value counts once per document, and a leaf inside a list once per matched item. Items that are missing, extra or below the match threshold count only on the list's own row.
+
+### Compare two runs
+
+Compare runs on the same documents, by error count for the reason above. Here the ground truth stands in for a second model's predictions:
+
+```python
+from stickler.utils.process_evaluation import ProcessEvaluation
+
+saved = result.model_dump_json()  # the earlier run, as saved
+
+evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+evaluator.update_batch([(gt_model, gt_model, doc_id) for gt_model, _, doc_id in dataset])
+
+before = ProcessEvaluation.model_validate_json(saved)
+after = evaluator.compute()
+assert (before.document_count, len(before.errors)) == (after.document_count, len(after.errors))
+
+for path in before.fields:
+    print(f"{path:12} errors {field_errors(before[path])} -> {field_errors(after[path])}")
+```
+
+```text
+invoice_id   errors 0 -> 0
+vendor       errors 1 -> 0
+```
 
 ---
 
@@ -182,13 +253,16 @@ This calls `update()` for each tuple and triggers garbage collection for batches
 You can check intermediate metrics at any point without resetting the evaluator state:
 
 ```python
+evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+evaluator.update_batch(dataset[:1])
+
 # After processing some documents...
 current = evaluator.get_current_metrics()
 print(f"Documents so far: {current.document_count}")
 print(f"Current F1: {current.f1:.3f}")
 
 # Continue processing more documents...
-evaluator.update(gt_model, pred_model)
+evaluator.update_batch(dataset[1:])
 
 # Final computation
 final = evaluator.compute()
@@ -318,8 +392,9 @@ For single-document or custom result dictionaries (standard `compare_with()` out
 ```python
 from stickler.structured_object_evaluator.utils.pretty_print import print_confusion_matrix
 
-result = ground_truth.compare_with(prediction, include_confusion_matrix=True)
-print_confusion_matrix(result, show_details=True)
+gt_model, pred_model, _ = dataset[1]
+comparison = gt_model.compare_with(pred_model, include_confusion_matrix=True)
+print_confusion_matrix(comparison, show_details=True)
 ```
 
 It supports color output, visual progress bars, field filtering with regex patterns, and sorting by name, precision, recall, or F1.
