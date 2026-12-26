@@ -132,7 +132,8 @@ ProcessEvaluation
 └── documents               DocumentSummary rows, with keep_documents=True
 ```
 
-`print(result)`, `result["billing.city"]` and `model_dump_json()` work as they do on an `EvalResult`.
+`print(result)`, `result["billing.city"]` and `model_dump_json()` work as they do on an `EvalResult`,
+and `stickler.ProcessEvaluation.model_validate_json(saved)` loads it back.
 See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) for examples and
 [the reference below](#stickler.utils.process_evaluation.ProcessEvaluation) for every attribute. The
 [JSON Schema](process-evaluation.schema.json) describes the saved form.

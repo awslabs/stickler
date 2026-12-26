@@ -45,6 +45,7 @@ from .structured_object_evaluator import (
     compare_structured_models,
 )
 from .utils.dependencies import _dependency_available
+from .utils.process_evaluation import ProcessEvaluation
 
 # Optional comparators are PROBED, not imported.
 #
@@ -148,6 +149,7 @@ __all__ = [
     "FieldComparison",
     # Bulk evaluation
     "BulkStructuredModelEvaluator",
+    "ProcessEvaluation",
     "FieldMetrics",
     "DocumentSummary",
     # Comparators (always available)

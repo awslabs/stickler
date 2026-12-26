@@ -55,8 +55,8 @@ Each release links to full notes on the
   `save_metrics()` now always carry a `"documents"` key (`None` unless
   `keep_documents=True`). `print(result)` now
   shows a report. `metrics`, `field_metrics` and the other attributes keep their
-  values. `BulkStructuredModelEvaluator`, `FieldMetrics` and `DocumentSummary`
-  are exported from `stickler`
+  values. `BulkStructuredModelEvaluator`, `ProcessEvaluation`, `FieldMetrics` and
+  `DocumentSummary` are exported from `stickler`
   ([#728](https://github.com/awslabs/stickler/issues/728)).
 - **Every typed result saves its rates.** `model_dump()` and `model_dump_json()`
   of `Counts`, `FieldResult`, `FieldMetrics`, `DocumentSummary` and
