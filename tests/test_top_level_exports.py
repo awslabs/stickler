@@ -37,6 +37,7 @@ MODEL_AND_EVALUATION_EXPORTS = {
     "anls_score": "stickler.structured_object_evaluator",
     "compare_json": "stickler.structured_object_evaluator",
     "aggregate_from_comparisons": "stickler.structured_object_evaluator",
+    "ProcessEvaluation": "stickler.utils.process_evaluation",
 }
 
 

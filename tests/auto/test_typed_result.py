@@ -79,7 +79,8 @@ def test_typed_numbers_equal_the_dict(result):
     cm = result.raw["confusion_matrix"]
     for name in ("overall", "aggregate"):
         counts = getattr(result, name)
-        assert {k: cm[name][k] for k in counts.model_dump()} == counts.model_dump()
+        dumped = counts.model_dump(exclude={"precision", "recall", "f1", "accuracy"})
+        assert {k: cm[name][k] for k in dumped} == dumped
         assert counts.f1 == cm[name]["derived"]["cm_f1"]
         assert counts.precision == cm[name]["derived"]["cm_precision"]
         assert counts.recall == cm[name]["derived"]["cm_recall"]
