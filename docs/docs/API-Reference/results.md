@@ -121,6 +121,9 @@ print(document.matched, gate(document, must_be_right))
 True False
 ```
 
+An object's own path counts an error only when the object as a whole scores below its threshold, so
+`billing` alone passes a document whose only error is `billing.city`. Name the leaves too.
+
 Do not gate on a field's `f1`: a field null on both sides counts as `tn`, so its f1 is 0.0 on a
 correct document. To gate a bulk run, see
 [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md#gate-a-run).
