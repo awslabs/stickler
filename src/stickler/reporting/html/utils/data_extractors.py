@@ -82,7 +82,8 @@ class DataExtractor:
             records at all. `compare_with()` only writes the `non_matches` key
             when called with `document_non_matches=True`, and
             `ProcessEvaluation.non_matches` is None when the bulk evaluator was
-            built with `document_non_matches=False`, so an empty list and no
+            built with `document_non_matches=False` or after `load_state()` or
+            `merge_state()` brought in documents, so an empty list and no
             list mean different things and only the first one means the
             document was clean.
         """

@@ -110,6 +110,7 @@ def test_printer_says_a_default_dict_without_records_was_not_collected(capsys):
 
     assert "No non-matches found" not in out
     assert "No non-match records in these results." in out
+    assert "load_state()" not in out  # a single comparison has no state
 
 
 def test_printers_report_a_collected_empty_list_as_clean(capsys):

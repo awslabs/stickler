@@ -123,6 +123,14 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`ProcessEvaluation.non_matches` is `None`, not `[]`, after state is loaded
+  or merged.** `get_state()` does not carry the non-match rows, so after
+  `load_state()` or `merge_state()` brought in documents, `non_matches` read as
+  an empty list or as only the rows processed in that evaluator, which looks
+  like no failures. `load_state()` also kept the rows the evaluator held before.
+  For a bulk result, `print_non_matches()` and the HTML report name the cause.
+  Upgrade note: code that reads `non_matches` after a load or merge gets `None`;
+  to keep the rows from each worker, set `individual_results_jsonl`.
 - **`evaluate_dataframe()` records rows that fail to parse or validate.** A bad
   row was skipped silently, with no entry in `errors`, no `fn`, and a message
   only with `verbose=True`, so metrics were computed over fewer documents than

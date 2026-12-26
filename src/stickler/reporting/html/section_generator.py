@@ -154,8 +154,15 @@ class SectionGenerator:
             html_string += (
                 "<p>No non-match records in these results. Call "
                 "<code>compare_with()</code> or the bulk evaluator with "
-                "<code>document_non_matches=True</code> to collect them.</p></div>"
+                "<code>document_non_matches=True</code> to collect them."
             )
+            # Only the bulk result can have lost its rows to a load or merge.
+            if isinstance(self.results, ProcessEvaluation):
+                html_string += (
+                    " <code>load_state()</code> and <code>merge_state()</code> "
+                    "do not carry them."
+                )
+            html_string += "</p></div>"
             return html_string
 
         if not non_matches:
