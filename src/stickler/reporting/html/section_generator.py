@@ -154,7 +154,9 @@ class SectionGenerator:
             html_string += (
                 "<p>No non-match records in these results. Call "
                 "<code>compare_with()</code> or the bulk evaluator with "
-                "<code>document_non_matches=True</code> to collect them.</p></div>"
+                "<code>document_non_matches=True</code> to collect them. "
+                "<code>load_state()</code> and <code>merge_state()</code> "
+                "do not carry them.</p></div>"
             )
             return html_string
 

@@ -63,7 +63,8 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
     """Seconds since the evaluator was created or reset."""
     non_matches: Optional[List[Dict[str, Any]]] = None
     """The failure records of every document, each with its ``doc_id``. ``None`` when
-    ``document_non_matches`` is off."""
+    ``document_non_matches`` is off, or after ``load_state()`` or ``merge_state()``
+    brought in documents, whose rows the state does not carry."""
     confidence_metrics: Optional[Dict[str, Any]] = None
     """``accumulator_metrics["confidence_metrics"]``."""
     decision_metrics: Optional[Dict[str, Any]] = None

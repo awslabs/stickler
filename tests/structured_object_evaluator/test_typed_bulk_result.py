@@ -274,6 +274,53 @@ def test_state_without_documents_is_refused_when_they_were_requested(method):
     getattr(plain, method)(run().get_state())  # the other way round is fine
 
 
+def test_non_matches_through_state_are_none_not_empty():
+    single = run().compute()
+    assert len(single.non_matches) > 0  # the rows a merge would lose
+    state = json.loads(json.dumps(run(PAIRS[:2]).get_state()))
+    assert "non_matches" not in state  # the state stays independent of the rows
+
+    reloaded = run([])
+    reloaded.load_state(state)
+    reloaded.update(*PAIRS[2][1:], doc_id="bad")  # a later row would look complete
+    assert reloaded.compute().non_matches is None
+
+    merged = run()
+    merged.merge_state(json.loads(json.dumps(run(PAIRS[2:]).get_state())))
+    assert merged.compute().non_matches is None
+
+    merged.reset()
+    merged.update(*PAIRS[2][1:], doc_id="bad")
+    assert len(merged.compute().non_matches) > 0
+
+
+@pytest.mark.parametrize("method", ["load_state", "merge_state"])
+def test_a_state_whose_only_document_raised_loses_the_non_matches(method):
+    peer = run([])
+    row = {"field_path": "vendor", "non_match_type": "FD"}
+    # The row is added before the malformed matrix raises, and no count moves.
+    peer.update_from_comparison_result(
+        {"confusion_matrix": None, "non_matches": [row]}, doc_id="broken"
+    )
+    state = peer.get_state()
+    assert state["processed_count"] == 0 and len(state["errors"]) == 1
+    assert peer.compute().non_matches[0]["doc_id"] == "broken"
+
+    evaluator = run()
+    getattr(evaluator, method)(json.loads(json.dumps(state)))
+    assert evaluator.compute().non_matches is None
+
+
+@pytest.mark.parametrize("method", ["load_state", "merge_state"])
+def test_an_empty_state_keeps_the_non_matches(method):
+    evaluator = run()
+    if method == "load_state":
+        evaluator.reset()
+    rows = evaluator.compute().non_matches
+    getattr(evaluator, method)(run([]).get_state())
+    assert evaluator.compute().non_matches == rows
+
+
 # --- built from dicts, saved and loaded --------------------------------------
 
 
