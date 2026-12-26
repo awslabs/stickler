@@ -208,7 +208,7 @@ final = evaluator.compute()
 | `fields` | Dotted path to that field's `overall` counts and `mean_score`. |
 | `documents` | One summary per document, with `keep_documents=True`. |
 | `errors` | One record for each document that raised. |
-| `non_matches` | Every failure record, each with its `doc_id`, when `document_non_matches=True`. |
+| `non_matches` | Every failure record, each with its `doc_id`, when `document_non_matches=True`. `None` after a load or merge of state ([below](#checkpointing-and-distributed-processing)). |
 | `confidence_metrics` | See [Confidence Evaluation](confidence-evaluation.md). |
 | `metrics`, `field_metrics` | The same numbers as `overall` and `fields`, as dicts: `metrics["cm_f1"]` is `f1`, and `field_metrics["vendor"]["cm_f1"]` is `result["vendor"].f1`. |
 
@@ -294,6 +294,8 @@ combined.merge_state(state2)
 
 final_result = combined.compute()
 ```
+
+The state does not carry non-match rows, so `non_matches` is `None` after `load_state()` or `merge_state()` brings in documents. To keep the rows from each worker, set `individual_results_jsonl`.
 
 ---
 
