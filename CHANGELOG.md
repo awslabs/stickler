@@ -123,6 +123,11 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`EvaluationHTMLReporter.generate_report()` accepts an `EvalResult`.**
+  Passing the result of `stickler.evaluate()` failed with `'EvalResult' object
+  has no attribute 'get'`. The report now lists the same non-matches as one
+  built from `compare_with(document_non_matches=True)`
+  ([#425](https://github.com/awslabs/stickler/issues/425)).
 - **`evaluate_dataframe()` records rows that fail to parse or validate.** A bad
   row was skipped silently, with no entry in `errors`, no `fn`, and a message
   only with `verbose=True`, so metrics were computed over fewer documents than
