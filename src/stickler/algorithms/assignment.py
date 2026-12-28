@@ -51,14 +51,20 @@ def solve_assignment(cost: Sequence[Sequence[float]]) -> List[Tuple[int, int]]:
         row, travelled = new_row, 0.0
         while True:
             costs, base = rows[row], travelled - row_price[row]
-            nearest, nearest_at = math.inf, 0
+            nearest, nearest_at, taken = math.inf, 0, False
             for at, column in enumerate(open_columns):
+                reach = distance[column]
                 through_row = base + costs[column] - column_price[column]
-                if through_row < distance[column]:
-                    distance[column] = through_row
+                if through_row < reach:
+                    distance[column] = reach = through_row
                     reached_from[column] = row
-                if distance[column] < nearest:
-                    nearest, nearest_at = distance[column], at
+                if reach < nearest:
+                    nearest, nearest_at = reach, at
+                    taken = row_of[column] >= 0
+                elif taken and reach == nearest and row_of[column] < 0:
+                    # A free column ends the search. Without this, every row of
+                    # an all-equal matrix would walk all the rows placed so far.
+                    nearest_at, taken = at, False
             travelled = nearest
             column = open_columns.pop(nearest_at)
             if row_of[column] < 0:

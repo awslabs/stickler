@@ -77,6 +77,12 @@ def test_small_shapes(cost, pairs):
     assert cost == before
 
 
+def test_a_tie_takes_a_free_column_before_moving_a_placed_row():
+    # Row 1 can have column 0 or 2 for nothing, and row 0 already has column 0.
+    # Moving row 0 instead costs a longer search for every row of a tied matrix.
+    assert solve_assignment([[0, 0, 0], [0, 1, 0]]) == [(0, 0), (1, 2)]
+
+
 @pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
 def test_a_cost_that_is_not_finite_raises(value):
     with pytest.raises(ValueError, match="finite"):
