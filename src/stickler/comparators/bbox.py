@@ -6,9 +6,24 @@ as the similarity measure. It supports both two-point format
 """
 
 import math
+import numbers
 from typing import Any, Optional, Tuple
 
 from stickler.comparators.base import BaseComparator
+
+
+def _array_to_list(value: Any) -> Any:
+    """Read a NumPy array as a list, duck-typed so NumPy isn't imported.
+
+    Lists, tuples and other values are returned as they are. A datetime or
+    timedelta array returns None: its ``tolist()`` can give plain integers
+    (nanosecond units), which are not coordinates.
+    """
+    if isinstance(value, (list, tuple)) or not callable(getattr(value, "tolist", None)):
+        return value
+    if getattr(getattr(value, "dtype", None), "kind", None) in ("m", "M"):
+        return None
+    return value.tolist()
 
 
 class BBoxIoUComparator(BaseComparator):
@@ -21,8 +36,11 @@ class BBoxIoUComparator(BaseComparator):
         - Two-point: [[x1, y1], [x2, y2]]
         - Flat: [x1, y1, x2, y2]
 
-    Coordinates must be finite numbers; non-finite values (NaN, inf) are
-    treated as malformed input and score 0.0. Booleans are accepted as
+    The box, and each point of a two-point box, may be a list, a tuple or a
+    NumPy array. Flat coordinates must be ``numbers.Real`` values, which
+    includes NumPy scalars; strings are not accepted and score 0.0. Coordinates must
+    be finite; non-finite values (NaN, inf) and values too large for a float
+    are treated as malformed input and score 0.0. Booleans are accepted as
     coordinates (``bool`` is a subclass of ``int``: ``True`` == 1, ``False``
     == 0), so guard upstream if that is not intended. Note that a zero-area
     box (a point, e.g. ``[[5, 5], [5, 5]]``) has no area to intersect, so it
@@ -95,16 +113,20 @@ class BBoxIoUComparator(BaseComparator):
             (x_min, y_min, x_max, y_max) or None if the input is invalid.
         """
         try:
+            bbox = _array_to_list(bbox)
             if not isinstance(bbox, (list, tuple)):
                 return None
 
+            if len(bbox) == 2:
+                # A point may itself be a NumPy array (e.g. a list of rows).
+                bbox = [_array_to_list(p) for p in bbox]
             if len(bbox) == 2 and all(
                 isinstance(p, (list, tuple)) and len(p) == 2 for p in bbox
             ):
                 # Two-point format: [[x1, y1], [x2, y2]]
                 x1, y1 = float(bbox[0][0]), float(bbox[0][1])
                 x2, y2 = float(bbox[1][0]), float(bbox[1][1])
-            elif len(bbox) == 4 and all(isinstance(v, (int, float)) for v in bbox):
+            elif len(bbox) == 4 and all(isinstance(v, numbers.Real) for v in bbox):
                 # Flat format: [x1, y1, x2, y2]
                 x1, y1, x2, y2 = (float(v) for v in bbox)
             else:
@@ -116,7 +138,8 @@ class BBoxIoUComparator(BaseComparator):
                 return None
 
             return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
-        except (TypeError, ValueError, IndexError):
+        except (TypeError, ValueError, IndexError, OverflowError):
+            # OverflowError: an int beyond float range, such as 10**400.
             return None
 
     @staticmethod

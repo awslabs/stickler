@@ -246,27 +246,7 @@ With FD:       Recall = TP / (TP + FN + FD)
 result = gt.compare_with(pred, recall_with_fd=True)
 ```
 
-#### Two moves that push recall in opposite directions
-
-Because the default excludes FD from the recall denominator, *becoming* an FD
-affects recall differently depending on what the pair was before. These two are
-easy to conflate, and they go opposite ways:
-
-| move | numerator | denominator | default recall |
-|---|---|---|---|
-| TP → FD (you raised `match_threshold`) | `-1` | `-1` | falls, or stays equal |
-| FN → FD (the pair got matched instead of missed) | unchanged | `-1` | **rises** |
-
-A TP that becomes an FD loses a correct answer, so recall falls. An FN that
-becomes an FD was never in the numerator to begin with, so removing it from the
-denominator only makes the remaining hits look better.
-
-The practical consequence: **raising `match_threshold` does not reliably lower
-reported recall.** Checked exhaustively over `tp ∈ 1..4` and `fn ∈ 0..3`, a
-TP → FD move raised recall in 0 cases, left it equal in 6, and lowered it in 34.
-But an FN → FD move raises it. If you track recall across releases or across
-threshold changes, set `recall_with_fd=True` so both moves count against you and
-the number means one thing.
+Because the default excludes FD from the recall denominator, a TP becoming an FD lowers recall while an FN becoming an FD raises it; see [Two moves that push recall in opposite directions](../Advanced/hungarian-matching.md#two-moves-that-push-recall-in-opposite-directions). Set `recall_with_fd=True` if you track recall across threshold changes so both moves count against it.
 
 ---
 
@@ -518,5 +498,5 @@ These counts are `result.aggregate`, the leaves (`confusion_matrix["aggregate"]`
 ## See Also
 
 - [Classification Logic](../Advanced/classification-logic.md) — detailed definitions
-- [How Below-Threshold Pairs Are Classified](../Advanced/threshold-gated-evaluation.md) — the gating mechanism in detail
+- [Threshold-Gated Evaluation](../Advanced/threshold-gated-evaluation.md) — the gating mechanism in detail
 - [Hungarian Matching](../Advanced/hungarian-matching.md) — list pairing algorithm
