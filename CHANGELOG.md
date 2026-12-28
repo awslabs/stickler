@@ -193,6 +193,17 @@ Each release links to full notes on the
   count as tied. Other lists do not change. Matching long lists that have
   little in common is much faster
   ([#736](https://github.com/awslabs/stickler/issues/736)).
+- **Required and non-`None`-default nullable fields preserve nullability across
+  `to_json_schema()` and `to_stickler_config()`.** Upgrade note: a model rebuilt
+  from an older export rejected `None` on these fields, whereas one rebuilt from
+  a new export accepts `None`, so predictions holding `null` there now build and
+  score instead of raising (moving counts). Required nullable fields now export
+  as `Optional[...]` (and nullable nested models as `optional_structured_model`)
+  in `to_stickler_config()`, `List[Optional[...]]` preserves element
+  nullability, a required `StructuredModel` field now exports `"required": true`
+  so the rebuilt field remains required, and a required `Optional[List[Model]]`
+  warns that `"list_structured_model"` rejects `None` when rebuilt
+  ([#727](https://github.com/awslabs/stickler/issues/727)).
 - **Strict clustering keeps generated error IDs separate from real groups.**
   Upgrade note: scores may decrease when a correctly classified page has a
   group ID like `ERROR_ROW_0` that previously matched an error ID (#768).
