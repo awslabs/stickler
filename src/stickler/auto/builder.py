@@ -85,6 +85,22 @@ _CACHE: "weakref.WeakKeyDictionary[type, Dict[Any, Type[StructuredModel]]]" = (
 _RESERVED_FIELD_NAMES = frozenset({"extra_fields"})
 
 
+class _SourceRef:
+    """A weak reference to a class that, unlike ``weakref.ref``, can be pickled.
+
+    cloudpickle, which joblib uses, copies a generated class with its attributes.
+    """
+
+    def __init__(self, cls: Optional[type]):
+        self._ref = None if cls is None else weakref.ref(cls)
+
+    def __call__(self) -> Optional[type]:
+        return None if self._ref is None else self._ref()
+
+    def __reduce__(self):
+        return _SourceRef, (self(),)
+
+
 def structured_model_for(
     cls: Type[BaseModel],
     *,
@@ -133,7 +149,7 @@ def structured_model_for(
 
     if shadow is not cls:
         # Weak, because ``_CACHE`` drops a class nothing else holds.
-        shadow._source_ref = weakref.ref(cls)
+        shadow._source_ref = _SourceRef(cls)
     _CACHE.setdefault(cls, {})[key] = shadow
     return shadow
 

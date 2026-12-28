@@ -1,6 +1,7 @@
 """The bulk evaluator scores plain pydantic objects as evaluate() does."""
 
 import datetime
+import gc
 import json
 from typing import List, Optional
 
@@ -47,7 +48,9 @@ PAIRS = [
 
 
 @pytest.mark.parametrize(
-    "schema", [Invoice, StructuredModel.from_pydantic(Invoice)], ids=["plain", "derived"]
+    "schema",
+    [Invoice, StructuredModel.from_pydantic(Invoice)],
+    ids=["plain", "derived"],
 )
 def test_scores_equal_evaluate(schema):
     bulk = BulkStructuredModelEvaluator(target_schema=schema)
@@ -98,7 +101,9 @@ class Reply(BaseModel):
 
 
 @pytest.mark.parametrize(
-    "schema", [Invoice, StructuredModel.from_pydantic(Invoice)], ids=["plain", "derived"]
+    "schema",
+    [Invoice, StructuredModel.from_pydantic(Invoice)],
+    ids=["plain", "derived"],
 )
 def test_an_unrelated_class_raises(schema):
     bulk = BulkStructuredModelEvaluator(target_schema=schema)
@@ -129,7 +134,9 @@ def test_dataframe_rows_follow_the_plain_class():
         @field_validator("total", mode="before")
         @classmethod
         def _parse(cls, value):
-            return value.strip("$").replace(",", "") if isinstance(value, str) else value
+            return (
+                value.strip("$").replace(",", "") if isinstance(value, str) else value
+            )
 
     def row(vendor):
         return json.dumps({"vendorName": vendor, "total": "$1,234.00"})
@@ -140,7 +147,9 @@ def test_dataframe_rows_follow_the_plain_class():
             {"doc_id": "2", "expected": row("Acme"), "predicted": row("Globex")},
         ]
     )
-    result = BulkStructuredModelEvaluator(target_schema=Aliased).evaluate_dataframe(frame)
+    result = BulkStructuredModelEvaluator(target_schema=Aliased).evaluate_dataframe(
+        frame
+    )
     assert result.errors == []
     assert result.document_count == 2
     assert (result.metrics["tp"], result.metrics["fd"]) == (3, 1)
@@ -184,7 +193,9 @@ def test_a_nested_structured_model_scores_as_in_evaluate():
     bulk.update(gt, pred)
     expected = stickler.evaluate(gt, pred).confusion_matrix["overall"]
     metrics = bulk.compute().metrics
-    assert {k: metrics[k] for k in ("tp", "fd")} == {k: expected[k] for k in ("tp", "fd")}
+    assert {k: metrics[k] for k in ("tp", "fd")} == {
+        k: expected[k] for k in ("tp", "fd")
+    }
     assert metrics["fd"] == 1
 
 
@@ -222,7 +233,9 @@ def test_a_nested_structured_model_keeps_its_aliased_and_excluded_fields():
         return Doc(party=Party(partyName=name, token=token))
 
     for pred in (doc("a", "t"), doc("a", "zzz"), doc("zzz", "t")):
-        bulk = BulkStructuredModelEvaluator(target_schema=StructuredModel.from_pydantic(Doc))
+        bulk = BulkStructuredModelEvaluator(
+            target_schema=StructuredModel.from_pydantic(Doc)
+        )
         result = bulk.update(doc("a", "t"), pred)
         expected = stickler.evaluate(doc("a", "t"), pred)
         assert result.confusion_matrix == expected.confusion_matrix
@@ -264,7 +277,9 @@ def test_a_class_that_shares_only_some_fields_with_a_derived_schema_raises():
         payload: Invoice
 
     envelope = Envelope(invoice_id="INV-1", payload=_invoice())
-    bulk = BulkStructuredModelEvaluator(target_schema=StructuredModel.from_pydantic(Invoice))
+    bulk = BulkStructuredModelEvaluator(
+        target_schema=StructuredModel.from_pydantic(Invoice)
+    )
     with pytest.raises(TypeError, match="Envelope.*Invoice"):
         bulk.update(envelope, envelope)
 
@@ -300,3 +315,50 @@ def test_a_value_with_a_confidence_is_unwrapped(alias):
     assert result.errors == []
     assert (result.metrics["tp"], result.metrics["fd"]) == (1, 1)
     assert result.confidence_metrics["overall"]["auroc"]["value"] == 1.0
+
+
+@pytest.mark.parametrize("derived", [False, True], ids=["schema", "subclass"])
+def test_a_derived_schema_can_be_sent_to_a_worker(derived):
+    """cloudpickle copies a generated class, and a bare weakref does not pickle."""
+    cloudpickle = pytest.importorskip("joblib.externals.cloudpickle")
+
+    class Local(BaseModel):
+        invoice_id: Optional[str] = None
+
+    schema = StructuredModel.from_pydantic(Local)
+    if derived:
+        schema = type("Sub", (schema,), {})
+    copy, source = cloudpickle.loads(cloudpickle.dumps((schema, Local)))
+    row = {"invoice_id": "INV-1"}
+    assert copy.from_json(row).compare_with(copy.from_json(row))["overall_score"] == 1.0
+
+    # The copy still knows its source, so an unrelated class is still refused.
+    evaluator = BulkStructuredModelEvaluator(target_schema=copy)
+    evaluator.update(source(**row), source(**row), "d")
+    with pytest.raises(TypeError, match="not related to Local"):
+        item = Item(sku="a", quantity=1)
+        evaluator.update(item, item, "e")
+
+
+def test_a_derived_schema_outlives_its_source_in_a_worker():
+    cloudpickle = pytest.importorskip("joblib.externals.cloudpickle")
+
+    class Local(BaseModel):
+        invoice_id: Optional[str] = None
+
+    copy = cloudpickle.loads(cloudpickle.dumps(StructuredModel.from_pydantic(Local)))
+    gc.collect()
+    evaluator = BulkStructuredModelEvaluator(target_schema=copy)
+    evaluator.update(Local(invoice_id="INV-1"), Local(invoice_id="INV-1"), "d")
+    assert evaluator.compute().metrics["cm_f1"] == 1.0
+
+
+def test_extra_keys_count_as_fields_of_a_hand_written_schema():
+    class Loose(BaseModel):
+        model_config = ConfigDict(extra="allow")
+
+    evaluator = BulkStructuredModelEvaluator(target_schema=HandWritten)
+    evaluator.update(Loose(invoice_id="INV-1"), Loose(invoice_id="INV-1"), "d")
+    assert evaluator.compute().metrics["cm_f1"] == 1.0
+    with pytest.raises(TypeError, match="no field in common"):
+        evaluator.update(Loose(other="x"), Loose(other="x"), "e")

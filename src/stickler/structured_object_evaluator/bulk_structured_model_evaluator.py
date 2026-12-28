@@ -427,7 +427,7 @@ class BulkStructuredModelEvaluator:
         does not, so there a class is unrelated if it shares no field name.
         """
         inputs = [
-            (name, type(value))
+            (name, type(value), value.model_extra or {})
             for name, value in (("gt_model", gt_model), ("pred_model", pred_model))
             if _is_plain_model_class(type(value))
         ]
@@ -437,15 +437,15 @@ class BulkStructuredModelEvaluator:
         expected = self._source_class or (source_ref and source_ref())
         if expected is None:
             declared = self.target_schema.model_fields.keys() - {"extra_fields"}
-            for name, cls in inputs:
-                if declared.isdisjoint(cls.model_fields):
+            for name, cls, extra in inputs:
+                if declared.isdisjoint([*cls.model_fields, *extra]):
                     raise TypeError(
                         f"{name} is a {cls.__name__}, which has no field in common "
                         f"with {self._schema_name}. Pass the object that holds the "
                         f"fields to compare."
                     )
             expected = inputs[0][1]
-        for name, cls in inputs:
+        for name, cls, _ in inputs:
             if not (issubclass(cls, expected) or issubclass(expected, cls)):
                 raise TypeError(
                     f"{name} is a {cls.__name__}, which is not related to "
