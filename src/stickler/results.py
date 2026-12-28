@@ -362,8 +362,8 @@ def build_fields(
         node = nodes.get(path, {})
         overall = Counts._of(node.get("overall"))
         in_list = any(schema.get(a, {}).get("kind") == "list" for a in _ancestors(path))
-        # The engine scores an unasked decision but counts nothing for it, and gives
-        # an object inside a list the score of the first pair only.
+        # The engine scores an unasked decision but counts nothing for it. Inside a
+        # list it scores objects and lists but not values, so neither is shown.
         unasked = path in decisions and overall == Counts()
         scored = not in_list and not unasked
         fields[path] = FieldResult(
