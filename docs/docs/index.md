@@ -53,17 +53,21 @@ See the [ordered examples index](Examples.md) for all notebooks and runnable scr
 
 ## How Stickler Works
 
-A **comparator** measures how similar two values are, and there is one for each kind of data: IDs, numbers, dates, text and so on. A **ComparableField** gives a field its comparator, along with a threshold (how similar is close enough) and a weight (how much the field matters). A **StructuredModel** groups those fields into an object such as an invoice, which can hold lists and other objects. A **BulkStructuredModelEvaluator** adds up the results for a whole test set.
+Stickler has four main parts, and each one uses the part below it:
 
 ```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 460}}}%%
 graph TD
-    A[BulkStructuredModelEvaluator] -->|iterates over document pairs| B[StructuredModel]
-    B -->|contains weighted| C[ComparableField]
-    C -->|delegates to| D[Comparator]
-    D -->|returns 0.0 – 1.0| C
-    C -->|threshold + clip| B
-    B -->|weighted average + Hungarian matching| A
+    A["<b>BulkStructuredModelEvaluator</b><br/>Scores a whole test set and adds up the results"]
+    B["<b>StructuredModel</b><br/>Describes one document, such as an invoice.<br/>Its score is the weighted average of its fields"]
+    C["<b>ComparableField</b><br/>Describes one field, such as the total: how to compare it,<br/>how similar is close enough, and how much it counts"]
+    D["<b>Comparator</b><br/>Measures how similar two values are, from 0 to 1.<br/>There are comparators for IDs, numbers, dates, text and more"]
+    A -->|for each document| B
+    B -->|for each field| C
+    C -->|for each pair of values| D
 ```
+
+If you pass a plain Pydantic model, Stickler sets up the fields and comparators for you.
 
 ---
 
