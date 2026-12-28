@@ -1,10 +1,9 @@
 """List node implementation for the ANLS* tree."""
 
-from typing import Any, Dict, Optional, Tuple, cast
+from typing import Any, Dict, Optional, Tuple
 from typing import List as PyList
 
-from munkres import Munkres, make_cost_matrix
-
+from stickler.algorithms.assignment import solve_assignment
 from stickler.comparators.base import BaseComparator
 
 from .base import ANLSTree
@@ -115,13 +114,12 @@ class ANLSList(ANLSTree):
             gts.append(gts_row)
             key_scores_mat.append(ks_row)
 
-        # Check for empty lists - Munkres fails on empty
+        # Nothing to pair when either list is empty
         if len(mat) == 0 or len(mat[0]) == 0:
             return mat, gts, [], []
 
-        # Munkres does not terminate on an inf or nan cost, and a large finite
-        # one hangs it too, so reject anything outside 0.0..1.0 before the
-        # solve, as algorithms/hungarian.py does for the other evaluation path.
+        # Reject anything outside 0.0..1.0 before the solve, as
+        # algorithms/hungarian.py does for the other evaluation path.
         # The slack admits the exact-match tie-break above.
         for i, avg_row in enumerate(avg_mat):
             for j, avg in enumerate(avg_row):
@@ -134,10 +132,7 @@ class ANLSList(ANLSTree):
                     )
 
         # Run Hungarian algorithm
-        m = Munkres()
-        m_cost_matrix = make_cost_matrix(avg_mat)
-        indexes = m.compute(m_cost_matrix)
-        indexes = cast(PyList[Tuple[int, int]], indexes)
+        indexes = solve_assignment([[1 - avg for avg in row] for row in avg_mat])
         return mat, gts, indexes, key_scores_mat
 
     def pairwise_len(self, other: ANLSTree) -> int:

@@ -400,14 +400,3 @@ class TestRealisticDeepNesting:
 
         print("✅ Stress test passed")
         print(f"   All {len(results)} evaluations completed successfully")
-
-
-def test_integration(comparator_calls):
-    """Quick integration test."""
-    test_instance = TestRealisticDeepNesting()
-
-    # Run key tests
-    test_instance.test_perfect_match_6_levels(comparator_calls)
-    test_instance.test_deep_field_paths(comparator_calls)
-
-    print("✅ Realistic deep nesting integration test passed!")
