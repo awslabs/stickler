@@ -173,11 +173,11 @@ def _authored_prose(repo_root: Path):
             continue
         relative = path.relative_to(repo_root)
         for number, line in enumerate(
-            path.read_text(errors="ignore").splitlines(), start=1
+            path.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1
         ):
             yield relative, number, line
 
-    lines = (repo_root / "CHANGELOG.md").read_text().splitlines()
+    lines = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
     starts = [i for i, line in enumerate(lines) if line.startswith("## [")]
     assert starts, "CHANGELOG.md has no `## [...]` heading to scan"
     # The NEWEST notes: `## [Unreleased]` between releases, and the just-cut version
@@ -633,7 +633,7 @@ class TestTheDocsAndTheEngineCannotDrift:
                 # retired form. Both still run below.
                 publishes = "clean = (" in text
             else:
-                text = page.read_text()
+                text = page.read_text(encoding="utf-8")
                 publishes = True
                 assert "clean = (" in text, f"{relative} no longer publishes the check"
 
@@ -704,7 +704,7 @@ class TestTheDocsAndTheEngineCannotDrift:
         """
         repo_root = Path(__file__).resolve().parents[2]
         scanned = {(path, number) for path, number, _ in _authored_prose(repo_root)}
-        changelog = (repo_root / "CHANGELOG.md").read_text().splitlines()
+        changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
         # `startswith`, matching `_authored_prose`. Exact equality meant the two
         # disagreed the moment a heading gained a suffix (`## [Unreleased] - TBD`).
         starts = [
@@ -800,7 +800,7 @@ class TestTheDocsAndTheEngineCannotDrift:
         for page in sorted(repo_root.glob("docs/**/*.md")):
             binding = None
             for number, line in enumerate(
-                page.read_text(errors="ignore").splitlines(), start=1
+                page.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1
             ):
                 bound = binds.search(line)
                 if bound:
@@ -847,7 +847,7 @@ class TestTheDocsAndTheEngineCannotDrift:
         for path in sorted(set(candidates)):
             if path == Path(__file__).resolve():
                 continue
-            lines = path.read_text(errors="ignore").splitlines()
+            lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
             for number, line in enumerate(lines):
                 if "clean = (" not in line:
                     continue
@@ -1343,7 +1343,7 @@ class TestTheUnitLabelPublishedForRankingSections:
         ):
             page = repo_root / relative
             assert page.exists(), page
-            text = " ".join(page.read_text().split()).lower()
+            text = " ".join(page.read_text(encoding="utf-8").split()).lower()
             for phrase in required:
                 assert phrase in text, (
                     f"{relative} no longer says '{phrase}'. The unit cannot be read "
@@ -1361,7 +1361,7 @@ class TestTheUnitLabelPublishedForRankingSections:
         repo_root = Path(__file__).resolve().parents[2]
         page = (
             repo_root / "docs/docs/Guides/Evaluation/understanding-results.md"
-        ).read_text()
+        ).read_text(encoding="utf-8")
         cond = re.search(r"^\s*counts_objects = (.+)$", page, re.M)
         unit = re.search(r"^\s*unit = (.+)$", page, re.M)
         assert cond and unit, "the ranking snippet lost its unit label"

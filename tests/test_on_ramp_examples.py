@@ -30,7 +30,8 @@ def test_every_example_runs_and_prints_what_the_page_shows(page, skip):
             continue
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
-            exec(compile(code, f"{page}[{index}]", "exec"), namespace)
+            # The angle brackets keep coverage from looking for a source file.
+            exec(compile(code, f"<{page}[{index}]>", "exec"), namespace)  # nosec B102
         if index + 1 < len(blocks) and blocks[index + 1][0] == "text":
             assert printed.getvalue().strip() == blocks[index + 1][1].strip()
             checked += 1

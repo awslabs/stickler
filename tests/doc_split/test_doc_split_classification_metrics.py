@@ -517,6 +517,44 @@ class TestMarkdownReport:
         # The unmatched prediction should appear in the report
         assert "p2" in report
 
+    @staticmethod
+    def _split_analysis_rows(report):
+        """Cells of each row of the Section Split Analysis table."""
+        table = report.split("## 📑 Section Split Analysis")[1].split("\n## ")[0]
+        rows = [
+            line for line in table.splitlines() if line.startswith(("| ✅", "| ❌"))
+        ]
+        return [[cell.strip() for cell in row.strip("|").split("|")] for row in rows]
+
+    @pytest.mark.parametrize("pred_id", [0, "", 0.0, False], ids=repr)
+    def test_report_matched_prediction_with_falsy_id(self, pred_id):
+        gt = [_make_section("s1", "invoice", [0, 1])]
+        pred = [_make_section(pred_id, "invoice", [0, 1])]
+        m = DocSplitClassificationMetrics()
+        m.load_sections(gt, pred)
+        report = m.generate_markdown_report(m.calculate_all_metrics())
+
+        # One row: the ground truth section, matched by the prediction.
+        assert self._split_analysis_rows(report) == [
+            ["✅", "✅", "s1", "invoice", "[0, 1]", "invoice", "[0, 1]", str(pred_id)]
+        ]
+
+    @pytest.mark.parametrize("pred_id", [0, ""], ids=repr)
+    def test_report_unmatched_prediction_with_falsy_id(self, pred_id):
+        gt = [_make_section("s1", "invoice", [0, 1])]
+        pred = [
+            _make_section("p1", "invoice", [0, 1]),
+            _make_section(pred_id, "form", [2, 3]),
+        ]
+        m = DocSplitClassificationMetrics()
+        m.load_sections(gt, pred)
+        report = m.generate_markdown_report(m.calculate_all_metrics())
+
+        assert self._split_analysis_rows(report) == [
+            ["✅", "✅", "s1", "invoice", "[0, 1]", "invoice", "[0, 1]", "p1"],
+            ["❌", "❌", "N/A", "No Match", "N/A", "form", "[2, 3]", str(pred_id)],
+        ]
+
 
 # ---------------------------------------------------------------------------
 # Multi-document realistic scenario

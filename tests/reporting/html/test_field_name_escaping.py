@@ -102,7 +102,7 @@ def page(request, tmp_path):
         individual_results_jsonl_path=str(jsonl),
     )
     assert result.success
-    return out.read_text()
+    return out.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("table_id", ["performance-table", "non-matches-table"])
