@@ -39,6 +39,8 @@ EvalResult: not matched
   total       0.000  0.000    0   1   0   0   0
 ```
 
+`tp` is a correct value and `tn` one rightly left empty. `fd` is a wrong value, `fn` a missing one, and `fa` one that should not be there.
+
 See the [Ultra Quick Start](Getting-Started/ultra-quick-start.md) for the walkthrough and [Result Objects](API-Reference/results.md) for everything the result holds.
 
 To choose each field's comparator, threshold and weight yourself, see [Getting Started](Getting-Started/README.md).
@@ -71,9 +73,9 @@ graph TD
 
     ---
 
-    Installation, quick start, and your first evaluation in 30 seconds.
+    Score a Pydantic model with no configuration, in 30 seconds.
 
-    [:octicons-arrow-right-24: Get started](Getting-Started/README.md)
+    [:octicons-arrow-right-24: Get started](Getting-Started/ultra-quick-start.md)
 
 -   **Comparators**
 

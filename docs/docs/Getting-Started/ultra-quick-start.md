@@ -115,7 +115,7 @@ EvalResult: matched
     unit_price       -  1.000    2   0   0   0   0
 ```
 
-Inside a list, a field has counts but no score of its own, so `score` shows `-`.
+`tp` is a correct value and `tn` one rightly left empty. `fd` is a wrong value, `fn` a missing one, and `fa` one that should not be there. Inside a list, a field has counts but no score of its own, so `score` shows `-`.
 
 Notice what happened with **zero configuration**:
 
@@ -176,12 +176,35 @@ result.explain()["vendor_name"]["verdict"]
 # 'raw 0.56 < threshold 0.85 -> clipped to 0.0'
 ```
 
-"Acme Corporation" vs "Acme Corp" was 56% similar, **below** the `0.85` similarity threshold Stickler picked for a name field, and by default scores under the threshold are clipped to zero. A near-miss and a total mismatch are distinguishable at a glance. If you disagree with a decision, see [Getting Started: configure fields by hand](README.md) where you set the comparator, threshold, and weight per field explicitly.
+"Acme Corporation" vs "Acme Corp" was 56% similar, **below** the `0.85` similarity threshold Stickler picked for a name field, and by default scores under the threshold are clipped to zero. A near-miss and a total mismatch are distinguishable at a glance. If you disagree with a decision, [change it](#change-one-decision).
 
 `src` tells you where each decision came from:
 
 - **`type`**: inferred from the Python type. For example, `priority: Priority` is an enum, so it gets `ExactComparator`.
 - **`name-token`**: sharpened by the field name. A field named `..._id` gets `ExactComparator`, `..._amount` gets `NumericComparator`, and `notes` gets `FuzzyComparator`.
+
+## Change one decision
+
+Subclass the inferred model and declare only the field you want to change. Every other field keeps what Stickler inferred:
+
+```python
+from stickler import ComparableField, LevenshteinComparator, StructuredModel
+
+class InvoiceEval(StructuredModel.from_pydantic(Invoice)):
+    vendor_name: str = ComparableField(comparator=LevenshteinComparator(), threshold=0.5)
+
+result = stickler.evaluate(
+    InvoiceEval.from_json(ground_truth.model_dump()),
+    InvoiceEval.from_json(prediction.model_dump()),
+)
+print(f"{result.overall_score:.3f}, failures: {len(result.failures)}")
+```
+
+```text
+0.937, failures: 0
+```
+
+Always name a comparator: a field declared without one is compared as text, even a number. To keep the settings in a file instead, see [Model Export](../Advanced/model-export.md).
 
 ## How it decides (the 10-second version)
 
@@ -229,10 +252,7 @@ Scoring a whole dataset? The same inference is available as a regular
 exactly as documented:
 
 ```python
-from stickler import StructuredModel
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator, StructuredModel
 
 InvoiceEval = StructuredModel.from_pydantic(Invoice)   # same inference as evaluate()
 dataset = [(ground_truth, prediction)]                  # your (ground truth, prediction) pairs
@@ -247,8 +267,6 @@ print(evaluator.compute().metrics["cm_f1"])   # corpus-level F1
 ```
 
 If `Invoice` sets `serialize_by_alias=True`, use `model_dump(by_alias=False)`: `InvoiceEval` reads field names.
-
-To change an inferred decision, see [Model Export](../Advanced/model-export.md).
 
 !!! tip "Want full control?"
     When you outgrow inference, move to [Getting Started: configure fields by hand](README.md) with explicit `ComparableField` comparators, thresholds, and weights. `stickler.evaluate` is the on-ramp, not a ceiling.
