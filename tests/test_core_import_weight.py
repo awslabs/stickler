@@ -1,6 +1,6 @@
 """Guards that `import stickler` stays light.
 
-The comparison engine needs only pydantic, rapidfuzz, munkres, numpy,
+The comparison engine needs only pydantic, rapidfuzz, numpy,
 jsonschema, and python-dateutil. Everything heavier (pandas, scipy, jinja2,
 scikit-learn, and the ML stack behind the optional comparators) belongs to a
 peripheral module or the development environment and must not appear on the

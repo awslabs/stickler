@@ -1672,7 +1672,7 @@ class TestTheRuleIsNotYetEnforcedForStructuredModels:
         )
         for page in pages:
             assert page.exists(), page
-            text = " ".join(page.read_text().split())
+            text = " ".join(page.read_text(encoding="utf-8").split())
             assert disclosure in text, (
                 f"{page.name} no longer discloses that the different-class rule is "
                 f"unenforced for two StructuredModel classes, which the test above "
