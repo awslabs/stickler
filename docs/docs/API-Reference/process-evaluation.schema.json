@@ -38,10 +38,38 @@
           "readOnly": true,
           "title": "Fp",
           "type": "integer"
+        },
+        "precision": {
+          "description": "``tp / (tp + fp)``. 0.0 when nothing was predicted.",
+          "readOnly": true,
+          "title": "Precision",
+          "type": "number"
+        },
+        "recall": {
+          "description": "``tp / (tp + fn)``. 0.0 when nothing was expected.\n\nA wrong value (``fd``) does not lower recall, only a missing one does.",
+          "readOnly": true,
+          "title": "Recall",
+          "type": "number"
+        },
+        "f1": {
+          "description": "Harmonic mean of precision and recall. 0.0 when both are 0.0.",
+          "readOnly": true,
+          "title": "F1",
+          "type": "number"
+        },
+        "accuracy": {
+          "description": "``(tp + tn) / (tp + tn + fp + fn)``. 0.0 when there are no counts.",
+          "readOnly": true,
+          "title": "Accuracy",
+          "type": "number"
         }
       },
       "required": [
-        "fp"
+        "fp",
+        "precision",
+        "recall",
+        "f1",
+        "accuracy"
       ],
       "title": "Counts",
       "type": "object"
@@ -95,7 +123,11 @@
             "fa": 0,
             "fn": 0,
             "tn": 0,
-            "fp": 0
+            "fp": 0,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "accuracy": 0.0
           },
           "description": "The document's counts, as in ``EvalResult.overall``."
         }
@@ -122,7 +154,11 @@
             "fa": 0,
             "fn": 0,
             "tn": 0,
-            "fp": 0
+            "fp": 0,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "accuracy": 0.0
           },
           "description": "Counts summed over the documents, by the rules of ``FieldResult.overall``.\nAll zero when no document had the field."
         },
@@ -183,7 +219,11 @@
         "fa": 0,
         "fn": 0,
         "tn": 0,
-        "fp": 0
+        "fp": 0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "accuracy": 0.0
       },
       "description": "Counts over the top-level fields of every document, plus one ``fn`` for each\ndocument that raised unless ``elide_errors`` is set."
     },

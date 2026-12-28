@@ -129,6 +129,8 @@ correct document. To gate a bulk run, see
 [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md#gate-a-run).
 
 **Save and reload.** The [JSON Schema](eval-result.schema.json) describes the saved form.
+A field's rates are saved in its counts: `result["vendor"].f1` is `fields.vendor.overall.f1`.
+Loading recomputes them from the counts.
 
 ```python
 saved = result.model_dump_json()
@@ -156,7 +158,10 @@ ProcessEvaluation
 └── documents               DocumentSummary rows, with keep_documents=True
 ```
 
-`print(result)`, `result["billing.city"]` and `model_dump_json()` work as they do on an `EvalResult`.
+`print(result)`, `result["billing.city"]` and `model_dump_json()` work as they do on an `EvalResult`,
+and `stickler.ProcessEvaluation.model_validate_json(saved)` loads it back. The saved
+rates are in each `overall`: `result.f1` is `overall.f1`, and `result["vendor"].f1` is
+`fields.vendor.overall.f1`.
 See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) for examples and
 [the reference below](#stickler.utils.process_evaluation.ProcessEvaluation) for every attribute. The
 [JSON Schema](process-evaluation.schema.json) describes the saved form.
@@ -205,7 +210,6 @@ lists what still needs `compare_with()`.
     options:
       heading_level: 3
       show_source: false
-      inherited_members: [precision, recall, f1, accuracy]
 
 ::: stickler.utils.process_evaluation.ProcessEvaluation
     options:

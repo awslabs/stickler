@@ -119,8 +119,10 @@ result.weighted_overall_score   # average document score, respecting field weigh
 result.f1                       # also precision, recall and accuracy
 result["vendor"].f1             # one field across every document; a typo suggests the closest
 result["vendor"].mean_score
-result.model_dump_json()        # save it
+saved = result.model_dump_json()  # stickler.ProcessEvaluation.model_validate_json(saved) loads it
 ```
+
+In `saved`, `result.f1` is `overall.f1` and `result["vendor"].f1` is `fields.vendor.overall.f1`.
 
 `update()` returns `None` for a document that raised. Use its return value to act on a document as it is scored:
 
