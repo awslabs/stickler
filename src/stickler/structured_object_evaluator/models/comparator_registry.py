@@ -32,6 +32,7 @@ class ComparatorRegistry:
         "NormalizedComparator": ("stickler.comparators.normalized", None, None),
         "PhoneComparator": ("stickler.comparators.phone", None, None),
         "NumericComparator": ("stickler.comparators.numeric", None, None),
+        "CurrencyComparator": ("stickler.comparators.currency", None, None),
         "DateComparator": ("stickler.comparators.date", None, None),
         "FuzzyComparator": ("stickler.comparators.fuzzy", None, None),
         "StructuredModelComparator": ("stickler.comparators.structured", None, None),

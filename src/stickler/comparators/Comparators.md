@@ -43,6 +43,15 @@ comparator = NumericComparator()
 - Handles type conversion from strings
 - Reads decimal digits in other scripts in string values (`١٢٥٠` equals `1250`)
 - Ideal for financial data or measurement comparisons
+- `strip_units=False` refuses a value with anything beside the number (`10 kg`)
+
+#### Currency Comparator
+```python
+comparator = CurrencyComparator(absolute_tolerance=0.01)
+```
+- Compares an amount and its currency (`$1,250.00` vs `€1,250.00` is 0.0)
+- Reads `1.250,00 €`, `1 250,00 kr` and `USD 1,250.00`
+- `decimal_separator` settles a value such as `1.250`
 
 #### Angle Comparator
 ```python
@@ -172,6 +181,7 @@ comparator = PointDistanceComparator(max_distance=10.0, threshold=0.5)
    - Use semantic comparators (BERT/Semantic) for meaning-based comparison
    - Use LevenshteinComparator for simple edit distance-based matching
    - Use NumericComparator for number comparisons
+   - Use CurrencyComparator for amounts written with their currency
    - Use AngleComparator for headings and other angles that wrap around
    - Use BBoxIoUComparator for bounding-box / spatial localization comparisons
    - Use PointDistanceComparator for 2D or 3D positions

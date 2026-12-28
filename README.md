@@ -297,6 +297,7 @@ Omitting it is safe but blunt. The fallback reads structure and never field name
 | `"LevenshteinComparator"` | Names, addresses, text with typos | Calculates edit distance between strings. Score = 1 - (edits / max_length) |
 | `"ExactComparator"` | IDs, codes, booleans, exact matches | Returns 1.0 for exact match, 0.0 otherwise |
 | `"NumericComparator"` | Prices, quantities, measurements | Compares numbers with configurable tolerance |
+| `"CurrencyComparator"` | Amounts of money with their currency | The amount must be within the tolerance and the currency must match |
 | `"AngleComparator"` | Heading, yaw, orientation | Matches when the shortest difference around the circle is within `max_angular_difference` |
 | `"FuzzyComparator"` | Flexible text, descriptions | Fuzzy text matching. Word order matters by default; `"method": "token_sort_ratio"` or `"token_set_ratio"` ignores it |
 | `"SemanticComparator"` | Semantic similarity | Embedding-based comparison for meaning |

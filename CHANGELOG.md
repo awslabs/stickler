@@ -19,6 +19,11 @@ Each release links to full notes on the
   failing field names across candidate pairs) and append it to `reason`; the
   static and interactive HTML reports display it inside the Type column
   ([#883](https://github.com/awslabs/stickler/issues/883)).
+- **`CurrencyComparator` compares an amount and its currency.** `"$1,250.00"`
+  matches `"USD 1250"` but neither `"€1,250.00"` nor `"1250.00"`, and
+  `"1.250,00 €"` and `"1 250,00 kr"` read as 1250.00. `NumericComparator` reads
+  what it did before
+  ([#890](https://github.com/awslabs/stickler/issues/890)).
 - **`NumericComparator(strip_units=False)` reads a value only when it is a
   number and nothing else.** `"10 kg"` then matches neither `"10 lb"` nor `"10"`.
   The default, `True`, compares only the number and keeps every score
