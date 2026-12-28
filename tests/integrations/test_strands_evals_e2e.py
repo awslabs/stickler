@@ -7,8 +7,11 @@ is installed; CI installs `strands-agents-evals==1.6.0` without its `stickler`
 extra, so the stickler under test is this checkout.
 """
 
+import asyncio
 import importlib
 import json
+import random
+import sys
 
 import pytest
 
@@ -34,8 +37,10 @@ from tests.integrations.strands_corpus import (  # noqa: E402
     STRANDS_DEFAULT_THRESHOLD,
     Contact,
     Invoice,
+    LineItem,
     case_by_id,
     evaluate_direct,
+    invoice,
     stored_comparison,
     strands_test_pass,
 )
@@ -197,6 +202,46 @@ class TestBehaviour:
         report = _run(Invoice, [case], weight_hints=True)
         result = evaluate_direct(case, weight_hints=True)
         assert report.detailed_results[0][0].score == result.overall_score
+
+    def test_parallel_workers_score_as_one_does(self):
+        # run_evaluations_async scores in threads, and Experiment turns an
+        # exception into a score-0 row, so a race reads as a failing case.
+        rng = random.Random(5)
+
+        def doc(index):
+            lines = [
+                LineItem(
+                    sku="".join(rng.choices("abcd", k=5)),
+                    description="".join(rng.choices("abcd", k=8)),
+                    quantity=1,
+                    unit_price=1.0,
+                )
+                for _ in range(10)
+            ]
+            return invoice(invoice_number=f"INV-{index}", line_items=lines)
+
+        actuals = {str(i): doc(i) for i in range(60)}
+        experiment = Experiment(
+            cases=[
+                Case(name=name, input=name, expected_output=doc(name))
+                for name in actuals
+            ],
+            evaluators=[StructuredOutputSimilarity(Invoice)],
+            report_cls=StructuredOutputReport,
+        )
+
+        def task(case):
+            return actuals[case.name]
+
+        expected = experiment.run_evaluations(task).per_case()
+        interval = sys.getswitchinterval()
+        sys.setswitchinterval(1e-5)
+        try:
+            report = asyncio.run(experiment.run_evaluations_async(task, max_workers=8))
+        finally:
+            sys.setswitchinterval(interval)
+        assert len(expected) == len(actuals)
+        assert report.per_case() == expected
 
     @pytest.mark.parametrize("form", ["dict", "json"])
     def test_dict_and_json_outputs_score_as_the_instance(self, form):

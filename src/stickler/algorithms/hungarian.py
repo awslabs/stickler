@@ -9,8 +9,8 @@ import traceback
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
-from munkres import Munkres, make_cost_matrix
 
+from stickler.algorithms.assignment import solve_assignment
 from stickler.comparators.base import BaseComparator
 from stickler.comparators.structured import StructuredModelComparator
 from stickler.utils.canonical import canonicalize_json
@@ -22,9 +22,6 @@ HUNGARIAN_SIZE_WARNING_THRESHOLD = 10000
 # Total weight of the tie-break, small enough not to outrank a real difference
 # between two assignments' similarity totals.
 _TIE_BREAK_WEIGHT = 1e-9
-
-# Global Munkres instance for optimization
-_MUNKRES = Munkres()
 
 
 class ScoreOutOfRangeError(ValueError):
@@ -81,7 +78,8 @@ class HungarianMatcher:
             match_threshold: Minimum similarity score to consider a match as TP
             is_pair_excluded: Tells whether a pair must never be assigned, as
                           whatever its score. The pair is left unmatched, so it
-                          is neither a TP nor an FD. None excludes nothing.
+                          is neither a TP nor an FD, and the comparator is not
+                          called for it. None excludes nothing.
         """
         self.comparator = comparator or (lambda x, y: float(x == y))
         self.size_threshold = size_threshold
@@ -262,7 +260,8 @@ class HungarianMatcher:
         Returns:
             Tuple of (matched_indices, similarity_matrix) where:
                 - matched_indices is list of (i, j) pairs for matches
-                - similarity_matrix is the calculated similarity matrix
+                - similarity_matrix is the calculated similarity matrix, with
+                  0.0 for a pair ``is_pair_excluded`` excludes, which is not scored
 
             An empty input on either side gives an empty list and an empty
             array. :meth:`calculate_metrics` counts on that, so it is part of
@@ -281,21 +280,25 @@ class HungarianMatcher:
             similarity_matrix = np.zeros((len(list1), len(list2)))
 
             # Fill the matrix with similarity scores, setting aside what each
-            # pair warns about until it is known which pairs are kept.
+            # pair warns about until it is known which pairs are kept. An
+            # excluded pair is never assigned, so it is not scored.
+            excluded_pairs = set()
             pair_warnings: Dict[Tuple[int, int], List[Emit]] = {}
             with hold_pair_warnings() as held:
                 for i, item1 in enumerate(list1):
                     for j, item2 in enumerate(list2):
-                        similarity_matrix[i, j] = self._score(item1, item2)
-                        if held:
-                            pair_warnings[i, j] = held[:]
-                            held.clear()
+                        if self.is_pair_excluded is not None and self.is_pair_excluded(
+                            item1, item2
+                        ):
+                            excluded_pairs.add((i, j))
+                        else:
+                            similarity_matrix[i, j] = self._score(item1, item2)
+                            if held:
+                                pair_warnings[i, j] = held[:]
+                        held.clear()
 
-            # Munkres does not terminate on an inf or nan cost, and a large finite
-            # one hangs it too: its search for the smallest cost starts at
-            # sys.maxsize, so a cost past that shrinks by at most sys.maxsize per
-            # pass. Reject anything outside 0.0..1.0 before the solve, with a
-            # little slack for float rounding.
+            # Reject anything outside 0.0..1.0 before the solve, with a little slack
+            # for float rounding: the tie-break and the counts assume that range.
             in_range = (similarity_matrix >= -1e-6) & (similarity_matrix <= 1.0 + 1e-6)
             if not in_range.all():
                 i, j = np.argwhere(~in_range)[0]
@@ -312,9 +315,7 @@ class HungarianMatcher:
 
             # Convert to cost matrix for the Hungarian algorithm
             # Cost is 1 - similarity (because Hungarian minimizes cost)
-            cost_matrix = make_cost_matrix(
-                self._ranking_matrix(similarity_matrix), lambda x: 1 - x
-            )
+            cost_matrix = (1 - self._ranking_matrix(similarity_matrix)).tolist()
 
             # an excluded pair costs more than every allowed assignment can sum
             # to, so the solver picks one only when no allowed pairing is left,
@@ -322,30 +323,24 @@ class HungarianMatcher:
             # solve would give up the allowed pairing the exclusion makes room for.
             # The sentinel is derived from the allowed costs, not assumed from
             # scores in [0, 1].
-            excluded_pairs = set()
-            if self.is_pair_excluded is not None:
-                for i, item1 in enumerate(list1):
-                    for j, item2 in enumerate(list2):
-                        if self.is_pair_excluded(item1, item2):
-                            excluded_pairs.add((i, j))
-                if excluded_pairs:
-                    allowed = [
-                        cost_matrix[i][j]
-                        for i in range(len(list1))
-                        for j in range(len(list2))
-                        if (i, j) not in excluded_pairs
-                    ]
-                    highest = max(allowed, default=0.0)
-                    spread = highest - min(allowed, default=0.0)
-                    excluded_cost = highest + min(len(list1), len(list2)) * spread + 1.0
-                    for i, j in excluded_pairs:
-                        cost_matrix[i][j] = excluded_cost
+            if excluded_pairs:
+                allowed = [
+                    cost_matrix[i][j]
+                    for i in range(len(list1))
+                    for j in range(len(list2))
+                    if (i, j) not in excluded_pairs
+                ]
+                highest = max(allowed, default=0.0)
+                spread = highest - min(allowed, default=0.0)
+                excluded_cost = highest + min(len(list1), len(list2)) * spread + 1.0
+                for i, j in excluded_pairs:
+                    cost_matrix[i][j] = excluded_cost
 
             # Compute the optimal assignment
             matched_indices = [
                 pair
-                for pair in _MUNKRES.compute(cost_matrix)
-                if tuple(pair) not in excluded_pairs
+                for pair in solve_assignment(cost_matrix)
+                if pair not in excluded_pairs
             ]
 
             # Clean up to help with memory usage
@@ -363,7 +358,7 @@ class HungarianMatcher:
             raise
 
         for pair in matched_indices:
-            for emit in pair_warnings.get(tuple(pair), ()):
+            for emit in pair_warnings.get(pair, ()):
                 warn_if_kept(emit)
         return matched_indices, similarity_matrix
 
@@ -431,15 +426,17 @@ class HungarianMatcher:
             # exactly like a longer one, so this branch produces the pair and
             # stops. The counting below is then shared, not repeated.
             with hold_pair_warnings() as held:
-                score = self._score(prepared_list1[0], prepared_list2[0])
-            if not -1e-6 <= score <= 1.0 + 1e-6:
-                raise ScoreOutOfRangeError(
-                    self._score_out_of_range_message(score, 0, 0)
-                )
-            is_excluded = self.is_pair_excluded is not None and self.is_pair_excluded(
-                prepared_list1[0], prepared_list2[0]
-            )
-            matched_pairs = [] if is_excluded else [(0, 0, score)]
+                if self.is_pair_excluded is not None and self.is_pair_excluded(
+                    prepared_list1[0], prepared_list2[0]
+                ):
+                    matched_pairs = []
+                else:
+                    score = self._score(prepared_list1[0], prepared_list2[0])
+                    if not -1e-6 <= score <= 1.0 + 1e-6:
+                        raise ScoreOutOfRangeError(
+                            self._score_out_of_range_message(score, 0, 0)
+                        )
+                    matched_pairs = [(0, 0, score)]
             if matched_pairs:
                 for emit in held:
                     warn_if_kept(emit)

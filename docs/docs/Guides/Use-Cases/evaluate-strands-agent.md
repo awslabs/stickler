@@ -128,9 +128,7 @@ applies exactly as documented:
 
 ```python
 from stickler import StructuredModel
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator
 
 InvoiceEval = StructuredModel.from_pydantic(Invoice)
 evaluator = BulkStructuredModelEvaluator(target_schema=InvoiceEval)
@@ -146,7 +144,7 @@ for doc, expected in labeled_dataset:           # your (document, ground_truth) 
     )
 
 corpus = evaluator.compute()
-print(f"Corpus F1: {corpus.metrics['cm_f1']:.3f} over {corpus.document_count} docs")
+print(f"Corpus F1: {corpus.f1:.3f} over {corpus.document_count} docs")
 ```
 
 This accumulates true corpus-level precision/recall/F1 (confusion-matrix
@@ -217,7 +215,7 @@ print(result)
 
 The schema the agent receives is clean: `invoice_id`, `amount`, and `line_items` are `required` exactly as a plain `BaseModel` twin would declare them, no comparison metadata rides along, and `description` / `examples` / `alias` reach the model, where they genuinely help extraction. Requiredness in the schema follows your annotations — `notes: Optional[str]` is optional, everything else is required — while evaluation stays tolerant: a prediction that omits a field still constructs and scores, it just scores as missing.
 
-Which fields are required is decided by the **annotation**, so write `Optional[...]` on fields the model may legitimately skip and leave the rest bare. This is ordinary Pydantic; there is nothing Stickler-specific to learn.
+In the schema the agent receives, the **annotation** decides which fields are required, so write `Optional[...]` on fields the model may legitimately skip and leave the rest bare. Stickler's own `to_json_schema()` export uses a different rule; see [Which fields are required](../../Advanced/model-export.md#which-fields-are-required).
 
 ## Requirements
 

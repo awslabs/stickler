@@ -10,6 +10,8 @@ from stickler.comparators.structured import StructuredModelComparator
 
 from .null_helper import NullHelper
 
+DEFAULT_MATCH_THRESHOLD = 0.7
+
 
 def _fails_required_match(gt_item: Any, pred_item: Any) -> bool:
     """Whether a required field vetoes this pair; False for a non-model item."""
@@ -104,7 +106,7 @@ class HungarianHelper:
         field_name: str = "",
         elements: Optional[BaseComparator] = None,
     ):
-        """Build the matcher for one list field.
+        """Set how the pairs of one list field are scored.
 
         Args:
             model_cls: The model that owns the field, named in a warning.
@@ -113,12 +115,9 @@ class HungarianHelper:
             elements: Scores a pair with no ``StructuredModel``, for a list that
                 :func:`mixes_model_kinds`.
         """
-        self.hungarian = HungarianMatcher(
-            _ModelPairComparator(model_cls, field_name, elements),
-            # Normalizing would hand a plain model to its comparator as text.
-            normalize_values=elements is None,
-            is_pair_excluded=_fails_required_match,
-        )
+        self._pairs = _ModelPairComparator(model_cls, field_name, elements)
+        # Normalizing would hand a plain model to its comparator as text.
+        self._normalize = elements is None
 
     def get_complete_matching_info(
         self, gt_list: List[Any], pred_list: List[Any]
@@ -158,8 +157,25 @@ class HungarianHelper:
                 "matched_pred_indices": set(),
             }
 
+        matcher = HungarianMatcher(
+            self._pairs,
+            normalize_values=self._normalize,
+            is_pair_excluded=_fails_required_match,
+        )
+        # The bar that classifies the pairs also breaks a tie between pairings.
+        # Classes may set different bars: the highest is used, not the first
+        # element's, so the order of the elements does not choose the pairing.
+        matcher._tie_break_threshold = max(
+            (
+                t.match_threshold
+                for t in {type(gt_list[i]) for i in gt_present}
+                if hasattr(t, "match_threshold")
+            ),
+            default=DEFAULT_MATCH_THRESHOLD,
+        )
+
         # Single Hungarian algorithm call - this is the only expensive operation.
-        metrics = self.hungarian.calculate_metrics(
+        metrics = matcher.calculate_metrics(
             [gt_list[i] for i in gt_present], [pred_list[j] for j in pred_present]
         )
         matched_pairs = [

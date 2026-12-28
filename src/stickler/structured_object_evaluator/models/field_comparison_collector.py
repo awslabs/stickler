@@ -98,8 +98,13 @@ class FieldComparisonCollector:
                 gt_val,
                 pred_val,
             )
-            # Handle null list cases
-            if not scored_as_one_value and (gt_is_empty or pred_is_empty):
+            # Handle null list cases. An empty list against a value that is not a
+            # list is one pair, as scoring counted it, and has no items to list.
+            if (
+                not scored_as_one_value
+                and (gt_is_empty or pred_is_empty)
+                and not field_result.get("not_comparable")
+            ):
                 # GT empty, pred has items → use helper for FA entries
                 null_comparisons = self.helper.process_null_cases(
                     field_name, gt_val, pred_val

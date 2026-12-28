@@ -79,7 +79,8 @@ def test_typed_numbers_equal_the_dict(result):
     cm = result.raw["confusion_matrix"]
     for name in ("overall", "aggregate"):
         counts = getattr(result, name)
-        assert {k: cm[name][k] for k in counts.model_dump()} == counts.model_dump()
+        dumped = counts.model_dump(exclude={"precision", "recall", "f1", "accuracy"})
+        assert {k: cm[name][k] for k in dumped} == dumped
         assert counts.f1 == cm[name]["derived"]["cm_f1"]
         assert counts.precision == cm[name]["derived"]["cm_precision"]
         assert counts.recall == cm[name]["derived"]["cm_recall"]
@@ -278,6 +279,40 @@ def test_docs_page_examples_run():
     assert done.returncode == 0, done.stderr
     report = page.split("print(result)\n```\n\n```text\n")[1].split("\n```")[0]
     assert done.stdout.startswith(report)
+    assert "\nTrue False\n" in done.stdout  # the gate catches what `matched` misses
+
+
+def test_docs_gate_catches_what_matched_and_failures_miss():
+    """Both pages' `gate()` fails a matched document with an error on a named path."""
+    pages = [DOCS / "results.md", DOCS.parent / "Guides/Evaluation/bulk-evaluation.md"]
+    pattern = r"^def gate\(.*?\n\n\n"
+    [source] = {re.search(pattern, p.read_text("utf-8"), re.S | re.M)[0] for p in pages}
+    scope: dict = {}
+    # Runs this repo's own docs code; no external input.
+    exec(source, scope)  # nosec B102
+    gate = scope["gate"]
+
+    must_be_right = ["vendor", "billing", "billing.city"]
+    must_be_right += ["items", "items.origin", "items.origin.city"]
+    cable = {"name": "cable", "qty": 5}
+    missing_item = stickler.evaluate(order(), order(items=[cable]))
+    # A wrong value in an object inside a list item has no row in `failures`.
+    nested_wrong = stickler.evaluate(
+        order(items=[{**cable, "origin": HOME}]),
+        order(items=[{**cable, "origin": {**HOME, "city": "Denver"}}]),
+    )
+    extra_item = stickler.evaluate(order(), order(items=[*order().items, cable]))
+    null_on_both_sides = stickler.evaluate(order(billing=None), order(billing=None))
+    # `vendor` is right, so only the `matched` term fails this one.
+    unmatched = stickler.evaluate(order(), order(billing=None, items=[]))
+
+    assert missing_item.matched and nested_wrong.matched and extra_item.matched
+    assert nested_wrong.failures == []
+    assert not gate(missing_item, must_be_right)
+    assert not gate(nested_wrong, must_be_right)
+    assert not gate(extra_item, must_be_right)
+    assert gate(null_on_both_sides, must_be_right)
+    assert not unmatched.matched and not gate(unmatched, ["vendor"])
 
 
 @pytest.mark.parametrize("page", ["index.md", "Getting-Started/ultra-quick-start.md"])
@@ -290,6 +325,33 @@ def test_reports_shown_in_the_guides_are_current(page):
     code, report = pairs[0]
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.stdout.rstrip() == report, done.stderr
+
+
+def test_dict_to_attribute_table_is_correct():
+    """Both columns of "Coming from `compare_with()`" read the same value."""
+    page = (DOCS / "results.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| `(raw\[.*?)` \| `(result.*?)` \|$", page, re.M)
+    assert len(rows) == 7
+    script = "\n".join(
+        [
+            re.search(r"## Example\n\n```python\n(.*?)```", page, re.S)[1],
+            # The page's own pair has equal values in several columns, so a row
+            # naming the wrong one would pass. Here they all differ.
+            "home = Address(street='12 Main Street', city='Boston')",
+            "items = [Item(description=d, quantity=1) for d in ('cable', 'lamp', 'desk', 'pen')]",
+            "expected = Invoice(vendor='Acme Corporation', billing=home, items=items)",
+            "predicted = Invoice(vendor='Acme Inc', items=items[:3],",
+            "    billing=home.model_copy(update={'city': 'Denver'}))",
+            "result = stickler.evaluate(expected, predicted)",
+            "assert len({result.f1, result.precision, result.recall}) == 3",
+            "cls = stickler.StructuredModel.from_pydantic(Invoice)",
+            "raw = cls(**expected.model_dump()).compare_with(cls(**predicted.model_dump()),",
+            "    include_confusion_matrix=True, document_field_comparisons=True)",
+            *(f"assert {old} == {new}, {(old, new)!r}" for old, new in rows),
+        ]
+    )
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
 
 
 if __name__ == "__main__":

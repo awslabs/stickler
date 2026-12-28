@@ -5,7 +5,7 @@ A pair below the element class's `match_threshold` is an FD. With
 `False` it keeps its partial score. The default is `False`, as on dict and
 plain-model fields and lists of them, so a list that does not set the flag
 scores as it did before. The list's own counts do not move, and its
-`raw_similarity_score` stays unclipped at the list level (#437).
+`raw_similarity_score` stays unclipped (#437).
 """
 
 from types import SimpleNamespace
@@ -717,13 +717,12 @@ def test_settling_leaves_a_forward_referenced_single_model_alone():
     assert score == pytest.approx(0.5)
 
 
-def test_a_bare_list_of_models_exports_no_clip():
-    """The export writes the resolved clip only where it already wrote one."""
+def test_a_bare_list_of_models_exports_the_resolved_clip():
     schema = BareList.to_json_schema()["properties"]["line_items"]
     config = BareList.to_stickler_config()["fields"]["line_items"]
 
-    assert "x-aws-stickler-clip-under-threshold" not in schema
-    assert "clip_under_threshold" not in config
+    assert schema["x-aws-stickler-clip-under-threshold"] is False
+    assert config["clip_under_threshold"] is False
 
 
 def test_the_deferred_clip_registry_is_gone():

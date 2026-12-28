@@ -228,21 +228,9 @@ def test_undeclared_field_roundtrips_its_resolved_comparison(roundtrip):
 
 
 def test_undeclared_field_reexports_the_same_schema():
-    """`default` is left out: the export writes a `default_factory` default, but
-    the re-imported field holds a plain one, which no export writes. That is
-    true of every list field, not only mappings (#435)."""
     schema = BareRows.to_json_schema()
     Reimported = StructuredModel.from_json_schema(schema)
-
-    def without_default(properties):
-        return {
-            name: {k: v for k, v in prop.items() if k != "default"}
-            for name, prop in properties.items()
-        }
-
-    assert without_default(Reimported.to_json_schema()["properties"]) == (
-        without_default(schema["properties"])
-    )
+    assert Reimported.to_json_schema()["properties"] == schema["properties"]
 
 
 def test_undeclared_factory_default_survives_stickler_config():

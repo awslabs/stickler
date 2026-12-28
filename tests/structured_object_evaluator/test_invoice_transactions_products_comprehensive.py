@@ -678,7 +678,7 @@ class TestInvoiceTransactionsProductsComprehensive:
         # Should have field scores
         assert len(comparison_result["field_scores"]) > 0, "Should have field scores"
 
-    def test_performance_stress_compare_with(self):
+    def test_performance_stress_compare_with(self, comparator_calls):
         """Test 6: Performance stress test with large nested structure."""
 
         # Create large invoice with many nested objects
@@ -727,24 +727,14 @@ class TestInvoiceTransactionsProductsComprehensive:
         gold_invoice = Invoice(**gold_data)
         pred_invoice = Invoice(**pred_data)
 
-        # Measure performance
-        import time
-
-        start_time = time.time()
-
         comparison_result = gold_invoice.compare_with(pred_invoice)
 
-        end_time = time.time()
-        execution_time = end_time - start_time
-
         print("\n=== Performance Stress Test ===")
-        print(f"Execution time: {execution_time:.3f} seconds")
         print(f"Overall similarity: {comparison_result['overall_score']:.3f}")
         print(f"Field scores: {len(comparison_result['field_scores'])}")
         print("Total products compared: 100")
 
-        # Performance validation - adjusted for complex 3-level nesting
-        assert execution_time < 35.0, "Should complete within 35 seconds"
+        comparator_calls.assert_at_most(79_464, "10 transactions of 10 products")
         assert comparison_result["overall_score"] > 0.5, "Should have reasonable similarity despite small changes"
         assert comparison_result["overall_score"] < 1.0, "Should not be perfect due to modifications"
 

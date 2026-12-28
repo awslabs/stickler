@@ -7,12 +7,16 @@ from typing import Any, Dict, List, Optional
 from stickler.comparators.base import BaseComparator
 
 from .comparison_helper import ComparisonHelper, _match_non_structured_lists
-from .hungarian_helper import HungarianHelper, is_refused_pair, mixes_model_kinds
+from .hungarian_helper import (
+    DEFAULT_MATCH_THRESHOLD,
+    HungarianHelper,
+    is_refused_pair,
+    mixes_model_kinds,
+)
 from .null_helper import NullHelper
 from .reporting_context import ReportingContext
 from .threshold_helper import ThresholdHelper
 
-DEFAULT_MATCH_THRESHOLD = 0.7
 
 class ComparisonHelperBase(ABC):
     """Base class for collecting and formatting comparison data in StructuredModel comparisons."""

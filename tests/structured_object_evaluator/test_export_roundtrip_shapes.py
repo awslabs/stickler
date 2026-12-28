@@ -516,7 +516,7 @@ def test_an_unmapped_type_is_written_as_a_string_and_warns(
         (Plain, {"type": "object"}, "dict"),
     ],
 )
-def test_a_mapped_type_exports_as_before_without_a_warning(
+def test_a_mapped_type_exports_its_type_without_a_warning(
     annotation, json_schema, stickler_type
 ):
     class Holder(StructuredModel):
@@ -526,11 +526,13 @@ def test_a_mapped_type_exports_as_before_without_a_warning(
         warnings.simplefilter("error")
         prop = Holder.to_json_schema()["properties"]["value"]
         field = Holder.to_stickler_config()["fields"]["value"]
+    # The comparison settings are covered in test_export_resolved_settings.py.
+    prop = {k: v for k, v in prop.items() if not k.startswith("x-aws-stickler-")}
     # Serialized, so key order is pinned too.
     assert json.dumps(prop) == json.dumps(json_schema)
-    assert json.dumps(field) == json.dumps(
-        {"type": stickler_type, "required": False, "default": None}
-    )
+    assert field["type"] == stickler_type
+    assert field["required"] is False
+    assert field["default"] is None
 
 
 class Letter(str, enum.Enum):
