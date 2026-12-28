@@ -192,6 +192,19 @@
       "title": "Schema Version",
       "type": "integer"
     },
+    "stickler_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The stickler release that computed the scores. Loading keeps the saved value,\nor ``None`` if none was saved.",
+      "title": "Stickler Version"
+    },
     "document_count": {
       "anyOf": [
         {

@@ -138,6 +138,10 @@ loaded = stickler.EvalResult.model_validate_json(saved)
 assert loaded.fields == result.fields
 ```
 
+A saved result records the release that scored it in `stickler_version`. Scores can move between
+releases, so when two saved results differ, check that their versions match first. `schema_version`
+is the version of the saved shape, not of the scoring. `ProcessEvaluation` has both too.
+
 **Load into pandas.**
 
 ```python

@@ -33,6 +33,9 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
     schema_version: Literal[1] = 1
     """Version of this shape. Changes only when a field is removed or changes
     meaning."""
+    stickler_version: Optional[str] = None
+    """The stickler release that computed the scores. Loading keeps the saved value,
+    or ``None`` if none was saved."""
     document_count: Optional[int] = None
     """Documents counted. Leaves out documents that raised (see ``errors``) and
     repeats an accumulator rejected."""

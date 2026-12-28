@@ -231,6 +231,17 @@ def test_json_round_trip(result):
     assert loaded.failures == result.failures
 
 
+def test_a_saved_result_keeps_the_version_that_scored_it(result, monkeypatch):
+    assert result.stickler_version == stickler.__version__
+    saved = result.model_dump_json()
+    monkeypatch.setattr(stickler, "__version__", "99.0.0")
+    assert EvalResult.model_validate_json(saved).stickler_version != "99.0.0"
+
+    unlabelled = json.loads(saved)
+    del unlabelled["stickler_version"]
+    assert EvalResult.model_validate(unlabelled).stickler_version is None
+
+
 def test_a_missing_object_saves_as_json():
     """`json.dumps` of the dict form raises here: it holds the live model."""
     result = stickler.evaluate(order(), order(billing=None))

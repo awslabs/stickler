@@ -999,7 +999,11 @@ class BulkStructuredModelEvaluator:
             dict(self._accumulator_errors) if self._accumulator_errors else None
         )
 
+        # Imported here because `stickler` imports this module first.
+        from stickler import __version__
+
         result = ProcessEvaluation(
+            stickler_version=__version__,
             document_count=self._processed_count,
             weighted_overall_score=overall_metrics["weighted_overall_score"],
             overall=counts_from_metrics(overall_metrics),
@@ -1076,6 +1080,7 @@ class BulkStructuredModelEvaluator:
             "errors": process_eval.errors,
             "metadata": {
                 "saved_at": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()),
+                "stickler_version": process_eval.stickler_version,
                 "evaluator_config": {
                     "verbose": self.verbose,
                     "document_non_matches": self.document_non_matches,

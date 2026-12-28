@@ -198,6 +198,26 @@ def test_save_metrics_writes_the_documents(tmp_path):
     ]
 
 
+def test_saved_totals_keep_the_version_that_scored_them(tmp_path, monkeypatch):
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+    document = evaluator.update(invoice(), invoice())
+    result = evaluator.compute()
+    assert document.stickler_version == result.stickler_version == stickler.__version__
+
+    path = tmp_path / "metrics.json"
+    evaluator.save_metrics(str(path))
+    metadata = json.loads(path.read_text(encoding="utf-8"))["metadata"]
+    assert metadata["stickler_version"] == stickler.__version__
+
+    saved = result.model_dump_json()
+    monkeypatch.setattr(stickler, "__version__", "99.0.0")
+    assert ProcessEvaluation.model_validate_json(saved).stickler_version != "99.0.0"
+
+    unlabelled = json.loads(saved)
+    del unlabelled["stickler_version"]
+    assert ProcessEvaluation.model_validate(unlabelled).stickler_version is None
+
+
 def test_documents_are_none_unless_requested():
     evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
     evaluator.update(invoice(), invoice())
