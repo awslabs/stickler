@@ -9,7 +9,11 @@ from typing import Any, Dict, List, Optional
 from stickler.comparators.structured import StructuredModelComparator
 
 from .comparison_helper import is_model_list_pair, model_list_helper
-from .hungarian_helper import is_refused_pair, mixes_model_kinds
+from .hungarian_helper import (
+    DEFAULT_MATCH_THRESHOLD,
+    is_refused_pair,
+    mixes_model_kinds,
+)
 from .metrics_helper import MetricsHelper
 
 
@@ -282,16 +286,16 @@ class EvaluatorFormatHelper:
         # A value in place of the prediction list is a mismatched field.
         if isinstance(pred_list, list) and is_model_list_pair(gt_list, pred_list):
             # Use HungarianHelper to get optimal assignments: a single call returns matched pairs and scores
-            comparator = (
-                model_cls._get_comparison_info(field_name).comparator
-                if model_cls is not None
-                else StructuredModelComparator()
-            )
+            comparator, threshold = StructuredModelComparator(), DEFAULT_MATCH_THRESHOLD
+            if model_cls is not None:
+                info = model_cls._get_comparison_info(field_name)
+                comparator, threshold = info.comparator, info.threshold
             mixed = mixes_model_kinds(gt_list, pred_list)
             hungarian_info = model_list_helper(
                 gt_list,
                 pred_list,
                 comparator,
+                threshold=threshold,
                 model_cls=model_cls,
                 field_name=field_name,
             ).get_complete_matching_info(gt_list, pred_list)

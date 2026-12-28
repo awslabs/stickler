@@ -139,20 +139,21 @@ def model_list_helper(
     pred_list: List[Any],
     comparator: BaseComparator,
     *,
+    threshold: float,
     model_cls: Any = None,
     field_name: str = "",
 ) -> HungarianHelper:
     """The matcher for a list of models held in ``field_name``.
 
-    ``comparator`` is the field's own. It is read only when the lists hold
-    plain models beside ``StructuredModel`` ones.
+    ``comparator`` and ``threshold`` are the field's own. They are read only
+    when the lists hold plain models beside ``StructuredModel`` ones.
     """
-    elements = None
-    if mixes_model_kinds(gt_list, pred_list):
-        elements = _element_comparator(
-            gt_list, pred_list, comparator, model_cls, field_name
-        )
-    return HungarianHelper(model_cls, field_name, elements)
+    if not mixes_model_kinds(gt_list, pred_list):
+        return HungarianHelper(model_cls, field_name)
+    elements = _element_comparator(
+        gt_list, pred_list, comparator, model_cls, field_name
+    )
+    return HungarianHelper(model_cls, field_name, elements, threshold)
 
 
 def is_model_list_pair(gt_list: List[Any], pred_list: List[Any]) -> bool:
@@ -482,6 +483,7 @@ class ComparisonHelper:
                 gt_list,
                 pred_list,
                 comparator,
+                threshold=threshold,
                 model_cls=model_cls,
                 field_name=field_name,
             ).get_complete_matching_info(gt_list, pred_list)

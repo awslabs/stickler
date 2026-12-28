@@ -218,6 +218,7 @@ class StructuredListComparator:
             gt_list,
             pred_list,
             info.comparator,
+            threshold=info.threshold,
             model_cls=type(self.parent_model),
             field_name=field_name,
         ).get_complete_matching_info(gt_list, pred_list)

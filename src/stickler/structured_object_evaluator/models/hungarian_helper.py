@@ -2,6 +2,7 @@
 
 from typing import Any, Dict, List, Optional
 
+import numpy as np
 from pydantic import BaseModel
 
 from stickler.algorithms.hungarian import HungarianMatcher
@@ -105,6 +106,7 @@ class HungarianHelper:
         model_cls: Any = None,
         field_name: str = "",
         elements: Optional[BaseComparator] = None,
+        threshold: float = DEFAULT_MATCH_THRESHOLD,
     ):
         """Set how the pairs of one list field are scored.
 
@@ -114,7 +116,10 @@ class HungarianHelper:
                 still scores 0.0 but does not warn.
             elements: Scores a pair with no ``StructuredModel``, for a list that
                 :func:`mixes_model_kinds`.
+            threshold: The bar for a ground truth whose class sets no
+                ``match_threshold``. It only breaks ties between pairings.
         """
+        self._threshold = threshold
         self._pairs = _ModelPairComparator(model_cls, field_name, elements)
         # Normalizing would hand a plain model to its comparator as text.
         self._normalize = elements is None
@@ -162,16 +167,15 @@ class HungarianHelper:
             normalize_values=self._normalize,
             is_pair_excluded=_fails_required_match,
         )
-        # The bar that classifies the pairs also breaks a tie between pairings.
-        # Classes may set different bars: the highest is used, not the first
-        # element's, so the order of the elements does not choose the pairing.
-        matcher._tie_break_threshold = max(
-            (
-                t.match_threshold
-                for t in {type(gt_list[i]) for i in gt_present}
-                if hasattr(t, "match_threshold")
-            ),
-            default=DEFAULT_MATCH_THRESHOLD,
+        # The bar that classifies a pair also breaks a tie between pairings.
+        # Classes may set different bars, so each row has its own ground
+        # truth's. One bar for the whole list would leave a tie between
+        # elements with another bar to their order.
+        matcher._tie_break_threshold = np.array(
+            [
+                [getattr(type(gt_list[i]), "match_threshold", self._threshold)]
+                for i in gt_present
+            ]
         )
 
         # Single Hungarian algorithm call - this is the only expensive operation.
