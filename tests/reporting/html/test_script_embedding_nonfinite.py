@@ -54,7 +54,7 @@ def _report_payloads(out, results, model_schema, jsonl):
         individual_results_jsonl_path=str(jsonl),
     )
     assert result.success, result.errors
-    page = out.read_text()
+    page = out.read_text(encoding="utf-8")
     start = page.index("initializeDocumentData(", page.index("// Initialize document data"))
     args = page[start + len("initializeDocumentData(") :]
     # Parse each argument strictly from where it starts, the way a consumer

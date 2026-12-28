@@ -14,6 +14,14 @@ Stickler provides three methods for exporting model schemas. Two support round-t
 | `to_stickler_config()` | Custom Stickler JSON | Yes | `model_from_json()` | Hand-editing, version control |
 | `model_json_schema()` | Pydantic JSON Schema | No | N/A | API docs, LLM tool specs, runtime inspection |
 
+!!! warning "Round-trip limitation for `from_pydantic()` models"
+    The exported config carries each field's comparator, threshold, and weight,
+    but not the wire-normalizers that let the in-memory class accept
+    `model_dump()` output directly. Feed a rebuilt class JSON-form values
+    (`model_dump(mode="json", by_alias=False)`), and note that `dict` and `set` fields do not
+    survive the round-trip at all: re-declare those explicitly on the rebuilt
+    class, or edit inference by hand-authoring the field instead.
+
 ## Common Workflow: Export, Customize, Re-import
 
 ```python

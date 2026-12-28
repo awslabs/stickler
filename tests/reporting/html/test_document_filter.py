@@ -99,7 +99,7 @@ def test_a_nan_doc_id_becomes_the_string_nan(tmp_path):
     )
     evaluator.update(Invoice(vendor="a"), Invoice(vendor="a"), doc_id=float("nan"))
     evaluator.close()
-    assert json.loads(jsonl.read_text())["doc_id"] == "nan"
+    assert json.loads(jsonl.read_text(encoding="utf-8"))["doc_id"] == "nan"
     loaded = EvaluationHTMLReporter()._load_individual_results(str(jsonl))
     assert loaded[0]["doc_id"] == "nan"
 
@@ -202,6 +202,6 @@ def test_every_embedded_doc_id_is_a_string(tmp_path):
     )
     assert report.success, report.errors
 
-    embedded = _embedded_document_data(out.read_text())
+    embedded = _embedded_document_data(out.read_text(encoding="utf-8"))
     assert embedded, "no document data reached the page"
     assert [doc["doc_id"] for doc in embedded] == ["1001", "9007199254740993"]

@@ -105,10 +105,11 @@ class EvaluationHTMLReporter:
             if isinstance(evaluation_results, EvalResult):
                 # `raw` has no non-match records; `EvalResult` computes them on
                 # request, so `raw` alone would leave out the failed fields (#425).
-                evaluation_results = {
-                    **evaluation_results.raw,
-                    "non_matches": evaluation_results.non_matches,
-                }
+                non_matches = evaluation_results.non_matches
+                doc_id = evaluation_results.doc_id
+                if doc_id is not None:
+                    non_matches = [{**row, "doc_id": doc_id} for row in non_matches]
+                evaluation_results = {**evaluation_results.raw, "non_matches": non_matches}
 
             # Determine if this is bulk or individual results
             is_bulk = isinstance(evaluation_results, ProcessEvaluation)

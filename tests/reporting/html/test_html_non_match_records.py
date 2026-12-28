@@ -8,6 +8,8 @@ boundary. These tests drive the real objects end to end.
 
 from typing import Optional
 
+import pytest
+
 from stickler import EvalResult, evaluate
 from stickler.reporting.html.html_reporter import EvaluationHTMLReporter
 from stickler.reporting.html.report_config import ReportConfig
@@ -49,6 +51,7 @@ def test_a_default_comparison_dict_is_not_reported_as_clean():
 
     assert "No non-matches found" not in html
     assert "document_non_matches=True" in html
+    assert "load_state()" not in html  # a single comparison has no state
 
 
 def test_a_comparison_dict_with_records_lists_them():
@@ -94,6 +97,7 @@ def test_a_bulk_result_without_records_is_not_reported_as_clean():
 
     assert "No non-matches found" not in html
     assert "document_non_matches=True" in html
+    assert "load_state()" in html
 
 
 def test_a_bulk_result_with_records_lists_them():
@@ -180,6 +184,21 @@ def test_an_eval_result_reports_its_non_matches(tmp_path):
     assert "Found 1 non-matches." in html
     assert "Ada" in html
     assert "Grace" in html
+
+
+@pytest.mark.parametrize("doc_id", ["inv-7", 0])
+def test_an_eval_result_names_its_document_on_each_non_match(tmp_path, doc_id):
+    """The Document column said "N/A" for a result that has a `doc_id`."""
+    result = evaluate(*_wrong_pair(), doc_id=doc_id)
+    output = tmp_path / "report.html"
+
+    report = EvaluationHTMLReporter().generate_report(result, str(output))
+
+    assert report.success, report.errors
+    html = output.read_text(encoding="utf-8")
+    assert f"<td>{doc_id}</td>" in html
+    assert "<td>N/A</td>" not in html
+    assert "doc_id" not in result.non_matches[0]  # the result is left alone
 
 
 def test_a_clean_eval_result_is_a_success(tmp_path):
