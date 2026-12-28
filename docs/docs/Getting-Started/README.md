@@ -4,59 +4,80 @@ title: Getting Started
 
 # Getting Started
 
-This page configures each field by hand with a `StructuredModel`. If you have a Pydantic model and want defaults, start with [Ultra Quick Start](ultra-quick-start.md).
+Say your AI reads invoices and returns JSON. You know the right answers for some of them, and you want to know how well the AI did.
 
-## What is Stickler?
+The hard part is deciding what counts as a mistake. A wrong total is a billing error. "USB Cord" where the invoice says "USB Cable" probably doesn't matter. Stickler lets you make that call for each field, then scores the output and shows you what went wrong.
 
-You're building an invoice extraction pipeline. Your AI reads scanned documents and produces structured JSON — invoice IDs, amounts, line items. How accurate is it? Do the errors matter? A wrong total is a billing error. A wrong ID routes a package to the wrong warehouse. A minor typo in a vendor name is cosmetic.
+On this page you'll describe an invoice, compare a prediction against the right answer, and read the result.
 
-Stickler answers these questions. It compares structured AI output against ground truth using specialized comparators tailored to each data type (exact, numeric, fuzzy, semantic, bounding-box IoU), business-weighted scoring so critical fields count more than cosmetic ones, and Hungarian algorithm matching for lists regardless of order. The result is a single weighted score that reflects real operational impact, not just raw accuracy.
+!!! tip "Already have a Pydantic model?"
+    Start with the [Ultra Quick Start](ultra-quick-start.md) instead. Stickler can score your model as it is and choose the settings for you.
 
-## Your First Evaluation in 30 Seconds
+## Install
+
+```bash
+pip install stickler-eval
+```
+
+Some comparators need an extra package. See [Installation](installation.md).
+
+## 1. Describe your data
+
+Write a class for each kind of object, and tell Stickler how to compare each field:
 
 ```python
-# pip install stickler-eval
 from typing import List
 
 import stickler
-from stickler import StructuredModel, ComparableField
-from stickler import ExactComparator, NumericComparator, LevenshteinComparator
+from stickler import ComparableField, StructuredModel
+from stickler import ExactComparator, LevenshteinComparator, NumericComparator
 
-# Define your models
+to_the_cent = NumericComparator(absolute_tolerance=0.01)
+
+
 class LineItem(StructuredModel):
     product: str = ComparableField(comparator=LevenshteinComparator(), weight=1.0)
     quantity: int = ComparableField(comparator=NumericComparator(), weight=0.8)
-    price: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=1.2)
+    price: float = ComparableField(comparator=to_the_cent, weight=1.2)
+
 
 class Invoice(StructuredModel):
-    shipment_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)  # Critical
-    amount: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=2.0)
-    line_items: List[LineItem] = ComparableField(weight=2.0)  # Hungarian matching!
+    shipment_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)
+    amount: float = ComparableField(comparator=to_the_cent, weight=2.0)
+    line_items: List[LineItem] = ComparableField(weight=2.0)
+```
 
-# JSON from your systems (agent output, ground truth, etc.)
-ground_truth_json = {
+Each field has two settings here:
+
+- The **comparator** decides how similar two values are. A shipment ID has to match exactly. A price can be off by a cent. A product name can have small spelling differences.
+- The **weight** says how much the field matters. A wrong shipment ID sends a package to the wrong place, so it counts the most.
+
+There are comparators for dates, phone numbers, free text and more. See [Choose a comparator](../Guides/Comparators/README.md).
+
+## 2. Compare a prediction
+
+Load the right answer and the AI's output, then call `evaluate()`:
+
+```python
+expected = Invoice(**{
     "shipment_id": "SHP-2024-001",
     "amount": 1247.50,
     "line_items": [
         {"product": "Wireless Mouse", "quantity": 2, "price": 29.99},
-        {"product": "USB Cable", "quantity": 5, "price": 12.99}
-    ]
-}
+        {"product": "USB Cable", "quantity": 5, "price": 12.99},
+    ],
+})
 
-prediction_json = {
-    "shipment_id": "SHP-2024-001",  # Perfect match
-    "amount": 1274.50,  # Wrong: two digits swapped
+predicted = Invoice(**{
+    "shipment_id": "SHP-2024-001",
+    "amount": 1274.50,  # two digits swapped
     "line_items": [
-        {"product": "USB Cord", "quantity": 5, "price": 12.99},  # Name variation
-        {"product": "Wireless Mouse", "quantity": 2, "price": 29.985}  # Reordered, price within tolerance
-    ]
-}
+        {"product": "USB Cord", "quantity": 5, "price": 12.99},
+        {"product": "Wireless Mouse", "quantity": 2, "price": 29.985},
+    ],
+})
 
-# Construct from JSON and compare
-ground_truth = Invoice(**ground_truth_json)
-prediction = Invoice(**prediction_json)
-result = stickler.evaluate(ground_truth, prediction)
-
+result = stickler.evaluate(expected, predicted)
 print(result)
 ```
 
@@ -79,56 +100,75 @@ EvalResult: not matched
     price          -  1.000    2   0   0   0   0
 ```
 
-The wrong amount fails the document. The reordered items, the reworded product and the half-cent price difference do not.
+## 3. Read the result
 
-`tp` is a correct value and `tn` one rightly left empty. `fd` is a wrong value, `fn` a missing one, and `fa` one that should not be there. An item in a list is counted once for the list and its fields are counted on their own rows.
+The invoice scored 0.693, just under the 0.7 it needs to count as a match. The `failures` section shows why: the AI swapped two digits in the total.
 
-`evaluate()` uses the comparators, thresholds and weights you configured. Everything it prints is also an attribute:
+The prediction differs from the right answer in three other ways, and Stickler accepted all of them:
+
+- **The line items are in a different order.** Stickler pairs up the most similar items, so order doesn't matter.
+- **"USB Cord" should be "USB Cable".** The two names are similar enough to pass. The difference still lowers the `line_items` score a little, to 0.926.
+- **The mouse costs $29.985, not $29.99.** That's within the one-cent tolerance you set.
+
+The table counts how each value was judged:
+
+| Count | Meaning |
+|---|---|
+| `tp` | The value is correct. |
+| `fd` | The value is wrong. |
+| `fn` | The value is missing. |
+| `fa` | The AI filled in a value that should have been empty. |
+| `tn` | The value was correctly left empty. |
+
+The `line_items` row counts whole items. The indented rows below it count each field inside those items.
+
+## Use the result in your code
+
+Everything in the printout is also available as an attribute:
 
 ```python
-result.overall_score          # 0.693
-result.field_scores           # {'shipment_id': 1.0, 'amount': 0.0, 'line_items': 0.926}
-result["line_items.price"].f1 # 1.0, one field across every list item
-result.failures               # each wrong value, with the reason: here, amount
+result.matched                 # False
+result.overall_score           # 0.693
+result.field_scores            # {'shipment_id': 1.0, 'amount': 0.0, 'line_items': 0.926}
+result["line_items.price"].f1  # 1.0, across every line item
+
+for failure in result.failures:
+    print(failure.expected_key, failure.expected_value, failure.actual_value)
 ```
 
-See [Result Objects](../API-Reference/results.md) for the rest. For the raw dictionary, or an option `evaluate()` does not take, call `ground_truth.compare_with(prediction)`.
+```text
+amount 1247.5 1274.5
+```
 
-## What You Just Did
+[Result Objects](../API-Reference/results.md) lists everything else you can read from a result.
 
-- **Defined models with `ComparableField`**: Each field declares its own comparator and weight, turning a plain data class into an evaluation-aware structure.
-- **Chose specialized comparators**: `ExactComparator` for the shipment ID that must match perfectly, `NumericComparator` for quantities and, with a tolerance, for currency amounts, and `LevenshteinComparator` for product names that may have minor variations.
-- **Applied business-weighted scoring**: The shipment ID carries a weight of 3.0 because a wrong ID routes packages to the wrong warehouse. Lower-priority fields have smaller weights. The overall score is a weighted average that reflects operational impact.
-- **Used Hungarian matching for lists**: The `line_items` field contains a list of `LineItem` objects. Stickler uses the Hungarian algorithm to find the optimal one-to-one pairing between ground truth and prediction items, regardless of order.
-- **Compared and got results**: `stickler.evaluate()` returns a typed result with an `overall_score`, a score for each field, and a list of failures, so you can see exactly where the differences are and how much they matter.
+## Score a whole test set
 
-## Evaluate a Test Set
-
-In production, you'll compare many document pairs at once. `BulkStructuredModelEvaluator` handles this with streaming aggregation and progress reporting:
+One invoice doesn't tell you much. To score many, pass each pair to a `BulkStructuredModelEvaluator` and ask for the totals at the end:
 
 ```python
 from stickler import BulkStructuredModelEvaluator
 
-evaluator = BulkStructuredModelEvaluator(target_schema=Invoice, verbose=True)
+test_set = [("invoice-1", expected, predicted)]  # add the rest of your documents
 
-test_set = [(ground_truth_json, prediction_json, "doc-1")]  # your documents
+evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+for doc_id, right_answer, prediction in test_set:
+    evaluator.update(right_answer, prediction, doc_id)
 
-for gt_json, pred_json, doc_id in test_set:
-    gt = Invoice(**gt_json)
-    pred = Invoice(**pred_json)
-    evaluator.update(gt, pred, doc_id)
-
-result = evaluator.compute()
-print(f"Weighted Score: {result.metrics['weighted_overall_score']:.3f}")
-print(f"F1:             {result.metrics['cm_f1']:.3f}")
+run = evaluator.compute()
+print(f"weighted score {run.metrics['weighted_overall_score']:.3f}")
+print(f"f1 {run.f1:.3f}")
 ```
 
-`weighted_overall_score` respects field weights; `cm_f1` counts every field equally. Report `weighted_overall_score` when weights differ. See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md#weighted-overall-score).
+```text
+weighted score 0.693
+f1 0.857
+```
 
-## Learn More
+The weighted score uses the weights you set, so important fields count for more. F1 treats every field the same. See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) for large runs and per-field totals.
 
-- [Installation](installation.md) — installation options and optional extras
-- [Ultra Quick Start](ultra-quick-start.md) — evaluate a Pydantic model with zero configuration
-- [Choosing a Configuration Path](choosing-a-configuration-path.md) — inference vs JSON Schema
-- [Thresholds and Metrics](thresholds-and-metrics.md) — understand the four thresholds and how to read confusion-matrix metrics
+## Where to go next
 
+- [Thresholds and Metrics](thresholds-and-metrics.md) explains how close is close enough, and how to change it.
+- [Choosing a Configuration Path](choosing-a-configuration-path.md) covers keeping your settings in a JSON Schema instead of Python.
+- [Best Practices](../Guides/Best-Practices/README.md) helps you pick thresholds and weights for real data.

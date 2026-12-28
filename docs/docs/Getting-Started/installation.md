@@ -85,4 +85,4 @@ See [Known Issues](known-issues.md) for platform-specific problems (e.g., NumPy 
 
 ## Next
 
-- [Ultra Quick Start](ultra-quick-start.md) — evaluate a Pydantic model with zero configuration
+- [Ultra Quick Start](ultra-quick-start.md) scores a Pydantic model without any setup.

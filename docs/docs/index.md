@@ -4,9 +4,9 @@ title: Stickler Documentation
 
 # Stickler Documentation
 
-Stickler is a Python library for structured JSON comparison and evaluation, built for generative AI workflows. It uses specialized comparators, business-weighted scoring, and the Hungarian algorithm to tell you not just whether your AI output is accurate, but whether the errors actually matter.
+Stickler is a Python library for checking structured AI output against the right answer. It compares each field in a way that suits its type, so a wrong total counts as a mistake and a small spelling difference doesn't have to. You get a score, and a list of exactly what went wrong.
 
-Score a Pydantic model as it is. Stickler picks a comparator for each field and returns a typed result that shows what failed and why:
+If you have a Pydantic model, you can start right away. Pass in the right answer and the AI's output:
 
 ```python
 from pydantic import BaseModel
@@ -39,7 +39,7 @@ EvalResult: not matched
   total       0.000  0.000    0   1   0   0   0
 ```
 
-`tp` is a correct value and `tn` one rightly left empty. `fd` is a wrong value, `fn` a missing one, and `fa` one that should not be there.
+The counts show how each value was judged: `tp` is correct, `fd` is wrong, `fn` is missing, `fa` was filled in when it should have been empty, and `tn` was correctly left empty.
 
 See the [Ultra Quick Start](Getting-Started/ultra-quick-start.md) for the walkthrough and [Result Objects](API-Reference/results.md) for everything the result holds.
 
@@ -53,7 +53,7 @@ See the [ordered examples index](Examples.md) for all notebooks and runnable scr
 
 ## How Stickler Works
 
-Stickler uses a layered architecture where each layer builds on the one below it. **Comparators** handle primitive value comparison (exact, numeric, fuzzy, semantic). **ComparableFields** attach a comparator, threshold, and weight to each field. **StructuredModels** compose fields into nested, evaluation-aware data structures with Hungarian list matching. **BulkStructuredModelEvaluator** aggregates results across an entire test set.
+A **comparator** measures how similar two values are, and there is one for each kind of data: IDs, numbers, dates, text and so on. A **ComparableField** gives a field its comparator, along with a threshold (how similar is close enough) and a weight (how much the field matters). A **StructuredModel** groups those fields into an object such as an invoice, which can hold lists and other objects. A **BulkStructuredModelEvaluator** adds up the results for a whole test set.
 
 ```mermaid
 graph TD
