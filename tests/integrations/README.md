@@ -61,3 +61,13 @@ time, in both the workflow and the command above. `git grep -n 1.6.0` finds the
 remaining references. The cutoff replaces the cooldown for strands-agents-evals,
 so a pin newer than the cutoff never resolves. The e2e checks the copied guard
 against the real evaluator on every case.
+
+## MLflow contract
+
+| File | Pins | Needs mlflow |
+| --- | --- | --- |
+| `test_mlflow.py` | One numeric `Feedback` per top-level field plus overall/precision/recall/f1, confusion-matrix rollup as JSON metadata, precision/recall/f1 and argument order, both expectations paths (dataset dict and trace assessments keyed by name), invalid predictions scoring 0 instead of dropping out of the means, custom scorer name prefixing feedback names, and end-to-end `mlflow.genai.evaluate` per-field metrics and `result_df` columns | yes, skipped otherwise |
+
+```bash
+pytest tests/integrations/test_mlflow.py   # skips without mlflow installed
+```
