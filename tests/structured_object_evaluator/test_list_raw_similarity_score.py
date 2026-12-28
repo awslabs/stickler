@@ -260,13 +260,14 @@ def test_list_score_is_independent_of_unasked_gold_item_order(gt_items):
     assert empty_result["field_scores"] == {"items": pytest.approx(0.0)}
 
 
-def test_all_unasked_list_with_fewer_predicted_items_scores_none():
+def test_all_unasked_list_with_fewer_predicted_items_scores_unscored():
     """An all-unasked list with fewer predicted items still has no scorable content."""
     gt = DecisionItems(items=[DecisionItem(), DecisionItem()])
     pred = DecisionItems.from_json({"items": [{}]})
 
     result = gt.compare_with(pred, include_confusion_matrix=True)
-    assert result["overall_score"] is None
+    assert result["overall_score"] == pytest.approx(1.0)
+    assert result["unscored"] is True
     assert result["field_scores"] == {}
 
 

@@ -472,7 +472,11 @@ class ComparisonHelper:
 
                     # Use individual comparison with threshold application (same as .compare_with())
                     individual_result = gt_item.compare_with(pred_item)
-                    threshold_applied_score = individual_result["overall_score"]
+                    threshold_applied_score = (
+                        None
+                        if individual_result.get("unscored")
+                        else individual_result["overall_score"]
+                    )
 
                     threshold_corrected_pairs.append(
                         (gt_idx, pred_idx, threshold_applied_score)

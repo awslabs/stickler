@@ -290,15 +290,27 @@ class StructuredListComparator:
                     individual_result = engine.compare_with(
                         pred_item, _report_context=child_context
                     )
-                    unclipped_score = engine.unclipped_score
+                    unclipped_score = (
+                        None
+                        if individual_result.get("unscored")
+                        else engine.unclipped_score
+                    )
                     moved_pairs.append(engine.score_moves)
                 else:
                     # Preserve custom compare_with overrides, which may not
                     # expose an internal traversal for report reuse.
                     individual_result = gt_item.compare_with(pred_item)
-                    unclipped_score = individual_result["overall_score"]
+                    unclipped_score = (
+                        None
+                        if individual_result.get("unscored")
+                        else individual_result["overall_score"]
+                    )
                     moved_pairs.append(False)
-                threshold_applied_score = individual_result["overall_score"]
+                threshold_applied_score = (
+                    None
+                    if individual_result.get("unscored")
+                    else individual_result["overall_score"]
+                )
                 unclipped_pairs.append((gt_idx, pred_idx, unclipped_score))
 
                 threshold_corrected_pairs.append(
@@ -850,10 +862,10 @@ def _compare_with_result(
     as this one TP or FD.
     """
     threshold = gt_item._get_comparison_info(sub_field_name).threshold
-    score = gt_value.compare_with(pred_value)["overall_score"]
-    if score is None:
+    result = gt_value.compare_with(pred_value)
+    if result.get("unscored") or result["overall_score"] is None:
         return None
-    return _tp_or_fd(score, threshold)
+    return _tp_or_fd(result["overall_score"], threshold)
 
 
 def _comparator_result(

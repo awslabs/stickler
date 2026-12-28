@@ -2076,6 +2076,8 @@ class StructuredModel(BaseModel):
                 evaluator_format=False,
                 recall_with_fd=False,
             )
+            if comparison_result.get("unscored"):
+                return None
             return comparison_result["overall_score"]
 
         # For non-StructuredModel fields, use existing logic

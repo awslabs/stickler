@@ -98,22 +98,26 @@ class EvalResult(_ByPath, BaseModel):
     meaning."""
     doc_id: Optional[Union[str, int]] = None
     """The id passed to ``evaluate()``, if any."""
-    overall_score: Optional[float]
-    """Weighted mean of ``field_scores``, from 0.0 to 1.0, or ``None`` when no field was scored."""
+    overall_score: float
+    """Weighted mean of ``field_scores``, from 0.0 to 1.0 (``1.0`` when ``unscored`` is ``True``)."""
     match_threshold: float
     """The ``overall_score`` at or above which the document matches."""
     matched: bool
-    """Whether ``overall_score`` meets ``match_threshold`` (``False`` when ``overall_score`` is ``None``). Not a promise about every
+    """Whether ``overall_score`` meets ``match_threshold``. Not a promise about every
     field: check ``failures`` for that."""
-    precision: Optional[float] = 0.0
-    """``tp / (tp + fp)`` over ``overall``, or ``None`` when ``overall_score`` is ``None``."""
-    recall: Optional[float] = 0.0
-    """``tp / (tp + fn)`` over ``overall``, or ``None`` when ``overall_score`` is ``None``. A wrong value does not lower it, only a
+    unscored: bool = False
+    """``True`` when no field was scored (for example, all decision fields were unasked).
+    ``overall_score`` stays ``1.0`` in 1.x for backwards compatibility, and bulk evaluation
+    excludes unscored documents from ``weighted_overall_score``."""
+    precision: float = 0.0
+    """``tp / (tp + fp)`` over ``overall``."""
+    recall: float = 0.0
+    """``tp / (tp + fn)`` over ``overall``. A wrong value does not lower it, only a
     missing one does."""
-    f1: Optional[float] = 0.0
-    """Harmonic mean of ``precision`` and ``recall``, or ``None`` when ``overall_score`` is ``None``."""
-    accuracy: Optional[float] = 0.0
-    """``(tp + tn) / (tp + tn + fp + fn)`` over ``overall``, or ``None`` when ``overall_score`` is ``None``."""
+    f1: float = 0.0
+    """Harmonic mean of ``precision`` and ``recall``."""
+    accuracy: float = 0.0
+    """``(tp + tn) / (tp + tn + fp + fn)`` over ``overall``."""
     field_scores: Dict[str, float] = {}
     """Top-level field name to its score after the threshold. Leaves out a decision
     question that was not asked."""
@@ -167,21 +171,13 @@ class EvalResult(_ByPath, BaseModel):
             # cannot disagree (#287). The test is the one list pairing uses for the
             # same threshold (#417).
             matched=bool(
-                overall_score is not None
-                and ThresholdHelper.is_above_threshold(
-                    overall_score, spec._match_threshold
-                )
+                ThresholdHelper.is_above_threshold(overall_score, spec._match_threshold)
             ),
-            precision=(
-                derived.get("cm_precision", 0.0) if overall_score is not None else None
-            ),
-            recall=(
-                derived.get("cm_recall", 0.0) if overall_score is not None else None
-            ),
-            f1=derived.get("cm_f1", 0.0) if overall_score is not None else None,
-            accuracy=(
-                derived.get("cm_accuracy", 0.0) if overall_score is not None else None
-            ),
+            unscored=bool(raw.get("unscored", False)),
+            precision=derived.get("cm_precision", 0.0),
+            recall=derived.get("cm_recall", 0.0),
+            f1=derived.get("cm_f1", 0.0),
+            accuracy=derived.get("cm_accuracy", 0.0),
             field_scores=raw.get("field_scores", {}),
             overall=Counts._of(cm.get("overall")),
             aggregate=Counts._of(cm.get("aggregate")),
@@ -360,14 +356,10 @@ class EvalResult(_ByPath, BaseModel):
         return f"each paired item {' or '.join(causes)}"
 
     def __repr__(self) -> str:  # pragma: no cover - display only
-        def format_score(score: Optional[float]) -> str:
-            return f"{score:.3f}" if score is not None else "None"
-
         return (
-            f"EvalResult(overall_score={format_score(self.overall_score)}, "
-            f"precision={format_score(self.precision)}, "
-            f"recall={format_score(self.recall)}, "
-            f"f1={format_score(self.f1)}, matched={self.matched})"
+            f"EvalResult(overall_score={self.overall_score:.3f}, "
+            f"precision={self.precision:.3f}, recall={self.recall:.3f}, "
+            f"f1={self.f1:.3f}, matched={self.matched})"
         )
 
     def __str__(self) -> str:

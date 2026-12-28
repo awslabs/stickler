@@ -48,17 +48,7 @@ class EvaluatorFormatHelper:
         overall_counts = (recursive_result or {}).get("overall")
 
         # If we have confusion matrix data, use its derived metrics for overall
-        if overall_score is None:
-            # No evaluable content: derived classification metrics are
-            # unavailable, not zero.
-            overall_metrics = {
-                "precision": None,
-                "recall": None,
-                "f1": None,
-                "accuracy": None,
-                "anls_score": None,
-            }
-        elif (
+        if (
             confusion_matrix
             and "overall" in confusion_matrix
             and "derived" in confusion_matrix["overall"]

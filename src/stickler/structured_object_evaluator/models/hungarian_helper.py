@@ -20,7 +20,8 @@ def is_unscored_gt_item(item: Any) -> bool:
 
     if not has_decision_fields(type(item)):
         return False
-    return item.compare_with(item)["overall_score"] is None
+    result = item.compare_with(item)
+    return bool(result.get("unscored") or result["overall_score"] is None)
 
 
 def partition_scored_pairs(

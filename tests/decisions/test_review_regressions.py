@@ -78,7 +78,8 @@ def test_path_cache_does_not_keep_classes_alive():
 def test_document_with_nothing_asked_has_no_evaluation_score():
     r = Flat().compare_with(Flat.from_json({}))
 
-    assert r["overall_score"] is None
+    assert r["overall_score"] == pytest.approx(1.0)
+    assert r["unscored"] is True
     assert r["field_scores"] == {}
     assert Flat().compare(Flat.from_json({})) == pytest.approx(1.0)
 
@@ -165,34 +166,33 @@ def test_confidence_intervals_unknown_field():
         confidence_intervals(ev.compute(), fields=["nope"])
 
 
-def test_public_evaluate_returns_none_for_document_with_nothing_asked():
+def test_public_evaluate_marks_document_with_nothing_asked_unscored():
     result = stickler.evaluate(Flat(), Flat.from_json({}))
 
-    assert result.overall_score is None
+    assert result.overall_score == pytest.approx(1.0)
+    assert result.unscored is True
     assert result.field_scores == {}
-    assert result.precision is None
-    assert result.recall is None
-    assert result.f1 is None
-    assert result.accuracy is None
-    assert result.matched is False
-    assert "overall_score=None" in repr(result)
-    text = str(result)
-    assert "overall_score -" in text
-    assert "precision -  recall -  f1 -" in text
+    assert result.precision == pytest.approx(0.0)
+    assert result.recall == pytest.approx(0.0)
+    assert result.f1 == pytest.approx(0.0)
+    assert result.accuracy == pytest.approx(0.0)
+    assert result.matched is True
+    assert "overall_score=1.000" in repr(result)
+    assert "overall_score 1.000" in str(result)
 
 
-def test_evaluator_format_returns_none_metrics_for_document_with_nothing_asked():
+def test_evaluator_format_returns_numeric_metrics_for_document_with_nothing_asked():
     result = Flat().compare_with(
         Flat.from_json({}),
         evaluator_format=True,
     )
 
     assert result["overall"] == {
-        "precision": None,
-        "recall": None,
-        "f1": None,
-        "accuracy": None,
-        "anls_score": None,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "accuracy": 1.0,
+        "anls_score": 1.0,
     }
     assert result["fields"] == {}
 
@@ -241,22 +241,30 @@ def test_nested_unasked_decision_model_does_not_raise_in_compare_or_list():
     assert list_cmp["field_scores"] == {"items": pytest.approx(1.0)}
 
 
-def test_document_with_only_nested_unasked_decisions_scores_none():
+def test_document_with_only_nested_unasked_decisions_scores_unscored():
     class OnlyInner(StructuredModel):
         inner: Optional[Flat] = ComparableField(default=None)
 
     gt = OnlyInner(inner=Flat())
     pred = OnlyInner.from_json({"inner": {}})
 
-    cmp_result = gt.compare_with(pred)
-    assert cmp_result["overall_score"] is None
+    cmp_result = gt.compare_with(pred, include_confusion_matrix=True)
+    assert cmp_result["overall_score"] == pytest.approx(1.0)
+    assert cmp_result["unscored"] is True
     assert cmp_result["field_scores"] == {}
     assert gt.compare(pred) == pytest.approx(1.0)
 
     eval_result = stickler.evaluate(gt, pred)
-    assert eval_result.overall_score is None
+    assert eval_result.overall_score == pytest.approx(1.0)
+    assert eval_result.unscored is True
     assert eval_result.field_scores == {}
-    assert eval_result.matched is False
+    assert eval_result.matched is True
+    # EvalResult rates follow the counts (overall.tp == 1 -> precision/recall/f1 == 1.0).
+    assert eval_result.overall.tp == 1
+    assert eval_result.precision == pytest.approx(1.0)
+    assert eval_result.recall == pytest.approx(1.0)
+    assert eval_result.f1 == pytest.approx(1.0)
+    assert eval_result.accuracy == pytest.approx(1.0)
 
 
 def test_list_item_any_field_with_unasked_model_of_different_class_does_not_raise():

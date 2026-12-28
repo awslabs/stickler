@@ -341,6 +341,7 @@ def test_matched_item_with_no_asked_decisions_has_no_evaluation_score():
     actual = {
         "field_scores": result["field_scores"],
         "overall_score": result["overall_score"],
+        "unscored": result.get("unscored", False),
         "object_counts": {
             key: items_cm["overall"][key] for key in ("tp", "fd", "fa", "fn")
         },
@@ -365,7 +366,8 @@ def test_matched_item_with_no_asked_decisions_has_no_evaluation_score():
 
     assert actual == {
         "field_scores": {},
-        "overall_score": None,
+        "overall_score": 1.0,
+        "unscored": True,
         "object_counts": {"tp": 1, "fd": 0, "fa": 0, "fn": 0},
         "list_scores": {
             "raw_similarity_score": None,

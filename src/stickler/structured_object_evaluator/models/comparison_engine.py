@@ -407,6 +407,12 @@ class ComparisonEngine:
         # Extract overall metrics
         overall_result = recursive_result["overall"]
         overall_score = overall_result.get("similarity_score", 0.0)
+        is_unscored = overall_score is None
+        if is_unscored:
+            # Keep the public 1.x score at 1.0 for backwards compatibility
+            # (e.g. Strands Evals) while marking the document unscored so bulk
+            # evaluation excludes it from weighted_overall_score (#706).
+            overall_score = 1.0
         self.unclipped_score = self._unclipped_score(recursive_result)
 
         # Build basic result structure
@@ -414,6 +420,8 @@ class ComparisonEngine:
             "field_scores": field_scores,
             "overall_score": overall_score,
         }
+        if is_unscored:
+            result["unscored"] = True
 
         # Add optional features using already-computed recursive result
         if include_confusion_matrix:
