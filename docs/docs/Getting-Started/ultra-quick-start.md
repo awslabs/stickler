@@ -1,5 +1,6 @@
 ---
 title: Ultra Quick Start
+description: "Score a Pydantic model you already have, with no setup."
 ---
 
 # Ultra Quick Start
@@ -65,8 +66,14 @@ ground_truth = Invoice(
     priority=Priority.HIGH,
     notes="Net 30 payment terms",
     line_items=[
-        LineItem(sku="WM-100", description="Wireless Mouse", quantity=2, unit_price=29.99),
-        LineItem(sku="UC-050", description="USB-C Cable 1m", quantity=5, unit_price=12.99),
+        LineItem(
+            sku="WM-100", description="Wireless Mouse",
+            quantity=2, unit_price=29.99,
+        ),
+        LineItem(
+            sku="UC-050", description="USB-C Cable 1m",
+            quantity=5, unit_price=12.99,
+        ),
     ],
 )
 
@@ -79,8 +86,14 @@ prediction = Invoice(
     priority=Priority.HIGH,
     notes="net 30 terms",                          # reworded
     line_items=[
-        LineItem(sku="UC-050", description="USB-C Cable 1 m", quantity=5, unit_price=12.99),
-        LineItem(sku="WM-100", description="Wireless Mouse", quantity=2, unit_price=29.99),
+        LineItem(
+            sku="UC-050", description="USB-C Cable 1 m",
+            quantity=5, unit_price=12.99,
+        ),
+        LineItem(
+            sku="WM-100", description="Wireless Mouse",
+            quantity=2, unit_price=29.99,
+        ),
     ],
 )
 
@@ -137,7 +150,8 @@ result["line_items.sku"].f1          # 1.0, one field across every list item
 for row in result.failures:
     print(row.expected_key, row.expected_value, row.actual_value, row.reason)
 
-saved = result.model_dump_json()     # stickler.EvalResult.model_validate_json(saved) loads it
+# Save it. stickler.EvalResult.model_validate_json(saved) loads it again.
+saved = result.model_dump_json()
 ```
 
 [Result Objects](../API-Reference/results.md) lists every attribute, and shows how to fail a build on a low score or load results into pandas.
@@ -148,21 +162,22 @@ Call `explain()` to see how Stickler compared each field:
 
 ```python
 for field, info in result.explain().items():
-    print(f"{field:22} {info['comparator']:40} threshold={info['threshold']} src={info['source']}")
+    print(f"{field:22} {info['comparator'][:22]:22}",
+          info["threshold"], info["source"], sep="  ")
 ```
 
 ```text
-invoice_id             ExactComparator                          threshold=1.0 src=name-token
-vendor_name            LevenshteinComparator                    threshold=0.85 src=name-token
-invoice_date           DateComparator                           threshold=0.95 src=name-token
-total_amount           NumericComparator                        threshold=0.95 src=name-token
-priority               ExactComparator                          threshold=1.0 src=type
-notes                  FuzzyComparator                          threshold=0.6 src=name-token
-line_items             Hungarian (per-element StructuredModel)  threshold=0.7 src=type
-line_items.sku         ExactComparator                          threshold=1.0 src=name-token
-line_items.description FuzzyComparator                          threshold=0.6 src=name-token
-line_items.quantity    NumericComparator                        threshold=1.0 src=name-token
-line_items.unit_price  NumericComparator                        threshold=0.95 src=name-token
+invoice_id             ExactComparator         1.0  name-token
+vendor_name            LevenshteinComparator   0.85  name-token
+invoice_date           DateComparator          0.95  name-token
+total_amount           NumericComparator       0.95  name-token
+priority               ExactComparator         1.0  type
+notes                  FuzzyComparator         0.6  name-token
+line_items             Hungarian (per-element  0.7  type
+line_items.sku         ExactComparator         1.0  name-token
+line_items.description FuzzyComparator         0.6  name-token
+line_items.quantity    NumericComparator       1.0  name-token
+line_items.unit_price  NumericComparator       0.95  name-token
 ```
 
 The comparator measures how similar two values are, from 0 to 1. The threshold is how similar they need to be to count as correct. Fields inside a list are named with a dot, as in `line_items.sku`.
@@ -176,7 +191,7 @@ result.explain()["vendor_name"]["verdict"]
 
 The two names are 56% similar, and Stickler asks for 85% on a name. A value that misses its threshold scores 0. If 56% is good enough for you, [change that field](#change-one-decision).
 
-The `src` column says what each choice was based on:
+The last column says what each choice was based on:
 
 - **`type`**: the field's Python type. `priority` is an enum, so it has to match exactly.
 - **`name-token`**: a word in the field's name. `invoice_id` contains `id`, so it has to match exactly too.
@@ -189,7 +204,9 @@ To change how one field is compared, create a subclass and declare only that fie
 from stickler import ComparableField, LevenshteinComparator, StructuredModel
 
 class InvoiceEval(StructuredModel.from_pydantic(Invoice)):
-    vendor_name: str = ComparableField(comparator=LevenshteinComparator(), threshold=0.5)
+    vendor_name: str = ComparableField(
+        comparator=LevenshteinComparator(), threshold=0.5
+    )
 
 result = stickler.evaluate(
     InvoiceEval.from_json(ground_truth.model_dump(by_alias=False)),
@@ -216,19 +233,24 @@ To keep these settings in a file instead of in code, see [Model Export](../Advan
 
 | Your field looks like | Stickler uses | Why |
 |---|---|---|
-| `bool`, `Enum`, `Literal` | `ExactComparator` | must match exactly |
+| `bool`, `Enum`, `Literal` | `ExactComparator` | it has to be the same value |
 | `int` | `NumericComparator` (exact) | counts are exact |
 | `float` | `NumericComparator` (small tolerance) | `1247.50` is close enough to `1247.5001` |
-| `date` / `datetime` | `DateComparator` | real date semantics, not text |
+| `date` / `datetime` | `DateComparator` | compares dates, not text |
 | `str` | `LevenshteinComparator` | tolerate typos |
 | a field named `*_id`, `sku`, `code` | `ExactComparator` | IDs must be exact |
 | a field named `*amount`, `price`, `total` | `NumericComparator` | money |
 | a field named `notes`, `description` | `FuzzyComparator` | free text, reworded is fine |
-| a field named `address`, `addr`, `street`, `city`, `location` | `FuzzyComparator` (word order ignored), threshold 0.8 | `12 Main St` and `Main St 12` match. A name or email token is checked first: `vendor_address`, `street_name` and `city_name` use `LevenshteinComparator` at 0.85, and `email_address` uses `ExactComparator`. Beware: `Austin` and `Austix` also match (0.83) |
-| name and type disagree (`amount: str`) | the type wins | a comparator that cannot parse the type would mis-score |
-| a nested model | recurse into it | field-by-field |
-| a `List[Model]` | Hungarian matching | order-independent |
+| a field named `address`, `addr`, `street`, `city`, `location` | `FuzzyComparator` (word order ignored), threshold 0.8 | `12 Main St` and `Main St 12` match |
+| name and type disagree (`amount: str`) | the type wins | a number comparator can't read every string |
+| a nested model | each field inside it, separately | you can see which part was wrong |
+| a `List[Model]` | the most similar items, paired up | order doesn't matter |
 | `Field(exclude=True)` | nothing, it is left out | outside the model's output ([details](../API-Reference/auto.md#excluded-fields)) |
+
+Two things to watch with addresses:
+
+- One wrong letter can still pass. `Austin` and `Austix` are 83% similar, which is above the 0.8 threshold.
+- If the field name also contains a word like `vendor`, `name` or `email`, that word decides. `vendor_address`, `street_name` and `city_name` use `LevenshteinComparator` at 0.85, and `email_address` uses `ExactComparator`.
 
 `LevenshteinComparator` and `FuzzyComparator` ignore case and surrounding whitespace, so `ACME SUPPLY` matches `Acme Supply`. `ExactComparator` is case-sensitive, except on a field named `email`, `url` or `uri`.
 
@@ -281,7 +303,7 @@ InvoiceEval = StructuredModel.from_pydantic(Invoice)
 
 
 def parse(text):
-    """The prediction, or None when the text is not a JSON object the model accepts."""
+    """The prediction, or None if the text did not parse."""
     try:
         data = json.loads(text)
         return InvoiceEval.from_json(data) if isinstance(data, dict) else None

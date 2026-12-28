@@ -1,5 +1,6 @@
 ---
 title: Model Export
+description: "Export a model to JSON Schema or Stickler configuration, and load it again."
 ---
 
 # Model Export

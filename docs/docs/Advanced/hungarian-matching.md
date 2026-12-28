@@ -1,5 +1,6 @@
 ---
 title: Hungarian Matching
+description: "How Stickler pairs list items before scoring them."
 ---
 
 # Hungarian Matching

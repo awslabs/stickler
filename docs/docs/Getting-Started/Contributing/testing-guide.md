@@ -1,3 +1,7 @@
+---
+description: "How to write and run tests for Stickler."
+---
+
 # Testing Guide
 
 This guide covers testing conventions, patterns, and best practices for contributing tests to the Stickler project.

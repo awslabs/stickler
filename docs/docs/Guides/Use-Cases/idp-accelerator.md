@@ -1,5 +1,6 @@
 ---
 title: IDP Accelerator Integration
+description: "How the AWS IDP Accelerator uses Stickler to evaluate document extraction."
 ---
 
 # IDP Accelerator Integration

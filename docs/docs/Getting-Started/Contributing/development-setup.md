@@ -1,3 +1,7 @@
+---
+description: "Set up a development environment for working on Stickler."
+---
+
 # Development Environment Setup
 
 This guide walks you through setting up a complete development environment for contributing to Stickler.

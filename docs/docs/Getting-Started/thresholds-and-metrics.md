@@ -1,5 +1,6 @@
 ---
 title: Thresholds and Metrics
+description: "The four thresholds in Stickler, which one to set, and how precision, recall and F1 are calculated."
 ---
 
 # Thresholds and Metrics
@@ -149,7 +150,7 @@ pred = Invoice(
 |--------------|------------|-----------|----------------|
 | `invoice_id` | 1.0 | 1.0 | **TP** |
 | `vendor` ("Acme Corporation" vs "Acme Corp") | 0.5625 | 0.8 | **FD** |
-| `notes` ("Net 30" vs null) | — | 0.6 | **FN** |
+| `notes` ("Net 30" vs null) | none | 0.6 | **FN** |
 | `line_items[0]` (SKU-A) | 1.0 | 0.7 | **TP** → recurse (2 field TPs) |
 | `line_items[1]` (SKU-B) | ~0.97 | 0.7 | **TP** → recurse (2 field TPs) |
 | `line_items[2]` (SKU-C vs SKU-X) | 0.083 | 0.7 | **FD** → atomic (no field breakdown) |
@@ -158,7 +159,7 @@ In `result.aggregate` (`confusion_matrix["aggregate"]` in the dictionary, leaf f
 
 ## See Also
 
-- [Known Issues](known-issues.md) — platform-specific installation notes
-- [Classification Logic](../Advanced/classification-logic.md) — detailed definitions
-- [Threshold-Gated Evaluation](../Advanced/threshold-gated-evaluation.md) — how below-threshold pairs are classified
-- [Hungarian Matching](../Advanced/hungarian-matching.md) — list pairing algorithm
+- [Known Issues](known-issues.md): platform-specific installation notes
+- [Classification Logic](../Advanced/classification-logic.md): detailed definitions
+- [Threshold-Gated Evaluation](../Advanced/threshold-gated-evaluation.md): how below-threshold pairs are classified
+- [Hungarian Matching](../Advanced/hungarian-matching.md): list pairing algorithm

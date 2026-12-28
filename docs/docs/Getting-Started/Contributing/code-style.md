@@ -1,3 +1,7 @@
+---
+description: "Coding conventions for the Stickler project."
+---
+
 # Code Style Guide
 
 This guide covers coding conventions and standards for the Stickler project.
@@ -15,7 +19,7 @@ Stickler follows Python best practices with **Ruff** for linting. The project us
 Ruff is the primary linter for the project. The repository uses Ruff's default rules plus import sorting, configured in `ruff.toml`.
 
 ```bash
-# Ruff is included in dev dependencies — install via `uv sync`
+# Ruff is included in dev dependencies; install via `uv sync`
 
 # Check code for style issues
 uv run ruff check .

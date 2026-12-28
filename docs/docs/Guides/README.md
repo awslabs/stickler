@@ -1,5 +1,6 @@
 ---
 title: Guides
+description: "Find the guide for your task, from scoring one prediction to scoring a whole test set."
 ---
 
 # Guides

@@ -1,5 +1,6 @@
 ---
 title: Stickler Documentation
+description: "Stickler is a Python library that checks structured AI output against the right answer and shows what went wrong."
 hide:
   - toc
 ---
@@ -43,15 +44,7 @@ EvalResult: not matched
 
 The counts show how each value was judged: `tp` is correct, `fd` is wrong, `fn` is missing, `fa` was filled in when it should have been empty, and `tn` was correctly left empty.
 
-See the [Ultra Quick Start](Getting-Started/ultra-quick-start.md) for the walkthrough and [Result Objects](API-Reference/results.md) for everything the result holds.
-
-To choose each field's comparator, threshold and weight yourself, see [Getting Started](Getting-Started/README.md).
-
----
-
-To learn by running something, pick a notebook or script from the [examples](Examples.md).
-
----
+The [Ultra Quick Start](Getting-Started/ultra-quick-start.md) explains this result and what else you can do with it. If you'd rather choose how each field is compared, go to [Getting Started](Getting-Started/README.md).
 
 ## How Stickler Works
 
@@ -113,7 +106,7 @@ You only need to write this code to control the details. If you pass a plain Pyd
 
     ---
 
-    Score a Pydantic model with no configuration, in 30 seconds.
+    Score a Pydantic model you already have, with no setup.
 
     [:octicons-arrow-right-24: Get started](Getting-Started/ultra-quick-start.md)
 
@@ -121,7 +114,7 @@ You only need to write this code to control the details. If you pass a plain Pyd
 
     ---
 
-    Exact, numeric, fuzzy, semantic, LLM-based, and bounding-box (IoU) comparison algorithms.
+    Pick the right way to compare IDs, numbers, dates, text and more.
 
     [:octicons-arrow-right-24: Choose a comparator](Guides/Comparators/README.md)
 
@@ -129,7 +122,7 @@ You only need to write this code to control the details. If you pass a plain Pyd
 
     ---
 
-    Thresholds, weights, clipping, JSON Schema config, and bulk evaluation.
+    Decide how similar is close enough and which fields matter most, then score a whole test set.
 
     [:octicons-arrow-right-24: Customize evaluation](Guides/Evaluation/README.md)
 
@@ -137,7 +130,7 @@ You only need to write this code to control the details. If you pass a plain Pyd
 
     ---
 
-    Document extraction, OCR, entity extraction, ML evaluation, and ETL validation.
+    See how to score document extraction, agents, tool calls and object detection.
 
     [:octicons-arrow-right-24: See patterns](Guides/Use-Cases/README.md)
 
@@ -145,7 +138,7 @@ You only need to write this code to control the details. If you pass a plain Pyd
 
     ---
 
-    Threshold tuning, SME calibration, weight assignment, and performance.
+    Choose thresholds and weights that work on real data.
 
     [:octicons-arrow-right-24: Learn more](Guides/Best-Practices/README.md)
 
@@ -153,7 +146,7 @@ You only need to write this code to control the details. If you pass a plain Pyd
 
     ---
 
-    Hungarian algorithm internals, recursive engine, and custom comparators.
+    Learn how list items are paired, how values are counted, and how to add your own metrics.
 
     [:octicons-arrow-right-24: Go deeper](Advanced/README.md)
 
@@ -161,7 +154,7 @@ You only need to write this code to control the details. If you pass a plain Pyd
 
     ---
 
-    Complete documentation for all classes, methods, and configuration.
+    Look up a class, a function or an attribute.
 
     [:octicons-arrow-right-24: Browse API](API-Reference/README.md)
 
@@ -169,7 +162,7 @@ You only need to write this code to control the details. If you pass a plain Pyd
 
     ---
 
-    Report issues, submit pull requests, and development setup.
+    Set up the project and open your first pull request.
 
     [:octicons-arrow-right-24: Contribute](Getting-Started/Contributing/README.md)
 

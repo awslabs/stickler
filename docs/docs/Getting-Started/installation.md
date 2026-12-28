@@ -1,5 +1,6 @@
 ---
 title: Installation
+description: "Install Stickler and the optional extras."
 ---
 
 # Installation

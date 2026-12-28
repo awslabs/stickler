@@ -1,3 +1,7 @@
+---
+description: "Branches, commit messages and the pull request process."
+---
+
 # Pull Request Guide
 
 This guide covers the branch strategy, commit conventions, and pull request process for contributing to Stickler.

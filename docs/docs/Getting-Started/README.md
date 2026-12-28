@@ -1,5 +1,6 @@
 ---
 title: Getting Started
+description: "Describe your data, compare a prediction with the right answer, and read the result."
 ---
 
 # Getting Started

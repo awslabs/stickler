@@ -1,5 +1,6 @@
 ---
 title: Choosing a Configuration Path
+description: "Choose between a Pydantic model, a StructuredModel and a JSON Schema."
 ---
 
 # Choosing a Configuration Path

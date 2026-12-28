@@ -1,5 +1,6 @@
 ---
 title: Examples
+description: "Notebooks and scripts you can run, grouped by what you want to do."
 ---
 
 # Examples
