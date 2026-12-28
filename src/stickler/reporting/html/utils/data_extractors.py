@@ -82,12 +82,16 @@ class DataExtractor:
             records at all. `compare_with()` only writes the `non_matches` key
             when called with `document_non_matches=True`, and
             `ProcessEvaluation.non_matches` is None when the bulk evaluator was
-            built with `document_non_matches=False` or aggregated results without
-            the key, so an empty list and no list mean different things and only
-            the first one means the evaluated documents were clean.
+            built with `document_non_matches=False`, so an empty list and no
+            list mean different things and only the first one means the
+            document was clean. A bulk result that is empty because it was given
+            results without the key also reads as None.
         """
         if isinstance(results, ProcessEvaluation):
-            return results.non_matches
+            non_matches = results.non_matches
+            if not non_matches and getattr(results, "_non_matches_uncollected", False):
+                return None
+            return non_matches
         else:
             return results.get('non_matches')
     

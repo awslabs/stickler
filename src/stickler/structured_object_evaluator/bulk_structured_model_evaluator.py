@@ -883,16 +883,7 @@ class BulkStructuredModelEvaluator:
             dict(self._accumulator_errors) if self._accumulator_errors else None
         )
 
-        # `[]` claims that records were collected and none were produced, so it
-        # is None when a result carried no records. Records that were collected
-        # are kept either way.
-        non_matches = None
-        if self.document_non_matches and (
-            self._non_matches or not self._non_matches_uncollected
-        ):
-            non_matches = list(self._non_matches)
-
-        return ProcessEvaluation(
+        result = ProcessEvaluation(
             document_count=self._processed_count,
             weighted_overall_score=overall_metrics["weighted_overall_score"],
             overall=counts_from_metrics(overall_metrics),
@@ -912,7 +903,7 @@ class BulkStructuredModelEvaluator:
             field_metrics=field_metrics,
             errors=list(self._errors),
             total_time=total_time,
-            non_matches=non_matches,
+            non_matches=list(self._non_matches) if self.document_non_matches else None,
             confidence_metrics=confidence_metrics,
             decision_metrics=(
                 accumulator_metrics.get(self._decision_accumulator.name)
@@ -922,6 +913,8 @@ class BulkStructuredModelEvaluator:
             accumulator_metrics=accumulator_metrics or None,
             accumulator_errors=accumulator_errors,
         )
+        result._non_matches_uncollected = self._non_matches_uncollected
+        return result
 
     def save_metrics(self, filepath: str) -> None:
         """

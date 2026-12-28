@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, PrivateAttr, model_validator
 
 from stickler.results import (
     Counts,
@@ -74,6 +74,10 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
     accumulator_errors: Optional[Dict[str, int]] = None
     """How many documents each accumulator failed on. ``None`` when none failed. Those
     documents still count everywhere else."""
+
+    # True when `non_matches` is empty because a comparison result carried no
+    # records, so the reports do not read `[]` as "every field matched" (#425).
+    _non_matches_uncollected: bool = PrivateAttr(False)
 
     @model_validator(mode="after")
     def _type_the_dicts(self) -> "ProcessEvaluation":

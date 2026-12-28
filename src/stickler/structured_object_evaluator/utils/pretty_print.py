@@ -867,9 +867,13 @@ def _extract_non_matches(
     # `results` into a plain dict whose `non_matches` key does not exist -- which
     # is why the printer reported "all fields matched" over a failing document.
     # This also still covers ProcessEvaluation from the bulk evaluator, whose
-    # `non_matches` is None when it was built with `document_non_matches=False`.
+    # `non_matches` is None when it was built with `document_non_matches=False`,
+    # and empty but uncollected when it was given results without records.
     if hasattr(results, "non_matches"):
-        return results.non_matches
+        non_matches = results.non_matches
+        if not non_matches and getattr(results, "_non_matches_uncollected", False):
+            return None
+        return non_matches
 
     # Otherwise fall through to the dictionary formats, unwrapping `raw`.
     raw_results = getattr(results, "raw", None)

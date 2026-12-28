@@ -116,8 +116,9 @@ def test_aggregating_results_without_records_is_not_reported_as_clean(capsys):
         [gt.compare_with(pred, include_confusion_matrix=True)]
     )
 
-    assert results.non_matches is None
-    assert "No non-matches found" not in _section(results)
+    # The public value stays a list, so callers can still iterate it.
+    assert results.non_matches == []
+    assert "No non-match records in these results." in _section(results)
     print_non_matches(results)
     assert "No non-match records in these results." in capsys.readouterr().out
 
@@ -131,8 +132,9 @@ def test_one_result_without_records_is_enough_to_withhold_success():
     )
     missing = gt.compare_with(pred, include_confusion_matrix=True)
 
-    assert aggregate_from_comparisons([clean, missing]).non_matches is None
-    assert aggregate_from_comparisons([missing, clean]).non_matches is None
+    for comparisons in ([clean, missing], [missing, clean]):
+        section = _section(aggregate_from_comparisons(comparisons))
+        assert "No non-match records in these results." in section
 
 
 def test_collected_records_survive_a_result_without_them():
@@ -145,6 +147,7 @@ def test_collected_records_survive_a_result_without_them():
     results = aggregate_from_comparisons([missing, recorded])
 
     assert [nm["field_path"] for nm in results.non_matches] == ["name"]
+    assert "No non-match records" not in _section(results)
 
 
 def test_aggregating_clean_results_with_records_is_a_success():
@@ -165,12 +168,12 @@ def test_reset_forgets_a_result_without_records():
     evaluator.update_from_comparison_result(
         same.compare_with(same, include_confusion_matrix=True)
     )
-    assert evaluator.compute().non_matches is None
+    assert "No non-match records" in _section(evaluator.compute())
 
     evaluator.reset()
     evaluator.update(same, same)
 
-    assert evaluator.compute().non_matches == []
+    assert "<p>No non-matches found.</p>" in _section(evaluator.compute())
 
 
 def test_a_bulk_run_where_every_document_raised_is_not_reported_as_clean(capsys):
