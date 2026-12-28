@@ -202,7 +202,7 @@
         }
       ],
       "default": null,
-      "description": "The stickler release that computed the scores. Loading keeps the saved value,\nor ``None`` if none was saved.",
+      "description": "The stickler release that scored every document. ``None`` when that is not known:\ndocuments scored by different releases, any added from a saved ``compare_with()``\nresult, or a result saved without a release. Loading keeps the saved value.",
       "title": "Stickler Version"
     },
     "document_count": {

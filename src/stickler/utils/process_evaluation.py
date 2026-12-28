@@ -34,8 +34,9 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
     """Version of this shape. Changes only when a field is removed or changes
     meaning."""
     stickler_version: Optional[str] = None
-    """The stickler release that computed the scores. Loading keeps the saved value,
-    or ``None`` if none was saved."""
+    """The stickler release that scored every document. ``None`` when that is not known:
+    documents scored by different releases, any added from a saved ``compare_with()``
+    result, or a result saved without a release. Loading keeps the saved value."""
     document_count: Optional[int] = None
     """Documents counted. Leaves out documents that raised (see ``errors``) and
     repeats an accumulator rejected."""
