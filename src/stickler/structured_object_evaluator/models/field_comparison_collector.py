@@ -142,6 +142,7 @@ class FieldComparisonCollector:
                     isinstance(gt_val, StructuredModel)
                     and isinstance(pred_val, StructuredModel)
                     and "fields" in field_result
+                    and not field_result.get("not_comparable")
                 ):
                     # Recursively collect field comparisons from nested objects
                     nested_collector = FieldComparisonCollector(gt_val)

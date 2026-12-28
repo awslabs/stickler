@@ -2091,9 +2091,9 @@ class StructuredModel(BaseModel):
             ):
                 return 0.0
 
-        # If both values are StructuredModel instances, use recursive compare_with
-        if isinstance(my_value, StructuredModel) and isinstance(
-            other_value, StructuredModel
+        # If both values are of one StructuredModel class, use recursive compare_with
+        if isinstance(my_value, StructuredModel) and type(my_value) is type(
+            other_value
         ):
             # Use compare_with for rich comparison, but extract the raw score
             comparison_result = my_value.compare_with(

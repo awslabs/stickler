@@ -62,7 +62,7 @@ from stickler import StructuredModel, ComparableField, ExactComparator, NumericC
 # Define your models
 class LineItem(StructuredModel):
     product: str = ComparableField(comparator=LevenshteinComparator(), weight=1.0)
-    quantity: int = ComparableField(weight=0.8)
+    quantity: int = ComparableField(comparator=NumericComparator(), weight=0.8)
     price: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=1.2)
 
 class Invoice(StructuredModel):
