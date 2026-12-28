@@ -526,6 +526,11 @@ Each release links to full notes on the
   and `prediction_bboxes` maps from `compare_with()` now hold these boxes as
   built-in lists and numbers, so a run replayed from its JSONL scores them
   the same as `update()` did.
+- **The `DocSplitClassificationMetrics` markdown report shows a matched
+  predicted section whose `section_id` is `0` or `""`.** The Section Split
+  Analysis table tested the matched ID's truthiness, so such a section showed
+  "N/A" as the match and was listed again as an unmatched prediction. The
+  table now treats only `None` as no match. Scores and counts are unchanged.
 - **`DocSplitClassificationMetrics` reads page indices held in a NumPy array
   or a pandas Series.** `load_sections()` tested `page_indices` with `not`, so
   an array of several pages, an empty array or a Series raised `ValueError`
