@@ -612,8 +612,12 @@ class DateComparator(BaseComparator):
         Walks day by day from start to end. Bounded by a one-year cap so
         a malformed multi-year span can't run away.
         """
-        start = rng.start.dt.replace(hour=0, minute=0, second=0, microsecond=0)
-        end = rng.end.dt.replace(hour=0, minute=0, second=0, microsecond=0)
+        start = rng.start.dt.replace(
+            hour=0, minute=0, second=0, microsecond=0, tzinfo=None
+        )
+        end = rng.end.dt.replace(
+            hour=0, minute=0, second=0, microsecond=0, tzinfo=None
+        )
         days = (end - start).days
         # Year-less ranges can't wrap (parser enforces start <= end and
         # holds 1900 unless they name February 29); cap the walk at a full

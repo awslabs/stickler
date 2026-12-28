@@ -59,3 +59,26 @@ def test_yearless_range_across_february_keeps_overlap_score():
 def test_yearless_range_naming_february_29_still_matches_itself():
     cmp = DateComparator()
     assert cmp.compare("Feb 28 to Feb 29", "Feb 28 to Feb 29") == 1.0
+
+
+def test_yearless_range_with_time_zone_on_one_end_matches_itself():
+    cmp = DateComparator()
+    value = "March 10 9:00 AM to March 19 5:00 PM UTC"
+    assert cmp.compare(value, value) == 1.0
+
+
+def test_yearless_range_with_time_zone_and_no_time_matches_itself():
+    cmp = DateComparator()
+    value = "Mar 10 to Mar 19 17:00Z"
+    assert cmp.compare(value, value) == 1.0
+
+
+def test_yearless_range_with_time_zone_matches_plain_dates():
+    cmp = DateComparator()
+    assert (
+        cmp.compare(
+            "March 10 9:00 AM to March 19 5:00 PM UTC",
+            "March 10 to March 19",
+        )
+        == 1.0
+    )
