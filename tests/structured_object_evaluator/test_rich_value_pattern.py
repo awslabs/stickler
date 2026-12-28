@@ -292,8 +292,7 @@ class TestComparisonWithRichValues:
 # ── Old format rejection tests ──
 
 class TestLegacyRichValueShim:
-    """The pre-underscore {"value", "confidence"} shape still unwraps for one
-    release, with a DeprecationWarning emitted per occurrence."""
+    """The pre-underscore {"value", "confidence"} shape still unwraps, with a DeprecationWarning emitted per occurrence."""
 
     def test_legacy_value_confidence_detected(self):
         assert RichValueHelper._is_legacy_rich_value(
@@ -309,7 +308,7 @@ class TestLegacyRichValueShim:
     def test_legacy_format_unwraps_with_deprecation_warning(self):
         """Legacy dicts unwrap and emit a DeprecationWarning naming the field."""
         data = {"name": {"value": "Widget", "confidence": 0.9}}
-        with pytest.warns(DeprecationWarning, match="name"):
+        with pytest.warns(DeprecationWarning, match="name.*in a future release"):
             unwrapped, confidences, extras = RichValueHelper.process_rich_values(
                 data
             )
@@ -382,11 +381,13 @@ class TestLegacyRichValueShim:
 
 
 class TestProcessConfidenceDeprecationShim:
-    """from_json(process_confidence=...) still works for one release."""
+    """from_json(process_confidence=...) still works until it is removed."""
 
     def test_process_confidence_alias_emits_deprecation(self):
         """Passing the legacy kwarg emits DeprecationWarning and still works."""
-        with pytest.warns(DeprecationWarning, match="process_confidence"):
+        with pytest.warns(
+            DeprecationWarning, match="process_confidence.*in a future release"
+        ):
             pred = Product.from_json(
                 {
                     "name": {"_value": "Widget", "_confidence": 0.9},
