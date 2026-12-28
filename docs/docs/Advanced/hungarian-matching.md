@@ -27,7 +27,7 @@ A pair is excluded when a field marked `required_match` is null on one side only
 
 ### 3. Hungarian Assignment
 
-The Hungarian algorithm solves the assignment problem in O(n^3) time, producing a one-to-one mapping that maximizes total similarity over the allowed pairs. When lists differ in length, or pairs were excluded, some items remain unmatched.
+The Hungarian algorithm solves the assignment problem in O(n^3) time, producing a one-to-one mapping that maximizes total similarity over the allowed pairs. When lists differ in length, or pairs were excluded, some items remain unmatched. When two pairings have the same total, the one with more pairs meeting the [bar](classification-logic.md#list-contract) wins, then the one where those pairs are more similar. If that ties too, element order decides. The item counts are the same either way, but the counts of the fields inside the items can differ, and so can the score when items have fields that are absent on both sides.
 
 ### 4. Threshold-Gated Classification
 
