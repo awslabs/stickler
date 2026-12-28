@@ -45,8 +45,7 @@ prediction = Product.from_json({
 ```python
 result = ground_truth.compare_with(
     prediction,
-    add_confidence_metrics=True,
-    document_field_comparisons=True
+    add_confidence_metrics=True
 )
 
 # Structured result with overall, per-field, and coverage
@@ -60,7 +59,7 @@ print(result["confidence_metrics"]["coverage"])
 # {"fields_with_confidence": 3, "fields_total": 3, "ratio": 1.0}
 ```
 
-Both `add_confidence_metrics=True` and `document_field_comparisons=True` are required.
+Set `add_confidence_metrics=True`; it also adds `field_comparisons` to the result.
 
 ### Bulk Evaluation (Recommended)
 
