@@ -121,6 +121,19 @@ _CURRENCY_SYMBOLS = frozenset(
         "සිෆ්එ ብር"
     ).split(" ")
 )
+# Any of those symbols at the start of a word, with the dots of an abbreviation:
+# "Rs.", "KR.", "S/.", "Bs.S". Those dots are not decimal points.
+_CURRENCY_ABBREVIATION = re.compile(
+    r"(?<![^\W\d_])(?:"
+    + "|".join(
+        re.escape(stem)
+        for stem in sorted(
+            {symbol.rstrip(".") for symbol in _CURRENCY_SYMBOLS}, key=len, reverse=True
+        )
+    )
+    + r")\.?",
+    re.IGNORECASE,
+)
 # No-break spaces join the parts of one currency symbol, as in "F\u202fCFA".
 _NO_BREAK_SPACES = "\u00a0\u2007\u202f"
 
@@ -254,6 +267,18 @@ def _is_currency_word(text: str) -> bool:
         return text in _CURRENCY_SYMBOLS and not text.isalpha()
     return text in _CURRENCY_SYMBOLS or (
         len(text) > 1 and text + "." in _CURRENCY_SYMBOLS
+    )
+
+
+def _drop_currency_dots(text: str) -> str:
+    """Drop a currency symbol and its dot before all the ASCII digits or after them.
+    Between digits its dot may be the decimal point, as in "5 kr. 50"."""
+    digits = [index for index, char in enumerate(text) if _is_ascii_digit(char)]
+    if not digits or "." not in text:
+        return text
+    return _CURRENCY_ABBREVIATION.sub(
+        lambda symbol: symbol[0] if digits[0] < symbol.start() < digits[-1] else "",
+        text,
     )
 
 
@@ -679,7 +704,7 @@ class NumericComparator(BaseComparator):
             is_negative = True
 
         # Remove common currency symbols and other non-numeric characters
-        value = re.sub(r"[^0-9.-]", "", value)
+        value = re.sub(r"[^0-9.-]", "", _drop_currency_dots(value))
         # A sign is applied once: "(-1250)" and "−-1250" are negative, not
         # negated twice.
         if value.startswith("-"):

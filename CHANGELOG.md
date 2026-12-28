@@ -152,6 +152,11 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`NumericComparator` reads an amount beside a currency abbreviation that ends
+  in a dot.** `"Rs. 1,250.00"` read as no number, so it scored 0.0 even against
+  itself, and `"Rs. 1,250"` read as 0.1250. Both now read 1250, as do `"kr."`,
+  `"S/."`, `"B/."`, `"Rp."` and the other symbols the comparator knows, before or
+  after the number.
 - **`examples/notebooks/fixtures/systemone/record_systemone.py` no longer leaks
   `TYPESAFE_API_KEY` in plaintext.** With a key set, the script now refuses to
   start unless `--url` is `https://` or a loopback host (exit code 4), never
