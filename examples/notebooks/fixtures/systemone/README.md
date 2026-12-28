@@ -70,11 +70,17 @@ never records the URL, which can name a private host or carry a token. The stran
 is read from the local install, or pass `--decider-version` when the server runs elsewhere. A
 refusal (HTTP 422) is recorded as a ticket with no answers, so its questions score as missing.
 
+With `TYPESAFE_API_KEY` set, `--url` must be `https://` or a loopback host (`localhost`,
+`127.0.0.1`, `::1`); otherwise the script refuses to start rather than send the key in plaintext
+to a remote host. A redirect response is never followed, so a server (or anyone able to answer on
+its port) can't retarget the request to resend the key elsewhere either.
+
 | exit | meaning (fixture untouched) |
 |---|---|
 | 1 | a request failed: server down, wrong URL, an HTTP error other than 422, timeout |
 | 2 | a response was not a System One response, or answered a question it was not asked |
 | 3 | a 200 response answered none of its questions, or no ticket got any answer |
+| 4 | `TYPESAFE_API_KEY` is set but `--url` is not `https://` or a loopback host |
 
 Review the diff before committing a recording. It changes every number the notebook prints, so
 re-execute the notebook in the same commit.

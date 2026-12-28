@@ -19,7 +19,7 @@ class StructuredModelComparator(BaseComparator):
 
         Args:
             threshold: Similarity threshold (0.0-1.0)
-            strict_types: If True, will raise TypeError when non-StructuredModel objects are compared
+            strict_types: If True, raise TypeError when both values are strings
         """
         super().__init__(threshold)
         self.strict_types = strict_types
@@ -38,10 +38,8 @@ class StructuredModelComparator(BaseComparator):
             Similarity score between 0.0 and 1.0
 
         Raises:
-            TypeError: When strict_types=True and comparing non-StructuredModel objects
+            TypeError: When strict_types=True and both values are strings
         """
-        # In strict mode, enforce StructuredModel types (used in tests)
-        # For string values, always raise TypeError in strict mode
         if self.strict_types and isinstance(model1, str) and isinstance(model2, str):
             raise TypeError(
                 "StructuredModelComparator can only compare StructuredModel instances"

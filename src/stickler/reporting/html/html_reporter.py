@@ -91,7 +91,7 @@ class EvaluationHTMLReporter:
             config: Report configuration options
             document_files: Dictionary mapping document IDs to file paths
             title: Custom report title
-            model_schema: StructuredModel class to extract field thresholds from
+            model_schema: StructuredModel class to show each field's threshold from
             
         Returns:
             ReportResult with generation metadata
@@ -104,6 +104,7 @@ class EvaluationHTMLReporter:
             is_bulk = isinstance(evaluation_results, ProcessEvaluation)
             
             
+            copied_document_files = None
             if document_files:
                 copied_document_files = self._copy_files_to_report_dir(document_files, output_path)
             
@@ -114,7 +115,7 @@ class EvaluationHTMLReporter:
                 title=title, 
                 model_schema=model_schema, 
                 individual_results_jsonl_path=individual_results_jsonl_path, 
-                document_files=copied_document_files if document_files else None
+                document_files=copied_document_files
             )
             
             # Write to file
@@ -129,7 +130,9 @@ class EvaluationHTMLReporter:
                 output_path=output_path,
                 success=True,
                 generation_time_seconds=generation_time,
-                sections_included=self._get_sections_included(config, evaluation_results),
+                sections_included=self._get_sections_included(
+                    config, evaluation_results, has_document_files=bool(copied_document_files)
+                ),
                 metadata={
                     "is_bulk": is_bulk,
                     "document_count": self._get_document_count(evaluation_results),
@@ -160,6 +163,12 @@ class EvaluationHTMLReporter:
         # Initialize content analyzer and visualization engine
         viz_engine = VisualizationEngine()
         
+        # Per-document results, if a JSONL path was provided. The page's script is
+        # embedded only when there are some.
+        individual_docs = None
+        if individual_results_jsonl_path and os.path.exists(individual_results_jsonl_path):
+            individual_docs = self._load_individual_results(individual_results_jsonl_path)
+
         # Generate sections
         sections = []
         section_generator = SectionGenerator(results, viz_engine)
@@ -173,10 +182,12 @@ class EvaluationHTMLReporter:
             sections.append(section_generator.generate_non_matches(config))
         
         if document_files:
-            sections.append(section_generator.generate_document_gallery(document_files, config))
+            sections.append(section_generator.generate_document_gallery(
+                document_files, config, interactive=bool(individual_docs)
+            ))
         
         if config.include_field_analysis:
-            sections.append(section_generator.generate_field_analysis(config))
+            sections.append(section_generator.generate_field_analysis(config, model_schema))
 
         # Present only when the results carry decision metrics (#469); a report
         # without them is byte-for-byte what it was before this section existed.
@@ -186,18 +197,13 @@ class EvaluationHTMLReporter:
         if config.include_confusion_matrix:
             sections.append(section_generator.generate_confusion_matrix())
         
-
-        # Add individual document details section if JSONL path provided
-        individual_docs = None
-        if individual_results_jsonl_path and os.path.exists(individual_results_jsonl_path):
-            individual_docs = self._load_individual_results(individual_results_jsonl_path)
-
         # Build complete HTML
         html_content = self._build_html_document(
             sections=sections,
             title=title or self._generate_title(results, is_bulk),
             individual_docs=individual_docs,
-            model_schema=model_schema
+            model_schema=model_schema,
+            image_thumbnail_size=config.image_thumbnail_size
         )
         
         return html_content
@@ -278,9 +284,13 @@ class EvaluationHTMLReporter:
         return copied_images
 
 
-    def _build_html_document(self, sections: List[str], title: str, individual_docs: Optional[List[Dict]] = None, model_schema: StructuredModel = None) -> str:
+    def _build_html_document(self, sections: List[str], title: str, individual_docs: Optional[List[Dict]] = None, model_schema: StructuredModel = None, image_thumbnail_size: Optional[int] = None) -> str:
         """Build the complete HTML document."""
         css = self._get_basic_css()
+        if image_thumbnail_size is not None:
+            # A rule rather than an attribute on each image, because the page's
+            # script rebuilds the gallery when a document is selected.
+            css += f"\n.image-item img {{ max-width: min(100%, {int(image_thumbnail_size)}px); }}\n"
         javascript = self._get_javascript(individual_docs, model_schema) if individual_docs else ""
         
         html_string = f'''<!DOCTYPE html>
@@ -335,7 +345,9 @@ class EvaluationHTMLReporter:
             logger.warning(f"CSS file {css_path} not found.")
         
     
-    def _get_sections_included(self, config: ReportConfig, results: Any = None) -> List[str]:
+    def _get_sections_included(
+        self, config: ReportConfig, results: Any = None, *, has_document_files: bool = False
+    ) -> List[str]:
         """Get list of sections included in the report."""
         sections = []
         if config.include_executive_summary:
@@ -348,6 +360,8 @@ class EvaluationHTMLReporter:
             sections.append("confusion_matrix")
         if config.include_non_matches:
             sections.append("non_matches")
+        if has_document_files and config.document_file_type in ("image", "pdf"):
+            sections.append("document_gallery")
         return sections
     
     def _get_document_count(self, results: Union[Dict, ProcessEvaluation]) -> int:

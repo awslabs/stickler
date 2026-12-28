@@ -33,6 +33,7 @@ except ImportError as e:
     )
     raise SystemExit(1)
 
+import stickler
 from stickler import ComparableField, ExactComparator, StructuredModel
 
 
@@ -191,12 +192,12 @@ def demo_structured_model_integration():
     print(f'  item_description: "{pred.item_description}"')
     print(f'  total:            "{pred.total}"')
 
-    result = gt.compare_with(pred)
+    result = stickler.evaluate(gt, pred)
 
     print("\n📊 Results:")
-    print(f"  Overall Score:    {result['overall_score']:.3f}")
+    print(f"  Overall Score:    {result.overall_score:.3f}")
     print("\n📋 Field Scores:")
-    for field, score in result["field_scores"].items():
+    for field, score in result.field_scores.items():
         print(f"  {field:<20}: {score:.3f}")
 
 

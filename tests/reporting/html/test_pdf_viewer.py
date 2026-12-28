@@ -53,7 +53,7 @@ def _pdf_report(tmp_path, with_jsonl):
         **kwargs,
     )
     assert report.success, report.errors
-    return out.read_text()
+    return out.read_text(encoding="utf-8")
 
 
 def test_the_page_has_one_pdf_loader_call_and_it_disables_eval(tmp_path):
@@ -78,12 +78,12 @@ def test_the_viewer_is_not_embedded_without_individual_results(tmp_path):
     """Reachability, pinned because it narrows who was ever exposed.
 
     ``main.js`` is only embedded when individual results are loaded, so without
-    ``individual_results_jsonl_path`` the gallery emits its canvas markup but no
+    ``individual_results_jsonl_path`` the gallery links to each PDF and no
     code ever calls ``getDocument``. That means not passing the JSONL path closed
     the PDF route too, not only the ``<script>`` blob route.
     """
     page = _pdf_report(tmp_path, with_jsonl=False)
-    assert "pdf-canvas-" in page, "the gallery markup should still render"
+    assert '<a href="images/scan.pdf">' in page, "the gallery should still render"
     assert "getDocument" not in page
 
 

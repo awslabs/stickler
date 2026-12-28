@@ -24,6 +24,7 @@ every comparator, and a cutoff applied inside the recursion is a different thing
 from collections.abc import Mapping
 from typing import Any, Dict, Optional
 
+import numpy as np
 from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 
@@ -46,9 +47,7 @@ DEFAULT_LEAF_THRESHOLD = 0.5
 
 # Verdict threshold: at what overall ANLS* score does a mapping count as a match.
 #
-# 0.7 rather than BaseComparator's 0.5 because a mapping is judged as an object,
-# and it preserves the value the dict branch of `ConfigurationHelper` already
-# supplied before the comparator carried its own.
+# The same value as BaseComparator's default.
 DEFAULT_VERDICT_THRESHOLD = 0.7
 
 # Marker for a value with no JSON representation, which is outside this
@@ -74,11 +73,27 @@ def _jsonable_or_unscoreable(value: Any) -> Any:
     Only reached for types pydantic cannot represent in JSON. Everything with a
     JSON form -- `date`, `datetime`, `time`, `Decimal`, `UUID`, `Enum`, `set`,
     `tuple`, `bytes`, `Path` -- is handled natively and never arrives here.
+    The exception is a NumPy number or boolean such as `numpy.int64`: pydantic
+    has no serializer for it, but it does have a JSON form, its Python value.
 
     Warns once per type, because a value silently scoring 0.0 is indistinguishable
     from a wrong extraction. The caller needs to know the difference between "your
     prediction was wrong" and "we could not score this at all".
     """
+    if isinstance(value, np.floating):
+        # `.item()` widens float32(12.99) to 12.989999771118164, which misses
+        # "12.99". `str` gives the shortest text that round-trips.
+        return float(str(value))
+    # A date or duration is left to the warning: `.item()` on a nanosecond one is
+    # a bare count. `timedelta64` has to be named, NumPy files it under `np.number`.
+    if isinstance(value, (np.number, np.bool_)) and not isinstance(
+        value, np.timedelta64
+    ):
+        item = value.item()
+        # `clongdouble.item()` can be another NumPy scalar, which would come
+        # straight back here until pydantic gives up.
+        if not isinstance(item, np.generic):
+            return item
     warn_once(
         "anls-unscoreable-value",
         f"{type(value).__module__}.{type(value).__qualname__}",
@@ -198,8 +213,7 @@ class ANLSStarComparator(BaseComparator):
             comparator: the score at or above which a field using this comparator
             counts as a match, unless the field states its own via
             ``ComparableField(threshold=...)``. Default
-            ``DEFAULT_VERDICT_THRESHOLD``, 0.7, rather than ``BaseComparator``'s
-            0.5, because a mapping is judged as an object.
+            ``DEFAULT_VERDICT_THRESHOLD``, 0.7.
         leaf_threshold: Tau, the per-leaf cutoff below which a leaf's string
             similarity is discarded as noise (default
             ``DEFAULT_LEAF_THRESHOLD``, 0.5).
@@ -213,6 +227,20 @@ class ANLSStarComparator(BaseComparator):
             It is not safe to set to 0.0. Without a cutoff, an unrelated string
             earns credit for incidental character overlap, so a wholly wrong
             value scores above zero.
+
+            Character similarity scales with length, so the same cutoff is
+            lenient for a short value and strict for a long one::
+
+                kind         | gt                    | pred                 | 0.5    | 0.7    | 0.85
+                -------------|-----------------------|----------------------|--------|--------|-------
+                state code   | "CA"                  | "CO"                 | 0.5000 | 0.0000 | 0.0000
+                status       | "PAID"                | "PEND"               | 0.5000 | 0.0000 | 0.0000
+                vendor name  | "Acme Corporation"    | "Acme Corp"          | 0.5625 | 0.0000 | 0.0000
+                description  | "blue widget, 3 inch" | "blue widget 3in"    | 0.7895 | 0.7895 | 0.0000
+
+            Raise it toward 0.7 if the dict holds short codes; keep the default
+            for names or free text. Because the 0.5 and 0.7 columns disagree,
+            declare the fields you care about if one dict holds both kinds.
 
     Leaves are text:
         Every leaf is compared as a string, whatever its Python type. That is
