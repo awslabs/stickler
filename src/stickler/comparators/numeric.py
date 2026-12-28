@@ -264,7 +264,9 @@ def _is_currency_word(text: str) -> bool:
     if text in _CURRENCY_CODES:
         return True
     if text.isascii():
-        return text in _CURRENCY_SYMBOLS and not text.isalpha()
+        return not text.isalpha() and bool(
+            text in _CURRENCY_SYMBOLS or _CURRENCY_ABBREVIATION.fullmatch(text)
+        )
     return text in _CURRENCY_SYMBOLS or (
         len(text) > 1 and text + "." in _CURRENCY_SYMBOLS
     )
