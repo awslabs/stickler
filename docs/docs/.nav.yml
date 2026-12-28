@@ -1,8 +1,8 @@
 nav:
   - Home:
     - index.md
-  - Examples: Examples.md
   - Getting-Started/
   - Guides/
   - Advanced/
   - API-Reference/
+  - Examples: Examples.md
