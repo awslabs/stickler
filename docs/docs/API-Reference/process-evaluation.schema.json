@@ -1,0 +1,362 @@
+{
+  "$defs": {
+    "Counts": {
+      "description": "Confusion counts, with precision, recall, F1 and accuracy as properties.",
+      "properties": {
+        "tp": {
+          "default": 0,
+          "description": "True positives: a value was expected and the prediction met the threshold.",
+          "title": "Tp",
+          "type": "integer"
+        },
+        "fd": {
+          "default": 0,
+          "description": "False discoveries: a value was expected and the prediction was wrong.",
+          "title": "Fd",
+          "type": "integer"
+        },
+        "fa": {
+          "default": 0,
+          "description": "False alarms: nothing was expected and the prediction had a value.",
+          "title": "Fa",
+          "type": "integer"
+        },
+        "fn": {
+          "default": 0,
+          "description": "False negatives: a value was expected and the prediction had none.",
+          "title": "Fn",
+          "type": "integer"
+        },
+        "tn": {
+          "default": 0,
+          "description": "True negatives: nothing was expected and nothing was predicted.",
+          "title": "Tn",
+          "type": "integer"
+        },
+        "fp": {
+          "description": "False positives: ``fd + fa``.",
+          "readOnly": true,
+          "title": "Fp",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fp"
+      ],
+      "title": "Counts",
+      "type": "object"
+    },
+    "DocumentSummary": {
+      "description": "One document's line in a bulk run.\n\n``precision``, ``recall``, ``f1`` and ``accuracy`` read ``overall``.",
+      "properties": {
+        "doc_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "description": "The id passed to ``update()``, or ``doc_<n>`` when there was none.",
+          "title": "Doc Id"
+        },
+        "overall_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The document's ``overall_score``. ``None`` when it has no finite score.",
+          "title": "Overall Score"
+        },
+        "matched": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether ``overall_score`` meets the schema's ``match_threshold``. ``None``\nwithout a score or a ``target_schema``.",
+          "title": "Matched"
+        },
+        "overall": {
+          "$ref": "#/$defs/Counts",
+          "default": {
+            "tp": 0,
+            "fd": 0,
+            "fa": 0,
+            "fn": 0,
+            "tn": 0,
+            "fp": 0
+          },
+          "description": "The document's counts, as in ``EvalResult.overall``."
+        }
+      },
+      "required": [
+        "doc_id"
+      ],
+      "title": "DocumentSummary",
+      "type": "object"
+    },
+    "FieldMetrics": {
+      "description": "One field's totals over every document in a bulk run.\n\n``precision``, ``recall``, ``f1`` and ``accuracy`` read ``overall``.",
+      "properties": {
+        "path": {
+          "description": "Dotted path without list positions: ``line_items.description`` covers that\nfield in every item of every document.",
+          "title": "Path",
+          "type": "string"
+        },
+        "overall": {
+          "$ref": "#/$defs/Counts",
+          "default": {
+            "tp": 0,
+            "fd": 0,
+            "fa": 0,
+            "fn": 0,
+            "tn": 0,
+            "fp": 0
+          },
+          "description": "Counts summed over the documents, by the rules of ``FieldResult.overall``.\nAll zero when no document had the field."
+        },
+        "mean_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Mean of the field's score over the documents that scored it. ``None`` when none\ndid, and for a value inside a list. For an object or list inside a list, each\ndocument contributes only its first matched item.",
+          "title": "Mean Score"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "FieldMetrics",
+      "type": "object"
+    }
+  },
+  "description": "The totals of a bulk run.\n\n``print(result)`` shows the totals, the lowest-scoring documents (with\n``keep_documents=True``) and every field.\n``result[\"billing.city\"]`` is short for ``result.fields[\"billing.city\"]``.\n``precision``, ``recall``, ``f1`` and ``accuracy`` read ``overall``.\n\n``overall``, ``fields`` and ``weighted_overall_score`` hold the same numbers as the\n``metrics`` and ``field_metrics`` dicts.",
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "description": "Version of this shape. Changes only when a field is removed or changes\nmeaning.",
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "document_count": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Documents counted. Leaves out documents that raised (see ``errors``) and\nrepeats an accumulator rejected.",
+      "title": "Document Count"
+    },
+    "weighted_overall_score": {
+      "default": 0.0,
+      "description": "Mean of the documents' ``overall_score``, so it respects field weights. 0.0 when\nno document has a score.",
+      "title": "Weighted Overall Score",
+      "type": "number"
+    },
+    "overall": {
+      "$ref": "#/$defs/Counts",
+      "default": {
+        "tp": 0,
+        "fd": 0,
+        "fa": 0,
+        "fn": 0,
+        "tn": 0,
+        "fp": 0
+      },
+      "description": "Counts over the top-level fields of every document, plus one ``fn`` for each\ndocument that raised unless ``elide_errors`` is set."
+    },
+    "fields": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FieldMetrics"
+      },
+      "default": {},
+      "description": "Dotted path to that field's totals. With a ``target_schema``, holds every path it\ndeclares, even when no document had data there.",
+      "title": "Fields",
+      "type": "object"
+    },
+    "documents": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/DocumentSummary"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "One summary per counted document, in the order they were added. ``None`` unless\nthe evaluator was created with ``keep_documents=True``.",
+      "title": "Documents"
+    },
+    "metrics": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "``overall`` as a dict, with ``cm_precision``, ``cm_recall``, ``cm_f1``,\n``cm_accuracy`` and ``weighted_overall_score``.",
+      "title": "Metrics"
+    },
+    "field_metrics": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "``fields`` as dicts, for the paths found in the data. ``mean_score`` is left out\nwhere no document scored the field.",
+      "title": "Field Metrics"
+    },
+    "errors": {
+      "anyOf": [
+        {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "One record for each document or accumulator that raised, with ``doc_id``,\n``error`` and ``error_type``.",
+      "title": "Errors"
+    },
+    "matrix": {
+      "anyOf": [
+        {},
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "A pandas DataFrame shown by ``to_md()``. Not set by the evaluator.",
+      "title": "Matrix"
+    },
+    "total_time": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Seconds since the evaluator was created or reset.",
+      "title": "Total Time"
+    },
+    "non_matches": {
+      "anyOf": [
+        {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The failure records of every document, each with its ``doc_id``. ``None`` when\n``document_non_matches`` is off.",
+      "title": "Non Matches"
+    },
+    "confidence_metrics": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "``accumulator_metrics[\"confidence_metrics\"]``.",
+      "title": "Confidence Metrics"
+    },
+    "decision_metrics": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Choice, Score and Noul metrics by field, when the schema declares decision\nfields. Same as ``accumulator_metrics[\"decision_metrics\"]``.",
+      "title": "Decision Metrics"
+    },
+    "accumulator_metrics": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Each accumulator's metrics, by accumulator name.",
+      "title": "Accumulator Metrics"
+    },
+    "accumulator_errors": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "How many documents each accumulator failed on. ``None`` when none failed. Those\ndocuments still count everywhere else.",
+      "title": "Accumulator Errors"
+    }
+  },
+  "title": "ProcessEvaluation",
+  "type": "object"
+}

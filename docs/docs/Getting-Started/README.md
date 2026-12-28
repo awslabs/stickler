@@ -22,11 +22,11 @@ from stickler import ExactComparator, NumericComparator, LevenshteinComparator
 class LineItem(StructuredModel):
     product: str = ComparableField(comparator=LevenshteinComparator(), weight=1.0)
     quantity: int = ComparableField(weight=0.8)
-    price: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=1.2)
+    price: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=1.2)
 
 class Invoice(StructuredModel):
     shipment_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)  # Critical
-    amount: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=2.0)
+    amount: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=2.0)
     line_items: List[LineItem] = ComparableField(weight=2.0)  # Hungarian matching!
 
 # JSON from your systems (agent output, ground truth, etc.)
@@ -57,6 +57,8 @@ print(f"Overall Score: {result['overall_score']:.3f}")  # 0.979
 print(f"Shipment ID: {result['field_scores']['shipment_id']:.3f}")  # 1.000 - exact match
 print(f"Line Items: {result['field_scores']['line_items']:.3f}")  # 0.926 - Hungarian optimal matching
 ```
+
+`compare_with()` returns a dictionary. For a typed result that prints what failed and why, pass the same objects to `stickler.evaluate(ground_truth, prediction)`. It uses the comparators, thresholds and weights you configured. See [Result Objects](../API-Reference/results.md).
 
 ??? example "Sample Output"
 

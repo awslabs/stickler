@@ -4,100 +4,71 @@ title: Strands Evals
 
 # Strands Evals
 
-[Strands Evals](https://github.com/strands-agents/evals) ships a
-`StructuredOutputSimilarity` evaluator that scores an agent's structured output field by
-field, with stickler as its scoring engine. You write ordinary Strands Evals, and
-stickler supplies the comparison: type-aware comparators, order-independent list
-matching, and a per-field confusion matrix.
+[Strands Evals](https://github.com/strands-agents/evals) ships a `StructuredOutputSimilarity` evaluator that scores an agent's structured output field by field, with stickler as its scoring engine. Its other option for structured output, `Equals`, scores a prediction that differs only in capitalisation 0.0, the same as one that is wrong throughout.
 
-The evaluator lives in Strands Evals, not in stickler. stickler is the optional
-`stickler` extra it depends on.
+Scoring an agent without an `Experiment`? See [Evaluating a Strands Agent](../Use-Cases/evaluate-strands-agent.md).
+
+## Install
 
 ```bash
 pip install "strands-agents-evals[stickler]>=1.6.0"
 ```
 
+## Example
+
+This runs offline: the task returns a fixed output where your agent call would go.
+
 ```python
-from strands import Agent
+from pydantic import BaseModel
 from strands_evals import Case, Experiment, eval_task
 from strands_evals.evaluators import StructuredOutputReport, StructuredOutputSimilarity
 
+
+class Invoice(BaseModel):
+    invoice_id: str
+    vendor_name: str
+    total_amount: float
+
+
 @eval_task()
 def extract(case):
-    agent = Agent(system_prompt="You extract invoice data.", callback_handler=None)
-    result = agent(case.input, structured_output_model=Invoice)
-    # A dict passes through EvalTaskHandler untouched; anything else is str()'d,
-    # which would flatten the structured output into text.
-    return {"output": result.structured_output}
+    # With an agent: output = agent(case.input, structured_output_model=Invoice).structured_output
+    output = Invoice(invoice_id="INV-0042", vendor_name="Acme Corp", total_amount=1247.50)
+    # Return a dict: any other return value is converted to a string.
+    return {"output": output}
 
-cases = [Case[str, Invoice](name="doc-1", input=ocr_text, expected_output=label)]
+
+truth = Invoice(invoice_id="INV-0042", vendor_name="Acme Corporation", total_amount=1247.50)
 report = Experiment[str, Invoice](
-    cases=cases,
+    cases=[Case[str, Invoice](name="doc-1", input="document text", expected_output=truth)],
     evaluators=[StructuredOutputSimilarity(Invoice)],
-    report_cls=StructuredOutputReport,     # puts the rollups on the report
+    report_cls=StructuredOutputReport,  # adds per_case() and metrics()
 ).run_evaluations(extract)
 
-report.overall_score            # weighted mean across the dataset
-report.scores                   # one weighted score per case
-report.per_case()               # per-document field scores, in case order
-report.metrics().field_metrics  # per-field confusion matrix
-report.display()                # rich table; run_display() is the interactive variant
+print(report.reasons)
+# ['weakest fields: vendor_name=0.00']
+print(report.per_case()[0]["field_scores"])
+# {'invoice_id': 1.0, 'vendor_name': 0.0, 'total_amount': 1.0}
 ```
 
-## Why it exists
+## Reading the report
 
-Strands Evals' deterministic evaluator for structured output is `Equals`:
-whole-object `==`, scoring 0.0 or 1.0. On real documents almost nothing matches
-labels exactly, so `Equals` collapses to a near-constant near-zero. It cannot rank
-two extractors, detect a regression, or say which field broke.
+| Read | For |
+|---|---|
+| `report.overall_score` | Mean score across cases |
+| `report.scores` | One weighted score per case |
+| `report.per_case()` | Field scores per document, in case order |
+| `report.metrics().field_metrics` | Confusion matrix per field path, including nested paths |
+| `report.display()` | A table in the terminal |
 
-On a six-document sample where one prediction was perfect, one differed only in
-case, one had a number slightly off, one missed a field, one hallucinated a line
-item and one was wrong throughout:
+The counts in `field_metrics` separate failures that need different fixes: `fn` is a value the agent missed, `fa` one it invented and `fd` one it got wrong.
 
-| | distinct scores | overall |
-|---|---|---|
-| `Equals` | 2 | 0.167 |
-| stickler | 4 | 0.754 |
+Give each output type its own `Experiment`, because a rollup covers one schema. An output that does not validate as the model scores 0 and fails; it appears in `report.scores` but not in `per_case()` or `metrics()`.
 
-`Equals` gave 0.0 to five of six, including the one that differed only in
-capitalisation. Both rows come from the cell that runs the two evaluators side by side in
-[`Strands_Evals_Evaluator.ipynb`](https://github.com/awslabs/stickler/blob/dev/examples/notebooks/Strands_Evals_Evaluator.ipynb)
-(*Equals versus stickler*), on the six cases defined just above it.
+To roll up a saved report, load it with `StructuredOutputReport.from_file(path)`. Two limits of the harness to know:
 
-## Two levels of detail
-
-`evaluate()` returns one `EvaluationOutput` per case carrying stickler's weighted
-`overall_score`, and `reason` names the weakest fields. Because that type has four
-scalar fields, per-field detail travels on each row's `metadata` and is read from the
-report, which is what `report_cls=StructuredOutputReport` is for:
-
-- **`report.per_case()`** returns per-document field scores, in case order.
-- **`report.metrics()`** returns stickler's five-category confusion matrix per field
-  path, including nested paths, computed once from the retained comparisons with no
-  second pass over the data. Reach the field table through
-  `report.metrics().field_metrics`.
-
-A rollup covers one schema, so give each output type its own `Experiment`. A value from
-another schema that still validates against this one (it shares field names and meets the
-required fields) is scored as this schema; one that does not validate scores 0 and fails
-rather than dropping out of the dataset mean as not-applicable. That case carries no field
-detail, so it is absent from both rollups
-above — `report.scores` is where you see it. Because the detail is on the report and not on
-the evaluator, it survives a round trip through JSON —
-`StructuredOutputReport.from_file(path).metrics()` rolls up a saved report. Reading it
-back through `EvaluationReport` gives the base class, which has no rollups.
-
-```
-field                       tp  fn  fa  fd   prec   rec    f1
-total_amount                 4   0   0   2   0.67  1.00  0.80
-invoice_date                 4   1   0   1   0.80  0.80  0.80
-line_items                   5   0   1   1   0.71  1.00  0.83
-```
-
-The five categories separate failure modes a single score cannot. **FN** is a field
-the extractor missed, **FA** one it invented, **FD** one it got wrong. Those need
-different fixes, and `Equals` reports all three as the same 0.0.
+- `Experiment.to_dict` and the `strands-evals run` CLI drop `report_cls`, so load their report JSON through `StructuredOutputReport` too.
+- `report.to_file()` raises on a model with a `datetime.date` field, so write `path.write_text(report.model_dump_json())` instead. Do not change the field to `str`: it would lose `DateComparator`, and a date wrong by a month would pass.
 
 ## A sharp edge worth knowing
 
@@ -127,78 +98,23 @@ itself reflect what you care about. See
 
 ## Reading nested rows
 
-Nested rows are counted **per matched element pair, not per document**. A document with
-three line items contributes three to each `line_items.*` leaf, so on a schema with
-several elements per document the child rows total well above the document count.
+Rows under a list, such as `line_items.sku`, count matched pairs of elements rather than documents, so they can total more than the number of cases. A pair scoring below the match threshold (the evaluator's `match_threshold` for a plain model, the element class's own for a `StructuredModel`) counts as one `fd` on the list and adds nothing to the rows under it, so read those rows with `.get()`.
 
-They are also gated: a pair only contributes child rows if it scored at or above
-`match_threshold`: the evaluator's, for a plain model, or the element class's own, for a
-`StructuredModel` element. Below it, gating treats the pair as atomic and
-emits no field breakdown, so the document appears as `fd` on the list field and is
-absent from the child rows. So `line_items.sku` showing `tp=5` on a six-document set of
-single-item invoices means five pairs were close enough to look inside, not that the SKU
-was right five times out of six.
+## Compatibility
 
-Nested leaves carry counts and precision/recall/F1 but no mean score, because stickler
-emits no per-leaf score for list children
-([#249](https://github.com/awslabs/stickler/issues/249)). The row set is
-data-dependent, so use `.get()` rather than indexing.
+The `stickler` extra accepts any stickler 1.x, so the parts of stickler the evaluator reads are part of stickler's 1.x public contract:
+
+- `eval_for` and `aggregate_from_comparisons`, imported from `stickler`, and `ProcessEvaluation`, from `stickler.utils.process_evaluation`
+- `eval_for()` with its `match_threshold` and `weight_hints` keywords, and `evaluate()` and `explain()` on the spec it returns
+- `EvalResult`: `overall_score`, `matched`, `precision`, `recall`, `f1`, `field_scores` and `raw`
+- `raw["confusion_matrix"]["overall"]`: the `tp`, `fn`, `fd` and `fa` counts
+- `raw` without `prediction_raw` is plain JSON, so it can be saved and loaded
+- `aggregate_from_comparisons()` on those `raw` results without `prediction_raw`, and the `field_metrics` it returns
+
+Changing any of these needs a major version of stickler, or a release coordinated with Strands Evals. The [contract tests](https://github.com/awslabs/stickler/tree/dev/tests/integrations) enforce this.
 
 ## Notebooks
 
-All three live in
-[`examples/notebooks/`](https://github.com/awslabs/stickler/tree/dev/examples/notebooks). Two
-of them import the evaluator, so they need `strands-agents-evals[stickler]>=1.6.0`.
-
-- [`Strands_Evals_Evaluator.ipynb`](https://github.com/awslabs/stickler/blob/dev/examples/notebooks/Strands_Evals_Evaluator.ipynb)
-  is the reference. Offline and deterministic, no credentials, covers every feature
-  above on six invoices broken six different ways.
-- [`Strands_Evals_Offline_Agent.ipynb`](https://github.com/awslabs/stickler/blob/dev/examples/notebooks/Strands_Evals_Offline_Agent.ipynb)
-  is the granular walkthrough: the tool spec Strands derives from the model, the raw
-  tool-use JSON that comes back, the parsed object, and where each point was lost. A
-  stored exchange replays through a stub model provider, so the real `Agent`
-  structured-output path runs with no credentials and no network call. That stored
-  response is hand-authored to the Bedrock wire format rather than captured, and carries
-  three deliberate extraction errors, so its scores demonstrate the mechanism and measure
-  no model; one command re-records it against your own agent. Scores with
-  `stickler.evaluate()` directly, so it needs no Strands Evals install, and it is the
-  place to start if you have not seen an agent response before.
-- [`Strands_Evals_FCC_Live_Agent.ipynb`](https://github.com/awslabs/stickler/blob/dev/examples/notebooks/Strands_Evals_FCC_Live_Agent.ipynb)
-  runs the same evaluator against a live agent: five real FCC invoices extracted by
-  Claude Haiku through Bedrock, with the Bedrock call inside the `@eval_task()`
-  function. It downloads its documents from the HuggingFace datasets server at run time.
-  Set `AWS_PROFILE` before launching Jupyter; it needs Bedrock access.
-
-## Status
-
-The `StructuredOutputSimilarity` evaluator ships in `strands-agents-evals` 1.6.0 on PyPI:
-
-```bash
-pip install "strands-agents-evals[stickler]>=1.6.0"
-```
-
-The `stickler` extra brings `stickler-eval` and pydantic 2.12, which the evaluator needs to
-read a cached value back.
-
-The evaluator's own design notes (why the field detail travels on the report rather than the
-evaluator, why a rollup covers one schema) live in the
-[Field-Level Structured Output Scoring](https://github.com/strands-agents/evals#field-level-structured-output-scoring)
-section of the Strands Evals README.
-
-Two rough edges to know. `Experiment.to_dict` keeps only cases and
-evaluators, so a reloaded experiment and the `strands-evals run` CLI both write the base
-`EvaluationReport`; read their JSON back through `StructuredOutputReport` to roll it up. And
-`to_file` serialises with `json.dump` rather than pydantic, on both the report and the
-experiment, so a model with a `datetime.date` field raises `Object of type date is not JSON
-serializable`. Write it through pydantic instead, which keeps the annotation and reloads
-normally:
-
-```python
-path.write_text(report.model_dump_json())
-StructuredOutputReport.from_file(path).metrics()
-```
-
-Re-annotating the date as `str` also sidesteps it, but do not: the inferred comparator falls
-from `DateComparator` at threshold 0.95 to `LevenshteinComparator` at 0.7, so a date wrong by
-a month scores 0.9 and clears its threshold, where the date-typed field scores 0.0. Both
-edges are harness limitations rather than the evaluator's.
+- [`Strands_Evals_Evaluator.ipynb`](https://github.com/awslabs/stickler/blob/dev/examples/notebooks/Strands_Evals_Evaluator.ipynb): every feature above, offline, on six invoices broken six ways.
+- [`Strands_Evals_Offline_Agent.ipynb`](https://github.com/awslabs/stickler/blob/dev/examples/notebooks/Strands_Evals_Offline_Agent.ipynb): from an agent's stored response to its score, offline. Start here if you have not seen an agent response before.
+- [`Strands_Evals_FCC_Live_Agent.ipynb`](https://github.com/awslabs/stickler/blob/dev/examples/notebooks/Strands_Evals_FCC_Live_Agent.ipynb): a live agent on five real invoices. Needs Bedrock access.

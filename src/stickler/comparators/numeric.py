@@ -57,6 +57,7 @@ _NON_ASCII_MINUS_SIGNS = (
     "\u02d7\u2010\u2011\u2012\u2013\u2052\u207b\u208b\u2212\u2796\ufe63\uff0d"
 )
 _MINUS_SIGNS = "-" + _NON_ASCII_MINUS_SIGNS
+_MINUS_SIGNS_TO_ASCII = str.maketrans(dict.fromkeys(_NON_ASCII_MINUS_SIGNS, "-"))
 # ▲ and △ mark a negative in Japanese accounting, and a rise in Korean and
 # Chinese market tables. They are a minus sign with fullwidth digits; with other
 # digits outside ASCII the value reads as no number.
@@ -76,6 +77,15 @@ _CJK_NUMERALS = frozenset("〇一二三四五六七八九十百千万萬億亿�
 _NUMBER = re.compile(r"[0-9]+(?:[.,][0-9]+)*")
 _SEPARATOR_CHARS = _ALL_POINTS + _ALL_COMMAS
 _DIGIT_RUN = re.compile(r"\d+(?:[" + re.escape(_SEPARATOR_CHARS) + r"]\d+)*")
+# A number in scientific notation with ASCII digits, as JSON and str() write
+# it: str(Decimal("0.00000012")) is "1.2E-7". The exponent has at most five
+# digits: the decimal context allows 999999, and tolerance arithmetic on
+# exponents near that limit raises Overflow. Either sign may be one of
+# _MINUS_SIGNS, which read as "-" in a value such as "−1250".
+_SCIENTIFIC_SIGN = "[+" + re.escape(_MINUS_SIGNS) + "]?"
+_SCIENTIFIC_NUMBER = re.compile(
+    _SCIENTIFIC_SIGN + r"[0-9]+(?:\.[0-9]+)?[eE]" + _SCIENTIFIC_SIGN + r"[0-9]{1,5}"
+)
 # ISO 4217 codes of the currencies that are legal tender in some territory, as
 # CLDR 47 lists them.
 _CURRENCY_CODES = frozenset(
@@ -472,6 +482,12 @@ class NumericComparator(BaseComparator):
     It supports relative and absolute tolerance for comparison.
     Booleans are non-numeric inputs and score 0.0.
 
+    A value that is exactly a number in scientific notation, such as
+    ``"1.5E+3"``, reads as that number when its exponent has at most five
+    digits. ``str()`` writes some ``Decimal`` values this way:
+    ``Decimal("0.00000012")`` is ``"1.2E-7"``. Either sign may be a minus sign
+    such as U+2212: ``"1.5E−3"`` reads 0.0015.
+
     String values may use decimal digits in other scripts (Arabic-Indic,
     Persian, Devanagari, Thai, fullwidth, ...). A string whose digits are all
     outside ASCII is read when it holds one unambiguous number, and otherwise
@@ -557,10 +573,19 @@ class NumericComparator(BaseComparator):
         Returns:
             1.0 if the numbers match within tolerance, 0.0 otherwise
         """
-        # Extract numeric values
-        num1 = self._extract_number(str1)
-        num2 = self._extract_number(str2)
+        try:
+            return self._score(self._extract_number(str1), self._extract_number(str2))
+        except Exception:
+            # Tolerance arithmetic raises on some very long numbers. Read the values
+            # as before U+2212 was read in scientific notation, so that a pair that
+            # got a score then still gets it.
+            return self._score(
+                self._extract_number(str1, legacy=True),
+                self._extract_number(str2, legacy=True),
+            )
 
+    def _score(self, num1: Optional[Decimal], num2: Optional[Decimal]) -> float:
+        """Score two extracted numbers: 1.0 if they match within tolerance."""
         if num1 is None or num2 is None:
             return 0.0
 
@@ -570,11 +595,14 @@ class NumericComparator(BaseComparator):
 
         return 0.0
 
-    def _extract_number(self, value: Any) -> Union[Decimal, None]:
+    def _extract_number(self, value: Any, legacy: bool = False) -> Union[Decimal, None]:
         """Extract a numeric value from a string or number.
 
         Args:
             value: Value to extract a number from
+            legacy: Read as before a minus sign such as U+2212 was read in
+                scientific notation, when a negative number could also be rounded
+                to the precision of the decimal context
 
         Returns:
             Decimal value or None if no valid number could be extracted
@@ -587,6 +615,13 @@ class NumericComparator(BaseComparator):
 
         if not isinstance(value, str):
             value = str(value)
+
+        # A number in scientific notation is read whole. The character filter
+        # below would drop the "E", reading "1.5E+3" as 1.53.
+        scientific = value.strip()
+        if _SCIENTIFIC_NUMBER.fullmatch(scientific):
+            if scientific.isascii() or not legacy:
+                return Decimal(scientific.translate(_MINUS_SIGNS_TO_ASCII))
 
         marked_negative = False
         if not value.isascii():
@@ -623,7 +658,10 @@ class NumericComparator(BaseComparator):
             decimal_value = Decimal(value)
             # Apply negative sign if accounting notation was used
             if is_negative:
-                decimal_value = -decimal_value
+                # Unary minus rounds to the precision of the decimal context.
+                decimal_value = (
+                    -decimal_value if legacy else decimal_value.copy_negate()
+                )
             return decimal_value
         except InvalidOperation:
             return None
@@ -653,18 +691,22 @@ class NumericComparator(BaseComparator):
 
         # Check with relative tolerance
         if self.relative_tolerance > 0:
+            # Read the tolerance as written, as the values are: the float 0.3 is
+            # slightly below Decimal("0.3"), which would fail an exact boundary.
+            relative_tolerance = Decimal(str(self.relative_tolerance))
+
             # Handle zero case
             if num1 == 0:
-                return abs(num2) <= self.relative_tolerance
+                return abs(num2) <= relative_tolerance
 
             # Calculate relative difference using num1 as base
             relative_diff = abs(num1 - num2) / abs(num1)
-            if relative_diff <= self.relative_tolerance:
+            if relative_diff <= relative_tolerance:
                 return True
 
         # Check with absolute tolerance
         if self.absolute_tolerance > 0:
-            if abs(num1 - num2) <= self.absolute_tolerance:
+            if abs(num1 - num2) <= Decimal(str(self.absolute_tolerance)):
                 return True
 
         return False

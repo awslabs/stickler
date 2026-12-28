@@ -1,38 +1,129 @@
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, model_validator
 
+from stickler.results import (
+    Counts,
+    DocumentSummary,
+    FieldMetrics,
+    _ByPath,
+    _Rates,
+    build_field_metrics,
+    counts_from_metrics,
+    merge_paths,
+    render_bulk,
+)
 from stickler.utils.markdown_util import MarkdownUtil
 
 
-class ProcessEvaluation(BaseModel):
-    """
-    A Pydantic model for evaluation results that doesn't require all fields to be initialized.
+class ProcessEvaluation(_ByPath, _Rates, BaseModel):
+    """The totals of a bulk run.
+
+    ``print(result)`` shows the totals, the lowest-scoring documents (with
+    ``keep_documents=True``) and every field.
+    ``result["billing.city"]`` is short for ``result.fields["billing.city"]``.
+    ``precision``, ``recall``, ``f1`` and ``accuracy`` read ``overall``.
+
+    ``overall``, ``fields`` and ``weighted_overall_score`` hold the same numbers as the
+    ``metrics`` and ``field_metrics`` dicts.
     """
 
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+    schema_version: Literal[1] = 1
+    """Version of this shape. Changes only when a field is removed or changes
+    meaning."""
     document_count: Optional[int] = None
+    """Documents counted. Leaves out documents that raised (see ``errors``) and
+    repeats an accumulator rejected."""
+    weighted_overall_score: float = 0.0
+    """Mean of the documents' ``overall_score``, so it respects field weights. 0.0 when
+    no document has a score."""
+    overall: Counts = Counts()
+    """Counts over the top-level fields of every document, plus one ``fn`` for each
+    document that raised unless ``elide_errors`` is set."""
+    fields: Dict[str, FieldMetrics] = {}
+    """Dotted path to that field's totals. With a ``target_schema``, holds every path it
+    declares, even when no document had data there."""
+    documents: Optional[List[DocumentSummary]] = None
+    """One summary per counted document, in the order they were added. ``None`` unless
+    the evaluator was created with ``keep_documents=True``."""
     metrics: Optional[Dict[str, Any]] = None
+    """``overall`` as a dict, with ``cm_precision``, ``cm_recall``, ``cm_f1``,
+    ``cm_accuracy`` and ``weighted_overall_score``."""
     field_metrics: Optional[Dict[str, Any]] = None
+    """``fields`` as dicts, for the paths found in the data. ``mean_score`` is left out
+    where no document scored the field."""
     errors: Optional[List[Dict[str, Any]]] = None
+    """One record for each document or accumulator that raised, with ``doc_id``,
+    ``error`` and ``error_type``."""
     matrix: Optional[Any] = None
+    """A pandas DataFrame shown by ``to_md()``. Not set by the evaluator."""
     total_time: Optional[float] = None
+    """Seconds since the evaluator was created or reset."""
     non_matches: Optional[List[Dict[str, Any]]] = None
+    """The failure records of every document, each with its ``doc_id``. ``None`` when
+    ``document_non_matches`` is off."""
     confidence_metrics: Optional[Dict[str, Any]] = None
-    # Choice, Score and Noul metrics, per field. Set when the target schema
-    # declares decision fields; an alias for accumulator_metrics["decision_metrics"].
+    """``accumulator_metrics["confidence_metrics"]``."""
     decision_metrics: Optional[Dict[str, Any]] = None
-    # Full dict keyed by accumulator name. ``confidence_metrics`` above is a
-    # convenience alias for ``accumulator_metrics["confidence_metrics"]`` and
-    # stays populated for backwards compatibility. Future accumulators (e.g.
-    # a BBoxMAPAccumulator) land here without needing a dedicated field.
+    """Choice, Score and Noul metrics by field, when the schema declares decision
+    fields. Same as ``accumulator_metrics["decision_metrics"]``."""
     accumulator_metrics: Optional[Dict[str, Any]] = None
-    # Per-accumulator failure counts keyed by accumulator name. Populated
-    # only when at least one accumulator raised during update; ``None``
-    # means "no per-accumulator failures observed". Lets callers detect
-    # silent metric drift caused by a custom accumulator misbehaving on a
-    # subset of documents (the outer confusion matrix is unaffected, so
-    # otherwise the failures would only appear in the ``errors`` log).
+    """Each accumulator's metrics, by accumulator name."""
     accumulator_errors: Optional[Dict[str, int]] = None
+    """How many documents each accumulator failed on. ``None`` when none failed. Those
+    documents still count everywhere else."""
+
+    @model_validator(mode="after")
+    def _type_the_dicts(self) -> "ProcessEvaluation":
+        """Fill the typed fields of a result built from the dicts alone."""
+        given = self.model_fields_set
+        metrics = self.metrics or {}
+        if "overall" not in given:
+            self.overall = counts_from_metrics(metrics)
+        if "weighted_overall_score" not in given:
+            score = metrics.get("weighted_overall_score")
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
+                self.weighted_overall_score = float(score)
+        if "fields" not in given and self.field_metrics:
+            self.fields = build_field_metrics(self.field_metrics, self.field_metrics)
+        return self
+
+    def model_copy(
+        self,
+        *,
+        update: Optional[Dict[str, Any]] = None,
+        deep: bool = False,
+    ) -> "ProcessEvaluation":
+        copy = super().model_copy(update=update, deep=deep)
+        if not update:
+            return copy
+        if "metrics" in update:
+            metrics = copy.metrics or {}
+            if "overall" not in update:
+                copy.overall = counts_from_metrics(metrics)
+            if "weighted_overall_score" not in update:
+                score = metrics.get("weighted_overall_score")
+                copy.weighted_overall_score = (
+                    float(score)
+                    if isinstance(score, (int, float)) and not isinstance(score, bool)
+                    else 0.0
+                )
+        if "field_metrics" in update and "fields" not in update:
+            entries = copy.field_metrics or {}
+            copy.fields = build_field_metrics(merge_paths(self.fields, entries), entries)
+        return copy
+
+    if TYPE_CHECKING:
+
+        def __getitem__(self, path: str) -> FieldMetrics: ...
+
+    def _rate_counts(self) -> Counts:
+        return self.overall
+
+    def __str__(self) -> str:
+        return render_bulk(self)
 
     def to_md(self) -> str:
         """

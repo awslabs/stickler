@@ -7,7 +7,7 @@ read precision 0.5 and recall 1.0, the wrong way round, while the same call
 with the confusion matrix said precision 1.0 and recall 0.5.
 """
 
-from typing import List, Optional
+from typing import Any, List, Optional
 
 import pytest
 
@@ -126,3 +126,28 @@ def test_per_item_overall_reads_counts():
     )
 
     assert _pr(result["fields"]["items"]["items"][0]["overall"]) == (1.0, 0.5)
+
+
+class _AnyItem(StructuredModel):
+    x: str = "a"
+
+
+class _AnyHolder(StructuredModel):
+    f: Any = None
+
+
+@pytest.mark.parametrize(
+    "prediction",
+    [3, "abc", {"x": "a"}, {1}, (_AnyItem(),), _AnyItem()],
+    ids=["int", "str", "dict", "set", "tuple", "model"],
+)
+def test_a_list_of_models_against_a_non_list_has_no_item_pairs(prediction):
+    """The pair cannot be compared, so it scores as it does without the format."""
+    gt, pred = _AnyHolder(f=[_AnyItem()]), _AnyHolder(f=prediction)
+    formatted = gt.compare_with(pred, evaluator_format=True)
+    assert formatted["fields"]["f"]["items"] == []
+    assert (
+        formatted["fields"]["f"]["overall"]["anls_score"]
+        == gt.compare_with(pred)["field_scores"]["f"]
+        == 0.0
+    )

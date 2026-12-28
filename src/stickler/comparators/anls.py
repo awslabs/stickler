@@ -46,9 +46,7 @@ DEFAULT_LEAF_THRESHOLD = 0.5
 
 # Verdict threshold: at what overall ANLS* score does a mapping count as a match.
 #
-# 0.7 rather than BaseComparator's 0.5 because a mapping is judged as an object,
-# and it preserves the value the dict branch of `ConfigurationHelper` already
-# supplied before the comparator carried its own.
+# The same value as BaseComparator's default.
 DEFAULT_VERDICT_THRESHOLD = 0.7
 
 # Marker for a value with no JSON representation, which is outside this
@@ -198,8 +196,7 @@ class ANLSStarComparator(BaseComparator):
             comparator: the score at or above which a field using this comparator
             counts as a match, unless the field states its own via
             ``ComparableField(threshold=...)``. Default
-            ``DEFAULT_VERDICT_THRESHOLD``, 0.7, rather than ``BaseComparator``'s
-            0.5, because a mapping is judged as an object.
+            ``DEFAULT_VERDICT_THRESHOLD``, 0.7.
         leaf_threshold: Tau, the per-leaf cutoff below which a leaf's string
             similarity is discarded as noise (default
             ``DEFAULT_LEAF_THRESHOLD``, 0.5).
@@ -213,6 +210,20 @@ class ANLSStarComparator(BaseComparator):
             It is not safe to set to 0.0. Without a cutoff, an unrelated string
             earns credit for incidental character overlap, so a wholly wrong
             value scores above zero.
+
+            Character similarity scales with length, so the same cutoff is
+            lenient for a short value and strict for a long one::
+
+                kind         | gt                    | pred                 | 0.5    | 0.7    | 0.85
+                -------------|-----------------------|----------------------|--------|--------|-------
+                state code   | "CA"                  | "CO"                 | 0.5000 | 0.0000 | 0.0000
+                status       | "PAID"                | "PEND"               | 0.5000 | 0.0000 | 0.0000
+                vendor name  | "Acme Corporation"    | "Acme Corp"          | 0.5625 | 0.0000 | 0.0000
+                description  | "blue widget, 3 inch" | "blue widget 3in"    | 0.7895 | 0.7895 | 0.0000
+
+            Raise it toward 0.7 if the dict holds short codes; keep the default
+            for names or free text. Because the 0.5 and 0.7 columns disagree,
+            declare the fields you care about if one dict holds both kinds.
 
     Leaves are text:
         Every leaf is compared as a string, whatever its Python type. That is

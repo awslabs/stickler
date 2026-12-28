@@ -35,9 +35,8 @@ the coincidence rule. Conflating the two is what put a false claim on the page.
 These tests pin the numbers and the snippet the documentation publishes, so
 neither can go stale:
 
-    docs/docs/Advanced/aggregate-metrics.md#which-node-answers-which-question
+    docs/docs/Guides/Evaluation/understanding-results.md#overall-vs-aggregate
     docs/docs/Advanced/threshold-gated-evaluation.md
-    docs/docs/Guides/Evaluation/understanding-results.md
 
 Whether aggregates should also count the leaves of below-threshold objects is a
 deliberately deferred question, not a defect. See
@@ -50,6 +49,7 @@ from typing import List, Optional
 
 import pytest
 
+from stickler import BulkStructuredModelEvaluator
 from stickler.comparators.exact import ExactComparator
 from stickler.structured_object_evaluator.models.comparable_field import (
     ComparableField,
@@ -125,11 +125,9 @@ def _doc_type(line_type: type) -> type:
 
 
 _PAGES_PUBLISHING_THE_CLEAN_CHECK = (
-    "docs/docs/Advanced/aggregate-metrics.md",
-    "docs/docs/Advanced/threshold-gated-evaluation.md",
     "docs/docs/Guides/Evaluation/understanding-results.md",
     # Correct today, and nothing was stopping it drifting: the page walk named
-    # only the three doc pages and the repo walk covers `*.py` plus
+    # only the doc page and the repo walk covers `*.py` plus
     # `docs/**/*.md`, so the release note the snippet ships in was unguarded.
     "CHANGELOG.md",
 )
@@ -265,8 +263,7 @@ def _documented_unit_label(node: dict, *, is_object_list: bool) -> str:
 
     Published in:
 
-        docs/docs/Advanced/aggregate-metrics.md#aggregate-counts-objects-for-an-all-rejected-list
-        docs/docs/Guides/Evaluation/understanding-results.md  (prose and snippet)
+        docs/docs/Guides/Evaluation/understanding-results.md#aggregate-counts-objects-for-an-all-rejected-list
     """
     counts_objects = is_object_list and node["overall"]["tp"] == 0
     return "object rows" if counts_objects else "leaves"
@@ -284,11 +281,9 @@ def _documented_clean_check(cm: dict) -> bool:
     while a value invented on a null leaf is `fa` under `aggregate` and leaves
     `overall` untouched.
 
-    Published in three places, all of which must stay in step with this:
+    Published in:
 
-        docs/docs/Advanced/aggregate-metrics.md#asking-whether-anything-failed
-        docs/docs/Advanced/threshold-gated-evaluation.md
-        docs/docs/Guides/Evaluation/understanding-results.md  (twice)
+        docs/docs/Guides/Evaluation/understanding-results.md#asking-whether-anything-failed
     """
     return (
         cm["aggregate"]["fp"] + cm["aggregate"]["fn"] == 0
@@ -383,15 +378,15 @@ class TestRejectedObjectsReportNoLeafDetail:
         assert counts(0.66) == (4, 2)
 
     def test_the_two_documented_threshold_tables(self):
-        """Pins the `match_threshold` tables the two pages print.
+        """Pins the `match_threshold` table on Understanding Results (and a 5-item variant).
 
-        These were the only published figures no test covered, and both had
-        drifted to the numbers of a one-item document while their prose described
-        a two-item and a five-item one. The counts depend on the document, so the
-        document has to be part of the assertion.
+        These were the only published figures no test covered, and had
+        drifted to the numbers of a one-item document while the prose described
+        a two-item (and previously a five-item) one. The counts depend on the
+        document, so the document has to be part of the assertion.
 
             understanding-results.md   two items, second at 4/6
-            aggregate-metrics.md       five items, third at 4/6
+            5-item regression check    five items, third at 4/6
         """
 
         def counts(match_threshold, items, bad_index):
@@ -420,7 +415,7 @@ class TestRejectedObjectsReportNoLeafDetail:
         assert counts(0.70, items=2, bad_index=1) == (1, 1, 6, 0)
         assert counts(0.66, items=2, bad_index=1) == (2, 0, 10, 2)
 
-        # aggregate-metrics.md: five items, the third at 4/6.
+        # 5-item regression check: five items, the third at 4/6.
         assert counts(0.70, items=5, bad_index=2) == (4, 1, 24, 0)
         assert counts(0.66, items=5, bad_index=2) == (5, 0, 28, 2)
 
@@ -767,7 +762,10 @@ class TestTheDocsAndTheEngineCannotDrift:
         )
 
     def test_no_page_reads_an_evalresult_attribute_off_a_compare_with_result(self):
-        """`compare_with()` returns a `dict`; only `evaluate()` returns an `EvalResult`.
+        """`compare_with()` returns a `dict`; `evaluate()` returns an `EvalResult`.
+
+        `BulkStructuredModelEvaluator.compute()` returns a `ProcessEvaluation`, which
+        has some of the same attributes, so a page may read those off it.
 
         The `EvalResult.precision` note was written into a page whose every example
         is `compare_with()`, and told the reader that "on the first example above
@@ -791,7 +789,13 @@ class TestTheDocsAndTheEngineCannotDrift:
         )
         reads = re.compile(r"(?<![\w.])result\.(" + "|".join(attributes) + r")\b")
         binds = re.compile(r"(?<![\w.])result\s*=\s*(?P<rhs>.+)")
+        bulk = BulkStructuredModelEvaluator().compute()
         offenders = []
+
+        def returns_it(rhs, attribute):
+            return "evaluate(" in rhs or (
+                ".compute()" in rhs and hasattr(bulk, attribute)
+            )
 
         for page in sorted(repo_root.glob("docs/**/*.md")):
             binding = None
@@ -801,7 +805,10 @@ class TestTheDocsAndTheEngineCannotDrift:
                 bound = binds.search(line)
                 if bound:
                     binding = (number, bound.group("rhs"))
-                if reads.search(line) and binding and "evaluate(" not in binding[1]:
+                if binding and any(
+                    not returns_it(binding[1], attribute)
+                    for attribute in reads.findall(line)
+                ):
                     offenders.append(
                         f"{page.relative_to(repo_root)}:{number} reads an EvalResult "
                         f"attribute, but `result` was bound at :{binding[0]} by "
@@ -1332,7 +1339,6 @@ class TestTheUnitLabelPublishedForRankingSections:
             "list of primitives",
         )
         for relative in (
-            "docs/docs/Advanced/aggregate-metrics.md",
             "docs/docs/Guides/Evaluation/understanding-results.md",
         ):
             page = repo_root / relative

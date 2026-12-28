@@ -51,12 +51,6 @@ const ensureNumber = (value, defaultValue = 0) => typeof value === 'number' && !
 // INITIALIZATION
 // ============================================================================
 
-document.addEventListener('DOMContentLoaded', function() {
-    if (getElement('#individual-documents')) {
-        console.log('Document interaction setup');
-    }
-});
-
 function initializeDocumentData(docs, thresholds) {
     documentData = docs;
     fieldThresholds = thresholds;
@@ -92,7 +86,7 @@ const captureExecutiveSummaryData = () => {
     });
     
     return {
-        gaugeValue: gaugeValue ? parseFloat(gaugeValue.replace('/%/g', '')) / 100 : null,
+        gaugeValue: gaugeValue ? parseFloat(gaugeValue) / 100 : null,
         metrics
     };
 };
@@ -623,7 +617,3 @@ const updateNavigationButtons = (docId) => {
     if (prevBtn) prevBtn.disabled = (pdfInfo.currentPage <= 1);
     if (nextBtn) nextBtn.disabled = (pdfInfo.currentPage >= pdfInfo.doc.numPages);
 };
-
-// Global exports
-window.initializeDocumentData = initializeDocumentData;
-window.navigatePDF = navigatePDF;

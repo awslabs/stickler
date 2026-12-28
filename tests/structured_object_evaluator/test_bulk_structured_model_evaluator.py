@@ -653,8 +653,8 @@ class TestPerformance:
         assert incremental_result.metrics == bulk_result.metrics
 
     def test_scalability_characteristics(self):
-        """Test that evaluator maintains performance characteristics at scale."""
-        import time
+        """Adding a document costs the same however many came before it."""
+        import sys
 
         sample_data = {
             "accountNumber": "1234567890",
@@ -667,24 +667,32 @@ class TestPerformance:
 
         evaluator = BulkStructuredModelEvaluator(BankStatement, verbose=False)
 
-        # Test small scale
-        evaluator.reset()
-        start_time = time.time()
-        for i in range(100):
-            evaluator.update(gt_model, pred_model, f"doc_{i}")
-        small_scale_time = time.time() - start_time
+        def calls_for(documents):
+            """Function calls made to add this many documents."""
+            calls = 0
 
-        # Test larger scale
-        evaluator.reset()
-        start_time = time.time()
-        for i in range(1000):
-            evaluator.update(gt_model, pred_model, f"doc_{i}")
-        large_scale_time = time.time() - start_time
+            def count(frame, event, arg):
+                nonlocal calls
+                if event in ("call", "c_call"):
+                    calls += 1
 
-        # Should scale approximately linearly (within reasonable bounds)
-        # Allow for some overhead but shouldn't be more than 15x slower for 10x data
-        time_ratio = large_scale_time / small_scale_time
-        assert time_ratio < 15, f"Scaling poorly: {time_ratio}x time for 10x documents"
+            evaluator.reset()
+            previous = sys.getprofile()
+            sys.setprofile(count)
+            try:
+                for i in range(documents):
+                    evaluator.update(gt_model, pred_model, f"doc_{i}")
+            finally:
+                sys.setprofile(previous)
+            return calls
+
+        # An update that re-read earlier documents would cost more as they
+        # accumulate. Count calls, not seconds: a busy runner makes no more.
+        calls_for(1)  # fill the caches
+        small, large = calls_for(100), calls_for(1000)
+        assert large <= small * 10 * 1.01, (
+            f"10x the documents took {large / small:.1f}x the function calls"
+        )
 
 
 class TestUpdateFromComparisonResult:
@@ -1674,3 +1682,136 @@ class TestLegacyStateMigration:
         cov = result.confidence_metrics["coverage"]
         assert cov["fields_with_confidence"] == 3
         assert cov["fields_total"] == 4
+
+
+class TestDeterministicFieldMetricsOrder:
+    """field_metrics must preserve first-seen key order regardless of PYTHONHASHSEED (#781)."""
+
+    def test_field_metrics_preserves_first_seen_order_non_alphabetical(self):
+        evaluator = BulkStructuredModelEvaluator()
+        comparison = {
+            "confusion_matrix": {
+                "overall": {"tp": 4, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                "fields": {
+                    "zeta": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "alpha": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "middle": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "beta": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "score_only_z": {"threshold_applied_score": 0.9},
+                    "score_only_a": {"threshold_applied_score": 0.5},
+                },
+            }
+        }
+
+        evaluator.update_from_comparison_result(comparison, doc_id="doc_0")
+        result = evaluator.compute()
+
+        expected = ["zeta", "alpha", "middle", "beta", "score_only_z", "score_only_a"]
+        actual = list(result.field_metrics.keys())
+        assert actual == expected
+        assert actual != sorted(expected)
+        assert result.field_metrics["score_only_z"]["mean_score"] == 0.9
+        assert result.field_metrics["score_only_a"]["mean_score"] == 0.5
+
+    def test_field_metrics_order_stable_across_pythonhashseed(self):
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        repo_src = str(Path(__file__).resolve().parents[2] / "src")
+        script = (
+            "import json\n"
+            "from stickler.comparators.exact import ExactComparator\n"
+            "from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (\n"
+            "    BulkStructuredModelEvaluator,\n"
+            ")\n"
+            "from stickler.structured_object_evaluator.models.comparable_field import ComparableField\n"
+            "from stickler.structured_object_evaluator.models.structured_model import StructuredModel\n"
+            "class M(StructuredModel):\n"
+            "    f0: str = ComparableField(comparator=ExactComparator(), threshold=1.0)\n"
+            "    f1: str = ComparableField(comparator=ExactComparator(), threshold=1.0)\n"
+            "    f2: str = ComparableField(comparator=ExactComparator(), threshold=1.0)\n"
+            "    f3: str = ComparableField(comparator=ExactComparator(), threshold=1.0)\n"
+            "    f4: str = ComparableField(comparator=ExactComparator(), threshold=1.0)\n"
+            "    f5: str = ComparableField(comparator=ExactComparator(), threshold=1.0)\n"
+            "ev = BulkStructuredModelEvaluator(target_schema=M)\n"
+            "doc = M(f0='a', f1='b', f2='c', f3='d', f4='e', f5='f')\n"
+            "ev.update(doc, doc, doc_id='doc_0')\n"
+            "print(json.dumps(list(ev.compute().field_metrics.keys())))\n"
+        )
+
+        orders = []
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": repo_src}
+            proc = subprocess.run(
+                [sys.executable, "-c", script],
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            orders.append(json.loads(proc.stdout.strip()))
+
+        assert orders[0] == orders[1]
+        assert orders[0] == ["f0", "f1", "f2", "f3", "f4", "f5"]
+
+    def test_field_metrics_first_seen_order_on_incremental_updates_and_merge(self):
+        ev1 = BulkStructuredModelEvaluator()
+        ev1.update_from_comparison_result(
+            {
+                "confusion_matrix": {
+                    "overall": {"tp": 2, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "fields": {
+                        "z_first": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                        "m_second": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    },
+                }
+            },
+            doc_id="doc_1",
+        )
+        ev1.update_from_comparison_result(
+            {
+                "confusion_matrix": {
+                    "overall": {"tp": 2, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "fields": {
+                        "m_second": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                        "a_third": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    },
+                }
+            },
+            doc_id="doc_2",
+        )
+        assert list(ev1.get_current_metrics().field_metrics.keys()) == [
+            "z_first",
+            "m_second",
+            "a_third",
+        ]
+
+        ev2 = BulkStructuredModelEvaluator()
+        ev2.update_from_comparison_result(
+            {
+                "confusion_matrix": {
+                    "overall": {"tp": 3, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    "fields": {
+                        "a_third": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                        "b_fourth": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                        "z_first": {"tp": 1, "fp": 0, "fn": 0, "tn": 0, "fa": 0, "fd": 0},
+                    },
+                }
+            },
+            doc_id="doc_3",
+        )
+
+        ev1.merge_state(ev2.get_state())
+        result = ev1.compute()
+        assert list(result.field_metrics.keys()) == [
+            "z_first",
+            "m_second",
+            "a_third",
+            "b_fourth",
+        ]
+        assert result.field_metrics["z_first"]["tp"] == 2
+        assert result.field_metrics["m_second"]["tp"] == 2
+        assert result.field_metrics["a_third"]["tp"] == 2
+        assert result.field_metrics["b_fourth"]["tp"] == 1
