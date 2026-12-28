@@ -532,7 +532,8 @@ const loadPDF = (url, canvasId, loadingId, errorId) => {
     
     // pdf.js 3.11.174 is affected by CVE-2024-4367: with eval allowed, a crafted
     // font in a PDF runs script in the page. Disabling it is the upstream mitigation.
-    pdfjsLib.getDocument({ url, isEvalSupported: false }).promise.then(pdf => {
+    const workerReady = window.__sticklerPdfWorkerReady || Promise.resolve();
+    workerReady.then(() => pdfjsLib.getDocument({ url, isEvalSupported: false }).promise).then(pdf => {
         const pdfContainer = canvas.parentElement;
         const navControls = createElement('div', 'pdf-navigation');
 

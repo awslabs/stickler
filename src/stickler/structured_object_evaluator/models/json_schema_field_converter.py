@@ -12,7 +12,6 @@ from typing import (
     Dict,
     List,
     Literal,
-    NewType,
     Optional,
     Tuple,
     Type,
@@ -24,10 +23,10 @@ from pydantic.fields import FieldInfo, PydanticUndefined
 
 from .configuration_helper import ConfigurationHelper
 from .optional_annotation import (
-    is_optional_union,
+    annotation_is_nullable,
     is_union,
     union_args,
-    unwrap_annotated,
+    unwrap_aliases_and_annotated,
     unwrap_optional,
 )
 from .threshold_rule import stacklevel_outside
@@ -59,19 +58,27 @@ _SAFE_EXPORT_FACTORIES = (list, dict, set)
 
 
 def _json_value(value: Any) -> Any:
-    """Return ``value`` in a form JSON can hold: a set becomes a list.
+    """Return ``value`` in a form JSON can hold: sets become sorted lists recursively.
 
     Both exporters write JSON, which has no set type, so a set default --
-    from ``default_factory=set`` or written as ``default={"a"}`` -- made
-    ``json.dumps()`` on the export raise ``TypeError: Object of type set is
-    not JSON serializable``. Sorted where the elements allow it, so an
-    exported file does not reorder between runs under hash randomisation.
+    from ``default_factory=set``, ``default={"a"}``, or nested inside a
+    ``Dict[str, Set[int]]`` / ``List[Set[int]]`` -- made ``json.dumps()`` on
+    the export raise ``TypeError: Object of type set is not JSON serializable``.
+    Sorted where the elements allow it, so an exported file does not reorder
+    between runs under hash randomisation.
     """
     if isinstance(value, (set, frozenset)):
+        items = [_json_value(item) for item in value]
         try:
-            return sorted(value)
+            return sorted(items)
         except TypeError:
-            return list(value)
+            return items
+    if isinstance(value, list):
+        return [_json_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return {key: _json_value(item) for key, item in value.items()}
     return value
 
 
@@ -210,10 +217,27 @@ def add_exportable_default(
         stickler_config
         and isinstance(value, (list, dict))
         and not value
-        and is_optional_union(unwrap_annotated(field_info.annotation))
+        and annotation_is_nullable(field_info.annotation)
     ):
         return
     target["default"] = value
+
+
+def needs_optional_config_type(field_info: FieldInfo) -> bool:
+    """Whether ``to_stickler_config()`` must spell out ``Optional[...]``.
+
+    When a nullable field is optional with a ``None`` default,
+    ``field_converter`` already widens it to ``Optional[...]`` during import.
+    A required field or one with a non-``None`` literal default is not widened
+    there, so the exported config type must carry ``Optional[...]`` itself.
+    """
+    return annotation_is_nullable(field_info.annotation) and (
+        field_info.is_required()
+        or (
+            field_info.default is not None
+            and field_info.default is not PydanticUndefined
+        )
+    )
 
 
 def _mapping_value_type(annotation: Any) -> Any:
@@ -284,13 +308,7 @@ def string_accepts_every_value(annotation: Any) -> bool:
     ``None`` arm is skipped, as it is for ``Optional[T]``: the rule judges the
     type, not nullability.
     """
-    while True:
-        if isinstance(annotation, NewType):
-            annotation = annotation.__supertype__
-        elif type(annotation).__name__ == "TypeAliasType":
-            annotation = annotation.__value__
-        else:
-            break
+    annotation = unwrap_aliases_and_annotated(annotation)
     if is_union(annotation):
         return all(string_accepts_every_value(arm) for arm in union_args(annotation))
     if isinstance(annotation, type) and issubclass(annotation, str):
@@ -388,6 +406,8 @@ class JsonSchemaFieldConverter:
         unwrapped, was_optional = unwrap_optional(field_type)
         if was_optional:
             field_type = unwrapped
+            is_nullable = True
+        elif annotation_is_nullable(field_type):
             is_nullable = True
 
         # A StructuredModel must never reach the scalar fallback below.
@@ -517,6 +537,8 @@ class JsonSchemaFieldConverter:
                 and not string_accepts_every_value(field_type)
             ):
                 warn_unmapped_export(field_type, where, '"str"')
+        if where is not None and needs_optional_config_type(field_info):
+            stickler_type = f"Optional[{stickler_type}]"
         field_config = {"type": stickler_type}
 
         # Extract metadata and build extensions using consolidated helper.
