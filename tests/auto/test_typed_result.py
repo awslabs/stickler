@@ -298,7 +298,7 @@ def test_docs_gate_catches_what_matched_and_failures_miss():
     must_be_right += ["items", "items.origin", "items.origin.city"]
     cable = {"name": "cable", "qty": 5}
     missing_item = stickler.evaluate(order(), order(items=[cable]))
-    # A wrong value in an object inside a list item has no row in `failures`.
+    # A wrong value in an object inside a list item now gets a row in `failures`, and still fails `gate()`.
     nested_wrong = stickler.evaluate(
         order(items=[{**cable, "origin": HOME}]),
         order(items=[{**cable, "origin": {**HOME, "city": "Denver"}}]),
@@ -309,7 +309,7 @@ def test_docs_gate_catches_what_matched_and_failures_miss():
     unmatched = stickler.evaluate(order(), order(billing=None, items=[]))
 
     assert missing_item.matched and nested_wrong.matched and extra_item.matched
-    assert nested_wrong.failures == []
+    assert [f.schema_path for f in nested_wrong.failures] == ["items.origin.city"]
     assert not gate(missing_item, must_be_right)
     assert not gate(nested_wrong, must_be_right)
     assert not gate(extra_item, must_be_right)
