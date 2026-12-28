@@ -734,12 +734,13 @@ class DateComparator(BaseComparator):
 
         try:
             dt_lo = _dateutil_parser.parse(
-                s, default=datetime(1900, 1, 1), dayfirst=dayfirst
+                s, default=datetime(2000, 1, 1), dayfirst=dayfirst
             )
             # Default differs in year, month, AND day so each component's
-            # presence can be probed independently.
+            # presence can be probed independently. Both defaults are leap
+            # years so a year-less February 29 still parses.
             dt_hi = _dateutil_parser.parse(
-                s, default=datetime(2099, 6, 15), dayfirst=dayfirst
+                s, default=datetime(2096, 6, 15), dayfirst=dayfirst
             )
         except (ValueError, OverflowError, TypeError):
             return None
