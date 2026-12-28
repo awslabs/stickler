@@ -343,8 +343,10 @@ class BulkStructuredModelEvaluator:
         self._field_score_sums: Dict[str, float] = defaultdict(float)
         self._field_score_counts: Dict[str, int] = defaultdict(int)
 
-        # Non-match tracking (when document_non_matches=True)
-        self._non_matches = []
+        # Non-match tracking (when document_non_matches=True). None once
+        # load_state() or merge_state() brings in documents: get_state() does
+        # not carry the rows, so a list would read as "no failures".
+        self._non_matches: Optional[List[Dict[str, Any]]] = []
 
         # One compact row per document, built into DocumentSummary by compute():
         # the models would cost about 1.5 KB each over a run of any length.
@@ -533,7 +535,11 @@ class BulkStructuredModelEvaluator:
 
         try:
             # Collect non-matches if enabled and present
-            if self.document_non_matches and "non_matches" in comparison_result:
+            if (
+                self.document_non_matches
+                and self._non_matches is not None
+                and "non_matches" in comparison_result
+            ):
                 for non_match in comparison_result["non_matches"]:
                     non_match_with_doc = non_match.copy()
                     non_match_with_doc["doc_id"] = doc_id
@@ -897,7 +903,11 @@ class BulkStructuredModelEvaluator:
             field_metrics=field_metrics,
             errors=list(self._errors),
             total_time=total_time,
-            non_matches=list(self._non_matches) if self.document_non_matches else None,
+            non_matches=(
+                list(self._non_matches)
+                if self.document_non_matches and self._non_matches is not None
+                else None
+            ),
             confidence_metrics=confidence_metrics,
             decision_metrics=(
                 accumulator_metrics.get(self._decision_accumulator.name)
@@ -1103,6 +1113,10 @@ class BulkStructuredModelEvaluator:
         and later restored using load_state(). This enables checkpointing for
         long-running evaluation jobs.
 
+        Non-match rows are not included, so they cannot grow the state: after
+        load_state() or merge_state() brings in any documents,
+        ``ProcessEvaluation.non_matches`` is ``None``.
+
         Returns:
             Dictionary containing serializable evaluator state
         """
@@ -1134,6 +1148,12 @@ class BulkStructuredModelEvaluator:
             "target_schema": self._schema_name,
             "elide_errors": self.elide_errors,
         }
+
+    @staticmethod
+    def _brings_documents(state: Dict[str, Any]) -> bool:
+        # A document that raised can still have added non-match rows. With
+        # elide_errors=True it leaves no trace here, so its rows are not covered.
+        return bool(state["processed_count"] or state["errors"])
 
     def _documents_from(self, state: Dict[str, Any]) -> List[Tuple[Any, ...]]:
         if not self.keep_documents:
@@ -1250,6 +1270,7 @@ class BulkStructuredModelEvaluator:
         self._field_score_sums = defaultdict(float, state.get("field_score_sums", {}))
         self._field_score_counts = defaultdict(int, state.get("field_score_counts", {}))
         self._documents = documents
+        self._non_matches = None if self._brings_documents(state) else []
 
         if self.verbose:
             print(f"Loaded state: {self._processed_count} documents processed")
@@ -1303,6 +1324,8 @@ class BulkStructuredModelEvaluator:
         for path, c in other_state.get("field_score_counts", {}).items():
             self._field_score_counts[path] += int(c)
         self._documents += documents
+        if self._brings_documents(other_state):
+            self._non_matches = None
 
         if self.verbose:
             print(

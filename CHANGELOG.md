@@ -55,8 +55,13 @@ Each release links to full notes on the
   `save_metrics()` now always carry a `"documents"` key (`None` unless
   `keep_documents=True`). `print(result)` now
   shows a report. `metrics`, `field_metrics` and the other attributes keep their
-  values. `BulkStructuredModelEvaluator`, `FieldMetrics` and `DocumentSummary`
-  are exported from `stickler`
+  values. `BulkStructuredModelEvaluator`, `ProcessEvaluation`, `FieldMetrics` and
+  `DocumentSummary` are exported from `stickler`. In saved JSON, every `Counts` carries
+  `precision`, `recall`, `f1` and `accuracy` beside its counts, so `result.f1`
+  is `overall.f1` in the JSON and `result["vendor"].f1` is
+  `fields.vendor.overall.f1`. Loading recomputes them. Upgrade note: a dumped
+  `ProcessEvaluation` gains `schema_version`, `weighted_overall_score`,
+  `overall`, `fields` and `documents` keys; the keys it had keep their values
   ([#728](https://github.com/awslabs/stickler/issues/728)).
 
 - `print_confusion_matrix` accepts `show_aggregates` to control the
@@ -123,6 +128,23 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`ANLSStarComparator` scores a NumPy number or boolean as its Python
+  value.** A `numpy.int64`, `numpy.float32` or `numpy.bool_` inside a `Dict[str, Any]`
+  field was refused as having no JSON form, so it warned and scored 0.0
+  against an identical copy. A float32 is read by its shortest decimal, so
+  `numpy.float32(12.99)` matches `12.99`. `numpy.float64` already scored,
+  because it subclasses `float`. Upgrade note: fields holding these values
+  score higher, 1.0 instead of 0.0 when both sides are equal.
+  `numpy.datetime64` and `numpy.timedelta64` still warn and score 0.0
+  ([#765](https://github.com/awslabs/stickler/pull/765)).
+- **`ProcessEvaluation.non_matches` is `None`, not `[]`, after state is loaded
+  or merged.** `get_state()` does not carry the non-match rows, so after
+  `load_state()` or `merge_state()` brought in documents, `non_matches` read as
+  an empty list or as only the rows processed in that evaluator, which looks
+  like no failures. `load_state()` also kept the rows the evaluator held before.
+  For a bulk result, `print_non_matches()` and the HTML report name the cause.
+  Upgrade note: code that reads `non_matches` after a load or merge gets `None`;
+  to keep the rows from each worker, set `individual_results_jsonl`.
 - **`evaluate_dataframe()` records rows that fail to parse or validate.** A bad
   row was skipped silently, with no entry in `errors`, no `fn`, and a message
   only with `verbose=True`, so metrics were computed over fewer documents than
@@ -136,6 +158,27 @@ Each release links to full notes on the
   `TypeError` with `document_field_comparisons=True`, so the bulk evaluator
   recorded an error and left the document out. A string gave one row per
   character. Scores and counts do not change.
+- **Comparing documents with list fields from several threads is safe.** Every
+  comparison shared one munkres solver, which kept its working matrix on
+  itself. Threads overwrote each other's matrix, which raised `IndexError` or
+  `UnsolvableMatrix`, or rarely gave a wrong score with no error. Every earlier
+  release has this. The bulk evaluator records the exception in `errors` and
+  leaves the document out of its metrics, and Strands Evals, whose
+  `run_evaluations_async()` scores in threads, reports the case as a score of 0.
+- **The same lists give the same counts on every install, and munkres is no
+  longer a dependency.** Stickler has its own assignment solver. A fresh
+  install could get munkres 3.0.0, a rewrite under the same name by a new
+  maintainer, which can pick a different one of two equally good pairings than
+  1.1.4 did. When pairings of a `List[StructuredModel]` tie on total
+  similarity, the one with more pairs meeting `match_threshold` now wins, then
+  the one where those pairs are more similar, as lists of values already did;
+  before, element order decided. Upgrade note: for such a list the score or the
+  counts can move, and so can bulk totals. The score of a dict field that holds
+  a list can move too, because its ties may now fall the other way; there
+  element order still decides. Totals that differ by less than about 2e-9 can
+  count as tied. Other lists do not change. Matching long lists that have
+  little in common is much faster
+  ([#736](https://github.com/awslabs/stickler/issues/736)).
 - **Strict clustering keeps generated error IDs separate from real groups.**
   Upgrade note: scores may decrease when a correctly classified page has a
   group ID like `ERROR_ROW_0` that previously matched an error ID (#768).
@@ -396,6 +439,14 @@ Each release links to full notes on the
   that read as `-` in a value such as `"−1250"`. A negative number in
   parentheses or after such a minus sign is also no longer rounded to 28
   digits when it is read.
+- **`NumericComparator` reads accounting parentheses with the currency outside
+  them as negative.** Upgrade note: scores of existing evaluations move for
+  these values: `"$(1,250.00)"` against `"-1250.00"` goes from 0.0 to 1.0, and
+  against `"1250.00"` from 1.0 to 0.0. `"$(1,250.00)"`, `"USD (1,250.00)"` and
+  `"(1,250.00) USD"` read as 1250.00, while `"($1,250.00)"` read as -1250.00.
+  Only a currency symbol or code may stand beside the parentheses, so
+  `"Total (12)"` and `"1,250.00 (USD)"` are still positive. So is a symbol
+  of ASCII letters only, as in `"RM(1,250.00)"`.
 
 - A warning that two objects are of different classes, or that a comparator
   cannot score one, is given only for list elements that end up paired. A list
@@ -469,15 +520,36 @@ Each release links to full notes on the
   are stored as built-in ints. Upgrade note: page-level and split accuracy
   change for a section whose `page_indices` is a one-element array holding
   page 0, which was scored as an empty section.
+- **`ErrorCaptureAtBudgetMetric` reviews the full budget when `n * budget` is
+  a whole number.** The number of fields reviewed was `int(n * budget)` on
+  floats, and the product can land just below a whole number: at budget `0.7`,
+  90 fields gave `62.99999999999999`, so 62 fields were reviewed, not 63. The
+  product is now rounded to 6 decimal places before it is floored. Upgrade
+  note: `fields_reviewed`, `errors_found`, `pct_errors_caught`,
+  `pct_errors_random` and `gain` can move by one field for budgets such as
+  `0.7`, `0.35` or `0.29` at some field counts. The default budgets (`0.1`,
+  `0.3`, `0.5`) give the same counts as before for up to a million fields.
 
 ### Documentation
 
+- Result Objects' "Gate a build" recipe counts errors on named paths, not a
+  field's f1. Bulk Evaluation adds gate, weakest-field and compare-runs
+  recipes. Ultra Quick Start adds "From an LLM JSON string", an address row
+  and which comparators ignore case. Two snippets that did not run now do,
+  and one no longer counts a pair twice
+  ([#728](https://github.com/awslabs/stickler/issues/728)).
 - A new use-case guide, Evaluating Object Detections from Robots and Cameras,
   scores per-frame lists of detected objects against ground truth
   ([#538](https://github.com/awslabs/stickler/issues/538)).
 - Confidence Metrics no longer calls an AUROC of 0.7 or more well calibrated.
   AUROC measures whether confidence ranks right answers above wrong ones, and
   the page now points to `ECEMetric`'s bins to check calibration
+  ([#491](https://github.com/awslabs/stickler/issues/491)).
+- Confidence Metrics no longer says `document_field_comparisons=True` is
+  required: `compare_with(add_confidence_metrics=True)` is enough. Rich Value
+  Pattern now says a wrapped null scores as `None` and keeps its confidence,
+  and its example `_bbox` follows the documented `[x1, y1, x2, y2]` order.
+  Confidence Evaluation no longer calls the Brier score a calibration error
   ([#491](https://github.com/awslabs/stickler/issues/491)).
 - The README gives `false` as the default `x-aws-stickler-clip-under-threshold`
   for an array of models, as the Evaluation guide does. The README said `true`
