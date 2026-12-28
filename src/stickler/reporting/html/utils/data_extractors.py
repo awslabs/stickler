@@ -85,10 +85,14 @@ class DataExtractor:
             built with `document_non_matches=False` or after `load_state()` or
             `merge_state()` brought in documents, so an empty list and no
             list mean different things and only the first one means the
-            document was clean.
+            document was clean. A bulk result that is empty because it was given
+            results without the key also reads as None.
         """
         if isinstance(results, ProcessEvaluation):
-            return results.non_matches
+            non_matches = results.non_matches
+            if not non_matches and getattr(results, "_non_matches_uncollected", False):
+                return None
+            return non_matches
         else:
             return results.get('non_matches')
     

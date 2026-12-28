@@ -14,6 +14,20 @@ Each release links to full notes on the
 
 ### Added
 
+- **`BulkStructuredModelEvaluator` accepts plain Pydantic objects.** Pass a
+  plain class as `target_schema` and ordinary instances to `update()`; they
+  score as `stickler.evaluate()` scores them. Upgrade note: plain instances
+  were recorded as errors and reported as F1 0.0. An input that is not a
+  Pydantic model or `None`, such as a dict, now raises `TypeError`, and so does
+  a plain instance of an unrelated class. Such an input was recorded as an
+  error, except a dict prediction against a `StructuredModel`, which scored as
+  all misses with no error. The docs never allowed these: the
+  [Bulk Evaluation guide](https://github.com/awslabs/stickler/blob/v1.1.0/docs/docs/Guides/Evaluation/bulk-evaluation.md?plain=1#L34)
+  accepted "any `StructuredModel` subclass" and validated inputs against it.
+  State saved by an evaluator built with `from_pydantic(Invoice)` is labelled
+  `InvoiceEval` and one built with `Invoice` is labelled `Invoice`, so the two
+  cannot be merged
+  ([#828](https://github.com/awslabs/stickler/issues/828)).
 - `ComparableField(required_match=True)` now accepts `Enum` and `Literal`
   fields, including their `Optional` forms, for labels used in list
   matching. These labels default to exact comparison at threshold 1.0
@@ -64,11 +78,34 @@ Each release links to full notes on the
   `overall`, `fields` and `documents` keys; the keys it had keep their values
   ([#728](https://github.com/awslabs/stickler/issues/728)).
 
+- **Saved results record the stickler release that scored them.** `EvalResult`
+  and `ProcessEvaluation` have `stickler_version`, and `save_metrics()` writes it
+  under `metadata`, so a difference between two saved runs can be traced to an
+  upgrade. `get_state()` carries it. It is `None` for totals whose documents
+  were scored by different releases, or added from saved `compare_with()` results
+  ([#885](https://github.com/awslabs/stickler/issues/885)).
+
 - `print_confusion_matrix` accepts `show_aggregates` to control the
   `[aggregate]` marker on rows with child field metrics (#784).
 
+- **`SticklerScorer` for MLflow GenAI evaluation**
+  ([#372](https://github.com/awslabs/stickler/issues/372)).
+  `pip install "stickler-eval[mlflow]"`, then
+  `SticklerScorer(model=Invoice)` in `mlflow.genai.evaluate` grades
+  structured output field by field: one numeric Feedback per top-level
+  field plus overall/precision/recall/f1, so each field gets its own
+  metric and `result_df` column. A prediction that fails validation
+  scores 0 on every field instead of dropping out of the means.
+  In-process only; `.register()` needs an upstream MLflow allowlist
+  change.
+
 ### Changed
 
+- HTML reports now pin `pdf.js` 3.11.174 and its worker from cdnjs with
+  SHA-512 Subresource Integrity hashes (`integrity` and `crossorigin="anonymous"`
+  on the script tag, and SRI-verified `fetch()` + blob URL for the worker) so a
+  modified CDN file fails closed
+  ([#852](https://github.com/awslabs/stickler/issues/852)).
 - **Matching a list with `required_match` fields is faster.** A pair that a
   required field vetoes is no longer scored, and each required field's
   threshold is resolved once per class. Scores, counts and pairings do not
@@ -142,6 +179,11 @@ Each release links to full notes on the
   built from `compare_with(document_non_matches=True)`, with the result's
   `doc_id` in the Document column when it has one
   ([#425](https://github.com/awslabs/stickler/issues/425)).
+- **`NumericComparator` reads an amount beside a currency abbreviation that ends
+  in a dot.** `"Rs. 1,250.00"` read as no number, so it scored 0.0 even against
+  itself, and `"Rs. 1,250"` read as 0.1250. Both now read 1250, as do `"kr."`,
+  `"S/."`, `"B/."`, `"Rp."` and the other symbols the comparator knows, before or
+  after the number.
 - **`examples/notebooks/fixtures/systemone/record_systemone.py` no longer leaks
   `TYPESAFE_API_KEY` in plaintext.** With a key set, the script now refuses to
   start unless `--url` is `https://` or a loopback host (exit code 4), never
@@ -199,9 +241,34 @@ Each release links to full notes on the
   count as tied. Other lists do not change. Matching long lists that have
   little in common is much faster
   ([#736](https://github.com/awslabs/stickler/issues/736)).
+- **Required and non-`None`-default nullable fields preserve nullability across
+  `to_json_schema()` and `to_stickler_config()`.** Upgrade note: a model rebuilt
+  from an older export rejected `None` on these fields, whereas one rebuilt from
+  a new export accepts `None`, so predictions holding `null` there now build and
+  score instead of raising (moving counts). Required nullable fields now export
+  as `Optional[...]` (and nullable nested models as `optional_structured_model`)
+  in `to_stickler_config()`, `List[Optional[...]]` preserves element
+  nullability, a required `StructuredModel` field now exports `"required": true`
+  so the rebuilt field remains required, and a required `Optional[List[Model]]`
+  warns that `"list_structured_model"` rejects `None` when rebuilt
+  ([#727](https://github.com/awslabs/stickler/issues/727)).
 - **Strict clustering keeps generated error IDs separate from real groups.**
   Upgrade note: scores may decrease when a correctly classified page has a
   group ID like `ERROR_ROW_0` that previously matched an error ID (#768).
+- **`model_from_json()` now rebuilds tuple and set defaults inside `Set`, `Dict`,
+  and `Union` annotations (such as `Set[Tuple[int, int]]`,
+  `Dict[str, Tuple[int, int]]`, and `Union[List[str], List[Tuple[int, int]]]`)
+  via `TypeAdapter`.** Upgrade note: a document that falls back on such a
+  default now scores `1.0` against an identical ground truth where it previously
+  scored `0.0` because the JSON list default stayed a `list`. For annotations
+  that name a tuple or set, `TypeAdapter.validate_python()` also applies
+  Pydantic's standard lax coercion to the default (for example `Tuple[int, int]`
+  with `["1", "2"]` becomes `(1, 2)`, and `Optional[Union[bool, Set[str]]]` with
+  `"false"` becomes `False`), while validation failures, collapsed mapping keys,
+  or coercions that introduce `bytes` fall back to the legacy tuple walker.
+  Nested set defaults (`Dict[str, Set[int]]`, `List[Set[int]]`) also serialize
+  recursively in `to_stickler_config()` and `to_json_schema()`
+  ([#714](https://github.com/awslabs/stickler/issues/714)).
 - **Packet ordering counts only documents present in the data.** Upgrade note:
   scores can decrease when a categorical `group_id` retains unused categories
   after filtering. Each absent document previously earned a perfect ordering
@@ -228,6 +295,15 @@ Each release links to full notes on the
 - `print_evaluation_results(show_aggregates=...)` now controls the
   `[aggregate]` marker on object/list rows with child fields, including plain
   text and file output ([#784](https://github.com/awslabs/stickler/issues/784)).
+- **`field_comparisons` now reports raw scores and expands nested lists and
+  objects inside `List[StructuredModel]` items the same way as at top level,
+  and reports a `None` list against a populated list per element like `[]`**
+  ([#418](https://github.com/awslabs/stickler/issues/418)). Scores and
+  confusion-matrix counts are unchanged. Upgrade note: `field_comparisons` and
+  `failures` have more rows there, with deeper keys such as `items[0].tags[1]`
+  where there was one `items[0].tags` row. The confidence, bounding-box and
+  decision metrics read these rows, so they now include values nested inside
+  list items, which they left out, and their numbers move.
 - HTML report results now include rendered image and PDF galleries in
   `sections_included`, so the report summary counts them.
 - **Extra fields on `List[StructuredModel]` elements count as false alarms in
@@ -288,6 +364,15 @@ Each release links to full notes on the
   the threshold (`0.7996 < 0.8`, not `0.800 < 0.8`). Every row with the same
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
+- `compare()` scores a tuple or set against a list, dict or model as 0.0 on a
+  field that names its comparator, as `compare_with()` already did. **Upgrade
+  note:** scores and counts can move. With `PointDistanceComparator`, the pair
+  `(1.0, 2.0)` and `[1.0, 2.0]` scored 1.0 from `compare()` and 0.0 from
+  `compare_with()`, and a `List[StructuredModel]` paired two such items as a
+  true positive whose field score was 0.0. That item is now a false discovery.
+  The same mismatch applies to a tuple or set against a dict or model. A tuple
+  against a set is unchanged ([#719](https://github.com/awslabs/stickler/issues/719)).
+
 - **`print_confusion_matrix()` shows each field's counts for a standard
   `compare_with()` result.** Every field row printed zeros, and sorting by a
   metric such as `sort_by="f1"` raised `KeyError: 'derived'`. Evaluator-format
@@ -349,6 +434,27 @@ Each release links to full notes on the
   now writes a `Decimal`, `Fraction` or numpy value set on such a field without
   validation as `model_dump_json()` does
   ([#310](https://github.com/awslabs/stickler/issues/310)).
+- **A field rebuilt from an `x-comparison` dict now gets the comparator that
+  dict names.** Upgrade note: scores move for affected rebuilt models: two
+  disjoint dicts in a `List[Dict]` go from 0.80 to 0.0, and the same date in
+  two formats from 0.0 to 1.0, as on the original. For a field with no
+  `ComparableField` runtime data, such as
+  `Field(json_schema_extra={"x-comparison": ...})`, the comparator was rebuilt
+  from a private list of six names, and every other one, including ANLS*,
+  Date, Fuzzy, BBoxIoU and Semantic, became `LevenshteinComparator` with no
+  warning. It is now resolved through the comparator registry with its
+  `comparator_config`. A name the registry does
+  not know, or a comparator that fails to build (`LLMComparator` with no
+  model, a BERT model that cannot download, a bad `comparator_config`), still
+  scores with Levenshtein but emits a `UserWarning` naming the field and the
+  reason.
+  `x-comparison` now records `comparator_explicit`, so an inferred comparator
+  no longer comes back marked as declared, and the rebuilt field gets the
+  same read-time comparator swap as the original: a forward-referenced
+  `List["Line"]` of plain models scores identical lists 1.0 with ANLS* rather
+  than 0.0 with Levenshtein. Its `clip_under_threshold` is kept as exported,
+  so it may still zero a partial score the original keeps
+  ([#432](https://github.com/awslabs/stickler/issues/432)).
 - `to_json_schema()` and `to_stickler_config()` write `required_match`, as
   `x-aws-stickler-required-match` and `"required_match"`, and
   `from_json_schema()` and `model_from_json()` read it. A round trip dropped
@@ -468,6 +574,28 @@ Each release links to full notes on the
   `"Total (12)"` and `"1,250.00 (USD)"` are still positive. So is a symbol
   of ASCII letters only, as in `"RM(1,250.00)"`.
 
+- **Two `StructuredModel`s of different classes are a false discovery.** Upgrade
+  note: scores and counts fall where a nested field or a list held a model of
+  another class, a subclass included. Such a pair scores 0.0 and counts one FD.
+  It was compared field by field, so `Pet(name="rex")` against
+  `Cat(name="rex")` was a TP at 1.0, against the rule in Classification Logic
+  that two objects of different classes are always an FD. Classes are compared
+  by identity: if you build a nested class from a schema, build it once and use
+  it for both sides. The root objects passed to `compare_with()` are still
+  compared across classes, and a nested plain model under `evaluate()` is not
+  covered yet ([#327](https://github.com/awslabs/stickler/issues/327)).
+- **A list holding plain pydantic models beside `StructuredModel`s scores the
+  same in any order.** It raised `AttributeError` or `TypeError` when a
+  `StructuredModel` came first in the ground truth. Upgrade note: a
+  `StructuredModel` pair in such a list is now scored field by field against its
+  class's `match_threshold`, as in a `List[StructuredModel]`, rather than by the
+  field's comparator, so its score and field detail can move. In a
+  `List[Union[A, B]]`, each pair is held to the `match_threshold` of its own
+  class rather than the first element's
+  ([#351](https://github.com/awslabs/stickler/issues/351)).
+- `compare_with(evaluator_format=True)` gives an empty `items` when a list of
+  `StructuredModel`s is compared with a value that is not a list. It raised for
+  a dict or a number, and listed items that were never compared for a string.
 - A warning that two objects are of different classes, or that a comparator
   cannot score one, is given only for list elements that end up paired. A list
   in an `Any` field and a bare `HungarianMatcher` also warned about pairs the
@@ -532,6 +660,12 @@ Each release links to full notes on the
   and `prediction_bboxes` maps from `compare_with()` now hold these boxes as
   built-in lists and numbers, so a run replayed from its JSONL scores them
   the same as `update()` did.
+- **The HTML report and the terminal printer no longer print "No non-matches
+  found." for a bulk run that has no records to show it.** That covers results
+  aggregated from `compare_with()` calls without `document_non_matches=True`,
+  which are now reported as having no records, and documents that raised, which
+  are now counted as not compared. `ProcessEvaluation.non_matches` is unchanged
+  ([#425](https://github.com/awslabs/stickler/issues/425)).
 - **The `DocSplitClassificationMetrics` markdown report shows a matched
   predicted section whose `section_id` is `0` or `""`.** The Section Split
   Analysis table tested the matched ID's truthiness, so such a section showed

@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
 """
-Aggregate Metrics Demo - Universal Aggregate Field Feature
+Aggregate Metrics Demo
 
-This script demonstrates the new universal aggregate field feature that automatically
-provides field-level granularity for confusion matrix analysis at every node in the
-comparison result tree.
+Every result has two sets of counts:
 
-Key Features:
-- Every node automatically includes an 'aggregate' field
-- Aggregate fields sum all primitive field metrics below that node
-- No configuration required - works out of the box
-- Provides hierarchical confusion matrix analysis
+- overall: one count per top-level field, or per item of a list
+- aggregate: one count per individual value, at every depth
+
+This script evaluates one nested record and prints both, for the document and
+for each field.
 """
 
 from typing import List, Optional
 
+import stickler
 from stickler import (
     ComparableField,
     ExactComparator,
@@ -77,55 +76,19 @@ class Customer(StructuredModel):
     pets: List[Pet] = ComparableField(weight=1.0)
 
 
-def print_aggregate_analysis(result, title):
-    """Print detailed aggregate analysis."""
-    print(f"\n{'=' * 60}")
-    print(f"{title}")
-    print(f"{'=' * 60}")
-
-    cm = result["confusion_matrix"]
-
-    # Top-level aggregate
-    print("\n🔍 TOP-LEVEL AGGREGATE (All Primitive Fields):")
-    top_agg = cm["aggregate"]
+def show(label, counts):
+    """Print one set of counts and its F1."""
     print(
-        f"   TP: {top_agg['tp']}, FD: {top_agg['fd']}, FP: {top_agg['fp']}, FA: {top_agg['fa']}, FN: {top_agg['fn']}"
+        f"   {label:18} TP={counts.tp} FD={counts.fd} FA={counts.fa} FN={counts.fn}"
+        f"  F1={counts.f1:.3f}"
     )
-    derived = top_agg.get("derived", {}) or {}
-    print(f"   Precision: {derived.get('cm_precision', 0):.3f}")
-    print(f"   Recall: {derived.get('cm_recall', 0):.3f}")
-    print(f"   F1: {derived.get('cm_f1', 0):.3f}")
-
-    # Field-level aggregates
-    print("\n📊 FIELD-LEVEL AGGREGATES:")
-
-    for field_name, field_data in cm["fields"].items():
-        if "aggregate" in field_data:
-            agg = field_data["aggregate"]
-            print(f"\n   {field_name.upper()}:")
-            print(
-                f"     TP: {agg['tp']}, FD: {agg['fd']}, FP: {agg['fp']}, FA: {agg['fa']}, FN: {agg['fn']}"
-            )
-            agg_derived = agg.get("derived", {}) or {}
-            print(f"     F1: {agg_derived.get('cm_f1', 0):.3f}")
-
-            # Show nested field aggregates if they exist
-            if "fields" in field_data:
-                for nested_name, nested_data in field_data["fields"].items():
-                    if "aggregate" in nested_data:
-                        nested_agg = nested_data["aggregate"]
-                        print(
-                            f"     └─ {nested_name}: TP={nested_agg['tp']}, FD={nested_agg['fd']}, FP={nested_agg['fp']}"
-                        )
 
 
 def demonstrate_aggregate_feature():
-    """Demonstrate the universal aggregate field feature."""
+    """Evaluate one customer and compare the two sets of counts."""
 
-    print("🚀 UNIVERSAL AGGREGATE FIELD FEATURE DEMO")
+    print("🚀 AGGREGATE METRICS DEMO")
     print("=" * 60)
-    print("This demo shows how aggregate fields automatically provide")
-    print("field-level granularity for confusion matrix analysis.")
 
     # Ground truth data
     gt_data = {
@@ -172,39 +135,25 @@ def demonstrate_aggregate_feature():
     gt_customer = Customer(**gt_data)
     pred_customer = Customer(**pred_data)
 
-    # Compare with confusion matrix and aggregate metrics
-    result = gt_customer.compare_with(pred_customer, include_confusion_matrix=True)
+    result = stickler.evaluate(gt_customer, pred_customer)
 
-    # Print detailed aggregate analysis
-    print_aggregate_analysis(result, "AGGREGATE METRICS ANALYSIS")
+    print("\n🔍 WHOLE DOCUMENT")
+    show("overall", result.overall)  # one count per top-level field or list item
+    show("aggregate", result.aggregate)  # one count per value, at every depth
 
-    # Show the structure
-    print("\n📋 STRUCTURE OVERVIEW:")
-    cm = result["confusion_matrix"]
-    print(f"   Top-level keys: {list(cm.keys())}")
-    print("   Each field has: overall, fields, aggregate")
-    print("   Aggregate = sum of all primitive fields below that node")
+    print("\n📊 AGGREGATE FOR EACH FIELD")
+    for path, field in result.fields.items():
+        show(path, field.aggregate)
 
-    # Demonstrate hierarchical access
-    print("\n🔗 HIERARCHICAL ACCESS EXAMPLES:")
-    print(f"   Total primitive TP across all fields: {cm['aggregate']['tp']}")
-    print(f"   Contact-related TP: {cm['fields']['contact']['aggregate']['tp']}")
-    print(f"   Address-related TP: {cm['fields']['address']['aggregate']['tp']}")
-    print(f"   Pet-related TP: {cm['fields']['pets']['aggregate']['tp']}")
-
-    # Show that no configuration was needed
-    print("\n✨ KEY BENEFITS:")
-    print("   ✅ No configuration required - works automatically")
-    print("   ✅ Every node has aggregate field as sibling of 'overall'")
-    print("   ✅ Hierarchical analysis at any level")
-    print("   ✅ Backward compatible - existing code unchanged")
-    print("   ✅ Includes derived metrics (precision, recall, F1)")
+    print("\n📋 HOW TO READ THIS")
+    print(
+        "   'overall' judges contact as one object. 'aggregate' counts its phone and email."
+    )
+    print(
+        "   Both pets were rejected (one wrong age puts each below match_threshold), so"
+    )
+    print("   each counts as one FD and the values inside them are not counted.")
 
 
 if __name__ == "__main__":
-    # Run the main demonstration
     demonstrate_aggregate_feature()
-
-    print("\n🎉 DEMO COMPLETE!")
-    print("The universal aggregate field feature provides automatic")
-    print("field-level granularity for confusion matrix analysis.")

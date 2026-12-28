@@ -79,7 +79,9 @@ json_dataset = [
 evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
 ```
 
-The `target_schema` argument accepts any `StructuredModel` subclass. The evaluator uses it to validate inputs and label output metrics.
+The `target_schema` argument accepts a `StructuredModel` subclass or a plain Pydantic class. For a plain class, comparators and thresholds are inferred as [`stickler.evaluate()`](../../Getting-Started/ultra-quick-start.md) infers them, and you pass your ordinary instances to `update()`.
+
+Passing anything else to `update()`, such as a dict or an instance of an unrelated class, raises `TypeError`. Against a hand-written `StructuredModel`, a plain class is unrelated when it shares no field name with it.
 
 ---
 
@@ -205,7 +207,7 @@ Each field's `f1` has its own denominator, so it does not compare across fields:
 
 ### Compare two runs
 
-Compare runs on the same documents, by error count for the reason above. Here the ground truth stands in for a second model's predictions:
+Compare runs on the same documents, by error count for the reason above. Check that `stickler_version` matches too: scores can move between releases. Here the ground truth stands in for a second model's predictions:
 
 ```python
 from stickler.utils.process_evaluation import ProcessEvaluation
@@ -234,7 +236,7 @@ vendor       errors 1 -> 0
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `target_schema` | `Type[StructuredModel]` | `None` | The StructuredModel class for validation. Required when using `update()`. |
+| `target_schema` | `Type[BaseModel]` | `None` | The `StructuredModel` or plain Pydantic class to score. Required when using `update()`. |
 | `verbose` | `bool` | `False` | Print progress information (every 1,000 documents and at completion). |
 | `document_non_matches` | `bool` | `True` | Track detailed non-match information for every failed field. |
 | `elide_errors` | `bool` | `False` | When `True`, skip documents that raise errors silently. When `False`, record the error and count a false negative. |
@@ -342,7 +344,7 @@ Save aggregate metrics to JSON for reporting or later analysis:
 evaluator.save_metrics("evaluation_metrics.json")
 ```
 
-The output file includes overall metrics, field-level metrics, processing statistics, error summaries, and evaluator configuration.
+The output file includes overall metrics, field-level metrics, processing statistics, error summaries, evaluator configuration, and the `stickler_version` that computed the scores (under `metadata`).
 
 ---
 
@@ -379,7 +381,7 @@ combined.merge_state(state2)
 final_result = combined.compute()
 ```
 
-The state does not carry non-match rows, so `non_matches` is `None` after `load_state()` or `merge_state()` brings in documents. To keep the rows from each worker, set `individual_results_jsonl`.
+The state does not carry non-match rows, so `non_matches` is `None` after `load_state()` or `merge_state()` brings in documents. To keep the rows from each worker, set `individual_results_jsonl`. `stickler_version` is kept when every worker ran the same release, and is `None` otherwise.
 
 ---
 

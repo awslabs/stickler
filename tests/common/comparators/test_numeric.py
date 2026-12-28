@@ -884,7 +884,8 @@ class TestNumericComparatorNonAsciiDigits:
 
     def test_values_without_other_script_digits_read_as_before(self):
         """A value with no digit outside ASCII reads as before, except that a
-        negative the old reading missed now reads negative."""
+        negative the old reading missed now reads negative. The dot of a currency
+        symbol, which the old reading took for a decimal point, has its own test."""
         values = [
             "(-1250)",
             " (-1250)",
@@ -893,8 +894,6 @@ class TestNumericComparatorNonAsciiDigits:
             "（内消費税 113円）",
             "請求額は1,250.50円．",
             "1250．50",
-            "Rs. 1,250",
-            "د.إ. 1,250.00",
             "Total − 1250",
             "Total: −1250",
             "−(1250)",
@@ -913,14 +912,81 @@ class TestNumericComparatorNonAsciiDigits:
             for _ in range(5000)
         ]
         assert sum(not value.isascii() for value in values) > 4000
-        negated = 0
+        negated = dotted = 0
         for value in values:
+            prepared = numeric._prepare(value)
+            if numeric._drop_currency_dots(prepared).count(".") < prepared.count("."):
+                dotted += 1
+                continue
             before, now = _reading_before_559(value), self.reads_as(value)
             if now != before:
                 assert before is not None and before > 0, repr(value)
                 assert now == -before, repr(value)
                 negated += 1
         assert 0 < negated < len(values) // 5
+        assert dotted < len(values) // 50
+
+    @pytest.mark.parametrize(
+        "value, reading",
+        [
+            ("Rs. 1,250.00", "1250.00"),
+            ("Rs. 1,250", "1250"),
+            ("Rs.1250", "1250"),
+            ("RS. 1,250.00", "1250.00"),
+            ("1,250.00 Rs.", "1250.00"),
+            ("kr. 1,250.00", "1250.00"),
+            ("1,250.50 kr.", "1250.50"),
+            ("B/. 1250.00", "1250.00"),
+            ("S/. 1,250.00", "1250.00"),  # the table has the symbol without the dot
+            ("Rp. 1,250,000", "1250000"),
+            ("Bs.S 1,250.00", "1250.00"),  # a dot inside the symbol
+            ("د.إ. 1,250.00", "1250.00"),
+            ("Total: Rs. 1,250.00", "1250.00"),
+            ("-Rs. 1,250.00", "-1250.00"),
+            ("Rs. -1,250.00", "-1250.00"),
+            ("Rs. (1,250.00)", "-1250.00"),
+            ("(Rs. 1,250.00)", "-1250.00"),
+            ("S/. (1,250.00)", "-1250.00"),  # a spelling the table does not have
+            ("(1,250.00) RS.", "-1250.00"),
+            ("Kr. (1,250.00)", "-1250.00"),
+            ("Rp. (1,250,000)", "-1250000"),
+            ("\u2212Rp. 1,250.00", "-1250.00"),
+            ("zł. (1,250.00)", "-1250.00"),  # not in ASCII
+            ("(1,250.00) Kč.", "-1250.00"),
+            ("ЛВ. (1,250.00)", "-1250.00"),
+            ("\u2212Kč. 1,250.00", "-1250.00"),
+            ("Rs.75", "75"),
+            ("Rs. .75", "0.75"),
+            ("Rs..75", "0.75"),
+            ("Rs.INR 1,250.00", "1250.00"),
+            ("Bs.S. 1,250.00", "1250.00"),
+            ("د.إ 1,250.00", "1250.00"),  # no dot at the end
+        ],
+    )
+    def test_the_dot_of_a_currency_symbol_is_not_a_decimal_point(self, value, reading):
+        assert self.reads_as(value) == Decimal(reading)
+        assert self.comparator.compare(value, value) == 1.0
+        assert self.comparator.compare(value, reading) == 1.0
+        assert self.comparator.compare(value, f"{reading}1") == 0.0
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            ".75",
+            "$.75",
+            "$ .75",
+            "Rs .75",
+            "5 kr. 50",  # between two numbers the dot may be the decimal point
+            "5Rs.50",
+            "3 x Rs. 1,250.00",
+            "Inv. 1250",
+            "Mrs. 1250",  # not the symbol "Rs."
+            "U.S. $1,250.00",
+            "Rs. ",
+        ],
+    )
+    def test_other_dots_read_as_before(self, value):
+        assert self.reads_as(value) == _reading_before_559(value)
 
     def test_bilingual_values(self):
         """An ASCII amount beside the same amount in Arabic-Indic or Persian

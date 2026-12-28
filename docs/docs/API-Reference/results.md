@@ -99,8 +99,8 @@ for row in result.failures:
 
 **Gate a build.** `matched` is a verdict on the average score, so check the fields that must be right
 yourself, by counting the errors on each path. Name each list and nested object as well as its
-leaves: a missing item counts on the list (`items`), a missing object on its own path (`billing`),
-and a wrong value inside an object inside a list item does not yet get a row in `failures`.
+leaves: a missing item counts on the list (`items`), and a missing object counts on its own path
+(`billing`).
 
 ```python
 def gate(document, must_be_right):
@@ -137,6 +137,15 @@ saved = result.model_dump_json()
 loaded = stickler.EvalResult.model_validate_json(saved)
 assert loaded.fields == result.fields
 ```
+
+A saved result records the release that scored it in `stickler_version`. Scores can move between
+releases, so when two saved results differ, check that their versions match first. On a
+`ProcessEvaluation` it is `None` when the documents were not all scored by one known release.
+
+`schema_version` is the version of the saved shape, not of the scoring. It changes only when a field
+is removed or changes meaning. Loading a result with a `schema_version` this release does not know
+raises `ValidationError`: load it with the release in its `stickler_version`, or score the documents
+again.
 
 **Load into pandas.**
 
@@ -181,9 +190,7 @@ See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) for examples and
 | `raw["field_comparisons"][0]["expected_key"]` | `result.field_comparisons[0].expected_key` |
 
 `failures` takes the place of `non_matches`, with different rows: `expected_key`, `expected_value`
-and `actual_value` instead of `field_path`, `ground_truth_value` and `prediction_value`. When a list
-item matched but an object or list nested inside it holds a wrong value, that value is only in
-`result.non_matches`.
+and `actual_value` instead of `field_path`, `ground_truth_value` and `prediction_value`.
 
 `evaluate()` takes none of the `compare_with()` options. [Which call do I use?](../Guides/Evaluation/README.md#which-call-do-i-use)
 lists what still needs `compare_with()`.

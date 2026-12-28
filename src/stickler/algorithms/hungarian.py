@@ -85,7 +85,8 @@ class HungarianMatcher:
         self.size_threshold = size_threshold
         self.normalize_values = normalize_values
         self.match_threshold = match_threshold
-        self._tie_break_threshold: Optional[float] = None
+        # One bar, or a column of them with one per element of the first list.
+        self._tie_break_threshold: Union[float, np.ndarray, None] = None
         self.is_pair_excluded = is_pair_excluded
 
     def _normalize_value(self, value: Any) -> Any:

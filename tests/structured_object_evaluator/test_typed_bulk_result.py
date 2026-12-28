@@ -198,6 +198,82 @@ def test_save_metrics_writes_the_documents(tmp_path):
     ]
 
 
+def test_saved_totals_keep_the_version_that_scored_them(tmp_path, monkeypatch):
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+    document = evaluator.update(invoice(), invoice())
+    result = evaluator.compute()
+    assert document.stickler_version == result.stickler_version == stickler.__version__
+
+    path = tmp_path / "metrics.json"
+    evaluator.save_metrics(str(path))
+    metadata = json.loads(path.read_text(encoding="utf-8"))["metadata"]
+    assert metadata["stickler_version"] == stickler.__version__
+
+    saved = result.model_dump_json()
+    monkeypatch.setattr(stickler, "__version__", "99.0.0")
+    assert ProcessEvaluation.model_validate_json(saved).stickler_version != "99.0.0"
+
+    unlabelled = json.loads(saved)
+    del unlabelled["stickler_version"]
+    assert ProcessEvaluation.model_validate(unlabelled).stickler_version is None
+
+
+def _scored_with(monkeypatch, version):
+    monkeypatch.setattr(stickler, "__version__", version)
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+    evaluator.update(invoice(), invoice())
+    return evaluator
+
+
+def test_a_state_keeps_the_version_that_scored_it(monkeypatch):
+    old = _scored_with(monkeypatch, "1.0.0").get_state()
+    new = _scored_with(monkeypatch, "2.0.0").get_state()
+
+    def version(*states, then_update=False):
+        evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+        evaluator.load_state(states[0])
+        for state in states[1:]:
+            evaluator.merge_state(state)
+        if then_update:
+            evaluator.update(invoice(), invoice())
+        return evaluator.compute().stickler_version
+
+    assert version(old) == version(old, old) == "1.0.0"
+    assert version(old, new) is version(new, old) is None
+    assert version(old, then_update=True) is None
+    assert version(new, then_update=True) == "2.0.0"
+
+    unlabelled = {k: v for k, v in new.items() if k != "stickler_version"}
+    assert version(unlabelled) is version(new, unlabelled) is None
+
+    empty = BulkStructuredModelEvaluator(target_schema=Invoice).get_state()
+    assert version(empty, old) == version(old, empty) == "1.0.0"
+
+
+def test_totals_of_saved_comparisons_name_no_version(tmp_path):
+    comparison = invoice().compare_with(invoice(), include_confusion_matrix=True)
+    assert stickler.aggregate_from_comparisons([comparison]).stickler_version is None
+
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+    evaluator.update(invoice(), invoice())
+    evaluator.update_from_comparison_result(comparison)
+    assert evaluator.compute().stickler_version is None
+    evaluator.save_metrics(str(tmp_path / "m.json"))
+    saved = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    assert saved["metadata"]["stickler_version"] is None
+
+    evaluator.reset()
+    assert evaluator.compute().stickler_version == stickler.__version__
+
+
+@pytest.mark.parametrize("model", [ProcessEvaluation, stickler.EvalResult])
+def test_an_unknown_schema_version_raises_on_load(model):
+    fields = {"overall_score": 1.0, "match_threshold": 0.7, "matched": True}
+    assert model.model_validate({**fields, "schema_version": 1})
+    with pytest.raises(ValueError, match="schema_version"):
+        model.model_validate({**fields, "schema_version": 2})
+
+
 def test_documents_are_none_unless_requested():
     evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
     evaluator.update(invoice(), invoice())

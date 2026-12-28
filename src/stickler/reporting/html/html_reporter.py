@@ -22,6 +22,14 @@ from stickler.utils.process_evaluation import ProcessEvaluation
 
 logger = logging.getLogger(__name__)
 
+# Pinned pdf.js 3.11.174 assets loaded from cdnjs with Subresource Integrity.
+PDFJS_VERSION = "3.11.174"
+PDFJS_CDN_BASE = f"https://cdnjs.cloudflare.com/ajax/libs/pdf.js/{PDFJS_VERSION}"
+PDFJS_SCRIPT_URL = f"{PDFJS_CDN_BASE}/pdf.min.js"
+PDFJS_SCRIPT_INTEGRITY = "sha512-q+4liFwdPC/bNdhUpZx6aXDx/h77yEQtn4I1slHydcbZK34nLaR3cAeYSJshoxIOq3mjEf7xJE8YWIUHMn+oCQ=="  # pragma: allowlist secret
+PDFJS_WORKER_URL = f"{PDFJS_CDN_BASE}/pdf.worker.min.js"
+PDFJS_WORKER_INTEGRITY = "sha512-BbrZ76UNZq5BhH7LL7pn9A4TKQpQeNCHOo65/akfelcIBbcVvYWOFQKPXIrykE3qZxYjmDX573oa4Ywsc7rpTw=="  # pragma: allowlist secret
+
 # A browser ends a <script> block at the first `</script`, even inside a JSON
 # string, and `json.dumps` leaves `<` as is. Escaping these as `\uXXXX` keeps
 # the JSON identical to the page's JavaScript while no document value can end
@@ -312,10 +320,22 @@ class EvaluationHTMLReporter:
                 <title>{html.escape(title)}</title>
                 <style>{css}</style>
                 <!-- PDF.js CDN -->
-                <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+                <script src="{PDFJS_SCRIPT_URL}" integrity="{PDFJS_SCRIPT_INTEGRITY}" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
                 <script>
-                    // Configure PDF.js worker
-                    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+                    // Configure PDF.js worker with Subresource Integrity verification
+                    window.__sticklerPdfWorkerReady = fetch('{PDFJS_WORKER_URL}', {{
+                        integrity: '{PDFJS_WORKER_INTEGRITY}',
+                        mode: 'cors',
+                        credentials: 'omit',
+                    }}).then(function(response) {{
+                        if (!response.ok) {{
+                            throw new Error('Failed to load PDF.js worker: ' + response.status);
+                        }}
+                        return response.text();
+                    }}).then(function(source) {{
+                        var blob = new Blob([source], {{ type: 'application/javascript' }});
+                        pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
+                    }});
                 </script>
             </head>
             <body>

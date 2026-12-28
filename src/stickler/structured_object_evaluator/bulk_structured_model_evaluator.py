@@ -25,10 +25,13 @@ from typing import (
     FrozenSet,
     List,
     Optional,
+    Set,
     Tuple,
     Type,
     Union,
 )
+
+from pydantic import BaseModel
 
 from stickler.results import (
     Counts,
@@ -141,8 +144,24 @@ def _jsonl_line(record: Dict[str, Any], default: Callable[[Any], Any] = str) -> 
         return json.dumps(_replace_non_finite(record), default=default)
 
 
+def _is_plain_model_class(cls: Any) -> bool:
+    """Whether ``cls`` is a pydantic class that is not a StructuredModel."""
+    return (
+        isinstance(cls, type)
+        and issubclass(cls, BaseModel)
+        and not issubclass(cls, StructuredModel)
+    )
+
+
 def _join_path(prefix: str, name: str) -> str:
     return f"{prefix}.{name}" if prefix else name
+
+
+def _running_version() -> str:
+    # Imported here because `stickler` imports this module first.
+    from stickler import __version__
+
+    return __version__
 
 
 def _plain_id(doc_id: Any) -> Union[str, int]:
@@ -208,7 +227,7 @@ class BulkStructuredModelEvaluator:
 
     def __init__(
         self,
-        target_schema: Optional[Type[StructuredModel]] = None,
+        target_schema: Optional[Type[BaseModel]] = None,
         verbose: bool = False,
         document_non_matches: bool = True,
         elide_errors: bool = False,
@@ -221,7 +240,8 @@ class BulkStructuredModelEvaluator:
         Initialize the stateful bulk evaluator.
 
         Args:
-            target_schema: Optional StructuredModel class for validation and processing.
+            target_schema: Optional StructuredModel class, or a plain pydantic class, whose
+                comparators are then inferred as ``stickler.evaluate()`` infers them.
                 Required for update() and evaluate_dataframe(). Not required when using
                 update_from_comparison_result() with pre-computed results.
             verbose: Whether to print detailed progress information
@@ -247,6 +267,16 @@ class BulkStructuredModelEvaluator:
                 "Pass either `accumulators` or `confidence_metrics`, not both."
             )
 
+        self._schema_name = target_schema.__name__ if target_schema else "unknown"
+        # The class the caller's own objects belong to, when it is a plain one.
+        self._source_class: Optional[Type[BaseModel]] = None
+        if _is_plain_model_class(target_schema):
+            self._source_class = target_schema
+            # Imported here: stickler.auto imports this package.
+            from stickler.auto import eval_for
+
+            self._source_spec = eval_for(target_schema)
+            target_schema = self._source_spec.eval_model
         self.target_schema = target_schema
         self.verbose = verbose
         self.document_non_matches = document_non_matches
@@ -293,8 +323,6 @@ class BulkStructuredModelEvaluator:
 
         # Initialize state
         self.reset()
-
-        self._schema_name = target_schema.__name__ if target_schema else "unknown"
 
         if self.verbose:
             print(f"Initialized BulkStructuredModelEvaluator for {self._schema_name}")
@@ -343,10 +371,15 @@ class BulkStructuredModelEvaluator:
         self._field_score_sums: Dict[str, float] = defaultdict(float)
         self._field_score_counts: Dict[str, int] = defaultdict(int)
 
-        # Non-match tracking (when document_non_matches=True). None once
-        # load_state() or merge_state() brings in documents: get_state() does
-        # not carry the rows, so a list would read as "no failures".
+        # State snapshots omit rows; loading documents makes the rows unavailable.
         self._non_matches: Optional[List[Dict[str, Any]]] = []
+        # Set once a comparison result carries no `non_matches` key, so an empty
+        # list no longer means that every field matched (#425)
+        self._non_matches_uncollected = False
+
+        # The release that scored each document so far: one item when they agree,
+        # and None for a document whose release is unknown.
+        self._scored_by: Set[Optional[str]] = set()
 
         # One compact row per document, built into DocumentSummary by compute():
         # the models would cost about 1.5 KB each over a run of any length.
@@ -377,10 +410,92 @@ class BulkStructuredModelEvaluator:
         if self.verbose:
             print("Reset evaluator state")
 
+    def _check_input(self, name: str, value: Any) -> None:
+        """Raise for an input no document could be scored from.
+
+        A caller's mistake, unlike a document that fails to compare, would
+        otherwise be recorded for every document and read as a score of 0.0.
+        ``None`` is a missing document, not a mistake.
+        """
+        if value is None or hasattr(value, "compare_with"):
+            return
+        if not isinstance(value, BaseModel):
+            raise TypeError(
+                f"{name} must be a pydantic model instance, got "
+                f"{type(value).__name__}. Build one first, for example with "
+                f"{self._schema_name if self.target_schema else 'YourModel'}"
+                f".model_validate(data)."
+            )
+        if self.target_schema is None:
+            raise TypeError(
+                f"{name} is a plain pydantic {type(value).__name__}, which needs a "
+                f"schema to be scored. Pass "
+                f"BulkStructuredModelEvaluator(target_schema={type(value).__name__})."
+            )
+
+    def _check_related(self, gt_model: Any, pred_model: Any) -> None:
+        """Raise unless plain inputs are of related classes, as evaluate() does.
+
+        An unrelated class, such as a wrapper passed instead of its payload,
+        would load into a schema of optional fields as a blank document. A
+        ``from_pydantic()`` schema knows the class it mirrors. A hand-written one
+        does not, so there a class is unrelated if it shares no field name.
+        """
+        inputs = [
+            (name, type(value), value.model_extra or {})
+            for name, value in (("gt_model", gt_model), ("pred_model", pred_model))
+            if _is_plain_model_class(type(value))
+        ]
+        if not inputs:
+            return
+        source_ref = getattr(self.target_schema, "_source_ref", None)
+        expected = self._source_class or (source_ref and source_ref())
+        if expected is None:
+            declared = self.target_schema.model_fields.keys() - {"extra_fields"}
+            for name, cls, extra in inputs:
+                if declared.isdisjoint([*cls.model_fields, *extra]):
+                    raise TypeError(
+                        f"{name} is a {cls.__name__}, which has no field in common "
+                        f"with {self._schema_name}. Pass the object that holds the "
+                        f"fields to compare."
+                    )
+            expected = inputs[0][1]
+        for name, cls, _ in inputs:
+            if not (issubclass(cls, expected) or issubclass(expected, cls)):
+                raise TypeError(
+                    f"{name} is a {cls.__name__}, which is not related to "
+                    f"{expected.__name__}. Pass instances of the same (or a "
+                    f"related) pydantic model."
+                )
+
+    def _to_structured(self, value: Any) -> Any:
+        """Convert a plain pydantic instance to ``target_schema``.
+
+        As ``evaluate()`` does, so the two score a document alike.
+        """
+        if value is None or hasattr(value, "compare_with"):
+            return value
+        if self._source_class is not None:
+            return self._source_spec._to_eval_model(value)
+        from stickler.auto.facade import _dump, _keep_structured_models
+
+        # Written and read by field name: either class may declare aliases, and
+        # a key read by the wrong one leaves its field blank.
+        dumped = _dump(value)
+        model = self.target_schema._from_rich_json(
+            _keep_structured_models(value, dumped, type(value)),
+            lambda data: self.target_schema.model_validate(
+                data, by_alias=False, by_name=True
+            ),
+        )
+        # Reported as `prediction_raw`, which stays plain JSON.
+        object.__setattr__(model, "__stickler_raw_json__", dumped)
+        return model
+
     def update(
         self,
-        gt_model: StructuredModel,
-        pred_model: StructuredModel,
+        gt_model: BaseModel,
+        pred_model: BaseModel,
         doc_id: Optional[Union[str, int]] = None,
     ) -> Optional["EvalResult"]:
         """
@@ -390,20 +505,31 @@ class BulkStructuredModelEvaluator:
         to JSONL, then delegates accumulation to update_from_comparison_result().
 
         Args:
-            gt_model: Ground truth StructuredModel instance
-            pred_model: Predicted StructuredModel instance
+            gt_model: Ground truth instance, a StructuredModel or a plain pydantic model
+            pred_model: Predicted instance, a StructuredModel or a plain pydantic model
             doc_id: Optional document identifier for error tracking
 
         Returns:
             The document's ``EvalResult``, as ``stickler.evaluate()`` returns it.
             ``None`` when the document raised or was rejected: see
             ``ProcessEvaluation.errors``.
+
+        Raises:
+            TypeError: If either input is not a pydantic model (or ``None``), is a
+                plain one and the evaluator has no ``target_schema``, or is a plain
+                one of a class unrelated to the schema or to the other input's.
         """
+        self._check_input("gt_model", gt_model)
+        self._check_input("pred_model", pred_model)
+        self._check_related(gt_model, pred_model)
         given_doc_id = doc_id
         if doc_id is None:
             doc_id = f"doc_{self._processed_count}"
+        self._scored_by.add(_running_version())
 
         try:
+            gt_model = self._to_structured(gt_model)
+            pred_model = self._to_structured(pred_model)
             comparison_result = gt_model.compare_with(
                 pred_model,
                 include_confusion_matrix=True,
@@ -498,6 +624,8 @@ class BulkStructuredModelEvaluator:
                 ``doc_id``) is recorded as that accumulator's error and counted
                 nowhere else.
         """
+        # A comparison may be saved by one release and added up by another.
+        self._scored_by.add(None)
         self._accumulate_result(comparison_result, doc_id)
 
     def _accumulate_result(
@@ -535,15 +663,14 @@ class BulkStructuredModelEvaluator:
 
         try:
             # Collect non-matches if enabled and present
-            if (
-                self.document_non_matches
-                and self._non_matches is not None
-                and "non_matches" in comparison_result
-            ):
-                for non_match in comparison_result["non_matches"]:
-                    non_match_with_doc = non_match.copy()
-                    non_match_with_doc["doc_id"] = doc_id
-                    self._non_matches.append(non_match_with_doc)
+            if self.document_non_matches:
+                if "non_matches" in comparison_result and self._non_matches is not None:
+                    for non_match in comparison_result["non_matches"]:
+                        non_match_with_doc = non_match.copy()
+                        non_match_with_doc["doc_id"] = doc_id
+                        self._non_matches.append(non_match_with_doc)
+                elif "non_matches" not in comparison_result:
+                    self._non_matches_uncollected = True
 
             cm_result = comparison_result["confusion_matrix"]
             self._accumulate_confusion_matrix(cm_result)
@@ -611,7 +738,7 @@ class BulkStructuredModelEvaluator:
             print(f"Error processing document {doc_id}: {str(exc)}")
 
     def update_batch(
-        self, batch_data: List[Tuple[StructuredModel, StructuredModel, Optional[str]]]
+        self, batch_data: List[Tuple[BaseModel, BaseModel, Optional[str]]]
     ) -> None:
         """
         Process multiple document pairs efficiently in a batch.
@@ -621,6 +748,10 @@ class BulkStructuredModelEvaluator:
 
         Args:
             batch_data: List of tuples containing (gt_model, pred_model, doc_id)
+
+        Raises:
+            TypeError: As :meth:`update` does, at the first pair it rejects. The
+                pairs before it stay counted, and those after it are not scored.
         """
         batch_start = self._processed_count
 
@@ -883,7 +1014,8 @@ class BulkStructuredModelEvaluator:
             dict(self._accumulator_errors) if self._accumulator_errors else None
         )
 
-        return ProcessEvaluation(
+        result = ProcessEvaluation(
+            stickler_version=self._stickler_version(),
             document_count=self._processed_count,
             weighted_overall_score=overall_metrics["weighted_overall_score"],
             overall=counts_from_metrics(overall_metrics),
@@ -917,6 +1049,8 @@ class BulkStructuredModelEvaluator:
             accumulator_metrics=accumulator_metrics or None,
             accumulator_errors=accumulator_errors,
         )
+        result._non_matches_uncollected = self._non_matches_uncollected
+        return result
 
     def save_metrics(self, filepath: str) -> None:
         """
@@ -958,6 +1092,7 @@ class BulkStructuredModelEvaluator:
             "errors": process_eval.errors,
             "metadata": {
                 "saved_at": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()),
+                "stickler_version": process_eval.stickler_version,
                 "evaluator_config": {
                     "verbose": self.verbose,
                     "document_non_matches": self.document_non_matches,
@@ -1129,6 +1264,7 @@ class BulkStructuredModelEvaluator:
                 },
             },
             "errors": list(self._errors),
+            "stickler_version": self._stickler_version(),
             "processed_count": self._processed_count,
             "rejected_count": self._rejected_count,
             "start_time": self._start_time,
@@ -1148,6 +1284,12 @@ class BulkStructuredModelEvaluator:
             "target_schema": self._schema_name,
             "elide_errors": self.elide_errors,
         }
+
+    def _stickler_version(self) -> Optional[str]:
+        """The release that scored every document, or None if not known or not one."""
+        if not self._scored_by:
+            return _running_version()
+        return next(iter(self._scored_by)) if len(self._scored_by) == 1 else None
 
     @staticmethod
     def _brings_documents(state: Dict[str, Any]) -> bool:
@@ -1271,6 +1413,10 @@ class BulkStructuredModelEvaluator:
         self._field_score_counts = defaultdict(int, state.get("field_score_counts", {}))
         self._documents = documents
         self._non_matches = None if self._brings_documents(state) else []
+        # .get(): a state saved without a release has an unknown one.
+        self._scored_by = (
+            {state.get("stickler_version")} if self._brings_documents(state) else set()
+        )
 
         if self.verbose:
             print(f"Loaded state: {self._processed_count} documents processed")
@@ -1326,6 +1472,7 @@ class BulkStructuredModelEvaluator:
         self._documents += documents
         if self._brings_documents(other_state):
             self._non_matches = None
+            self._scored_by.add(other_state.get("stickler_version"))
 
         if self.verbose:
             print(
@@ -1360,8 +1507,10 @@ class BulkStructuredModelEvaluator:
                 pred_data = json.loads(row["predicted"])
 
                 # Create StructuredModel instances
-                gt_model = self.target_schema(**gt_data)
-                pred_model = self.target_schema(**pred_data)
+                # The caller's class, whose aliases and validators the rows follow.
+                row_class = self._source_class or self.target_schema
+                gt_model = row_class(**gt_data)
+                pred_model = row_class(**pred_data)
 
                 # Process using stateful update
                 self.update(gt_model, pred_model, doc_id)
