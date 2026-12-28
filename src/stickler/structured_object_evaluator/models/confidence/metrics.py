@@ -269,7 +269,11 @@ class ErrorCaptureAtBudgetMetric(ConfidenceMetric):
             # budget at small n, so we compare gain against k/n rather
             # than the requested budget to avoid spurious "10x gain"
             # numbers when n=1 and budget=0.1.
-            k = min(n, max(1, int(n * budget)))
+            # Round n * budget to 6 decimal places before flooring: the
+            # float product can land just below a whole number
+            # (90 * 0.7 == 62.99999999999999, 90 * (1 / 3) ==
+            # 29.999999999999996), and int() would then drop a field.
+            k = min(n, max(1, int(round(n * budget, 6))))
             reviewed_fraction = k / n
             errors_found: int | float = sum(
                 1 for p in sorted_pairs[:k] if not p.is_match
