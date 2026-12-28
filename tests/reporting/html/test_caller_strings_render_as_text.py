@@ -94,7 +94,7 @@ def test_caller_strings_render_as_text(
         individual_results_jsonl_path=str(jsonl) if with_document_data else None,
     )
     assert result.success
-    page = out.read_text()
+    page = out.read_text(encoding="utf-8")
 
     parser = _InjectedMarkup()
     parser.feed(page)
