@@ -173,6 +173,12 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`EvaluationHTMLReporter.generate_report()` accepts an `EvalResult`.**
+  Passing the result of `stickler.evaluate()` failed with `'EvalResult' object
+  has no attribute 'get'`. The report now lists the same non-matches as one
+  built from `compare_with(document_non_matches=True)`, with the result's
+  `doc_id` in the Document column when it has one
+  ([#425](https://github.com/awslabs/stickler/issues/425)).
 - **Three deprecation warnings no longer promise removal "in 0.5.0".** The
   `process_confidence` argument, the `{"value", "confidence"}` rich-value shape
   and the `auroc_confidence_metric` result key still work. Their warnings now say

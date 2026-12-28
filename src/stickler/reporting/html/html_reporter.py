@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from stickler.auto.facade import EvalResult
 from stickler.reporting.html.report_config import ReportConfig, ReportResult
 from stickler.reporting.html.section_generator import SectionGenerator
 from stickler.reporting.html.utils.data_extractors import DataExtractor
@@ -82,7 +83,7 @@ class EvaluationHTMLReporter:
 
     def generate_report(
         self,
-        evaluation_results: Union[Dict[str, Any], ProcessEvaluation],
+        evaluation_results: Union[Dict[str, Any], EvalResult, ProcessEvaluation],
         output_path: str,
         config: Optional[ReportConfig] = None,
         document_files: Optional[Dict[str, str]] = None,
@@ -94,7 +95,8 @@ class EvaluationHTMLReporter:
         Generate HTML report from evaluation results.
         
         Args:
-            evaluation_results: Results from evaluator (individual or bulk)
+            evaluation_results: An ``EvalResult`` from ``evaluate()``, a
+                ``compare_with()`` dict, or a bulk ``ProcessEvaluation``
             output_path: Path where HTML report will be saved
             config: Report configuration options
             document_files: Dictionary mapping document IDs to file paths
@@ -108,6 +110,19 @@ class EvaluationHTMLReporter:
         config = config or ReportConfig()
         
         try:
+            if isinstance(evaluation_results, EvalResult):
+                # `raw` has no non-match records; `EvalResult` computes them on
+                # request, so `raw` alone would leave out the failed fields (#425).
+                # That request is a second comparison, so skip it when unused.
+                results = dict(evaluation_results.raw)
+                if config.include_non_matches:
+                    non_matches = evaluation_results.non_matches
+                    doc_id = evaluation_results.doc_id
+                    if doc_id is not None:
+                        non_matches = [{**row, "doc_id": doc_id} for row in non_matches]
+                    results["non_matches"] = non_matches
+                evaluation_results = results
+
             # Determine if this is bulk or individual results
             is_bulk = isinstance(evaluation_results, ProcessEvaluation)
             

@@ -417,7 +417,7 @@ It supports color output, visual progress bars, field filtering with regex patte
 
 ## HTML Reports
 
-Stickler includes an `EvaluationHTMLReporter` that generates interactive HTML reports from evaluation results. The reporter supports both `ProcessEvaluation` objects from `BulkStructuredModelEvaluator` and individual comparison results.
+Stickler includes an `EvaluationHTMLReporter` that generates interactive HTML reports from evaluation results. The reporter supports `ProcessEvaluation` objects from `BulkStructuredModelEvaluator`, an `EvalResult` from `stickler.evaluate()`, and individual comparison results.
 
 ```python
 from stickler.reporting.html.html_reporter import EvaluationHTMLReporter
@@ -430,7 +430,7 @@ reporter.generate_report(
 )
 ```
 
-The reporter accepts `ProcessEvaluation` objects from bulk evaluation, individual comparison result dictionaries, optional document file mappings for linking source documents, a `model_schema` parameter that shows each field's threshold beside its F1 score, and a path to a JSONL file of individual results for per-document drill-down.
+The reporter accepts `ProcessEvaluation` objects from bulk evaluation, an `EvalResult` for one document (not one loaded from JSON, which has no comparison to report), individual comparison result dictionaries, optional document file mappings for linking source documents, a `model_schema` parameter that shows each field's threshold beside its F1 score, and a path to a JSONL file of individual results for per-document drill-down.
 
 The threshold shown is the similarity one value needs to count as a match, not a target for F1. For a `List[StructuredModel]` field it is the element class's `match_threshold`.
 
