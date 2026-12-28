@@ -150,7 +150,7 @@ Confidence metrics work through the JSONL serialization path. When predictions a
 2. Later aggregate those results via `update_from_comparison_result()`
 3. Get identical confidence metrics as the direct `update()` path
 
-See [Bulk Evaluation: Map/Reduce](bulk-evaluation.md#mapreduce-single-doc-compare-bulk-aggregate) for the full pattern.
+See [Map/Reduce Evaluation](../../Advanced/map-reduce-evaluation.md) for the full pattern.
 
 ## Silencing the legacy AUROC deprecation warning
 

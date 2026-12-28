@@ -170,7 +170,7 @@ decide it for you:
 ## Contrast: phone numbers
 
 Stickler *does* normalize phone numbers, via
-[`PhoneComparator`](README.md), because
+[`PhoneComparator`](README.md#phonecomparator), because
 [libphonenumber](https://github.com/google/libphonenumber) encodes every
 country's rules in 450 KB with no dependencies. `"206-555-0100"`,
 `"(206) 555-0100"` and `"+1-206-555-0100"` all compare equal.

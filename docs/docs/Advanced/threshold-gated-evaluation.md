@@ -1,8 +1,8 @@
 ---
-title: How Below-Threshold Pairs Are Classified
+title: Threshold-Gated Evaluation
 ---
 
-# How Below-Threshold Pairs Are Classified
+# Threshold-Gated Evaluation
 
 When comparing `List[StructuredModel]` fields, Stickler only performs detailed nested-field analysis on object pairs whose overall similarity meets a configurable threshold. Pairs that fall below the threshold are classified as False Discovery (FD) and treated as atomic units -- no field-by-field breakdown is generated for them.
 
@@ -37,25 +37,7 @@ For each matched pair, compare the similarity score against `StructuredModel.mat
 - **similarity >= threshold** -- **TP**: recurse into nested fields
 - **similarity < threshold** -- **FD**: stop recursion, treat as atomic
 
-!!! warning "Do not set a list field's `threshold` to `0.0`"
-    The comparison is `>=`, so a threshold of `0.0` is satisfied by *every*
-    score including `0.0` itself. Every pair the algorithm assigns becomes a
-    true positive, and a wholly wrong prediction reports perfect metrics:
-
-    ```python
-    class Doc(StructuredModel):
-        tags: List[str] = ComparableField(comparator=ExactComparator(), threshold=0.0)
-
-    Doc(tags=["X"]).compare_with(Doc(tags=["A"]), include_confusion_matrix=True)
-    # tp=1, fa=0, fn=0 -- recall, precision, F1 and accuracy all 1.000
-    ```
-
-    Use a small positive threshold instead if the intent is "accept weak
-    matches." `0.0` means "accept everything," which is rarely what a
-    threshold is for. Note that Stickler uses `match_threshold=0.0`
-    internally as a deliberate capture-all sentinel when it needs every pair
-    for scoring, and reclassifies those pairs itself rather than reading
-    their `tp`.
+`ComparableField(threshold=0.0)` on a primitive list accepts every pair, and Stickler warns. On a `List[StructuredModel]` it raises `ValueError`. See [The Zero-Threshold Trap](../Getting-Started/thresholds-and-metrics.md#the-zero-threshold-trap).
 
 ### 3. Unmatched Items
 
@@ -179,20 +161,6 @@ only leaf in `non_matches`. That list documents each rejected pair once at
 object level, as it would an FN or FA; `field_comparisons` uses the same
 boundary. Neither report expands a rejected or unmatched object into leaves.
 
-## Delegation Pattern
-
-Under the hood, comparison logic is distributed across specialized components:
-
-| Component | Responsibility |
-|-----------|---------------|
-| **ComparisonEngine** | Orchestrates the single-traversal comparison; manages score percolation |
-| **ComparisonDispatcher** | Routes each field to the correct comparator based on type and null state |
-| **FieldComparator** | Handles primitives and single nested `StructuredModel` fields |
-| **PrimitiveListComparator** | Handles `List[str]`, `List[int]`, etc. via Hungarian matching |
-| **StructuredListComparator** | Handles `List[StructuredModel]` with threshold-gated recursion |
-
-The dispatcher uses pattern matching on null states for early exits, then routes non-null values by type to the appropriate comparator.
-
 ## Score Aggregation
 
 Scores percolate upward from leaf fields to the top-level result using weighted averaging:
@@ -219,7 +187,7 @@ For the raw object similarity used by Hungarian matching, fields absent on both 
 
 **Different thresholds per model** -- Each `StructuredModel` subclass can define its own `match_threshold`. A `Product` with `match_threshold = 0.8` and an `Address` with `match_threshold = 0.6` are each evaluated independently.
 
-**Nested lists** -- When a `StructuredModel` contains another `List[StructuredModel]`, the same threshold-gating applies recursively at each nesting level, using the inner model's `match_threshold`.
+**A list inside a list item** -- When a `StructuredModel` contains another `List[StructuredModel]`, the same threshold-gating applies recursively at each nesting level, using the inner model's `match_threshold`.
 
 ## See Also
 

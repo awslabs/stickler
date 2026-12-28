@@ -164,7 +164,9 @@ def ComparableField(
                   partner is a false negative or a false alarm, never a false
                   discovery. A field that is null on one side fails, null on
                   both passes.
-                  Only primitive fields may be required.
+                  Supported fields are str, int, float, bool, Enum and Literal,
+                  including their Optional forms. Required Enum and Literal
+                  fields default to ExactComparator at 1.0.
         alias: Pydantic field alias for serialization (default: None)
         description: Field description for documentation (default: None)
         examples: Example values for the field (default: None)

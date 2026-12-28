@@ -10,6 +10,7 @@ from stickler.results import (
     _Rates,
     build_field_metrics,
     counts_from_metrics,
+    merge_paths,
     render_bulk,
 )
 from stickler.utils.markdown_util import MarkdownUtil
@@ -83,11 +84,36 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
             self.overall = counts_from_metrics(metrics)
         if "weighted_overall_score" not in given:
             score = metrics.get("weighted_overall_score")
-            if isinstance(score, (int, float)):
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
                 self.weighted_overall_score = float(score)
         if "fields" not in given and self.field_metrics:
             self.fields = build_field_metrics(self.field_metrics, self.field_metrics)
         return self
+
+    def model_copy(
+        self,
+        *,
+        update: Optional[Dict[str, Any]] = None,
+        deep: bool = False,
+    ) -> "ProcessEvaluation":
+        copy = super().model_copy(update=update, deep=deep)
+        if not update:
+            return copy
+        if "metrics" in update:
+            metrics = copy.metrics or {}
+            if "overall" not in update:
+                copy.overall = counts_from_metrics(metrics)
+            if "weighted_overall_score" not in update:
+                score = metrics.get("weighted_overall_score")
+                copy.weighted_overall_score = (
+                    float(score)
+                    if isinstance(score, (int, float)) and not isinstance(score, bool)
+                    else 0.0
+                )
+        if "field_metrics" in update and "fields" not in update:
+            entries = copy.field_metrics or {}
+            copy.fields = build_field_metrics(merge_paths(self.fields, entries), entries)
+        return copy
 
     if TYPE_CHECKING:
 

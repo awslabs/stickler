@@ -28,7 +28,10 @@ Each release links to full notes on the
   `InvoiceEval` and one built with `Invoice` is labelled `Invoice`, so the two
   cannot be merged
   ([#828](https://github.com/awslabs/stickler/issues/828)).
-
+- `ComparableField(required_match=True)` now accepts `Enum` and `Literal`
+  fields, including their `Optional` forms, for labels used in list
+  matching. These labels default to exact comparison at threshold 1.0
+  ([#682](https://github.com/awslabs/stickler/issues/682)).
 - **A union field round-trips through JSON Schema.** `to_json_schema()` writes
   `Union[int, str]` as `"type": ["integer", "string"]` and a union with a
   mapping or list arm as `anyOf`, on its own and as a list element at any
@@ -62,7 +65,9 @@ Each release links to full notes on the
   a `ProcessEvaluation` with `overall`, `fields`, `weighted_overall_score`,
   `precision`, `recall`, `f1` and `accuracy`, and `result["billing.city"]`
   lookup. `update()` returns the document's `EvalResult` instead of `None`, and
-  `keep_documents=True` keeps a summary of every document. `print(result)` now
+  `keep_documents=True` keeps a summary of every document. `get_state()` and
+  `save_metrics()` now always carry a `"documents"` key (`None` unless
+  `keep_documents=True`). `print(result)` now
   shows a report. `metrics`, `field_metrics` and the other attributes keep their
   values. `BulkStructuredModelEvaluator`, `FieldMetrics` and `DocumentSummary`
   are exported from `stickler`
@@ -132,11 +137,40 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`evaluate_dataframe()` records rows that fail to parse or validate.** A bad
+  row was skipped silently, with no entry in `errors`, no `fn`, and a message
+  only with `verbose=True`, so metrics were computed over fewer documents than
+  the frame held. Failed rows are now recorded as document failures the same way
+  `update()` records them
+  ([#851](https://github.com/awslabs/stickler/issues/851)). Upgrade note: a
+  frame with bad rows now reports a higher `fn` and lower recall and F1; pass
+  `elide_errors=True` to keep the old counts.
 - **An `Any` field holding an empty list against a value that is not a list is
   one `field_comparisons` row, `not comparable`.** A number or a boolean raised
   `TypeError` with `document_field_comparisons=True`, so the bulk evaluator
   recorded an error and left the document out. A string gave one row per
   character. Scores and counts do not change.
+- **Comparing documents with list fields from several threads is safe.** Every
+  comparison shared one munkres solver, which kept its working matrix on
+  itself. Threads overwrote each other's matrix, which raised `IndexError` or
+  `UnsolvableMatrix`, or rarely gave a wrong score with no error. Every earlier
+  release has this. The bulk evaluator records the exception in `errors` and
+  leaves the document out of its metrics, and Strands Evals, whose
+  `run_evaluations_async()` scores in threads, reports the case as a score of 0.
+- **The same lists give the same counts on every install, and munkres is no
+  longer a dependency.** Stickler has its own assignment solver. A fresh
+  install could get munkres 3.0.0, a rewrite under the same name by a new
+  maintainer, which can pick a different one of two equally good pairings than
+  1.1.4 did. When pairings of a `List[StructuredModel]` tie on total
+  similarity, the one with more pairs meeting `match_threshold` now wins, then
+  the one where those pairs are more similar, as lists of values already did;
+  before, element order decided. Upgrade note: for such a list the score or the
+  counts can move, and so can bulk totals. The score of a dict field that holds
+  a list can move too, because its ties may now fall the other way; there
+  element order still decides. Totals that differ by less than about 2e-9 can
+  count as tied. Other lists do not change. Matching long lists that have
+  little in common is much faster
+  ([#736](https://github.com/awslabs/stickler/issues/736)).
 - **Strict clustering keeps generated error IDs separate from real groups.**
   Upgrade note: scores may decrease when a correctly classified page has a
   group ID like `ERROR_ROW_0` that previously matched an error ID (#768).
@@ -389,6 +423,14 @@ Each release links to full notes on the
   exactly a number in scientific notation, with an exponent of at most five
   digits, now reads as that number. This includes strings: `"1.5e3"` reads
   1500, where it read 1.53.
+- **`NumericComparator` reads a minus sign such as U+2212 in a number in
+  scientific notation.** Upgrade note: scores move for these values:
+  `"−1.5E+3"` against `"-1500"` goes from 0.0 to 1.0, and against `"-1.53"`
+  from 1.0 to 0.0. `"−1.5E+3"` read as -1.53 and `"1.5E−3"` as 1.53. Either
+  sign of a number in scientific notation may now be one of the minus signs
+  that read as `-` in a value such as `"−1250"`. A negative number in
+  parentheses or after such a minus sign is also no longer rounded to 28
+  digits when it is read.
 
 - A warning that two objects are of different classes, or that a comparator
   cannot score one, is given only for list elements that end up paired. A list
@@ -441,6 +483,19 @@ Each release links to full notes on the
   `[(1, 2)]` vs `[(2, 1)]` scores `0.0` (an FD), equal sets score `1.0`, and a
   tuple scores `0.0` against a set or a string element
   ([#717](https://github.com/awslabs/stickler/issues/717)).
+- **`BBoxIoUComparator` reads boxes held in NumPy.** A flat box
+  `[x1, y1, x2, y2]` whose coordinates were NumPy scalars (`np.int64`,
+  `np.float32`, for example from `list(array)`), a box passed as a NumPy
+  array, or a two-point box whose points were NumPy arrays, scored 0.0 even
+  against an identical box, so a correct detection
+  counted as a miss in `bbox_metrics`. Flat coordinates are now any
+  `numbers.Real` and an array is read with `tolist()`, as
+  `PointDistanceComparator` does. A coordinate too large for a float, such as
+  `10**400`, scores 0.0 instead of raising `OverflowError`. Upgrade note:
+  scores and `mean_ap` rise for boxes given this way. The `ground_truth_bboxes`
+  and `prediction_bboxes` maps from `compare_with()` now hold these boxes as
+  built-in lists and numbers, so a run replayed from its JSONL scores them
+  the same as `update()` did.
 
 ### Documentation
 

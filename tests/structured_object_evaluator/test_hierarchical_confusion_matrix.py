@@ -17,8 +17,6 @@ Level 4: AttributeProperty (in Optional[List[AttributeProperty]])
 
 from typing import List, Optional
 
-import pytest
-
 from stickler.comparators.exact import ExactComparator
 from stickler.comparators.levenshtein import LevenshteinComparator
 from stickler.structured_object_evaluator.models.comparable_field import ComparableField
@@ -315,19 +313,3 @@ class TestHierarchicalConfusionMatrix:
         # Products should be TN (both empty)
         products_overall = cm["fields"]["products"]["overall"]
         assert products_overall["tn"] == 1, "Empty lists should result in TN"
-
-    @pytest.mark.skip(
-        reason="Will be implemented after hierarchical structure is working"
-    )
-    def test_aggregation_mathematics(self):
-        """Test that aggregate counts are mathematically correct (sum of all descendants)"""
-        # This test will be enabled once the hierarchical structure is implemented
-        pass
-
-    @pytest.mark.skip(
-        reason="Will be implemented after hierarchical structure is working"
-    )
-    def test_missing_vs_present_aggregation(self):
-        """Test aggregation when one side has data and other doesn't"""
-        # This test will be enabled once the hierarchical structure is implemented
-        pass

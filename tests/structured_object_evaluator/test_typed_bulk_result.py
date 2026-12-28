@@ -4,10 +4,12 @@ Regenerate the schema snapshot after an intended change:
     python tests/structured_object_evaluator/test_typed_bulk_result.py
 """
 
+import gc
 import json
 import re
 import subprocess
 import sys
+import weakref
 from pathlib import Path
 from typing import List, Optional
 
@@ -341,6 +343,165 @@ def test_bulk_guide_examples_print_what_the_guide_shows(tmp_path):
         cwd=tmp_path,
     )
     assert done.stdout.rstrip() == shown, done.stderr
+
+
+# --- follow-ups --------------------------------------------------------------
+
+
+def test_specs_cache_uses_weak_keys_and_clears_on_reset():
+    def _update_with_dynamic_schema(ev: BulkStructuredModelEvaluator):
+        schema = {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+        }
+        dyn_cls = StructuredModel.from_json_schema(schema)
+        ev.update(dyn_cls(name="a"), dyn_cls(name="a"))
+        return weakref.ref(dyn_cls)
+
+    evaluator = BulkStructuredModelEvaluator(target_schema=None)
+    ref = _update_with_dynamic_schema(evaluator)
+    assert len(evaluator._specs) == 1
+
+    evaluator.reset()
+    assert len(evaluator._specs) == 0
+
+    ref = _update_with_dynamic_schema(evaluator)
+    assert len(evaluator._specs) == 1
+    gc.collect()
+    assert ref() is None
+    assert len(evaluator._specs) == 0
+
+
+def test_bulk_evaluator_pickles_through_joblib_workers():
+    from joblib import Parallel, delayed
+
+    class LineItem(StructuredModel):
+        description: Optional[str] = None
+
+    class Invoice(StructuredModel):
+        total: Optional[str] = None
+        line_items: Optional[List[LineItem]] = None
+
+    def score(ev, chunk):
+        for doc_id, (g, p) in chunk:
+            ev.update(Invoice(total=g), Invoice(total=p), doc_id=doc_id)
+        return ev.get_state()
+
+    chunks = [[("d1", ("10", "10"))], [("d2", ("20", "99"))]]
+    ev = BulkStructuredModelEvaluator(target_schema=Invoice)
+    for state in Parallel(n_jobs=2)(delayed(score)(ev, chunk) for chunk in chunks):
+        ev.merge_state(state)
+
+    result = ev.compute()
+    assert result.document_count == 2
+    assert result.overall.tp == 1
+    assert result.overall.fd == 1
+
+
+def test_process_evaluation_model_copy_preserves_declared_empty_schema_paths():
+    class LineItem(StructuredModel):
+        description: Optional[str] = None
+
+    class Invoice(StructuredModel):
+        total: Optional[str] = None
+        line_items: Optional[List[LineItem]] = None
+
+    ev = BulkStructuredModelEvaluator(target_schema=Invoice)
+    ev.update(Invoice(total="10"), Invoice(total="10"))
+    result = ev.compute()
+
+    same = result.model_copy(update={"field_metrics": result.field_metrics})
+    assert list(same.fields) == list(result.fields)
+    assert same["line_items.description"].overall.tp == 0
+    assert same["line_items.description"].overall.fp == 0
+    assert same["line_items.description"].overall.fn == 0
+
+    dropped = result.model_copy(update={"field_metrics": {}})
+    assert list(dropped.fields) == list(result.fields)
+    assert dropped["total"].overall.tp == 0
+    assert dropped["line_items.description"].overall.tp == 0
+
+
+def test_process_evaluation_model_copy_syncs_typed_view():
+    base = ProcessEvaluation(
+        metrics={"tp": 1, "fp": 0, "fn": 0, "weighted_overall_score": 0.5},
+        field_metrics={"total": {"tp": 1, "fp": 0, "fn": 0, "mean_score": 0.5}},
+    )
+    updated_metrics = base.model_copy(
+        update={"metrics": {"tp": 4, "fp": 1, "fn": 0, "weighted_overall_score": 0.9}}
+    )
+    assert updated_metrics.overall.tp == 4
+    assert updated_metrics.precision == 0.8
+    assert updated_metrics.weighted_overall_score == 0.9
+
+    reset_score = base.model_copy(update={"metrics": {"tp": 2}})
+    assert reset_score.overall.tp == 2
+    assert reset_score.weighted_overall_score == 0.0
+
+    updated_fields = base.model_copy(
+        update={"field_metrics": {"total": {"tp": 2, "fp": 0, "fn": 1, "mean_score": 0.75}}}
+    )
+    assert updated_fields["total"].overall.tp == 2
+    assert updated_fields["total"].overall.fn == 1
+    assert updated_fields["total"].mean_score == 0.75
+
+    explicit = base.model_copy(
+        update={
+            "metrics": {"tp": 9, "weighted_overall_score": 0.2},
+            "weighted_overall_score": 0.99,
+            "field_metrics": {"a": {"tp": 1}},
+            "fields": {},
+        }
+    )
+    assert explicit.overall.tp == 9
+    assert explicit.weighted_overall_score == 0.99
+    assert explicit.fields == {}
+
+    unrelated = base.model_copy(update={"document_count": 99})
+    assert unrelated.fields == base.fields
+    assert unrelated.overall == base.overall
+    assert unrelated.document_count == 99
+
+
+@pytest.mark.parametrize("method", ["load_state", "merge_state"])
+@pytest.mark.parametrize(
+    "bad_documents",
+    [
+        "not-a-list",
+        {"doc": 1},
+        [["d1", 0.5]],
+        ["12345678"],
+        [[None, 1.0, True, 1, 0, 0, 0, 0]],
+        [["d1", float("nan"), True, 1, 0, 0, 0, 0]],
+        [["d1", 1.0, "yes", 1, 0, 0, 0, 0]],
+        [["d1", 1.0, True, -1, 0, 0, 0, 0]],
+        [["d1", 1.0, True, "1", 0, 0, 0, 0]],
+    ],
+)
+def test_malformed_documents_rejected_eagerly(method, bad_documents):
+    keeper = run()
+    before = keeper.get_state()
+    incoming = run(PAIRS[:1]).get_state()
+    incoming["documents"] = bad_documents
+    with pytest.raises(ValueError):
+        getattr(keeper, method)(incoming)
+    assert keeper.get_state() == before
+
+
+def test_evaluation_readme_example_runs(tmp_path):
+    page = (DOCS / "Guides/Evaluation/README.md").read_text(encoding="utf-8")
+    model = re.search(r"### Example Model.*?```python\n(.*?)```", page, re.S)[1]
+    run_block = re.search(r"## Run the Evaluation.*?```python\n(.*?)```", page, re.S)[1]
+    done = subprocess.run(
+        [sys.executable, "-c", model + "\n" + run_block],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "EvalResult: matched" in done.stdout
+    assert "customer_name Acme Corporation Acme Corp" in done.stdout
 
 
 if __name__ == "__main__":
