@@ -127,8 +127,7 @@ class EvalResult(_ByPath, BaseModel):
     """Dotted path to that field's result. Holds every path the model declares, even
     when this document has no data there, plus any path found only in the data."""
     field_comparisons: List[FieldComparison] = []
-    """Each expected value next to the value it was compared with. A nested object or
-    list inside a list item is one row, not one per value."""
+    """Each expected value next to the value it was compared with."""
 
     _raw: Optional[Dict[str, Any]] = PrivateAttr(None)
     _confusion_matrix: Dict[str, Any] = PrivateAttr(default_factory=dict)
@@ -226,8 +225,7 @@ class EvalResult(_ByPath, BaseModel):
         """The ``field_comparisons`` that did not match.
 
         Does not list predicted keys the model does not declare (``overall.fa``
-        counts them), or a wrong value inside a nested object that still matched as
-        a whole within a list item (``non_matches`` lists it).
+        counts them).
         """
         return [row for row in self.field_comparisons if not row.match]
 

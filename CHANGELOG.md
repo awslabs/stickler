@@ -247,6 +247,15 @@ Each release links to full notes on the
 - `print_evaluation_results(show_aggregates=...)` now controls the
   `[aggregate]` marker on object/list rows with child fields, including plain
   text and file output ([#784](https://github.com/awslabs/stickler/issues/784)).
+- **`field_comparisons` now reports raw scores and expands nested lists and
+  objects inside `List[StructuredModel]` items the same way as at top level,
+  and reports a `None` list against a populated list per element like `[]`**
+  ([#418](https://github.com/awslabs/stickler/issues/418)). Scores and
+  confusion-matrix counts are unchanged. Upgrade note: `field_comparisons` and
+  `failures` have more rows there, with deeper keys such as `items[0].tags[1]`
+  where there was one `items[0].tags` row. The confidence, bounding-box and
+  decision metrics read these rows, so they now include values nested inside
+  list items, which they left out, and their numbers move.
 - HTML report results now include rendered image and PDF galleries in
   `sections_included`, so the report summary counts them.
 - **Extra fields on `List[StructuredModel]` elements count as false alarms in
