@@ -225,8 +225,7 @@ class EvalResult(_ByPath, BaseModel):
         """The ``field_comparisons`` that did not match.
 
         Does not list predicted keys the model does not declare (``overall.fa``
-        counts them), or a wrong value inside a nested object that still matched as
-        a whole within a list item (``non_matches`` lists it).
+        counts them).
         """
         return [row for row in self.field_comparisons if not row.match]
 

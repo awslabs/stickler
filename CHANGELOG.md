@@ -128,11 +128,12 @@ Each release links to full notes on the
 
 ### Fixed
 
-- **`field_comparisons` now reports raw scores and expands nested lists and
-  objects inside `List[StructuredModel]` items the same way as at top level,
-  and reports a `None` list against a populated list per element like `[]`**
-  ([#418](https://github.com/awslabs/stickler/issues/418)). Scores and
-  confusion-matrix counts are unchanged.
+- **`examples/notebooks/fixtures/systemone/record_systemone.py` no longer leaks
+  `TYPESAFE_API_KEY` in plaintext.** With a key set, the script now refuses to
+  start unless `--url` is `https://` or a loopback host (exit code 4), never
+  follows a redirect (which would resend the key to whatever host and scheme
+  the response names), and no longer hands the key to an `HTTP_PROXY`
+  ([#733](https://github.com/awslabs/stickler/issues/733)).
 - **`ANLSStarComparator` scores a NumPy number or boolean as its Python
   value.** A `numpy.int64`, `numpy.float32` or `numpy.bool_` inside a `Dict[str, Any]`
   field was refused as having no JSON form, so it warned and scored 0.0
@@ -213,6 +214,15 @@ Each release links to full notes on the
 - `print_evaluation_results(show_aggregates=...)` now controls the
   `[aggregate]` marker on object/list rows with child fields, including plain
   text and file output ([#784](https://github.com/awslabs/stickler/issues/784)).
+- **`field_comparisons` now reports raw scores and expands nested lists and
+  objects inside `List[StructuredModel]` items the same way as at top level,
+  and reports a `None` list against a populated list per element like `[]`**
+  ([#418](https://github.com/awslabs/stickler/issues/418)). Scores and
+  confusion-matrix counts are unchanged. Upgrade note: `field_comparisons` and
+  `failures` have more rows there, with deeper keys such as `items[0].tags[1]`
+  where there was one `items[0].tags` row. The confidence, bounding-box and
+  decision metrics read these rows, so they now include values nested inside
+  list items, which they left out, and their numbers move.
 - HTML report results now include rendered image and PDF galleries in
   `sections_included`, so the report summary counts them.
 - **Extra fields on `List[StructuredModel]` elements count as false alarms in
@@ -517,6 +527,14 @@ Each release links to full notes on the
   and `prediction_bboxes` maps from `compare_with()` now hold these boxes as
   built-in lists and numbers, so a run replayed from its JSONL scores them
   the same as `update()` did.
+- **`DocSplitClassificationMetrics` reads page indices held in a NumPy array
+  or a pandas Series.** `load_sections()` tested `page_indices` with `not`, so
+  an array of several pages, an empty array or a Series raised `ValueError`
+  ("truth value ... is ambiguous"), and an array holding only page 0 was read
+  as a section with no pages. They are now read like a list, and the indices
+  are stored as built-in ints. Upgrade note: page-level and split accuracy
+  change for a section whose `page_indices` is a one-element array holding
+  page 0, which was scored as an empty section.
 - **`ErrorCaptureAtBudgetMetric` reviews the full budget when `n * budget` is
   a whole number.** The number of fields reviewed was `int(n * budget)` on
   floats, and the product can land just below a whole number: at budget `0.7`,
