@@ -510,16 +510,12 @@ class DocSplitClassificationMetrics:
                     if section_with_order["predicted_pages"]
                     else "N/A"
                 )
-                matched_id = (
-                    section_with_order["matched_section_id"]
-                    if section_with_order["matched_section_id"]
-                    else "N/A"
-                )
-
-                if section_with_order["matched_section_id"]:
-                    matched_pred_section_ids.add(
-                        section_with_order["matched_section_id"]
-                    )
+                # None means no match; 0 and "" are real section IDs.
+                matched_id = section_with_order["matched_section_id"]
+                if matched_id is None:
+                    matched_id = "N/A"
+                else:
+                    matched_pred_section_ids.add(matched_id)
 
                 sections.append(
                     f"| {section_match} | {page_order_match} | {section_with_order['section_id']} | "

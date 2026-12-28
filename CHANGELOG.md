@@ -76,6 +76,14 @@ Each release links to full notes on the
   a comparator on a required field that returns NaN or a negative score now
   always raises `ValueError`. The Custom Comparators guide requires a score
   between 0.0 and 1.0.
+- `LLMComparator` asks the model for a structured verdict (one boolean
+  `match` field), so a correct but chatty reply such as
+  `True, they are equivalent.` no longer scores 0.0. If the structured call
+  fails for any reason but missing credentials or throttling, for example on a
+  model without tool use, it asks again for one word and reads the reply
+  strictly, as before. Only that fallback prompt asks for one word. Each
+  comparison now starts from an empty agent history, so earlier comparisons no
+  longer ride along in later prompts (#584).
 - **`FuzzyComparator` raises `ValueError` for an unknown or non-string
   `method`.** Upgrade note: a config with a typo in `method` now fails to load.
   An unknown string used to score as `ratio`, but the Comparators guide's
@@ -128,6 +136,12 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`examples/notebooks/fixtures/systemone/record_systemone.py` no longer leaks
+  `TYPESAFE_API_KEY` in plaintext.** With a key set, the script now refuses to
+  start unless `--url` is `https://` or a loopback host (exit code 4), never
+  follows a redirect (which would resend the key to whatever host and scheme
+  the response names), and no longer hands the key to an `HTTP_PROXY`
+  ([#733](https://github.com/awslabs/stickler/issues/733)).
 - **`ANLSStarComparator` scores a NumPy number or boolean as its Python
   value.** A `numpy.int64`, `numpy.float32` or `numpy.bool_` inside a `Dict[str, Any]`
   field was refused as having no JSON form, so it warned and scored 0.0
@@ -518,6 +532,11 @@ Each release links to full notes on the
   which are now reported as having no records, and documents that raised, which
   are now counted as not compared. `ProcessEvaluation.non_matches` is unchanged
   ([#425](https://github.com/awslabs/stickler/issues/425)).
+- **The `DocSplitClassificationMetrics` markdown report shows a matched
+  predicted section whose `section_id` is `0` or `""`.** The Section Split
+  Analysis table tested the matched ID's truthiness, so such a section showed
+  "N/A" as the match and was listed again as an unmatched prediction. The
+  table now treats only `None` as no match. Scores and counts are unchanged.
 - **`DocSplitClassificationMetrics` reads page indices held in a NumPy array
   or a pandas Series.** `load_sections()` tested `page_indices` with `not`, so
   an array of several pages, an empty array or a Series raised `ValueError`
