@@ -644,9 +644,8 @@ comparator is declared; a tuple scores 0.0 against a set or a string element.
 
 Nested `BaseModel` fields and dicts default to ANLS\*; nested `StructuredModel` fields are scored field by field. A plain model in a field annotated `Any`, `object`, `List[Any]`, or a union with any member besides the model and `None` (such as `Union[LineItem, str]`), scores `0.0` (`fd=1`) and warns. Annotate the field `LineItem` or `Optional[LineItem]`, or declare `ANLSStarComparator`. See [Classification Logic](../../Advanced/classification-logic.md).
 
-!!! warning "Two `StructuredModel` classes are not covered yet"
-
-    Two `StructuredModel` instances of different classes are still scored field by field (`1.0`, `tp=1`) rather than rejected as `fd=1`. This is a current gap rather than a deliberate exception ([#327](https://github.com/awslabs/stickler/issues/327)); annotate the field with a single model type if you need the guarantee today, unless a subclass can arrive.
+Two models of different classes are a false discovery (`0.0`, `fd=1`) whatever their values, for plain models
+and `StructuredModel`s alike. See [Objects of different classes](../../Advanced/classification-logic.md#objects-of-different-classes).
 
 ---
 

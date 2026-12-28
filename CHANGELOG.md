@@ -556,6 +556,28 @@ Each release links to full notes on the
   `"Total (12)"` and `"1,250.00 (USD)"` are still positive. So is a symbol
   of ASCII letters only, as in `"RM(1,250.00)"`.
 
+- **Two `StructuredModel`s of different classes are a false discovery.** Upgrade
+  note: scores and counts fall where a nested field or a list held a model of
+  another class, a subclass included. Such a pair scores 0.0 and counts one FD.
+  It was compared field by field, so `Pet(name="rex")` against
+  `Cat(name="rex")` was a TP at 1.0, against the rule in Classification Logic
+  that two objects of different classes are always an FD. Classes are compared
+  by identity: if you build a nested class from a schema, build it once and use
+  it for both sides. The root objects passed to `compare_with()` are still
+  compared across classes, and a nested plain model under `evaluate()` is not
+  covered yet ([#327](https://github.com/awslabs/stickler/issues/327)).
+- **A list holding plain pydantic models beside `StructuredModel`s scores the
+  same in any order.** It raised `AttributeError` or `TypeError` when a
+  `StructuredModel` came first in the ground truth. Upgrade note: a
+  `StructuredModel` pair in such a list is now scored field by field against its
+  class's `match_threshold`, as in a `List[StructuredModel]`, rather than by the
+  field's comparator, so its score and field detail can move. In a
+  `List[Union[A, B]]`, each pair is held to the `match_threshold` of its own
+  class rather than the first element's
+  ([#351](https://github.com/awslabs/stickler/issues/351)).
+- `compare_with(evaluator_format=True)` gives an empty `items` when a list of
+  `StructuredModel`s is compared with a value that is not a list. It raised for
+  a dict or a number, and listed items that were never compared for a string.
 - A warning that two objects are of different classes, or that a comparator
   cannot score one, is given only for list elements that end up paired. A list
   in an `Any` field and a bare `HungarianMatcher` also warned about pairs the

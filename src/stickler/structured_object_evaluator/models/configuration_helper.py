@@ -635,10 +635,8 @@ class ConfigurationHelper:
         ``StructuredModel``. So the pair fell through to be scored as one
         object, and two different classes -- one not even the same KIND of model
         -- reported 1.0 and a true positive where ``dev`` reported a false
-        discovery. Two ``StructuredModel`` instances of the same class are
-        untouched: ``type(gt) is type(pred)`` is the next line. They reach here
-        only as list elements, since CASE 3 and the ``StructuredModel`` branch of
-        ``ComparisonHelper.compare_field_raw`` take the singular form first.
+        discovery. Two ``StructuredModel`` instances of different classes are
+        judged the same way.
 
         EXACT class, not ``isinstance``, so a subclass against its base is also
         a mismatch. A subclass carries fields the base does not, so the two do
@@ -672,8 +670,8 @@ class ConfigurationHelper:
                 f"Field '{field_name}' compared a {type(gt_val).__name__} against a "
                 f"{type(pred_val).__name__}. Different classes are scored as a false "
                 "discovery (0.0), even where field names and values match. Annotate "
-                "the field with a single model type, or use a nested StructuredModel, "
-                "if you did not intend to permit both.",
+                "the field with a single model type if you did not intend to permit "
+                "both.",
                 category=UserWarning,
                 stacklevel=_PAIR_WARNING_STACKLEVEL,
             )
