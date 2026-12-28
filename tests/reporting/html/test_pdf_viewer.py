@@ -53,7 +53,7 @@ def _pdf_report(tmp_path, with_jsonl):
         **kwargs,
     )
     assert report.success, report.errors
-    return out.read_text()
+    return out.read_text(encoding="utf-8")
 
 
 def test_the_page_has_one_pdf_loader_call_and_it_disables_eval(tmp_path):

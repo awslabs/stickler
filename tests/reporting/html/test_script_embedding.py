@@ -70,7 +70,7 @@ def _report(tmp_path, predicted_vendor, model=Invoice, gt=None, pred=None):
     )
     assert result.success
     parser = _ScriptBodies()
-    page = out.read_text()
+    page = out.read_text(encoding="utf-8")
     parser.feed(page)
     return page, parser.bodies
 

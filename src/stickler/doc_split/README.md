@@ -96,6 +96,7 @@ Also supported — `document_class` as a dict and `page_indices` nested under `s
 - A page index should appear in exactly one section per list.
 - The two lists (gt and pred) do not need the same number of sections.
 - `section_id` values do not need to match between gt and pred — matching is done by page set and class.
+- The markdown report tells predicted sections apart by `section_id` (`0` and `""` included), so give each predicted section a distinct ID.
 
 ---
 
