@@ -25,9 +25,9 @@ logger = logging.getLogger(__name__)
 PDFJS_VERSION = "3.11.174"
 PDFJS_CDN_BASE = f"https://cdnjs.cloudflare.com/ajax/libs/pdf.js/{PDFJS_VERSION}"
 PDFJS_SCRIPT_URL = f"{PDFJS_CDN_BASE}/pdf.min.js"
-PDFJS_SCRIPT_INTEGRITY = "sha512-q+4liFwdPC/bNdhUpZx6aXDx/h77yEQtn4I1slHydcbZK34nLaR3cAeYSJshoxIOq3mjEf7xJE8YWIUHMn+oCQ=="
+PDFJS_SCRIPT_INTEGRITY = "sha512-q+4liFwdPC/bNdhUpZx6aXDx/h77yEQtn4I1slHydcbZK34nLaR3cAeYSJshoxIOq3mjEf7xJE8YWIUHMn+oCQ=="  # pragma: allowlist secret
 PDFJS_WORKER_URL = f"{PDFJS_CDN_BASE}/pdf.worker.min.js"
-PDFJS_WORKER_INTEGRITY = "sha512-BbrZ76UNZq5BhH7LL7pn9A4TKQpQeNCHOo65/akfelcIBbcVvYWOFQKPXIrykE3qZxYjmDX573oa4Ywsc7rpTw=="
+PDFJS_WORKER_INTEGRITY = "sha512-BbrZ76UNZq5BhH7LL7pn9A4TKQpQeNCHOo65/akfelcIBbcVvYWOFQKPXIrykE3qZxYjmDX573oa4Ywsc7rpTw=="  # pragma: allowlist secret
 
 # A browser ends a <script> block at the first `</script`, even inside a JSON
 # string, and `json.dumps` leaves `<` as is. Escaping these as `\uXXXX` keeps

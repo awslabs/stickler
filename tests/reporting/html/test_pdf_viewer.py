@@ -110,7 +110,7 @@ def test_the_pinned_pdfjs_version_has_not_moved(tmp_path):
         "above, update the version here, and update the SRI hash below"
     )
     assert (
-        'integrity="sha512-q+4liFwdPC/bNdhUpZx6aXDx/h77yEQtn4I1slHydcbZK34nLaR3cAeYSJshoxIOq3mjEf7xJE8YWIUHMn+oCQ=="'
+        'integrity="sha512-q+4liFwdPC/bNdhUpZx6aXDx/h77yEQtn4I1slHydcbZK34nLaR3cAeYSJshoxIOq3mjEf7xJE8YWIUHMn+oCQ=="'  # pragma: allowlist secret
         in tag.group(0)
     ), "the pdf.js <script> tag must pin pdf.min.js with its sha512 SRI hash"
     assert 'crossorigin="anonymous"' in tag.group(0), (
@@ -129,7 +129,7 @@ def test_the_pdfjs_worker_is_verified_with_sri(tmp_path):
         in page
     )
     assert (
-        "sha512-BbrZ76UNZq5BhH7LL7pn9A4TKQpQeNCHOo65/akfelcIBbcVvYWOFQKPXIrykE3qZxYjmDX573oa4Ywsc7rpTw=="
+        "sha512-BbrZ76UNZq5BhH7LL7pn9A4TKQpQeNCHOo65/akfelcIBbcVvYWOFQKPXIrykE3qZxYjmDX573oa4Ywsc7rpTw=="  # pragma: allowlist secret
         in page
     ), "the pdf.js worker fetch must pin pdf.worker.min.js with its sha512 SRI hash"
     assert "URL.createObjectURL(" in page
