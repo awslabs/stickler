@@ -6,6 +6,14 @@ title: Thresholds and Metrics
 
 This page describes a hand-authored `StructuredModel`. With `stickler.evaluate`, `result.explain()` shows each field's threshold.
 
+## Which One Do I Set?
+
+- **Is this value correct?** Set `threshold` on its `ComparableField`.
+- **Are these two list items the same item?** Set `match_threshold` on the item's class.
+- **Does the whole document pass?** Pass `match_threshold` to `evaluate()`.
+
+The rest of this page is reference.
+
 ## The Four Thresholds
 
 ### 1. Comparator Threshold

@@ -45,10 +45,10 @@ ground_truth_json = {
 
 prediction_json = {
     "shipment_id": "SHP-2024-001",  # Perfect match
-    "amount": 1247.495,  # Within tolerance
+    "amount": 1274.50,  # Wrong: two digits swapped
     "line_items": [
         {"product": "USB Cord", "quantity": 5, "price": 12.99},  # Name variation
-        {"product": "Wireless Mouse", "quantity": 2, "price": 29.99}  # Reordered
+        {"product": "Wireless Mouse", "quantity": 2, "price": 29.985}  # Reordered, price within tolerance
     ]
 }
 
@@ -61,28 +61,35 @@ print(result)
 ```
 
 ```text
-EvalResult: matched
-  overall_score 0.979 (match_threshold 0.7)
-  precision 1.000  recall 1.000  f1 1.000  (tp 4, fd 0, fa 0, fn 0, tn 0)
+EvalResult: not matched
+  overall_score 0.693 (match_threshold 0.7)
+  precision 0.750  recall 1.000  f1 0.857  (tp 3, fd 1, fa 0, fn 0, tn 0)
 
-  failures: 0
+  failures: 1
+    amount: below threshold (0.000 < 0.5)
+      expected 1247.5
+      got      1274.5
 
   field        score     f1   tp  fd  fa  fn  tn
   shipment_id  1.000  1.000    1   0   0   0   0
-  amount       1.000  1.000    1   0   0   0   0
+  amount       0.000  0.000    0   1   0   0   0
   line_items   0.926  1.000    2   0   0   0   0
     product        -  1.000    2   0   0   0   0
     quantity       -  1.000    2   0   0   0   0
     price          -  1.000    2   0   0   0   0
 ```
 
+The wrong amount fails the document. The reordered items, the reworded product and the half-cent price difference do not.
+
+`tp` is a correct value and `tn` one rightly left empty. `fd` is a wrong value, `fn` a missing one, and `fa` one that should not be there. An item in a list is counted once for the list and its fields are counted on their own rows.
+
 `evaluate()` uses the comparators, thresholds and weights you configured. Everything it prints is also an attribute:
 
 ```python
-result.overall_score          # 0.979
-result.field_scores           # {'shipment_id': 1.0, 'amount': 1.0, 'line_items': 0.926}
+result.overall_score          # 0.693
+result.field_scores           # {'shipment_id': 1.0, 'amount': 0.0, 'line_items': 0.926}
 result["line_items.price"].f1 # 1.0, one field across every list item
-result.failures               # []: each wrong value, with the reason
+result.failures               # each wrong value, with the reason: here, amount
 ```
 
 See [Result Objects](../API-Reference/results.md) for the rest. For the raw dictionary, or an option `evaluate()` does not take, call `ground_truth.compare_with(prediction)`.
@@ -100,11 +107,13 @@ See [Result Objects](../API-Reference/results.md) for the rest. For the raw dict
 In production, you'll compare many document pairs at once. `BulkStructuredModelEvaluator` handles this with streaming aggregation and progress reporting:
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import BulkStructuredModelEvaluator
+from stickler import BulkStructuredModelEvaluator
 
 evaluator = BulkStructuredModelEvaluator(target_schema=Invoice, verbose=True)
 
-for gt_json, pred_json, doc_id in your_test_set:
+test_set = [(ground_truth_json, prediction_json, "doc-1")]  # your documents
+
+for gt_json, pred_json, doc_id in test_set:
     gt = Invoice(**gt_json)
     pred = Invoice(**pred_json)
     evaluator.update(gt, pred, doc_id)
