@@ -512,6 +512,14 @@ Each release links to full notes on the
   and `prediction_bboxes` maps from `compare_with()` now hold these boxes as
   built-in lists and numbers, so a run replayed from its JSONL scores them
   the same as `update()` did.
+- **`DocSplitClassificationMetrics` reads page indices held in a NumPy array
+  or a pandas Series.** `load_sections()` tested `page_indices` with `not`, so
+  an array of several pages, an empty array or a Series raised `ValueError`
+  ("truth value ... is ambiguous"), and an array holding only page 0 was read
+  as a section with no pages. They are now read like a list, and the indices
+  are stored as built-in ints. Upgrade note: page-level and split accuracy
+  change for a section whose `page_indices` is a one-element array holding
+  page 0, which was scored as an empty section.
 - **`ErrorCaptureAtBudgetMetric` reviews the full budget when `n * budget` is
   a whole number.** The number of fields reviewed was `int(n * budget)` on
   floats, and the product can land just below a whole number: at budget `0.7`,
