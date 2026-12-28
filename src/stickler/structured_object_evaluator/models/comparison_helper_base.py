@@ -7,12 +7,16 @@ from typing import Any, Dict, List, Optional
 from stickler.comparators.base import BaseComparator
 
 from .comparison_helper import ComparisonHelper, _match_non_structured_lists
-from .hungarian_helper import HungarianHelper
+from .hungarian_helper import (
+    DEFAULT_MATCH_THRESHOLD,
+    HungarianHelper,
+    is_refused_pair,
+    mixes_model_kinds,
+)
 from .null_helper import NullHelper
 from .reporting_context import ReportingContext
 from .threshold_helper import ThresholdHelper
 
-DEFAULT_MATCH_THRESHOLD = 0.7
 
 class ComparisonHelperBase(ABC):
     """Base class for collecting and formatting comparison data in StructuredModel comparisons."""
@@ -56,6 +60,7 @@ class ComparisonHelperBase(ABC):
     def get_optimal_assignments(
         self, gt_list: List[Any], pred_list: List[Any],
         comparator: Optional[BaseComparator] = None,
+        match_threshold: Optional[float] = None,
     ) -> tuple:
         """Get optimal assignments and matched pairs with scores.
         
@@ -63,6 +68,7 @@ class ComparisonHelperBase(ABC):
             gt_list: Ground truth list
             pred_list: Prediction list
             comparator: Field comparator for non-structured list elements.
+            match_threshold: Field threshold, used to break assignment ties.
             
         Returns:
             Tuple of (assignments, matched_pairs_with_scores)
@@ -77,10 +83,9 @@ class ComparisonHelperBase(ABC):
                 )
                 matched_pairs_with_scores = hungarian_info["matched_pairs"]
             else:
-                # Direct helper calls use the scoring matcher, but do not emit
-                # selected-pair warnings a second time.
+                # Direct helper calls use the scoring matcher.
                 matched_pairs_with_scores = _match_non_structured_lists(
-                    gt_list, pred_list, comparator
+                    gt_list, pred_list, comparator, threshold=match_threshold
                 )
             assignments = [(i, j) for i, j, _ in matched_pairs_with_scores]
             
@@ -121,6 +126,7 @@ class ComparisonHelperBase(ABC):
         match_threshold: float,
         verdicts: Optional[List[bool]] = None,
         pair_results: Optional[Dict[tuple, ReportingContext]] = None,
+        pair_thresholds: Optional[List[Optional[float]]] = None,
     ) -> List[Dict[str, Any]]:
         """Process matched pairs and create entries.
         
@@ -132,6 +138,9 @@ class ComparisonHelperBase(ABC):
             match_threshold: Threshold for determining matches
             verdicts: Optional decisions from scoring, including its tolerance
             pair_results: Optional already-scored child results for structured lists
+            pair_thresholds: Optional threshold of each pair, in place of
+                ``match_threshold``. None marks a pair that was refused rather
+                than compared.
             
         Returns:
             List of entries for matched pairs
@@ -145,19 +154,29 @@ class ComparisonHelperBase(ABC):
                 gt_item = gt_list[gt_idx]
                 pred_item = pred_list[pred_idx]
                 
-                # Determine if this is a match
-                is_match = (
-                    bool(verdicts[pair_index])
-                    if verdicts is not None
-                    else bool(
-                        ThresholdHelper.is_above_threshold(
-                            similarity_score, match_threshold
+                threshold = (
+                    match_threshold
+                    if pair_thresholds is None
+                    else pair_thresholds[pair_index]
+                )
+                if threshold is None:
+                    is_match, reason = False, "not comparable"
+                else:
+                    # Determine if this is a match
+                    is_match = (
+                        bool(verdicts[pair_index])
+                        if verdicts is not None
+                        else bool(
+                            ThresholdHelper.is_above_threshold(
+                                similarity_score, threshold
+                            )
                         )
                     )
-                )
-                
-                # Create reason
-                reason = self.generate_comparison_reason(is_match, similarity_score, match_threshold)
+
+                    # Create reason
+                    reason = self.generate_comparison_reason(
+                        is_match, similarity_score, threshold
+                    )
                 
                 # Extract entries from structured model objects
                 pair_result = (
@@ -375,6 +394,7 @@ class ComparisonHelperBase(ABC):
             assignments = [(i, j) for i, j, _ in matched_pairs_with_scores]
             match_threshold = matching["threshold"]
             verdicts = matching["verdicts"]
+            pair_thresholds = matching.get("pair_thresholds")
         else:
             # Direct helper callers still compute their own assignments.
             if isinstance(NullHelper.first_present(gt_list), StructuredModel):
@@ -384,17 +404,31 @@ class ComparisonHelperBase(ABC):
                         "threshold; field comparator/threshold overrides are not supported"
                     )
                 match_threshold = None
-            assignments, matched_pairs_with_scores = self.get_optimal_assignments(
-                gt_list, pred_list, **self._supported_options(
-                    self.get_optimal_assignments, comparator=comparator,
-                )
-            )
+            # Resolve the fallback before matching. A direct collector that
+            # passes only a comparator otherwise hands the matcher None, so a
+            # tie is still broken by position and the pairs are classified
+            # against the default afterwards.
             if match_threshold is None:
                 match_threshold = self.get_match_threshold(
                     NullHelper.present(gt_list) or NullHelper.present(pred_list)
                 )
+            assignments, matched_pairs_with_scores = self.get_optimal_assignments(
+                gt_list, pred_list, **self._supported_options(
+                    self.get_optimal_assignments, comparator=comparator,
+                    match_threshold=match_threshold,
+                )
+            )
             verdicts = None
-            if comparator is not None:
+            pair_thresholds = None
+            if comparator is None:
+                mixed = mixes_model_kinds(gt_list, pred_list)
+                pair_thresholds = [
+                    None
+                    if is_refused_pair(gt_list[i], pred_list[j], mixed=mixed)
+                    else getattr(type(gt_list[i]), "match_threshold", match_threshold)
+                    for i, j in assignments
+                ]
+            else:
                 # A direct collector or legacy override has no side context.
                 # Reuse the primitive scorer's classification (and tolerance).
                 decisions = {}
@@ -408,6 +442,7 @@ class ComparisonHelperBase(ABC):
             field_name, gt_list, pred_list, matched_pairs_with_scores,
             match_threshold, **self._supported_options(
                 self.process_matched_pairs, verdicts=verdicts,
+                pair_thresholds=pair_thresholds,
                 pair_results=(
                     matching.get("pair_results") if matching is not None else None
                 ),
