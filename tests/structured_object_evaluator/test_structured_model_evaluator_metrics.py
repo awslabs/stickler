@@ -216,11 +216,6 @@ class TestStructuredModelEvaluatorMetrics:
                 description_score != 1.0
             ), "Description score should not be perfect"
 
-    def test_expected_calculations(self):
-        """Test the expected metric calculations based on specific cases."""
-        # This test would show the expected calculations for precision, recall, F1, and accuracy
-        # based on true positive (TP), false positive (FP), true negative (TN), and false negative (FN)
-        pass
 
     def test_confusion_matrix_aggregation_for_nested_objects(self):
         """

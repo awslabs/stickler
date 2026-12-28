@@ -157,70 +157,9 @@ def test_notebook_attributes_name_tp_count():
         pytest.fail("products.attributes field not found in confusion matrix")
 
 
-def test_debug_nested_structure():
-    """Debug test to understand the current structure."""
-
-    # Simplified case for debugging
-    gt_order = Order(
-        order_id="ORD-12345",
-        customer_name="Jane Smith",
-        products=[
-            Product(
-                product_id="PROD-001",
-                name="Laptop",
-                price=999.99,
-                attributes=[Attribute(name="test")],
-            )
-        ],
-    )
-
-    pred_order = Order(
-        order_id="ORD-12345",
-        customer_name="Jane Smith",
-        products=[
-            Product(
-                product_id="PROD-001",
-                name="Laptop",
-                price=999.99,
-                attributes=[Attribute(name="test")],
-            )
-        ],
-    )
-
-    result = gt_order.compare_with(pred_order, include_confusion_matrix=True)
-
-    print("\n=== DEBUG: STRUCTURE ANALYSIS ===")
-    print(f"CM keys: {list(result['confusion_matrix'].keys())}")
-    print(f"CM fields keys: {list(result['confusion_matrix']['fields'].keys())}")
-
-    if "products" in result["confusion_matrix"]["fields"]:
-        products_field = result["confusion_matrix"]["fields"]["products"]
-        print(f"Products field keys: {list(products_field.keys())}")
-
-        if "fields" in products_field:
-            products_nested = products_field["fields"]
-            print(f"Products nested field keys: {list(products_nested.keys())}")
-
-            if "attributes" in products_nested:
-                attributes_field = products_nested["attributes"]
-                print(f"Attributes field structure: {attributes_field}")
-
-                if "fields" in attributes_field:
-                    print(
-                        f"Attributes nested fields: {list(attributes_field['fields'].keys())}"
-                    )
-                    if "name" in attributes_field["fields"]:
-                        print(
-                            f"Attributes.name metrics: {attributes_field['fields']['name']}"
-                        )
 
 
 if __name__ == "__main__":
-    # Run the debug test first to understand the structure
-    test_debug_nested_structure()
-    print("\n" + "=" * 50)
-
-    # Then run the actual test that should fail
     try:
         test_notebook_attributes_name_tp_count()
         print("✓ Test passed - regression is fixed!")
