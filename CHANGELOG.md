@@ -128,6 +128,12 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`examples/notebooks/fixtures/systemone/record_systemone.py` no longer leaks
+  `TYPESAFE_API_KEY` in plaintext.** With a key set, the script now refuses to
+  start unless `--url` is `https://` or a loopback host (exit code 4), never
+  follows a redirect (which would resend the key to whatever host and scheme
+  the response names), and no longer hands the key to an `HTTP_PROXY`
+  ([#733](https://github.com/awslabs/stickler/issues/733)).
 - **`ANLSStarComparator` scores a NumPy number or boolean as its Python
   value.** A `numpy.int64`, `numpy.float32` or `numpy.bool_` inside a `Dict[str, Any]`
   field was refused as having no JSON form, so it warned and scored 0.0
