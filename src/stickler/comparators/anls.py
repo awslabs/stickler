@@ -24,6 +24,7 @@ every comparator, and a cutoff applied inside the recursion is a different thing
 from collections.abc import Mapping
 from typing import Any, Dict, Optional
 
+import numpy as np
 from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 
@@ -72,11 +73,27 @@ def _jsonable_or_unscoreable(value: Any) -> Any:
     Only reached for types pydantic cannot represent in JSON. Everything with a
     JSON form -- `date`, `datetime`, `time`, `Decimal`, `UUID`, `Enum`, `set`,
     `tuple`, `bytes`, `Path` -- is handled natively and never arrives here.
+    The exception is a NumPy number or boolean such as `numpy.int64`: pydantic
+    has no serializer for it, but it does have a JSON form, its Python value.
 
     Warns once per type, because a value silently scoring 0.0 is indistinguishable
     from a wrong extraction. The caller needs to know the difference between "your
     prediction was wrong" and "we could not score this at all".
     """
+    if isinstance(value, np.floating):
+        # `.item()` widens float32(12.99) to 12.989999771118164, which misses
+        # "12.99". `str` gives the shortest text that round-trips.
+        return float(str(value))
+    # A date or duration is left to the warning: `.item()` on a nanosecond one is
+    # a bare count. `timedelta64` has to be named, NumPy files it under `np.number`.
+    if isinstance(value, (np.number, np.bool_)) and not isinstance(
+        value, np.timedelta64
+    ):
+        item = value.item()
+        # `clongdouble.item()` can be another NumPy scalar, which would come
+        # straight back here until pydantic gives up.
+        if not isinstance(item, np.generic):
+            return item
     warn_once(
         "anls-unscoreable-value",
         f"{type(value).__module__}.{type(value).__qualname__}",

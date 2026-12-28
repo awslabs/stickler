@@ -8,6 +8,8 @@ Edge case scenarios are drawn from Appendix A of the DocSplit paper
 (arXiv:2602.15958, Table 3).
 """
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from stickler.doc_split import DocSplitClassificationMetrics
@@ -396,6 +398,53 @@ class TestInvalidPageIndices:
         m.load_sections(gt, pred)
         result = m.calculate_page_level_accuracy()
         assert result["accuracy"] == 1.0
+
+
+class TestArrayPageIndices:
+    """Page indices held in a NumPy array or a pandas Series, as a groupby gives them."""
+
+    @pytest.mark.parametrize(
+        "make_indices", [np.array, pd.Series], ids=["ndarray", "series"]
+    )
+    @pytest.mark.parametrize(
+        "make_section", [_make_section, _make_nested_section], ids=["flat", "nested"]
+    )
+    def test_array_indices_read_as_a_list(self, make_indices, make_section):
+        gt = [
+            make_section("s1", "cover", make_indices([0])),
+            make_section("s2", "invoice", make_indices([1, 2, 3])),
+        ]
+        pred = [
+            make_section("p1", "cover", make_indices([0])),
+            make_section("p2", "invoice", make_indices([3, 2, 1])),
+        ]
+        m = DocSplitClassificationMetrics()
+        m.load_sections(gt, pred)
+        results = m.calculate_all_metrics()
+
+        assert results["page_level_accuracy"]["total_pages"] == 4
+        assert results["page_level_accuracy"]["accuracy"] == 1.0
+        assert results["split_accuracy_without_order"]["accuracy"] == 1.0
+        assert results["split_accuracy_with_order"]["accuracy"] == 0.5
+        assert [s["page_indices"] for s in m.sections_gt] == [[0], [1, 2, 3]]
+        assert all(type(idx) is int for s in m.sections_gt for idx in s["page_indices"])
+
+    def test_single_page_zero_array_is_not_empty(self):
+        gt = [_make_section("s1", "cover", np.array([0]))]
+        pred = [_make_section("p1", "invoice", np.array([0]))]
+        m = DocSplitClassificationMetrics()
+        m.load_sections(gt, pred)
+        result = m.calculate_page_level_accuracy()
+        assert result["total_pages"] == 1
+        assert result["accuracy"] == 0.0
+
+    def test_empty_array_is_empty(self):
+        gt = [_make_section("s1", "invoice", np.array([], dtype=int))]
+        pred = [_make_section("p1", "invoice", [])]
+        m = DocSplitClassificationMetrics()
+        m.load_sections(gt, pred)
+        assert m.sections_gt[0]["page_indices"] == []
+        assert m.calculate_page_level_accuracy()["total_pages"] == 0
 
 
 class TestNonSequentialPageIndices:
