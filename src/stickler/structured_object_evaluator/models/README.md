@@ -79,7 +79,10 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   keeps.
 - `field_comparison_collector.py` / `field_comparison_helper.py` — produce the
   `field_comparisons` rows (each carries a GT-side `expected_key` and a
-  prediction-side `actual_key`, which diverge for reordered list items).
+  prediction-side `actual_key`, which diverge for reordered list items). For
+  accepted `List[StructuredModel]` pairs on the standard `compare_with` path,
+  `field_comparison_helper.py` delegates to `FieldComparisonCollector` so raw
+  scores and nested lists or objects expand the same way as at top level.
 - `non_match_collector.py`, `null_helper.py`, `result_helper.py`,
   `evaluator_format_helper.py` — result shaping. Evaluator-format output
   carries `non_matches` only with `document_non_matches=True`, as the default

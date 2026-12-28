@@ -14,12 +14,10 @@ execute -- that needs a browser, and there is none here and none in CI. That mea
 change the same PDF still rendered and the payload did not run. Do not read a green here as the
 browser-level result.
 
-Upgrading pdf.js to 4.2.67 or later, vendored or pinned with an ``integrity=`` hash, is the complete
-fix and is not part of this change. These tests must keep
-passing until that lands, and the version assertion below is what tells you it has not.
-
-Note that ``test_the_pinned_pdfjs_version_has_not_moved`` asserts ``integrity=`` is *absent*, so
-the upgrade work must invert that assertion rather than treat its failure as a regression.
+Upgrading pdf.js to 4.2.67 or later is the complete fix for CVE-2024-4367 and is not part of this
+change. These tests must keep passing until that lands, and the version assertion below is what
+tells you it has not. Both ``pdf.min.js`` and ``pdf.worker.min.js`` are pinned with Subresource
+Integrity hashes so a change to the CDN files fails closed.
 """
 
 import json
@@ -29,7 +27,17 @@ from stickler.reporting.html.html_reporter import EvaluationHTMLReporter
 from stickler.reporting.html.report_config import ReportConfig
 
 RESULTS = {
-    "fields": {"vendor": {"cm_precision": 0.5, "cm_recall": 0.5, "cm_f1": 0.5, "tp": 1, "fd": 0, "fa": 0, "fn": 0}},
+    "fields": {
+        "vendor": {
+            "cm_precision": 0.5,
+            "cm_recall": 0.5,
+            "cm_f1": 0.5,
+            "tp": 1,
+            "fd": 0,
+            "fa": 0,
+            "fn": 0,
+        }
+    },
     "overall_score": 0.5,
 }
 
@@ -88,21 +96,41 @@ def test_the_viewer_is_not_embedded_without_individual_results(tmp_path):
 
 
 def test_the_pinned_pdfjs_version_has_not_moved(tmp_path):
-    """Fails when pdf.js is upgraded, so the note above gets revisited.
+    """Fails when pdf.js is upgraded or loses its SRI pin.
 
-    The pdf.js ``<script>`` tag loads 3.11.174 from a CDN and carries no
-    ``integrity`` hash. Both facts are asserted on that tag alone, so a change to
-    either is a decision rather than a drift.
+    The pdf.js ``<script>`` tag loads 3.11.174 from a CDN and carries an
+    ``integrity`` hash and ``crossorigin="anonymous"``. Both facts are asserted
+    on that tag alone, so a change to either is a decision rather than a drift.
     """
     page = _pdf_report(tmp_path, with_jsonl=False)
     tag = re.search(r"<script[^>]*pdf\.js/[^>]*>", page)
     assert tag, "the pdf.js <script> tag is missing from the page"
     assert "pdf.js/3.11.174/pdf.min.js" in tag.group(0), (
         "pdf.js moved off 3.11.174. If this is the upgrade, revisit the CVE-2024-4367 note "
-        "above, update the version here, and invert the integrity assertion below rather "
-        "than deleting it"
+        "above, update the version here, and update the SRI hash below"
     )
-    assert "integrity=" not in tag.group(0), (
-        "the pdf.js tag gained an integrity hash -- that is the upgrade: invert this "
-        "assertion, do not delete it"
+    assert (
+        'integrity="sha512-q+4liFwdPC/bNdhUpZx6aXDx/h77yEQtn4I1slHydcbZK34nLaR3cAeYSJshoxIOq3mjEf7xJE8YWIUHMn+oCQ=="'  # pragma: allowlist secret
+        in tag.group(0)
+    ), "the pdf.js <script> tag must pin pdf.min.js with its sha512 SRI hash"
+    assert 'crossorigin="anonymous"' in tag.group(0), (
+        'the pdf.js <script> tag must set crossorigin="anonymous" for SRI'
     )
+
+
+def test_the_pdfjs_worker_is_verified_with_sri(tmp_path):
+    """The pdf.js worker must be fetched with SRI rather than loaded unverified from the CDN."""
+    page = _pdf_report(tmp_path, with_jsonl=True)
+    assert (
+        "GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com" not in page
+    ), "workerSrc must not point directly at an unverified CDN URL"
+    assert (
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"
+        in page
+    )
+    assert (
+        "sha512-BbrZ76UNZq5BhH7LL7pn9A4TKQpQeNCHOo65/akfelcIBbcVvYWOFQKPXIrykE3qZxYjmDX573oa4Ywsc7rpTw=="  # pragma: allowlist secret
+        in page
+    ), "the pdf.js worker fetch must pin pdf.worker.min.js with its sha512 SRI hash"
+    assert "URL.createObjectURL(" in page
+    assert "window.__sticklerPdfWorkerReady" in page

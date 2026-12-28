@@ -67,8 +67,24 @@ Each release links to full notes on the
 - `print_confusion_matrix` accepts `show_aggregates` to control the
   `[aggregate]` marker on rows with child field metrics (#784).
 
+- **`SticklerScorer` for MLflow GenAI evaluation**
+  ([#372](https://github.com/awslabs/stickler/issues/372)).
+  `pip install "stickler-eval[mlflow]"`, then
+  `SticklerScorer(model=Invoice)` in `mlflow.genai.evaluate` grades
+  structured output field by field: one numeric Feedback per top-level
+  field plus overall/precision/recall/f1, so each field gets its own
+  metric and `result_df` column. A prediction that fails validation
+  scores 0 on every field instead of dropping out of the means.
+  In-process only; `.register()` needs an upstream MLflow allowlist
+  change.
+
 ### Changed
 
+- HTML reports now pin `pdf.js` 3.11.174 and its worker from cdnjs with
+  SHA-512 Subresource Integrity hashes (`integrity` and `crossorigin="anonymous"`
+  on the script tag, and SRI-verified `fetch()` + blob URL for the worker) so a
+  modified CDN file fails closed
+  ([#852](https://github.com/awslabs/stickler/issues/852)).
 - **Matching a list with `required_match` fields is faster.** A pair that a
   required field vetoes is no longer scored, and each required field's
   threshold is resolved once per class. Scores, counts and pairings do not
@@ -193,9 +209,34 @@ Each release links to full notes on the
   count as tied. Other lists do not change. Matching long lists that have
   little in common is much faster
   ([#736](https://github.com/awslabs/stickler/issues/736)).
+- **Required and non-`None`-default nullable fields preserve nullability across
+  `to_json_schema()` and `to_stickler_config()`.** Upgrade note: a model rebuilt
+  from an older export rejected `None` on these fields, whereas one rebuilt from
+  a new export accepts `None`, so predictions holding `null` there now build and
+  score instead of raising (moving counts). Required nullable fields now export
+  as `Optional[...]` (and nullable nested models as `optional_structured_model`)
+  in `to_stickler_config()`, `List[Optional[...]]` preserves element
+  nullability, a required `StructuredModel` field now exports `"required": true`
+  so the rebuilt field remains required, and a required `Optional[List[Model]]`
+  warns that `"list_structured_model"` rejects `None` when rebuilt
+  ([#727](https://github.com/awslabs/stickler/issues/727)).
 - **Strict clustering keeps generated error IDs separate from real groups.**
   Upgrade note: scores may decrease when a correctly classified page has a
   group ID like `ERROR_ROW_0` that previously matched an error ID (#768).
+- **`model_from_json()` now rebuilds tuple and set defaults inside `Set`, `Dict`,
+  and `Union` annotations (such as `Set[Tuple[int, int]]`,
+  `Dict[str, Tuple[int, int]]`, and `Union[List[str], List[Tuple[int, int]]]`)
+  via `TypeAdapter`.** Upgrade note: a document that falls back on such a
+  default now scores `1.0` against an identical ground truth where it previously
+  scored `0.0` because the JSON list default stayed a `list`. For annotations
+  that name a tuple or set, `TypeAdapter.validate_python()` also applies
+  Pydantic's standard lax coercion to the default (for example `Tuple[int, int]`
+  with `["1", "2"]` becomes `(1, 2)`, and `Optional[Union[bool, Set[str]]]` with
+  `"false"` becomes `False`), while validation failures, collapsed mapping keys,
+  or coercions that introduce `bytes` fall back to the legacy tuple walker.
+  Nested set defaults (`Dict[str, Set[int]]`, `List[Set[int]]`) also serialize
+  recursively in `to_stickler_config()` and `to_json_schema()`
+  ([#714](https://github.com/awslabs/stickler/issues/714)).
 - **Packet ordering counts only documents present in the data.** Upgrade note:
   scores can decrease when a categorical `group_id` retains unused categories
   after filtering. Each absent document previously earned a perfect ordering
@@ -222,6 +263,15 @@ Each release links to full notes on the
 - `print_evaluation_results(show_aggregates=...)` now controls the
   `[aggregate]` marker on object/list rows with child fields, including plain
   text and file output ([#784](https://github.com/awslabs/stickler/issues/784)).
+- **`field_comparisons` now reports raw scores and expands nested lists and
+  objects inside `List[StructuredModel]` items the same way as at top level,
+  and reports a `None` list against a populated list per element like `[]`**
+  ([#418](https://github.com/awslabs/stickler/issues/418)). Scores and
+  confusion-matrix counts are unchanged. Upgrade note: `field_comparisons` and
+  `failures` have more rows there, with deeper keys such as `items[0].tags[1]`
+  where there was one `items[0].tags` row. The confidence, bounding-box and
+  decision metrics read these rows, so they now include values nested inside
+  list items, which they left out, and their numbers move.
 - HTML report results now include rendered image and PDF galleries in
   `sections_included`, so the report summary counts them.
 - **Extra fields on `List[StructuredModel]` elements count as false alarms in
@@ -282,6 +332,15 @@ Each release links to full notes on the
   the threshold (`0.7996 < 0.8`, not `0.800 < 0.8`). Every row with the same
   verdict gets its reason from `ThresholdHelper.match_reason`
   ([#462](https://github.com/awslabs/stickler/issues/462)).
+- `compare()` scores a tuple or set against a list, dict or model as 0.0 on a
+  field that names its comparator, as `compare_with()` already did. **Upgrade
+  note:** scores and counts can move. With `PointDistanceComparator`, the pair
+  `(1.0, 2.0)` and `[1.0, 2.0]` scored 1.0 from `compare()` and 0.0 from
+  `compare_with()`, and a `List[StructuredModel]` paired two such items as a
+  true positive whose field score was 0.0. That item is now a false discovery.
+  The same mismatch applies to a tuple or set against a dict or model. A tuple
+  against a set is unchanged ([#719](https://github.com/awslabs/stickler/issues/719)).
+
 - **`print_confusion_matrix()` shows each field's counts for a standard
   `compare_with()` result.** Every field row printed zeros, and sorting by a
   metric such as `sort_by="f1"` raised `KeyError: 'derived'`. Evaluator-format

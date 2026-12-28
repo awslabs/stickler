@@ -99,8 +99,8 @@ for row in result.failures:
 
 **Gate a build.** `matched` is a verdict on the average score, so check the fields that must be right
 yourself, by counting the errors on each path. Name each list and nested object as well as its
-leaves: a missing item counts on the list (`items`), a missing object on its own path (`billing`),
-and a wrong value inside an object inside a list item does not yet get a row in `failures`.
+leaves: a missing item counts on the list (`items`), and a missing object counts on its own path
+(`billing`).
 
 ```python
 def gate(document, must_be_right):
@@ -181,9 +181,7 @@ See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) for examples and
 | `raw["field_comparisons"][0]["expected_key"]` | `result.field_comparisons[0].expected_key` |
 
 `failures` takes the place of `non_matches`, with different rows: `expected_key`, `expected_value`
-and `actual_value` instead of `field_path`, `ground_truth_value` and `prediction_value`. When a list
-item matched but an object or list nested inside it holds a wrong value, that value is only in
-`result.non_matches`.
+and `actual_value` instead of `field_path`, `ground_truth_value` and `prediction_value`.
 
 `evaluate()` takes none of the `compare_with()` options. [Which call do I use?](../Guides/Evaluation/README.md#which-call-do-i-use)
 lists what still needs `compare_with()`.
