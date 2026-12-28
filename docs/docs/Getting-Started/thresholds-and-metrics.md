@@ -94,7 +94,7 @@ With `Total = TP + TN + FA + FD + FN`:
 | **F1 Score** | `2 × P × R / (P + R)` | Harmonic mean of precision and recall |
 | **Accuracy** | `(TP + TN) / Total` | Overall correctness rate |
 
-Default recall ignores FD. If you compare recall across threshold changes, set `recall_with_fd=True`: `gt.compare_with(pred, recall_with_fd=True)`. See [FD and recall](../Advanced/hungarian-matching.md#fd-and-recall).
+Default recall ignores FD. If you compare recall across threshold changes, set `recall_with_fd=True`: `gt.compare_with(pred, recall_with_fd=True)`. See [Two moves that push recall in opposite directions](../Advanced/hungarian-matching.md#two-moves-that-push-recall-in-opposite-directions).
 
 ## The Zero-Threshold Trap
 
