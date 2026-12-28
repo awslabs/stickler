@@ -295,7 +295,7 @@
         }
       ],
       "default": null,
-      "description": "The failure records of every document, each with its ``doc_id``. ``None`` when\n``document_non_matches`` is off.",
+      "description": "The failure records of every document, each with its ``doc_id``. ``None`` when\n``document_non_matches`` is off, or after ``load_state()`` or ``merge_state()``\nbrought in documents, whose rows the state does not carry.",
       "title": "Non Matches"
     },
     "confidence_metrics": {

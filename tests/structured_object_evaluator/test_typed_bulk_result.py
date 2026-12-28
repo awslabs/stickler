@@ -28,6 +28,7 @@ from stickler.results import DocumentSummary, FieldMetrics
 from stickler.structured_object_evaluator.models.post_comparison_accumulator import (
     DocumentRejected,
 )
+from stickler.structured_object_evaluator.utils.pretty_print import print_non_matches
 from stickler.utils.process_evaluation import ProcessEvaluation
 
 DOCS = Path(__file__).resolve().parents[2] / "docs/docs"
@@ -272,6 +273,63 @@ def test_state_without_documents_is_refused_when_they_were_requested(method):
         getattr(keeper, method)(state)
     assert keeper.get_state() == before
     getattr(plain, method)(run().get_state())  # the other way round is fine
+
+
+def test_non_matches_through_state_are_none_not_empty(capsys):
+    single = run().compute()
+    assert len(single.non_matches) > 0  # the rows a merge would lose
+    state = json.loads(json.dumps(run(PAIRS[:2]).get_state()))
+    assert "non_matches" not in state  # the state stays independent of the rows
+
+    reloaded = run([])
+    reloaded.load_state(state)
+    reloaded.update(*PAIRS[2][1:], doc_id="bad")  # a later row would look complete
+    after = reloaded.compute()
+    assert after.non_matches is None
+    assert after.errors == [] and after.document_count == 3  # the update still counts
+    print_non_matches(after, use_color=False)
+    assert "merge_state() do not carry them." in capsys.readouterr().out
+
+    merged = run()
+    merged.merge_state(json.loads(json.dumps(run(PAIRS[2:]).get_state())))
+    assert merged.compute().non_matches is None
+    merged.update(*PAIRS[2][1:], doc_id="bad2")
+    assert merged.compute().errors == []  # the update after a merge still counts
+
+    merged.reset()
+    merged.update(*PAIRS[2][1:], doc_id="bad")
+    assert len(merged.compute().non_matches) > 0
+
+
+@pytest.mark.parametrize("method", ["load_state", "merge_state"])
+def test_a_state_whose_only_document_raised_loses_the_non_matches(method):
+    peer = run([])
+    row = {"field_path": "vendor", "non_match_type": "FD"}
+    # The row is added before the malformed matrix raises, and no count moves.
+    peer.update_from_comparison_result(
+        {"confusion_matrix": None, "non_matches": [row]}, doc_id="broken"
+    )
+    state = peer.get_state()
+    assert state["processed_count"] == 0 and len(state["errors"]) == 1
+    assert peer.compute().non_matches[0]["doc_id"] == "broken"
+
+    evaluator = run()
+    getattr(evaluator, method)(json.loads(json.dumps(state)))
+    assert evaluator.compute().non_matches is None
+
+
+def test_an_empty_state_keeps_the_non_matches():
+    evaluator = run()
+    rows = evaluator.compute().non_matches
+    evaluator.merge_state(run([]).get_state())
+    assert evaluator.compute().non_matches == rows
+
+
+def test_loading_an_empty_state_clears_the_non_matches():
+    evaluator = run()
+    assert len(evaluator.compute().non_matches) > 0
+    evaluator.load_state(run([]).get_state())  # replaces, so the old rows go
+    assert evaluator.compute().non_matches == []
 
 
 # --- built from dicts, saved and loaded --------------------------------------
