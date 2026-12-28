@@ -195,10 +195,13 @@ result.explain()["vendor_name"]["verdict"]
 | a field named `*_id`, `sku`, `code` | `ExactComparator` | IDs must be exact |
 | a field named `*amount`, `price`, `total` | `NumericComparator` | money |
 | a field named `notes`, `description` | `FuzzyComparator` | free text, reworded is fine |
+| a field named `address`, `addr`, `street`, `city`, `location` | `FuzzyComparator` (word order ignored), threshold 0.8 | `12 Main St` and `Main St 12` match. A name or email token is checked first: `vendor_address`, `street_name` and `city_name` use `LevenshteinComparator` at 0.85, and `email_address` uses `ExactComparator`. Beware: `Austin` and `Austix` also match (0.83) |
 | name and type disagree (`amount: str`) | the type wins | a comparator that cannot parse the type would mis-score |
 | a nested model | recurse into it | field-by-field |
 | a `List[Model]` | Hungarian matching | order-independent |
 | `Field(exclude=True)` | nothing, it is left out | outside the model's output ([details](../API-Reference/auto.md#excluded-fields)) |
+
+`LevenshteinComparator` and `FuzzyComparator` ignore case and surrounding whitespace, so `ACME SUPPLY` matches `Acme Supply`. `ExactComparator` is case-sensitive, except on a field named `email`, `url` or `uri`.
 
 Full rules and rationale live in [`src/stickler/auto/README.md`](https://github.com/awslabs/stickler/blob/main/src/stickler/auto/README.md).
 
@@ -227,6 +230,7 @@ from stickler.structured_object_evaluator.bulk_structured_model_evaluator import
 )
 
 InvoiceEval = StructuredModel.from_pydantic(Invoice)   # same inference as evaluate()
+dataset = [(ground_truth, prediction)]                  # your (ground truth, prediction) pairs
 
 evaluator = BulkStructuredModelEvaluator(target_schema=InvoiceEval)
 for gt, pred in dataset:
@@ -257,6 +261,58 @@ By default every field weighs the same (`weight=1.0`), because business-critical
     When you outgrow inference, graduate to a hand-authored [`StructuredModel`](README.md) with explicit `ComparableField` comparators, thresholds, and weights. `stickler.evaluate` is the on-ramp, not a ceiling.
 
     JSON Schema is not that next step. It is Stickler's *other* configuration path: it takes a schema dict rather than a Pydantic class, reads structure rather than field names, and thresholds the primitives at `0.5`. See [Choosing a Configuration Path](choosing-a-configuration-path.md).
+
+## From an LLM JSON string
+
+Parse the text with `json.loads()` and build the prediction with `from_json()`. `Invoice.model_validate_json(text)` is stricter: it rejects `"03/15/2024"` for a `date`, which `DateComparator` reads as a date.
+
+```python
+import json
+
+from stickler import BulkStructuredModelEvaluator, StructuredModel
+
+InvoiceEval = StructuredModel.from_pydantic(Invoice)
+
+
+def parse(text):
+    """The prediction, or None when the text is not a JSON object the model accepts."""
+    try:
+        data = json.loads(text)
+        return InvoiceEval.from_json(data) if isinstance(data, dict) else None
+    except ValueError:  # json.JSONDecodeError and pydantic's ValidationError
+        return None
+
+
+outputs = {
+    "inv-1": '{"invoice_id": "INV-2024-0042", "vendor_name": "Acme Corporation", '
+    '"invoice_date": "03/15/2024", "total_amount": 1247.5, "priority": "high"}',
+    "inv-2": "Sorry, I can't read this invoice.",
+}
+expected = InvoiceEval.from_json(ground_truth.model_dump())
+
+evaluator = BulkStructuredModelEvaluator(target_schema=InvoiceEval)
+unparsed = []
+for doc_id, text in outputs.items():
+    predicted = parse(text)
+    if predicted is None:
+        unparsed.append(doc_id)
+    else:
+        evaluator.update(expected, predicted, doc_id=doc_id)
+
+run = evaluator.compute()
+print(f"f1 {run.f1:.3f}, documents {run.document_count}, unparsed {unparsed}")
+```
+
+```text
+f1 0.769, documents 1, unparsed ['inv-2']
+```
+
+- `json.loads()` raises `json.JSONDecodeError` on text that is not JSON, including JSON inside a Markdown code fence.
+- `from_json()` raises pydantic's `ValidationError` when a required key is missing or null, or a value does not convert, such as `"1,247.50"` for a `float` or a string for a list. Check for a dict first, as `parse()` does: a JSON list, number or `null` is not a valid input.
+- A string the field cannot read, such as `"next week"` for a date, does not raise. It is kept and scores as a wrong value.
+- On a hand-written `StructuredModel`, a missing required top-level key does not raise. It becomes `None` and counts as `fn` ([#189](https://github.com/awslabs/stickler/issues/189)).
+
+Stickler never sees a document that did not parse, so report `unparsed` beside the scores. Left out, it makes the run look better than it is.
 
 ## Next steps
 
