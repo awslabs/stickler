@@ -69,6 +69,11 @@ Each release links to full notes on the
 
 ### Changed
 
+- HTML reports now pin `pdf.js` 3.11.174 and its worker from cdnjs with
+  SHA-512 Subresource Integrity hashes (`integrity` and `crossorigin="anonymous"`
+  on the script tag, and SRI-verified `fetch()` + blob URL for the worker) so a
+  modified CDN file fails closed
+  ([#852](https://github.com/awslabs/stickler/issues/852)).
 - **Matching a list with `required_match` fields is faster.** A pair that a
   required field vetoes is no longer scored, and each required field's
   threshold is resolved once per class. Scores, counts and pairings do not
