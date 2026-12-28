@@ -49,6 +49,7 @@ from typing import List, Optional
 
 import pytest
 
+from stickler import BulkStructuredModelEvaluator
 from stickler.comparators.exact import ExactComparator
 from stickler.structured_object_evaluator.models.comparable_field import (
     ComparableField,
@@ -761,7 +762,10 @@ class TestTheDocsAndTheEngineCannotDrift:
         )
 
     def test_no_page_reads_an_evalresult_attribute_off_a_compare_with_result(self):
-        """`compare_with()` returns a `dict`; only `evaluate()` returns an `EvalResult`.
+        """`compare_with()` returns a `dict`; `evaluate()` returns an `EvalResult`.
+
+        `BulkStructuredModelEvaluator.compute()` returns a `ProcessEvaluation`, which
+        has some of the same attributes, so a page may read those off it.
 
         The `EvalResult.precision` note was written into a page whose every example
         is `compare_with()`, and told the reader that "on the first example above
@@ -785,7 +789,13 @@ class TestTheDocsAndTheEngineCannotDrift:
         )
         reads = re.compile(r"(?<![\w.])result\.(" + "|".join(attributes) + r")\b")
         binds = re.compile(r"(?<![\w.])result\s*=\s*(?P<rhs>.+)")
+        bulk = BulkStructuredModelEvaluator().compute()
         offenders = []
+
+        def returns_it(rhs, attribute):
+            return "evaluate(" in rhs or (
+                ".compute()" in rhs and hasattr(bulk, attribute)
+            )
 
         for page in sorted(repo_root.glob("docs/**/*.md")):
             binding = None
@@ -795,7 +805,10 @@ class TestTheDocsAndTheEngineCannotDrift:
                 bound = binds.search(line)
                 if bound:
                     binding = (number, bound.group("rhs"))
-                if reads.search(line) and binding and "evaluate(" not in binding[1]:
+                if binding and any(
+                    not returns_it(binding[1], attribute)
+                    for attribute in reads.findall(line)
+                ):
                     offenders.append(
                         f"{page.relative_to(repo_root)}:{number} reads an EvalResult "
                         f"attribute, but `result` was bound at :{binding[0]} by "

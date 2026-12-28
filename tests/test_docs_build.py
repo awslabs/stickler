@@ -403,7 +403,7 @@ def test_real_site_review_cases(tmp_path, fault, from_docs):
     pages = tmp_path / "docs" / "docs"
     expected = "stickler.DoesNotExist"
     if fault in ("guide-reference", "known-target-elsewhere"):
-        page = pages / "Guides" / "Document_Packet_Splitting.md"
+        page = pages / "Guides" / "Use-Cases" / "document-packet-splitting.md"
         expected = "tp" if fault == "known-target-elsewhere" else expected
         with page.open("a", encoding="utf-8") as stream:
             stream.write(f"\nSee [Nope][{expected}].\n")

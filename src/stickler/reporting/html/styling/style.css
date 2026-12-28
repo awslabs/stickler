@@ -130,19 +130,6 @@ h2 {
     text-align: right;
 }
 
-.data-table-compact th,
-.data-table-compact td {
-    padding: 10px;
-}
-
-.data-table-compact th {
-    font-size: 14px;
-}
-
-.data-table-compact td {
-    font-size: 13px;
-}
-
 /* Main content layout - single column by default, two column when documents are visible */
 .main-content {
     display: block; /* Single column by default */
@@ -298,18 +285,6 @@ h2 {
     background: #6c757d;
 }
 
-.btn-primary:disabled:hover,
-.btn-secondary:disabled:hover,
-.btn-success:disabled:hover {
-    background: #6c757d;
-}
-
-/* Button size variations */
-.btn-sm {
-    padding: 6px 12px;
-    font-size: 12px;
-}
-
 .pdf-page-info {
     font-weight: 500;
     color: #495057;
@@ -457,41 +432,4 @@ footer {
     font-size: 0.8em;
     color: #6c757d;
     margin-top: 5px;
-}
-
-.metric-indicator {
-    display: inline-block;
-    height: 20px;
-    border-radius: 3px;
-    min-width: 10px;
-}
-
-/* Individual Document Analysis Styles */
-
-.doc-filter-select {
-    padding: 8px 12px;
-    border: 1px solid #dee2e6;
-    border-radius: 4px;
-    font-size: 14px;
-    background: white;
-}
-
-/* Document Detail Content */
-
-.metric-value {
-    font-weight: bold;
-    color: #007bff;
-}
-
-.field-details {
-    background: white;
-    padding: 20px;
-    border-radius: 6px;
-}
-
-.value-cell {
-    max-width: 150px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }

@@ -20,8 +20,11 @@ The names below are exported from `stickler`. Follow each link for the detailed 
 
 - [`evaluate`](auto.md)
 - [`eval_for`](auto.md)
-- [`EvalResult`](auto.md)
 - [`EvalSpec`](auto.md)
+- [`EvalResult`](results.md)
+- [`FieldResult`](results.md)
+- [`FieldComparison`](results.md)
+- [`Counts`](results.md)
 
 ## Comparators
 

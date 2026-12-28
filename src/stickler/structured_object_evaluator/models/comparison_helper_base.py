@@ -7,12 +7,11 @@ from typing import Any, Dict, List, Optional
 from stickler.comparators.base import BaseComparator
 
 from .comparison_helper import ComparisonHelper, _match_non_structured_lists
-from .hungarian_helper import HungarianHelper
+from .hungarian_helper import DEFAULT_MATCH_THRESHOLD, HungarianHelper
 from .null_helper import NullHelper
 from .reporting_context import ReportingContext
 from .threshold_helper import ThresholdHelper
 
-DEFAULT_MATCH_THRESHOLD = 0.7
 
 class ComparisonHelperBase(ABC):
     """Base class for collecting and formatting comparison data in StructuredModel comparisons."""
@@ -79,8 +78,7 @@ class ComparisonHelperBase(ABC):
                 )
                 matched_pairs_with_scores = hungarian_info["matched_pairs"]
             else:
-                # Direct helper calls use the scoring matcher, but do not emit
-                # selected-pair warnings a second time.
+                # Direct helper calls use the scoring matcher.
                 matched_pairs_with_scores = _match_non_structured_lists(
                     gt_list, pred_list, comparator, threshold=match_threshold
                 )

@@ -10,7 +10,9 @@ import stickler
 pred = agent.structured_output(Invoice, "Extract the invoice: ...")
 result = stickler.evaluate(ground_truth, pred)
 result.overall_score, result.precision, result.recall, result.f1, result.field_scores
-result.explain()   # per-field {comparator, threshold, weight, source, why}
+print(result)      # verdict, failures with reasons, every field
+result.failures, result["billing.city"].f1
+result.explain()   # per-field {comparator, threshold, weight, clip_under_threshold, required_match, source, why}
 ```
 
 ## Why it exists
@@ -18,10 +20,9 @@ result.explain()   # per-field {comparator, threshold, weight, source, why}
 The two pre-existing entry points lose information from real pydantic models:
 
 - `StructuredModel.from_json_schema(Model.model_json_schema())` supports
-  nullable `Optional` schemas, but not general multi-type unions, and silently
-  degrades enums and `datetime` to bare strings. It also enforces the schema's
-  `required` list at construction, so it rejects a prediction that omits such a
-  field instead of scoring the miss
+  nullable `Optional` schemas, but not general multi-type unions. It also
+  enforces the schema's `required` list at construction, so it rejects a
+  prediction that omits such a field instead of scoring the miss
   ([#214](https://github.com/awslabs/stickler/issues/214)) — and a shape-only
   schema carries no comparison configuration, so the rebuilt model gets default
   thresholds, weights and comparators.
@@ -35,13 +36,15 @@ and infers a real per-field comparator, so "unconfigured" already means
 
 ## Architecture
 
-Three modules, one pipeline:
+Three modules, one pipeline. The types inside `EvalResult` (`FieldResult`,
+`FieldComparison`, `Counts`), the code that builds them from a `compare_with()` dict,
+and the metric formula are in `stickler/results.py`:
 
 | Module | Responsibility |
 |---|---|
 | `inference.py` | `infer_field_config(name, field_info)` → `InferredSpec`. Pure. The type table, name-token table, Optional-unwrap, and the comparator availability gate. |
 | `builder.py` | `structured_model_for(cls)` → a cached `StructuredModel` subclass. Walks `model_fields`, recurses into nested models / lists, delegates class creation to `ModelFactory.create_model_from_fields`. |
-| `facade.py` | `evaluate`, `eval_for`, `EvalSpec`, `EvalResult`. Normalizes instances via `model_dump(mode="json")`, runs `compare_with`, flattens the result. |
+| `facade.py` | `evaluate`, `eval_for`, `EvalSpec`, `EvalResult`. Turns a plain model into its shadow (see "Wire-form normalization") and copies a `StructuredModel` as it is, runs `compare_with`, flattens the result. |
 
 The builder is also exposed as **`StructuredModel.from_pydantic(cls)`**,
 sibling to `from_json_schema()` / `model_from_json()`. That is the
@@ -57,11 +60,17 @@ by design.
 
 Pipeline: `model_fields` → infer `InferredSpec` per field → `ComparableField`
 tuples → `create_model_from_fields` (cached) → `from_json(model_dump(mode="json"))`
-for gt & pred → `compare_with(include_confusion_matrix=True)` → `EvalResult`.
+for gt & pred → `compare_with(include_confusion_matrix=True, document_field_comparisons=True)` →
+`EvalResult`. The rows are typed as `field_comparisons` and removed from `raw`.
 
-A single `compare_with(include_confusion_matrix=True, add_derived_metrics=True)`
-call yields both `field_scores`/`overall_score` **and** precision/recall/f1/accuracy
+That single call yields both `field_scores`/`overall_score` **and** precision/recall/f1/accuracy
 (under `confusion_matrix.overall.derived.cm_*`), so no second comparison is needed.
+
+`EvalResult.fields` holds every path in `explain()`, plus paths found only in the
+data (a model inside an `Any` field). The docstring under each field is the source for
+the API reference and the JSON Schema snapshot,
+`docs/docs/API-Reference/eval-result.schema.json`. After an intended change, run
+`python tests/auto/test_typed_result.py` to update the snapshot.
 
 ## Inference precedence (per field, first match wins)
 
@@ -123,11 +132,21 @@ Every decision is recorded in `InferredSpec.provenance` and surfaced by
   `weight_hints=True`.
 - **Semantic / BERT / LLM are never auto-selected.** They need embeddings/creds
   and would surprise as a silent default.
-- **Unavailable comparators degrade.** If `rapidfuzz` (Fuzzy) or
-  `python-dateutil` (Date) is missing, the field falls back to Levenshtein/Exact
-  and the degrade is recorded in provenance.
+- **Unavailable comparators degrade.** If a comparator cannot be constructed,
+  the field falls back to Levenshtein/Exact and the degrade is recorded in provenance.
 
 ## Wire-form normalization
+
+`_dump` in `facade.py` turns a plain model into what its shadow reads. It dumps
+by field name, since the shadow declares no aliases, and passes a
+`StructuredModel` inside it as a copy. A `StructuredModel` given to `evaluate()`
+is copied, not dumped. Serialization settings (aliases, `exclude`)
+therefore cannot hide one of its fields. An instance of a subclass of the
+declared `StructuredModel` is compared as the declared class (`_as_declared`).
+
+For `evaluate()` and `eval_for()` the builder leaves out a plain model's
+`Field(exclude=True)` (`leave_out_excluded`), so the shadow never declares a
+field the dump lacks. `from_pydantic()` keeps it: its caller supplies the data.
 
 Instances are normalized before comparison: `date`/`datetime` become ISO
 strings and enums become their values, matching the wire types the inferred
@@ -137,7 +156,8 @@ canonicalize to a deterministic form (via `pydantic_core.to_jsonable_python`
 then sorted-key JSON), so key order, container spelling, and dump mode never
 affect scores. Both `model_dump()` (native `date`/`Decimal`/`set` objects) and
 `model_dump(mode="json")` (already-serialized) validate and score identically,
-so `Model.from_json(instance.model_dump())` is safe either way.
+so `Model.from_json(instance.model_dump())` is safe either way. A model that
+sets `serialize_by_alias` needs `by_alias=False` there.
 
 `dict` is the exception, and deliberately so. It keeps its shape rather than
 being flattened to a string, because ANLS\* scores it structurally and cannot do

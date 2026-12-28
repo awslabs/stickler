@@ -121,7 +121,7 @@ class EvaluatorFormatHelper:
 
         # Flatten confusion matrix fields for evaluator compatibility
         # The evaluator expects direct access like cm["fields"]["name"]["tp"]
-        # but my hierarchical structure has cm["fields"]["name"]["overall"]["tp"]
+        # but this structure is hierarchical: cm["fields"]["name"]["overall"]["tp"]
         flattened_confusion_matrix = (
             EvaluatorFormatHelper._flatten_confusion_matrix_for_evaluator(
                 confusion_matrix
@@ -247,6 +247,11 @@ class EvaluatorFormatHelper:
         """
         items_metrics = []
 
+        # An `Any` field can hold a list on one side and something else on the
+        # other. There are no item pairs to report then.
+        if not isinstance(gt_list, list) or not isinstance(pred_list, list):
+            return items_metrics
+
         if not gt_list or not pred_list:
             return items_metrics
 
@@ -258,7 +263,7 @@ class EvaluatorFormatHelper:
             # Use HungarianHelper for Hungarian matching operations
             hungarian_helper = HungarianHelper()
 
-            # Use HungarianHelper to get optimal assignments - OPTIMIZED: Single call gets all info
+            # Use HungarianHelper to get optimal assignments: a single call returns matched pairs and scores
             hungarian_info = hungarian_helper.get_complete_matching_info(
                 gt_list, pred_list
             )

@@ -11,6 +11,7 @@ Requirements:
 - AWS credentials configured for Bedrock access
 - Environment variables for model configuration (optional)
 """
+import stickler
 from stickler import (
     ComparableField,
     ExactComparator,
@@ -94,14 +95,12 @@ def demo_structured_model_integration():
     )
     
     # Compare the customers
-    result = gt_customer.compare_with(pred_customer, include_confusion_matrix=True)
+    result = stickler.evaluate(gt_customer, pred_customer)
         
     # Show field-level results
     print("\nField-level comparison results:")
-    cm = result['confusion_matrix']
-    for field_name, field_data in cm['fields'].items():
-        field_result = field_data['overall']
-        print(f"   {field_name}: {field_result}")
+    for field_name, field in result.fields.items():
+        print(f"   {field_name}: score {field.threshold_applied_score}, {field.overall}")
 
 
 def main():

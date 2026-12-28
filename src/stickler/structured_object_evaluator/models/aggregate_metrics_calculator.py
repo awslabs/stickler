@@ -117,6 +117,12 @@ class AggregateMetricsCalculator:
         # Make a copy to avoid modifying the original
         result_copy = result.copy()
 
+        # `not_comparable` is how FieldComparisonCollector learns the dispatcher's
+        # verdict for a pair that could not be compared. It is not part of the
+        # public matrix, so it is dropped here, on the copy: the collector reads
+        # the original result (#509).
+        result_copy.pop("not_comparable", None)
+
         # Calculate aggregate for this node
         aggregate_metrics = {"tp": 0, "fa": 0, "fd": 0, "fp": 0, "tn": 0, "fn": 0}
 
@@ -129,7 +135,7 @@ class AggregateMetricsCalculator:
                     processed_field = self.calculate_aggregate_metrics(field_result)
                     fields_copy[field_name] = processed_field
 
-                    # CRITICAL FIX: Sum child's aggregate metrics to parent
+                    # Sum child's aggregate metrics to parent
                     if "aggregate" in processed_field and self._has_basic_metrics(
                         processed_field["aggregate"]
                     ):
@@ -141,7 +147,6 @@ class AggregateMetricsCalculator:
                     fields_copy[field_name] = field_result
             result_copy["fields"] = fields_copy
 
-        # CRITICAL FIX: Enhanced leaf node detection for deep nesting
         # Handle both empty fields dict and missing fields key as leaf indicators
         is_leaf_node = (
             "fields" not in result_copy
@@ -162,7 +167,7 @@ class AggregateMetricsCalculator:
                 for metric in ["tp", "fa", "fd", "fp", "tn", "fn"]:
                     aggregate_metrics[metric] = overall.get(metric, 0)
             elif self._has_basic_metrics(result_copy):
-                # CRITICAL FIX: Legacy primitive leaf node - wrap in "overall" structure
+                # Legacy primitive leaf node - wrap in "overall" structure
                 # This preserves Universal Aggregate Field structure compliance
                 legacy_metrics = {}
                 for metric in ["tp", "fa", "fd", "fp", "tn", "fn"]:
@@ -179,7 +184,7 @@ class AggregateMetricsCalculator:
                             del result_copy[metric]
                     # Preserve other keys like derived, raw_similarity_score, etc.
 
-        # CRITICAL FIX: Always sum child field metrics if no child aggregates were found
+        # Always sum child field metrics if no child aggregates were found
         # This handles the deep nesting case where leaf nodes have overall metrics but empty fields
         if (
             aggregate_metrics["tp"] == 0
@@ -193,7 +198,7 @@ class AggregateMetricsCalculator:
             if "fields" in result_copy and isinstance(result_copy["fields"], dict):
                 for field_name, field_result in result_copy["fields"].items():
                     if isinstance(field_result, dict):
-                        # ENHANCED: Check for both direct metrics and overall metrics
+                        # Check for both direct metrics and overall metrics
                         if "overall" in field_result and self._has_basic_metrics(
                             field_result["overall"]
                         ):

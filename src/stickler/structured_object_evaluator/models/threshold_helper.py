@@ -236,16 +236,3 @@ class ThresholdHelper:
         if is_match:
             return f"above threshold ({shown} >= {threshold})"
         return f"below threshold ({shown} < {threshold})"
-
-    @staticmethod
-    def format_threshold_reason(score: float, threshold: float) -> str:
-        """Format a threshold-related reason string.
-
-        Args:
-            score: The similarity score
-            threshold: The threshold value
-
-        Returns:
-            Formatted reason string
-        """
-        return f"below threshold ({score:.3f} < {threshold})"

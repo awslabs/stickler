@@ -468,6 +468,158 @@ def test_score_level_named_after_another_number_is_rejected():
     Score(["0", "1", "2"])  # each name is its own position: fine
 
 
+# Probability keys can be level numbers or names. Score refuses repeated names
+# when the question is defined, as Choice refuses duplicate options.
+
+
+def test_score_with_a_repeated_level_name_is_rejected_when_defined():
+    with pytest.raises(ValueError, match="Score level names must be unique"):
+        Score(["low", "low", "high"])
+    with pytest.raises(
+        ValueError,
+        match=r"Score level names must be unique, got \['low', 'low', 'high'\]",
+    ):
+        spec_from_question("score", ["low", "low", "high"])
+
+
+@pytest.fixture
+def saved_score_result():
+    class Scores(StructuredModel):
+        severity: Optional[int] = Score(["low", "mid", "high"])
+        priority: Optional[int] = Score(["low", "mid", "high"])
+
+    evaluator = BulkStructuredModelEvaluator(target_schema=Scores)
+    answer = {
+        "type": "score",
+        "probabilities": {"low": 0.7, "mid": 0.2, "high": 0.1},
+    }
+    for i in range(3):
+        evaluator.update(
+            Scores(severity=i, priority=2 - i),
+            Scores.from_json({"severity": answer, "priority": answer}),
+            doc_id=f"d{i}",
+        )
+    result = evaluator.compute()
+    result.decision_metrics = json.loads(json.dumps(result.decision_metrics))
+    return result
+
+
+@pytest.mark.parametrize("reporter", [accept_or_escalate, confidence_intervals])
+@pytest.mark.parametrize("field", ["severity", "priority"])
+@pytest.mark.parametrize("as_result", [False, True])
+def test_saved_score_reload_error_names_the_field(
+    saved_score_result, reporter, field, as_result
+):
+    saved_score_result.decision_metrics["fields"][field]["labels"] = [
+        "low",
+        "low",
+        "high",
+    ]
+    stored = saved_score_result if as_result else saved_score_result.decision_metrics
+    with pytest.raises(ValueError) as exc:
+        reporter(stored)
+    assert repr(field) in str(exc.value)
+    assert "Score level names must be unique" in str(exc.value)
+    assert isinstance(exc.value.__cause__, ValueError)
+
+
+@pytest.mark.parametrize("reporter", [accept_or_escalate, confidence_intervals])
+@pytest.mark.parametrize("as_result", [False, True])
+def test_saved_score_reload_keeps_valid_fields_and_field_selection(
+    saved_score_result, reporter, as_result
+):
+    stored = saved_score_result if as_result else saved_score_result.decision_metrics
+    kwargs = {"n_boot": 10} if reporter is confidence_intervals else {}
+    report = reporter(stored, **kwargs)
+    fields = report.fields if reporter is accept_or_escalate else report
+    assert "severity" in fields and "priority" in fields
+
+    saved_score_result.decision_metrics["fields"]["priority"]["labels"] = [
+        "low",
+        "low",
+        "high",
+    ]
+    report = reporter(stored, fields=["severity"], **kwargs)
+    fields = report.fields if reporter is accept_or_escalate else report
+    assert "severity" in fields and "priority" not in fields
+
+
+@pytest.mark.parametrize("reporter", [accept_or_escalate, confidence_intervals])
+def test_saved_score_reload_preserves_probability_shape_error(saved_score_result, reporter):
+    # Two probabilities cannot fill the three levels of the saved score.
+    saved_score_result.decision_metrics["fields"]["severity"]["records"][1]["probs"] = [0.5, 0.5]
+    with pytest.raises(ValueError) as exc:
+        reporter(saved_score_result)
+    assert "could not broadcast" in str(exc.value)
+    assert "Invalid decision field" not in str(exc.value)
+    assert exc.value.__cause__ is None
+
+
+@pytest.mark.parametrize("reporter", [accept_or_escalate, confidence_intervals])
+@pytest.mark.parametrize("field", ["severity", "priority"])
+@pytest.mark.parametrize("as_result", [False, True])
+@pytest.mark.parametrize("key", ["gold", "doc"])
+def test_saved_score_reload_missing_record_key_names_the_field(
+    saved_score_result, reporter, field, as_result, key
+):
+    del saved_score_result.decision_metrics["fields"][field]["records"][1][key]
+    stored = saved_score_result if as_result else saved_score_result.decision_metrics
+    with pytest.raises(KeyError) as exc:
+        reporter(stored)
+    assert repr(field) in str(exc.value)
+    assert repr(key) in str(exc.value)
+    assert isinstance(exc.value.__cause__, KeyError)
+    assert exc.value.__cause__.args == (key,)
+
+
+@pytest.mark.parametrize("reporter", [accept_or_escalate, confidence_intervals])
+@pytest.mark.parametrize("as_result", [False, True])
+def test_saved_score_reload_ignores_missing_record_keys_in_unselected_fields(
+    saved_score_result, reporter, as_result
+):
+    del saved_score_result.decision_metrics["fields"]["priority"]["records"][1]["gold"]
+    stored = saved_score_result if as_result else saved_score_result.decision_metrics
+    kwargs = {"n_boot": 10} if reporter is confidence_intervals else {}
+    report = reporter(stored, fields=["severity"], **kwargs)
+    fields = report.fields if reporter is accept_or_escalate else report
+    assert "severity" in fields and "priority" not in fields
+
+
+def test_score_level_names_reach_the_check_through_dict_levels():
+    """A level given as a dict is named by its ``name``; two such of one name are refused."""
+    with pytest.raises(ValueError, match="Score level names must be unique"):
+        Score([{"name": "low", "points": 0}, {"label": "low", "points": 1}, "high"])
+
+
+def test_score_levels_without_a_name_never_clash():
+    """A level with no name is named by its position, which is unique by construction."""
+    spec = spec_from_question("score", [0, 1, 2])
+    assert spec.labels == ("0", "1", "2")
+    assert spec_from_question("score", [None, None, None]).labels == ("0", "1", "2")
+
+
+@pytest.mark.parametrize(
+    "levels",
+    [
+        pytest.param(["1", "1"], id="named-levels"),
+        pytest.param([{"p": 0}, {"p": 1}, "1"], id="two-named-by-position"),
+    ],
+)
+def test_a_repeated_digit_name_is_reported_by_the_digit_rule(levels):
+    """A repeated name made of digits always names a level after another number.
+    That rule's message says which level and how to rename it, so it is kept."""
+    with pytest.raises(ValueError, match=r"Score level \d+ is named '1'.*Rename it"):
+        spec_from_question("score", levels)
+
+
+def test_choice_options_must_be_unique_is_still_enforced():
+    """The check Score is brought in line with."""
+    with pytest.raises(
+        ValueError, match=r"Choice options must be unique, got \['a', 'a', 'b'\]"
+    ):
+        spec_from_question("choice", ["a", "a", "b"])
+
+
 @pytest.mark.parametrize("key", ["²", "٢"])
 def test_non_ascii_digit_keys_are_not_level_numbers(key):
     spec = spec_from_question("score", ["low", "mid", "high"])

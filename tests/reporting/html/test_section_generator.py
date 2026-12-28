@@ -165,7 +165,7 @@ class TestSectionGenerator:
         assert '<table>Table</table>' in result
         
         mock_extract_field_metrics.assert_called_once_with(self.mock_results)
-        self.mock_viz_engine.generate_field_performance_chart.assert_called_once_with(mock_field_metrics, config)
+        self.mock_viz_engine.generate_field_performance_chart.assert_called_once_with(mock_field_metrics, config, {})
         self.mock_viz_engine.generate_field_performance_table.assert_called_once_with(mock_field_metrics, config)
     
     @patch('stickler.reporting.html.utils.data_extractors.DataExtractor.extract_field_metrics')

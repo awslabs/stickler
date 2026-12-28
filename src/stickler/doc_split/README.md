@@ -26,7 +26,7 @@ Continuous clustering + ordering metrics from the DocSplit paper.
 
 | Metric | What it measures |
 |--------|-----------------|
-| V-measure | Homogeneity × completeness of page clustering |
+| V-measure | Harmonic mean of homogeneity and completeness of page clustering |
 | Rand Index | Pairwise clustering similarity |
 | Kendall's Tau | Page ordering correlation per document group |
 | Packet Score | α · S_clustering + β · S_ordering |
@@ -45,7 +45,7 @@ Continuous clustering + ordering metrics from the DocSplit paper.
 |-----|------|-------------|
 | `section_id` | `str` | Unique identifier for this section. Optional — auto-generated if missing. |
 | `document_class` | `str` or `dict` | Document type label. Can be a plain string (`"invoice"`) or a dict with a `"type"` key (`{"type": "invoice"}`). |
-| `page_indices` | `list[int]` | Zero-based page indices belonging to this section. Can also be nested under `split_document.page_indices`. |
+| `page_indices` | `list[int]` | Zero-based page indices belonging to this section. A NumPy array or pandas Series is read the same way. Can also be nested under `split_document.page_indices`. |
 
 #### Example: flat format
 
