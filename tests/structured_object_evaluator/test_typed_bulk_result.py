@@ -379,15 +379,15 @@ def test_non_matches_through_state_are_none_not_empty(capsys):
 
 @pytest.mark.parametrize("method", ["load_state", "merge_state"])
 def test_a_state_whose_only_document_raised_loses_the_non_matches(method):
+    """An earlier release could save such a state after adding the rows."""
     peer = run([])
     row = {"field_path": "vendor", "non_match_type": "FD"}
-    # The row is added before the malformed matrix raises, and no count moves.
     peer.update_from_comparison_result(
         {"confusion_matrix": None, "non_matches": [row]}, doc_id="broken"
     )
     state = peer.get_state()
     assert state["processed_count"] == 0 and len(state["errors"]) == 1
-    assert peer.compute().non_matches[0]["doc_id"] == "broken"
+    assert peer.compute().non_matches == []  # a document that raised adds no row
 
     evaluator = run()
     getattr(evaluator, method)(json.loads(json.dumps(state)))

@@ -173,6 +173,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **The bulk evaluator no longer counts one document twice after a failure.** If
+  writing its `individual_results_jsonl` row failed, a counted document also added
+  a false negative. It now counts once, and `errors` gets a record with the path
+  under `jsonl`. A malformed result passed to `update_from_comparison_result()`
+  left part of its counts and non-matches behind; now it adds only its error.
+  Upgrade note: totals from a run with such failures change
+  ([#507](https://github.com/awslabs/stickler/issues/507)).
 - **`EvaluationHTMLReporter.generate_report()` accepts an `EvalResult`.**
   Passing the result of `stickler.evaluate()` failed with `'EvalResult' object
   has no attribute 'get'`. The report now lists the same non-matches as one

@@ -293,7 +293,7 @@ final = evaluator.compute()
 | `weighted_overall_score` | See [below](#weighted-overall-score). |
 | `fields` | Dotted path to that field's `overall` counts and `mean_score`. |
 | `documents` | One summary per document, with `keep_documents=True`. |
-| `errors` | One record for each document that raised. |
+| `errors` | One record for each document that raised, each accumulator failure, and each failed JSONL write. |
 | `non_matches` | Every failure record, each with its `doc_id`, when `document_non_matches=True`. `None` after a load or merge of state ([below](#checkpointing-and-distributed-processing)). |
 | `confidence_metrics` | See [Confidence Evaluation](confidence-evaluation.md). |
 | `metrics`, `field_metrics` | The same numbers as `overall` and `fields`, as dicts: `metrics["cm_f1"]` is `f1`, and `field_metrics["vendor"]["cm_f1"]` is `result["vendor"].f1`. |
@@ -332,7 +332,7 @@ With `individual_results_jsonl`, call `evaluator.close()` (or `compute()`) to re
 
 Each line holds `doc_id` and `comparison_result`, the full `compare_with()` output: `confusion_matrix`, `field_comparisons`, and `non_matches` included (when `document_non_matches=True`). Every line is strict JSON: NaN and infinite numbers are written as `null`, except a `doc_id`, a confidence (`_confidence`, `prediction_confidences`), or a box-map value (`ground_truth_bboxes`, `prediction_bboxes`), which is written as the string `"nan"`, `"inf"` or `"-inf"`. Strings keep replay matching `update()`: a string confidence is still rejected, while a string box is still present but fails box parsing and scores zero IoU; `null` would read either value as absent.
 
-Lines are appended only after the comparison has been successfully accumulated into the bulk evaluator's state, so the JSONL reflects "successfully accumulated" outcomes rather than "attempted" ones. Documents that error inside `update()` are recorded in the in-memory error list and do not produce a JSONL row.
+Lines are appended only after the comparison has been successfully accumulated into the bulk evaluator's state, so the JSONL reflects "successfully accumulated" outcomes rather than "attempted" ones. Documents that error inside `update()` are recorded in the in-memory error list and do not produce a JSONL row. If the write itself fails, for example on a full disk, the document still counts once: `errors` gets a record with the file path under `jsonl`, and no false negative is added.
 
 ---
 
