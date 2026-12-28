@@ -78,6 +78,13 @@ Each release links to full notes on the
   `overall`, `fields` and `documents` keys; the keys it had keep their values
   ([#728](https://github.com/awslabs/stickler/issues/728)).
 
+- **Saved results record the stickler release that scored them.** `EvalResult`
+  and `ProcessEvaluation` have `stickler_version`, and `save_metrics()` writes it
+  under `metadata`, so a difference between two saved runs can be traced to an
+  upgrade. `get_state()` carries it. It is `None` for totals whose documents
+  were scored by different releases, or added from saved `compare_with()` results
+  ([#885](https://github.com/awslabs/stickler/issues/885)).
+
 - `print_confusion_matrix` accepts `show_aggregates` to control the
   `[aggregate]` marker on rows with child field metrics (#784).
 

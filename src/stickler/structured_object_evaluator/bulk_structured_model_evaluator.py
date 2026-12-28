@@ -25,6 +25,7 @@ from typing import (
     FrozenSet,
     List,
     Optional,
+    Set,
     Tuple,
     Type,
     Union,
@@ -154,6 +155,13 @@ def _is_plain_model_class(cls: Any) -> bool:
 
 def _join_path(prefix: str, name: str) -> str:
     return f"{prefix}.{name}" if prefix else name
+
+
+def _running_version() -> str:
+    # Imported here because `stickler` imports this module first.
+    from stickler import __version__
+
+    return __version__
 
 
 def _plain_id(doc_id: Any) -> Union[str, int]:
@@ -369,6 +377,10 @@ class BulkStructuredModelEvaluator:
         # list no longer means that every field matched (#425)
         self._non_matches_uncollected = False
 
+        # The release that scored each document so far: one item when they agree,
+        # and None for a document whose release is unknown.
+        self._scored_by: Set[Optional[str]] = set()
+
         # One compact row per document, built into DocumentSummary by compute():
         # the models would cost about 1.5 KB each over a run of any length.
         self._documents: List[Tuple[Any, ...]] = []
@@ -513,6 +525,7 @@ class BulkStructuredModelEvaluator:
         given_doc_id = doc_id
         if doc_id is None:
             doc_id = f"doc_{self._processed_count}"
+        self._scored_by.add(_running_version())
 
         try:
             gt_model = self._to_structured(gt_model)
@@ -611,6 +624,8 @@ class BulkStructuredModelEvaluator:
                 ``doc_id``) is recorded as that accumulator's error and counted
                 nowhere else.
         """
+        # A comparison may be saved by one release and added up by another.
+        self._scored_by.add(None)
         self._accumulate_result(comparison_result, doc_id)
 
     def _accumulate_result(
@@ -1000,6 +1015,7 @@ class BulkStructuredModelEvaluator:
         )
 
         result = ProcessEvaluation(
+            stickler_version=self._stickler_version(),
             document_count=self._processed_count,
             weighted_overall_score=overall_metrics["weighted_overall_score"],
             overall=counts_from_metrics(overall_metrics),
@@ -1076,6 +1092,7 @@ class BulkStructuredModelEvaluator:
             "errors": process_eval.errors,
             "metadata": {
                 "saved_at": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()),
+                "stickler_version": process_eval.stickler_version,
                 "evaluator_config": {
                     "verbose": self.verbose,
                     "document_non_matches": self.document_non_matches,
@@ -1247,6 +1264,7 @@ class BulkStructuredModelEvaluator:
                 },
             },
             "errors": list(self._errors),
+            "stickler_version": self._stickler_version(),
             "processed_count": self._processed_count,
             "rejected_count": self._rejected_count,
             "start_time": self._start_time,
@@ -1266,6 +1284,12 @@ class BulkStructuredModelEvaluator:
             "target_schema": self._schema_name,
             "elide_errors": self.elide_errors,
         }
+
+    def _stickler_version(self) -> Optional[str]:
+        """The release that scored every document, or None if not known or not one."""
+        if not self._scored_by:
+            return _running_version()
+        return next(iter(self._scored_by)) if len(self._scored_by) == 1 else None
 
     @staticmethod
     def _brings_documents(state: Dict[str, Any]) -> bool:
@@ -1389,6 +1413,10 @@ class BulkStructuredModelEvaluator:
         self._field_score_counts = defaultdict(int, state.get("field_score_counts", {}))
         self._documents = documents
         self._non_matches = None if self._brings_documents(state) else []
+        # .get(): a state saved without a release has an unknown one.
+        self._scored_by = (
+            {state.get("stickler_version")} if self._brings_documents(state) else set()
+        )
 
         if self.verbose:
             print(f"Loaded state: {self._processed_count} documents processed")
@@ -1444,6 +1472,7 @@ class BulkStructuredModelEvaluator:
         self._documents += documents
         if self._brings_documents(other_state):
             self._non_matches = None
+            self._scored_by.add(other_state.get("stickler_version"))
 
         if self.verbose:
             print(

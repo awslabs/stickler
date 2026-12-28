@@ -207,7 +207,7 @@ Each field's `f1` has its own denominator, so it does not compare across fields:
 
 ### Compare two runs
 
-Compare runs on the same documents, by error count for the reason above. Here the ground truth stands in for a second model's predictions:
+Compare runs on the same documents, by error count for the reason above. Check that `stickler_version` matches too: scores can move between releases. Here the ground truth stands in for a second model's predictions:
 
 ```python
 from stickler.utils.process_evaluation import ProcessEvaluation
@@ -344,7 +344,7 @@ Save aggregate metrics to JSON for reporting or later analysis:
 evaluator.save_metrics("evaluation_metrics.json")
 ```
 
-The output file includes overall metrics, field-level metrics, processing statistics, error summaries, and evaluator configuration.
+The output file includes overall metrics, field-level metrics, processing statistics, error summaries, evaluator configuration, and the `stickler_version` that computed the scores (under `metadata`).
 
 ---
 
@@ -381,7 +381,7 @@ combined.merge_state(state2)
 final_result = combined.compute()
 ```
 
-The state does not carry non-match rows, so `non_matches` is `None` after `load_state()` or `merge_state()` brings in documents. To keep the rows from each worker, set `individual_results_jsonl`.
+The state does not carry non-match rows, so `non_matches` is `None` after `load_state()` or `merge_state()` brings in documents. To keep the rows from each worker, set `individual_results_jsonl`. `stickler_version` is kept when every worker ran the same release, and is `None` otherwise.
 
 ---
 
