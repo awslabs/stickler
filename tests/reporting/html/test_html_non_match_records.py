@@ -318,6 +318,22 @@ def test_an_eval_result_names_its_document_on_each_non_match(tmp_path, doc_id):
     assert "doc_id" not in result.non_matches[0]  # the result is left alone
 
 
+def test_non_matches_turned_off_are_not_computed(tmp_path, monkeypatch):
+    """`EvalResult.non_matches` compares again, which an LLM comparator charges for."""
+    result = evaluate(*_wrong_pair())
+    monkeypatch.setattr(
+        _Person, "compare_with", lambda *a, **k: pytest.fail("compared again")
+    )
+    output = tmp_path / "report.html"
+
+    report = EvaluationHTMLReporter().generate_report(
+        result, str(output), config=ReportConfig(include_non_matches=False)
+    )
+
+    assert report.success, report.errors
+    assert "Grace" not in output.read_text(encoding="utf-8")
+
+
 def test_a_clean_eval_result_is_a_success(tmp_path):
     same = _Person(name="Ada", city="London")
     output = tmp_path / "report.html"
