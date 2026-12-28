@@ -56,7 +56,10 @@ def derived_metrics(
 
 
 class _Rates:
-    """``precision``, ``recall``, ``f1`` and ``accuracy`` over ``_rate_counts()``."""
+    """``precision``, ``recall``, ``f1`` and ``accuracy`` over ``_rate_counts()``.
+
+    Plain properties: only ``Counts`` saves them (see there).
+    """
 
     def _rate_counts(self) -> "Counts":
         raise NotImplementedError
@@ -129,6 +132,22 @@ class Counts(_Rates, BaseModel):
 
     def _rate_counts(self) -> "Counts":
         return self
+
+    # Saved on Counts only: FieldResult, FieldMetrics, DocumentSummary and
+    # ProcessEvaluation hold a saved Counts, so saving the rates on them would
+    # repeat them. Loading ignores them. The docstrings repeat _Rates' because
+    # mkdocstrings does not read them through computed_field.
+    precision = computed_field(_Rates.precision)
+    """``tp / (tp + fp)``. 0.0 when nothing was predicted."""
+    recall = computed_field(_Rates.recall)
+    """``tp / (tp + fn)``. 0.0 when nothing was expected.
+
+    A wrong value (``fd``) does not lower recall, only a missing one does.
+    """
+    f1 = computed_field(_Rates.f1)
+    """Harmonic mean of precision and recall. 0.0 when both are 0.0."""
+    accuracy = computed_field(_Rates.accuracy)
+    """``(tp + tn) / (tp + tn + fp + fn)``. 0.0 when there are no counts."""
 
     @classmethod
     def _of(cls, block: Any) -> "Counts":

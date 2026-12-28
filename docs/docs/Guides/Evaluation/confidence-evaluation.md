@@ -86,7 +86,7 @@ For one document, `compare_with(add_confidence_metrics=True)` gives the same key
 | Metric | What it measures | Illustrative key output |
 |--------|-----------------|-------------------------|
 | `AUROCMetric` | Can confidence separate correct from incorrect? | `{"value": 0.85}` |
-| `BrierScoreMetric` | Mean squared calibration error | `{"value": 0.12}` |
+| `BrierScoreMetric` | Mean squared error between confidence and outcome | `{"value": 0.12}` |
 | `ECEMetric` | Expected calibration error with bin data | `{"value": 0.08, "bins": [...]}` |
 | `ErrorCaptureAtBudgetMetric` | Errors caught at X% review effort | `{"value": 3.2, "budgets": {...}}` |
 

@@ -47,6 +47,7 @@ def test_a_default_comparison_dict_is_not_reported_as_clean():
 
     assert "No non-matches found" not in html
     assert "document_non_matches=True" in html
+    assert "load_state()" not in html  # a single comparison has no state
 
 
 def test_a_comparison_dict_with_records_lists_them():
@@ -92,6 +93,7 @@ def test_a_bulk_result_without_records_is_not_reported_as_clean():
 
     assert "No non-matches found" not in html
     assert "document_non_matches=True" in html
+    assert "load_state()" in html
 
 
 def test_a_bulk_result_with_records_lists_them():
