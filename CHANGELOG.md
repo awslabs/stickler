@@ -76,6 +76,14 @@ Each release links to full notes on the
   a comparator on a required field that returns NaN or a negative score now
   always raises `ValueError`. The Custom Comparators guide requires a score
   between 0.0 and 1.0.
+- `LLMComparator` asks the model for a structured verdict (one boolean
+  `match` field), so a correct but chatty reply such as
+  `True, they are equivalent.` no longer scores 0.0. If the structured call
+  fails for any reason but missing credentials or throttling, for example on a
+  model without tool use, it asks again for one word and reads the reply
+  strictly, as before. Only that fallback prompt asks for one word. Each
+  comparison now starts from an empty agent history, so earlier comparisons no
+  longer ride along in later prompts (#584).
 - **`FuzzyComparator` raises `ValueError` for an unknown or non-string
   `method`.** Upgrade note: a config with a typo in `method` now fails to load.
   An unknown string used to score as `ratio`, but the Comparators guide's
