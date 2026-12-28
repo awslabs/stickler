@@ -248,27 +248,19 @@ result = stickler.evaluate(ground_truth, prediction, weight_hints=True)
 
 By default every field weighs the same (`weight=1.0`), because business-criticality is not something a plain model encodes and we would rather not guess it silently. `weight_hints=True` turns on name-based weighting (for example, `invoice_id` at 3x and `total_amount` at 2.5x), and, as always, `.explain()` shows you exactly what changed.
 
-Scoring a whole dataset? The same inference is available as a regular
-`StructuredModel` constructor, so the standard
-[Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) pattern applies
-exactly as documented:
+Scoring a whole dataset? Give the same objects to the
+[bulk evaluator](../Guides/Evaluation/bulk-evaluation.md), which infers the same configuration:
 
 ```python
-from stickler import BulkStructuredModelEvaluator, StructuredModel
+from stickler import BulkStructuredModelEvaluator
 
-InvoiceEval = StructuredModel.from_pydantic(Invoice)   # same inference as evaluate()
-dataset = [(ground_truth, prediction)]                  # your (ground truth, prediction) pairs
-
-evaluator = BulkStructuredModelEvaluator(target_schema=InvoiceEval)
-for gt, pred in dataset:
-    evaluator.update(
-        InvoiceEval.from_json(gt.model_dump()),
-        InvoiceEval.from_json(pred.model_dump()),
-    )
+evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+for gt, pred in [(ground_truth, prediction)]:   # your dataset
+    evaluator.update(gt, pred)
 print(evaluator.compute().metrics["cm_f1"])   # corpus-level F1
 ```
 
-If `Invoice` sets `serialize_by_alias=True`, use `model_dump(by_alias=False)`: `InvoiceEval` reads field names.
+To score the dataset with a [changed decision](#change-one-decision), pass `InvoiceEval` as `target_schema`. The loop stays the same.
 
 !!! tip "Want full control?"
     When you outgrow inference, move to [Getting Started: configure fields by hand](README.md) with explicit `ComparableField` comparators, thresholds, and weights. `stickler.evaluate` is the on-ramp, not a ceiling.

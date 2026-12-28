@@ -14,6 +14,20 @@ Each release links to full notes on the
 
 ### Added
 
+- **`BulkStructuredModelEvaluator` accepts plain Pydantic objects.** Pass a
+  plain class as `target_schema` and ordinary instances to `update()`; they
+  score as `stickler.evaluate()` scores them. Upgrade note: plain instances
+  were recorded as errors and reported as F1 0.0. An input that is not a
+  Pydantic model or `None`, such as a dict, now raises `TypeError`, and so does
+  a plain instance of an unrelated class. Such an input was recorded as an
+  error, except a dict prediction against a `StructuredModel`, which scored as
+  all misses with no error. The docs never allowed these: the
+  [Bulk Evaluation guide](https://github.com/awslabs/stickler/blob/v1.1.0/docs/docs/Guides/Evaluation/bulk-evaluation.md?plain=1#L34)
+  accepted "any `StructuredModel` subclass" and validated inputs against it.
+  State saved by an evaluator built with `from_pydantic(Invoice)` is labelled
+  `InvoiceEval` and one built with `Invoice` is labelled `Invoice`, so the two
+  cannot be merged
+  ([#828](https://github.com/awslabs/stickler/issues/828)).
 - `ComparableField(required_match=True)` now accepts `Enum` and `Literal`
   fields, including their `Optional` forms, for labels used in list
   matching. These labels default to exact comparison at threshold 1.0
@@ -402,6 +416,27 @@ Each release links to full notes on the
   now writes a `Decimal`, `Fraction` or numpy value set on such a field without
   validation as `model_dump_json()` does
   ([#310](https://github.com/awslabs/stickler/issues/310)).
+- **A field rebuilt from an `x-comparison` dict now gets the comparator that
+  dict names.** Upgrade note: scores move for affected rebuilt models: two
+  disjoint dicts in a `List[Dict]` go from 0.80 to 0.0, and the same date in
+  two formats from 0.0 to 1.0, as on the original. For a field with no
+  `ComparableField` runtime data, such as
+  `Field(json_schema_extra={"x-comparison": ...})`, the comparator was rebuilt
+  from a private list of six names, and every other one, including ANLS*,
+  Date, Fuzzy, BBoxIoU and Semantic, became `LevenshteinComparator` with no
+  warning. It is now resolved through the comparator registry with its
+  `comparator_config`. A name the registry does
+  not know, or a comparator that fails to build (`LLMComparator` with no
+  model, a BERT model that cannot download, a bad `comparator_config`), still
+  scores with Levenshtein but emits a `UserWarning` naming the field and the
+  reason.
+  `x-comparison` now records `comparator_explicit`, so an inferred comparator
+  no longer comes back marked as declared, and the rebuilt field gets the
+  same read-time comparator swap as the original: a forward-referenced
+  `List["Line"]` of plain models scores identical lists 1.0 with ANLS* rather
+  than 0.0 with Levenshtein. Its `clip_under_threshold` is kept as exported,
+  so it may still zero a partial score the original keeps
+  ([#432](https://github.com/awslabs/stickler/issues/432)).
 - `to_json_schema()` and `to_stickler_config()` write `required_match`, as
   `x-aws-stickler-required-match` and `"required_match"`, and
   `from_json_schema()` and `model_from_json()` read it. A round trip dropped
@@ -585,6 +620,12 @@ Each release links to full notes on the
   and `prediction_bboxes` maps from `compare_with()` now hold these boxes as
   built-in lists and numbers, so a run replayed from its JSONL scores them
   the same as `update()` did.
+- **The HTML report and the terminal printer no longer print "No non-matches
+  found." for a bulk run that has no records to show it.** That covers results
+  aggregated from `compare_with()` calls without `document_non_matches=True`,
+  which are now reported as having no records, and documents that raised, which
+  are now counted as not compared. `ProcessEvaluation.non_matches` is unchanged
+  ([#425](https://github.com/awslabs/stickler/issues/425)).
 - **The `DocSplitClassificationMetrics` markdown report shows a matched
   predicted section whose `section_id` is `0` or `""`.** The Section Split
   Analysis table tested the matched ID's truthiness, so such a section showed
