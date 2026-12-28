@@ -179,6 +179,11 @@ Each release links to full notes on the
   built from `compare_with(document_non_matches=True)`, with the result's
   `doc_id` in the Document column when it has one
   ([#425](https://github.com/awslabs/stickler/issues/425)).
+- **Three deprecation warnings no longer promise removal "in 0.5.0".** The
+  `process_confidence` argument, the `{"value", "confidence"}` rich-value shape
+  and the `auroc_confidence_metric` result key still work. Their warnings now say
+  they will be removed in a future release
+  ([#570](https://github.com/awslabs/stickler/issues/570)).
 - **`NumericComparator` reads an amount beside a currency abbreviation that ends
   in a dot.** `"Rs. 1,250.00"` read as no number, so it scored 0.0 even against
   itself, and `"Rs. 1,250"` read as 0.1250. Both now read 1250, as do `"kr."`,
