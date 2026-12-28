@@ -1,5 +1,7 @@
 ---
 title: Stickler Documentation
+hide:
+  - toc
 ---
 
 # Stickler Documentation
@@ -47,27 +49,61 @@ To choose each field's comparator, threshold and weight yourself, see [Getting S
 
 ---
 
-See the [ordered examples index](Examples.md) for all notebooks and runnable scripts, their requirements, and whether they need credentials.
+To learn by running something, pick a notebook or script from the [examples](Examples.md).
 
 ---
 
 ## How Stickler Works
 
-Stickler has four main parts, and each one uses the part below it:
+Stickler has four main parts, and each one builds on the part above it. The numbers in the code match the diagram:
+
+<div class="grid" markdown>
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 460}}}%%
 graph TD
-    A["<b>BulkStructuredModelEvaluator</b><br/>Scores a whole test set and adds up the results"]
-    B["<b>StructuredModel</b><br/>Describes one document, such as an invoice.<br/>Its score is the weighted average of its fields"]
-    C["<b>ComparableField</b><br/>Describes one field, such as the total: how to compare it,<br/>how similar is close enough, and how much it counts"]
-    D["<b>Comparator</b><br/>Measures how similar two values are, from 0 to 1.<br/>There are comparators for IDs, numbers, dates, text and more"]
-    A -->|for each document| B
-    B -->|for each field| C
-    C -->|for each pair of values| D
+    A["<b>1. Comparator</b><br/>Measures how similar two values are,<br/>from 0 to 1"]
+    B["<b>2. ComparableField</b><br/>Describes one field: how to compare it,<br/>how similar is close enough,<br/>and how much it counts"]
+    C["<b>3. StructuredModel</b><br/>Describes one document. Its score is<br/>the weighted average of its fields"]
+    D["<b>4. BulkStructuredModelEvaluator</b><br/>Scores a whole test set<br/>and adds up the results"]
+    A -->|compares the values of| B
+    B -->|is part of| C
+    C -->|is scored in bulk by| D
 ```
 
-If you pass a plain Pydantic model, Stickler sets up the fields and comparators for you.
+```python
+from stickler import (
+    BulkStructuredModelEvaluator,
+    ComparableField,
+    ExactComparator,
+    NumericComparator,
+    StructuredModel,
+)
+
+# 1. Comparators
+exact = ExactComparator()
+cents = NumericComparator(absolute_tolerance=0.01)
+
+class Invoice(StructuredModel):  # 3. Model
+    # 2. Fields
+    invoice_id: str = ComparableField(
+        comparator=exact, weight=3.0
+    )
+    total: float = ComparableField(
+        comparator=cents, threshold=0.95
+    )
+
+# 4. Evaluator
+evaluator = BulkStructuredModelEvaluator(Invoice)
+
+test_set = []  # your (expected, predicted) pairs
+for expected, predicted in test_set:
+    evaluator.update(expected, predicted)
+```
+
+</div>
+
+You only need to write this code to control the details. If you pass a plain Pydantic model, Stickler sets up the fields and comparators for you.
 
 ---
 
