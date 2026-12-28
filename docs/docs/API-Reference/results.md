@@ -98,11 +98,35 @@ for row in result.failures:
 ```
 
 **Gate a build.** `matched` is a verdict on the average score, so check the fields that must be right
-yourself.
+yourself, by counting the errors on each path. Name each list and nested object as well as its
+leaves: a missing item counts on the list (`items`), a missing object on its own path (`billing`),
+and a wrong value inside an object inside a list item does not yet get a row in `failures`.
 
 ```python
-passed = result.matched and result["vendor"].f1 == 1.0
+def gate(document, must_be_right):
+    """True when the document matched and no path in must_be_right has an error."""
+    return document.matched and not any(
+        document[p].overall.fd + document[p].overall.fa + document[p].overall.fn
+        for p in must_be_right
+    )
+
+
+must_be_right = ["vendor", "billing", "billing.city", "items", "items.description"]
+# With billing right, the only error left is the missing items[1].
+document = stickler.evaluate(expected, predicted.model_copy(update={"billing": expected.billing}))
+print(document.matched, gate(document, must_be_right))
 ```
+
+```text
+True False
+```
+
+An object's own path counts an error only when the object as a whole scores below its threshold, so
+`billing` alone passes a document whose only error is `billing.city`. Name the leaves too.
+
+Do not gate on a field's `f1`: a field null on both sides counts as `tn`, so its f1 is 0.0 on a
+correct document. To gate a bulk run, see
+[Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md#gate-a-run).
 
 **Save and reload.** The [JSON Schema](eval-result.schema.json) describes the saved form.
 
