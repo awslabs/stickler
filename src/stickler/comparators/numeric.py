@@ -267,8 +267,10 @@ def _is_currency_word(text: str) -> bool:
         return not text.isalpha() and bool(
             text in _CURRENCY_SYMBOLS or _CURRENCY_ABBREVIATION.fullmatch(text)
         )
-    return text in _CURRENCY_SYMBOLS or (
-        len(text) > 1 and text + "." in _CURRENCY_SYMBOLS
+    return (
+        text in _CURRENCY_SYMBOLS
+        or (len(text) > 1 and text + "." in _CURRENCY_SYMBOLS)
+        or (text.endswith(".") and bool(_CURRENCY_ABBREVIATION.fullmatch(text)))
     )
 
 
