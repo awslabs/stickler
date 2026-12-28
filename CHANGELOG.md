@@ -207,6 +207,20 @@ Each release links to full notes on the
 - **Strict clustering keeps generated error IDs separate from real groups.**
   Upgrade note: scores may decrease when a correctly classified page has a
   group ID like `ERROR_ROW_0` that previously matched an error ID (#768).
+- **`model_from_json()` now rebuilds tuple and set defaults inside `Set`, `Dict`,
+  and `Union` annotations (such as `Set[Tuple[int, int]]`,
+  `Dict[str, Tuple[int, int]]`, and `Union[List[str], List[Tuple[int, int]]]`)
+  via `TypeAdapter`.** Upgrade note: a document that falls back on such a
+  default now scores `1.0` against an identical ground truth where it previously
+  scored `0.0` because the JSON list default stayed a `list`. For annotations
+  that name a tuple or set, `TypeAdapter.validate_python()` also applies
+  Pydantic's standard lax coercion to the default (for example `Tuple[int, int]`
+  with `["1", "2"]` becomes `(1, 2)`, and `Optional[Union[bool, Set[str]]]` with
+  `"false"` becomes `False`), while validation failures, collapsed mapping keys,
+  or coercions that introduce `bytes` fall back to the legacy tuple walker.
+  Nested set defaults (`Dict[str, Set[int]]`, `List[Set[int]]`) also serialize
+  recursively in `to_stickler_config()` and `to_json_schema()`
+  ([#714](https://github.com/awslabs/stickler/issues/714)).
 - **Packet ordering counts only documents present in the data.** Upgrade note:
   scores can decrease when a categorical `group_id` retains unused categories
   after filtering. Each absent document previously earned a perfect ordering

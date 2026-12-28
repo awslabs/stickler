@@ -58,19 +58,27 @@ _SAFE_EXPORT_FACTORIES = (list, dict, set)
 
 
 def _json_value(value: Any) -> Any:
-    """Return ``value`` in a form JSON can hold: a set becomes a list.
+    """Return ``value`` in a form JSON can hold: sets become sorted lists recursively.
 
     Both exporters write JSON, which has no set type, so a set default --
-    from ``default_factory=set`` or written as ``default={"a"}`` -- made
-    ``json.dumps()`` on the export raise ``TypeError: Object of type set is
-    not JSON serializable``. Sorted where the elements allow it, so an
-    exported file does not reorder between runs under hash randomisation.
+    from ``default_factory=set``, ``default={"a"}``, or nested inside a
+    ``Dict[str, Set[int]]`` / ``List[Set[int]]`` -- made ``json.dumps()`` on
+    the export raise ``TypeError: Object of type set is not JSON serializable``.
+    Sorted where the elements allow it, so an exported file does not reorder
+    between runs under hash randomisation.
     """
     if isinstance(value, (set, frozenset)):
+        items = [_json_value(item) for item in value]
         try:
-            return sorted(value)
+            return sorted(items)
         except TypeError:
-            return list(value)
+            return items
+    if isinstance(value, list):
+        return [_json_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return {key: _json_value(item) for key, item in value.items()}
     return value
 
 
