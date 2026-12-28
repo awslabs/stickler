@@ -343,10 +343,11 @@ class BulkStructuredModelEvaluator:
         self._field_score_sums: Dict[str, float] = defaultdict(float)
         self._field_score_counts: Dict[str, int] = defaultdict(int)
 
-        # Non-match tracking (when document_non_matches=True). None once
-        # load_state() or merge_state() brings in documents: get_state() does
-        # not carry the rows, so a list would read as "no failures".
+        # State snapshots omit rows; loading documents makes the rows unavailable.
         self._non_matches: Optional[List[Dict[str, Any]]] = []
+        # Set once a comparison result carries no `non_matches` key, so an empty
+        # list no longer means that every field matched (#425)
+        self._non_matches_uncollected = False
 
         # One compact row per document, built into DocumentSummary by compute():
         # the models would cost about 1.5 KB each over a run of any length.
@@ -535,15 +536,14 @@ class BulkStructuredModelEvaluator:
 
         try:
             # Collect non-matches if enabled and present
-            if (
-                self.document_non_matches
-                and self._non_matches is not None
-                and "non_matches" in comparison_result
-            ):
-                for non_match in comparison_result["non_matches"]:
-                    non_match_with_doc = non_match.copy()
-                    non_match_with_doc["doc_id"] = doc_id
-                    self._non_matches.append(non_match_with_doc)
+            if self.document_non_matches:
+                if "non_matches" in comparison_result and self._non_matches is not None:
+                    for non_match in comparison_result["non_matches"]:
+                        non_match_with_doc = non_match.copy()
+                        non_match_with_doc["doc_id"] = doc_id
+                        self._non_matches.append(non_match_with_doc)
+                elif "non_matches" not in comparison_result:
+                    self._non_matches_uncollected = True
 
             cm_result = comparison_result["confusion_matrix"]
             self._accumulate_confusion_matrix(cm_result)
@@ -883,7 +883,7 @@ class BulkStructuredModelEvaluator:
             dict(self._accumulator_errors) if self._accumulator_errors else None
         )
 
-        return ProcessEvaluation(
+        result = ProcessEvaluation(
             document_count=self._processed_count,
             weighted_overall_score=overall_metrics["weighted_overall_score"],
             overall=counts_from_metrics(overall_metrics),
@@ -917,6 +917,8 @@ class BulkStructuredModelEvaluator:
             accumulator_metrics=accumulator_metrics or None,
             accumulator_errors=accumulator_errors,
         )
+        result._non_matches_uncollected = self._non_matches_uncollected
+        return result
 
     def save_metrics(self, filepath: str) -> None:
         """

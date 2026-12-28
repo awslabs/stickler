@@ -585,6 +585,12 @@ Each release links to full notes on the
   and `prediction_bboxes` maps from `compare_with()` now hold these boxes as
   built-in lists and numbers, so a run replayed from its JSONL scores them
   the same as `update()` did.
+- **The HTML report and the terminal printer no longer print "No non-matches
+  found." for a bulk run that has no records to show it.** That covers results
+  aggregated from `compare_with()` calls without `document_non_matches=True`,
+  which are now reported as having no records, and documents that raised, which
+  are now counted as not compared. `ProcessEvaluation.non_matches` is unchanged
+  ([#425](https://github.com/awslabs/stickler/issues/425)).
 - **The `DocSplitClassificationMetrics` markdown report shows a matched
   predicted section whose `section_id` is `0` or `""`.** The Section Split
   Analysis table tested the matched ID's truthiness, so such a section showed
