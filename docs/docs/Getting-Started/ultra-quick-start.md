@@ -194,8 +194,8 @@ class InvoiceEval(StructuredModel.from_pydantic(Invoice)):
     vendor_name: str = ComparableField(comparator=LevenshteinComparator(), threshold=0.5)
 
 result = stickler.evaluate(
-    InvoiceEval.from_json(ground_truth.model_dump()),
-    InvoiceEval.from_json(prediction.model_dump()),
+    InvoiceEval.from_json(ground_truth.model_dump(by_alias=False)),
+    InvoiceEval.from_json(prediction.model_dump(by_alias=False)),
 )
 print(f"{result.overall_score:.3f}, failures: {len(result.failures)}")
 ```
@@ -203,6 +203,8 @@ print(f"{result.overall_score:.3f}, failures: {len(result.failures)}")
 ```text
 0.937, failures: 0
 ```
+
+`InvoiceEval` reads field names, so keep `by_alias=False` if your model has aliases. It also compares `Field(exclude=True)` fields, which `evaluate(Invoice)` [leaves out](../API-Reference/auto.md#excluded-fields).
 
 Always name a comparator: a field declared without one is compared as text, even a number. To keep the settings in a file instead, see [Model Export](../Advanced/model-export.md).
 
