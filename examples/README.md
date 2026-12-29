@@ -1,38 +1,103 @@
 # Examples
 
-Start with the first row for the shortest path from a Pydantic model to an evaluation. The table is ordered from first use through advanced workflows. It covers every top-level notebook and runnable Python script; fixture helpers and image/data assets support those examples and are not standalone examples.
+Each example is a notebook or a script that you can run and change. If you're new to Stickler, open the [Ultra Quick Start](notebooks/Ultra_Quick_Start.ipynb) notebook first.
 
-Install the core package with `uv sync` from the repository root, or install the project before running an example. Install the listed extra only when you need it.
+## Set up
 
-| Order | Example | What it teaches | Additional install | Credentials / network |
-| ---: | --- | --- | --- | --- |
-| 1 | [`notebooks/Ultra_Quick_Start.ipynb`](notebooks/Ultra_Quick_Start.ipynb) | Evaluate an existing Pydantic model with inferred field comparators and explainable results. | None beyond core Stickler dependencies. | No. |
-| 2 | [`scripts/quick_start.py`](scripts/quick_start.py) | Define a `StructuredModel`, compare objects and lists, and read evaluation metrics. | None. | No. |
-| 3 | [`notebooks/Quick_start.ipynb`](notebooks/Quick_start.ipynb) | Interactive introduction to structured models, object and list comparison, and metrics. | Jupyter. | No. |
-| 4 | [`notebooks/Complex_nested_structure.ipynb`](notebooks/Complex_nested_structure.ipynb) | Evaluate nested objects, optional fields, lists, and error details. | Jupyter. | No. |
-| 5 | [`scripts/json_schema_demo.py`](scripts/json_schema_demo.py) | Build and evaluate models from JSON Schema. | None. | No. |
-| 6 | [`notebooks/StructuredModel_Export.ipynb`](notebooks/StructuredModel_Export.ipynb) | Import a JSON Schema and export a model schema. | Jupyter. | No. |
-| 7 | [`scripts/model_from_json_demo.py`](scripts/model_from_json_demo.py) | Create models dynamically from JSON configuration. | None. | No. |
-| 8 | [`scripts/json_to_evaluation_demo.py`](scripts/json_to_evaluation_demo.py) | Run a full JSON configuration and data evaluation workflow. | None. | No. |
-| 9 | [`notebooks/Custom_Comparator_Demo.ipynb`](notebooks/Custom_Comparator_Demo.ipynb) | Implement a custom comparator and compare it with built-in comparators. | Jupyter and `pandas` (available in the `dev` extra). | No. |
-| 10 | [`notebooks/Date_Comparator_Demo.ipynb`](notebooks/Date_Comparator_Demo.ipynb) | Compare normalized, partial, ranged, and ambiguous dates deterministically. | Jupyter and `pandas` (available in the `dev` extra). | No. |
-| 11 | [`scripts/date_comparator_examples.py`](scripts/date_comparator_examples.py) | Generate a CSV of date-comparison cases for review. | None. | No. |
-| 12 | [`scripts/non_match_analysis_demo.py`](scripts/non_match_analysis_demo.py) | Diagnose false discoveries, false alarms, and missing predictions. | None. | No. |
-| 13 | [`scripts/confidence_score_demo.py`](scripts/confidence_score_demo.py) | Work with rich values and field confidence metadata. | None. | No. |
-| 14 | [`notebooks/Confidence_Estimation.ipynb`](notebooks/Confidence_Estimation.ipynb) | Check whether single-document confidence tracks correctness. | Jupyter. | No. |
-| 15 | [`notebooks/Bulk_Confidence_AUROC.ipynb`](notebooks/Bulk_Confidence_AUROC.ipynb) | Measure confidence calibration across documents and fields. | Jupyter. | No. |
-| 16 | [`notebooks/Review_Efficiency_Exploration.ipynb`](notebooks/Review_Efficiency_Exploration.ipynb) | Visualize confidence-guided review against random sampling. | Jupyter and `matplotlib` (available in the `dev` extra). | No. |
-| 17 | [`scripts/bulk_evaluation_demo.py`](scripts/bulk_evaluation_demo.py) | Evaluate larger datasets with streaming and aggregate metrics. | None. | No. |
-| 18 | [`notebooks/Map_Reduce_Evaluation.ipynb`](notebooks/Map_Reduce_Evaluation.ipynb) | Save per-document results and aggregate them into bulk metrics. | Jupyter. | No. |
-| 19 | [`scripts/aggregate_metrics_demo.py`](scripts/aggregate_metrics_demo.py) | Inspect hierarchical aggregate field metrics. | None. | No. |
-| 20 | [`scripts/print_results_demo.py`](scripts/print_results_demo.py) | Format evaluation results and confusion matrices for terminal output. | None. | No. |
-| 21 | [`scripts/html_report_demo.py`](scripts/html_report_demo.py) | Create a browsable HTML report from evaluation results. | `reporting` extra. | No. |
-| 22 | [`notebooks/Document_Packet_Splitting.ipynb`](notebooks/Document_Packet_Splitting.ipynb) | Compare classification and clustering/order metrics for packet splits. | `docsplit` extra. | No. |
-| 23 | [`scripts/doc_split_demo.py`](scripts/doc_split_demo.py) | Evaluate a simulated document packet split. | `docsplit` extra. | No. |
-| 24 | [`scripts/bert_comparator_demo.py`](scripts/bert_comparator_demo.py) | Compare extracted text semantically with BERTScore. | `bert` extra; first run downloads model weights. | No credentials; network needed for model download. |
-| 25 | [`scripts/llm_comparator_demo.py`](scripts/llm_comparator_demo.py) | Use an LLM comparator for semantic field matching. | `llm` extra. | AWS credentials and Bedrock model access. |
-| 26 | [`scripts/strands_agent_eval_demo.py`](scripts/strands_agent_eval_demo.py) | Score structured output from a Strands agent; falls back to a fabricated prediction when no live call works. | `llm` extra for the live agent. | AWS credentials and Bedrock access for live inference; fallback is offline. |
-| 27 | [`notebooks/Strands_Evals_Offline_Agent.ipynb`](notebooks/Strands_Evals_Offline_Agent.ipynb) | Inspect a recorded-format agent exchange and score it without live inference. | `llm` extra. | No. |
-| 28 | [`notebooks/Strands_Evals_Evaluator.ipynb`](notebooks/Strands_Evals_Evaluator.ipynb) | Use Stickler as an offline Strands Evals evaluator. | `strands-agents-evals[stickler]>=1.6.0`. | No. |
-| 29 | [`notebooks/Evaluate_A_Decider_Model.ipynb`](notebooks/Evaluate_A_Decider_Model.ipynb) | Evaluate decision models, confidence thresholds, calibration, and intervals offline; includes an optional live section. | Jupyter; optional live section needs `strands-decider`. | No credentials; optional live section downloads several GB of model weights from Hugging Face. |
-| 30 | [`notebooks/Strands_Evals_FCC_Live_Agent.ipynb`](notebooks/Strands_Evals_FCC_Live_Agent.ipynb) | Run a live extraction agent over FCC invoices and inspect field-level results. | Jupyter and `strands-agents-evals[stickler]>=1.6.0`. | AWS credentials with Bedrock access; downloads dataset files from Hugging Face. |
+The examples are in the Stickler repository, so you need a copy of it and [uv](https://docs.astral.sh/uv/getting-started/installation/):
+
+```bash
+git clone https://github.com/awslabs/stickler.git
+cd stickler
+uv sync
+```
+
+To run a script:
+
+```bash
+uv run python examples/scripts/quick_start.py
+```
+
+To open the notebooks:
+
+```bash
+uv run --with jupyter jupyter lab examples/notebooks
+```
+
+That's all you need for most of them, and they run without an AWS account. The [last group](#examples-with-extra-requirements) says what else each example needs. When it names an extra, install it with `uv sync --extra`, as in `uv sync --extra llm`.
+
+## Start here
+
+| Example | Type | What you'll do |
+|---|---|---|
+| [Ultra Quick Start](notebooks/Ultra_Quick_Start.ipynb) | Notebook | Score a Pydantic model you already have, and see why each field passed or failed. |
+| [Quick start](scripts/quick_start.py) | Script | Choose how each field is compared, then score objects and lists. |
+| [Quick start, step by step](notebooks/Quick_start.ipynb) | Notebook | The same ideas as the script, with explanations along the way. |
+| [Nested data](notebooks/Complex_nested_structure.ipynb) | Notebook | Score objects that contain lists, optional fields and other objects. |
+
+## Load your settings from JSON
+
+| Example | Type | What you'll do |
+|---|---|---|
+| [Start from a JSON Schema](scripts/json_schema_demo.py) | Script | Build a model from a JSON Schema and score with it. |
+| [Import and export a schema](notebooks/StructuredModel_Export.ipynb) | Notebook | Load a model from a JSON Schema, then save it back out. |
+| [Start from a Stickler config](scripts/model_from_json_demo.py) | Script | Build a model from Stickler's own JSON format. |
+| [JSON from start to finish](scripts/json_to_evaluation_demo.py) | Script | Load both the settings and the data from JSON, then score them. |
+
+## Compare dates and custom types
+
+| Example | Type | What you'll do |
+|---|---|---|
+| [Dates](notebooks/Date_Comparator_Demo.ipynb) | Notebook | Compare dates written in different formats, partial dates, date ranges and ambiguous dates. |
+| [Date test cases](scripts/date_comparator_examples.py) | Script | Write a CSV of date comparisons that you can look through. |
+| [Write your own comparator](notebooks/Custom_Comparator_Demo.ipynb) | Notebook | Build a comparator for your own data and see how it differs from the built-in ones. |
+
+## Understand and share results
+
+| Example | Type | What you'll do |
+|---|---|---|
+| [Find out what went wrong](scripts/non_match_analysis_demo.py) | Script | List the wrong, missing and invented values in a prediction. |
+| [Print results](scripts/print_results_demo.py) | Script | Show scores and counts in the terminal. |
+| [HTML report](scripts/html_report_demo.py) | Script | Create a report you can open in a browser. |
+
+## Score a whole test set
+
+| Example | Type | What you'll do |
+|---|---|---|
+| [Many documents](scripts/bulk_evaluation_demo.py) | Script | Score documents one at a time and get totals at the end. |
+| [Totals for nested fields](scripts/aggregate_metrics_demo.py) | Script | See how the counts for nested fields add up. |
+| [Split the work up](notebooks/Map_Reduce_Evaluation.ipynb) | Notebook | Save a result for each document, then combine them later. |
+
+## Use confidence scores
+
+These are for AI output that says how confident it is in each value.
+
+| Example | Type | What you'll do |
+|---|---|---|
+| [Add confidence to a prediction](scripts/confidence_score_demo.py) | Script | Attach a confidence score to each value and read it back. |
+| [Check one document](notebooks/Confidence_Estimation.ipynb) | Notebook | See whether the AI is more confident when it's right. |
+| [Check many documents](notebooks/Bulk_Confidence_AUROC.ipynb) | Notebook | Measure how well confidence predicts correctness across a test set. |
+| [Decide what to review](notebooks/Review_Efficiency_Exploration.ipynb) | Notebook | See how many more mistakes people catch when they review the least confident values first. |
+
+## Split document packets
+
+These are for AI that splits one large file into separate documents.
+
+| Example | Type | What you'll do |
+|---|---|---|
+| [Score a split, step by step](notebooks/Document_Packet_Splitting.ipynb) | Notebook | Check the document types, the page grouping and the page order. |
+| [Score a split](scripts/doc_split_demo.py) | Script | The same kind of check as a short script. |
+
+## Examples with extra requirements
+
+Each of these needs something beyond the setup above.
+
+| Example | Type | What you'll do | What it needs |
+|---|---|---|---|
+| [Compare meaning with BERTScore](scripts/bert_comparator_demo.py) | Script | Match text that says the same thing in different words, using a model on your machine. | The `bert` extra. The first run downloads the model. |
+| [Compare meaning with an LLM](scripts/llm_comparator_demo.py) | Script | Ask an LLM whether two values mean the same thing. | The `llm` extra and AWS credentials with Amazon Bedrock access. |
+| [Score a Strands agent](scripts/strands_agent_eval_demo.py) | Script | Run an agent and score what it returns. | The `llm` extra and AWS credentials with Amazon Bedrock access. Without them, it scores a made-up prediction. |
+| [Score a recorded agent run](notebooks/Strands_Evals_Offline_Agent.ipynb) | Notebook | Look at a saved agent conversation and score its answer. | The `llm` extra. |
+| [Use Stickler in Strands Evals](notebooks/Strands_Evals_Evaluator.ipynb) | Notebook | Add Stickler to a Strands Evals test run. | `strands-agents-evals[stickler]>=1.6.0`. |
+| [Score a live agent on real invoices](notebooks/Strands_Evals_FCC_Live_Agent.ipynb) | Notebook | Run an agent over FCC invoices and see how it did on each field. | `strands-agents-evals[stickler]>=1.6.0` and AWS credentials with Amazon Bedrock access. It downloads the invoices from Hugging Face. |
+| [Score a decision model](notebooks/Evaluate_A_Decider_Model.ipynb) | Notebook | Check a model's decisions and how far you can trust its confidence. | Nothing extra for the main part. The optional live section needs `strands-decider` and downloads several GB. |

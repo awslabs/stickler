@@ -1,29 +1,21 @@
 ---
 title: Bulk Evaluation
+description: "Score a whole test set and get totals for each field."
 ---
 
 # Bulk Evaluation
 
-When you need to evaluate many document pairs -- hundreds to thousands -- use `BulkStructuredModelEvaluator` for memory-efficient streaming evaluation. Instead of holding all results in memory, it accumulates confusion matrix counts incrementally and computes aggregate metrics at the end.
+`BulkStructuredModelEvaluator` scores a whole test set. You pass it one document at a time and ask for the totals at the end. It keeps the counts and a record of each mismatch, but not the documents themselves, so it works for large test sets.
 
----
+You get precision, recall and F1 for the whole set and for each field. You can also save a result for each document to a JSONL file and find the documents that scored worst.
 
-## When to Use Bulk Evaluation
-
-Use `BulkStructuredModelEvaluator` when you need to:
-
-- **Evaluate large datasets** that would be impractical to process with individual `compare_with()` calls and manual aggregation.
-- **Compute aggregate metrics** (precision, recall, F1, accuracy) across an entire corpus.
-- **Stream results** through a pipeline without loading everything into memory at once.
-- **Write per-document results** to JSONL for downstream analysis.
-
-For a single pair of documents, use [`stickler.evaluate()`](README.md#which-call-do-i-use).
+For a single document, use [`stickler.evaluate()`](README.md#which-call-do-i-use).
 
 ---
 
 ## Basic Setup
 
-Define a `StructuredModel`, a `dataset` of `(gt, pred, doc_id)` model pairs, and a `json_dataset` of `(doc_id, gt_json, pred_json)` tuples to reuse across the examples below:
+The examples on this page share this setup. `dataset` holds the right answer, the prediction and an ID for each document. `json_dataset` holds the same kind of data as plain JSON, with confidence scores:
 
 ```python
 from stickler import (
@@ -87,10 +79,10 @@ Passing anything else to `update()`, such as a dict or an instance of an unrelat
 
 ## The Update / Compute Pattern
 
-The core workflow follows two steps:
+There are two steps:
 
-1. **`update()`** -- Feed in one ground-truth/prediction pair at a time. Each call scores the pair, adds its counts to the totals and returns that document's [`EvalResult`](../../API-Reference/results.md).
-2. **`compute()`** -- Calculate final aggregate metrics from the accumulated state.
+1. **`update()`**: Call this once for each document. It scores the pair, adds its counts to the totals and returns that document's [`EvalResult`](../../API-Reference/results.md).
+2. **`compute()`**: Call this at the end to get the totals.
 
 ```python
 # Accumulate results one pair at a time

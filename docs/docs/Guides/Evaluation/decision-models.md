@@ -1,5 +1,6 @@
 ---
 title: Evaluating Decision Models
+description: "Score decision models, and choose the confidence at which to accept their answers."
 ---
 
 # Evaluating Decision Models

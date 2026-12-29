@@ -1,5 +1,6 @@
 ---
 title: Strands Evals
+description: "Use Stickler to score structured output in Strands Evals."
 ---
 
 # Strands Evals

@@ -222,18 +222,41 @@ class HungarianHelper:
                 "unmatched_pred_indices": pred_present,
                 "matched_gt_indices": set(),
                 "matched_pred_indices": set(),
+                "vetoed_pairs": {},
             }
 
         gt_items = [gt_list[i] for i in gt_present]
+        # Record the first failing required_match field during exclusion so
+        # non-match reporting never re-runs comparators skipped by the veto.
+        vetoed_by_obj: Dict[tuple, str] = {}
+
+        def _is_pair_excluded(gt_item: Any, pred_item: Any) -> bool:
+            first_failure = getattr(gt_item, "_first_failed_required_match", None)
+            if first_failure is not None:
+                field_name = first_failure(pred_item)
+                if field_name is not None:
+                    vetoed_by_obj[(id(gt_item), id(pred_item))] = field_name
+                    return True
+                return False
+            return _fails_required_match(gt_item, pred_item)
+
+        matcher = self._matcher(gt_items)
+        matcher.is_pair_excluded = _is_pair_excluded
 
         # Single Hungarian algorithm call - this is the only expensive operation.
-        metrics = self._matcher(gt_items).calculate_metrics(
+        metrics = matcher.calculate_metrics(
             gt_items, [pred_list[j] for j in pred_present]
         )
         matched_pairs = [
             (gt_present[i], pred_present[j], score)
             for i, j, score in metrics["matched_pairs"]
         ]
+        vetoed_pairs = {
+            (i, j): vetoed_by_obj[(id(gt_list[i]), id(pred_list[j]))]
+            for i in gt_present
+            for j in pred_present
+            if (id(gt_list[i]), id(pred_list[j])) in vetoed_by_obj
+        }
 
         # Derive all other information from this single result
         assignments = [(i, j) for i, j, _ in matched_pairs]
@@ -252,6 +275,7 @@ class HungarianHelper:
             "unmatched_pred_indices": unmatched_pred_indices,
             "matched_gt_indices": matched_gt_indices,
             "matched_pred_indices": matched_pred_indices,
+            "vetoed_pairs": vetoed_pairs,
         }
 
     def get_scorable_first_matching_info(
@@ -277,10 +301,9 @@ class HungarianHelper:
         ]
 
         if not unscored_gt_indices or not scorable_gt_indices:
-            matched_pairs = self.get_complete_matching_info(gt_list, pred_list)[
-                "matched_pairs"
-            ]
-            return matched_pairs, unscored_flags
+            info = self.get_complete_matching_info(gt_list, pred_list)
+            self._vetoed_pairs = info["vetoed_pairs"]
+            return info["matched_pairs"], unscored_flags
 
         n_gt = len(gt_list)
         n_pred = len(pred_list)
@@ -340,12 +363,19 @@ class HungarianHelper:
         max_adj = max(val for row in adj_matrix for val in row)
         cost_matrix = [[max_adj - val for val in row] for row in adj_matrix]
 
-        excluded_pairs = {
-            (i, j)
-            for i, gt_item in enumerate(gt_list)
-            for j, pred_item in enumerate(pred_list)
-            if _fails_required_match(gt_item, pred_item)
-        }
+        vetoed_pairs: Dict[tuple, str] = {}
+        excluded_pairs = set()
+        for i, gt_item in enumerate(gt_list):
+            for j, pred_item in enumerate(pred_list):
+                first_failure = getattr(gt_item, "_first_failed_required_match", None)
+                if first_failure is not None:
+                    field_name = first_failure(pred_item)
+                    if field_name is not None:
+                        vetoed_pairs[(i, j)] = field_name
+                        excluded_pairs.add((i, j))
+                elif _fails_required_match(gt_item, pred_item):
+                    excluded_pairs.add((i, j))
+        self._vetoed_pairs = vetoed_pairs
         if excluded_pairs:
             allowed = [
                 cost_matrix[i][j]

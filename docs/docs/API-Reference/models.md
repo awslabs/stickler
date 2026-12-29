@@ -1,3 +1,7 @@
+---
+description: "Reference for StructuredModel and ComparableField."
+---
+
 # Models
 
 ::: stickler.structured_object_evaluator.models

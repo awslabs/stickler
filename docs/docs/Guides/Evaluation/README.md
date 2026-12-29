@@ -1,10 +1,11 @@
 ---
 title: Customizing Your Evaluation
+description: "Choose how each field is compared, how similar is close enough, and how much it matters."
 ---
 
 # Customizing Your Evaluation
 
-Stickler gives you fine-grained control over how every field in your structured data is compared. You can tune comparison algorithms, thresholds, and weights at the field level -- whether you define your models in Python or through JSON Schema configuration files.
+For each field, you can choose how values are compared, how similar they need to be to count as correct, and how much the field matters. You can write these settings in Python or in a JSON Schema. This page explains each setting and how it changes the score.
 
 ## Which call do I use?
 
@@ -16,32 +17,25 @@ Stickler gives you fine-grained control over how every field in your structured 
 
 Start with `evaluate()`. It takes plain Pydantic models and `StructuredModel`s, and scores a `StructuredModel` exactly as you configured it. If you have code that reads the `compare_with()` dict, see [Coming from `compare_with()`](../../API-Reference/results.md#coming-from-compare_with).
 
-How you configure the fields is a separate choice:
+If you pass a plain Pydantic model, Stickler chooses the settings for you. To choose them yourself, use a `StructuredModel` or a JSON Schema. The two ways have different defaults, so the same data can score differently. [Choosing a Configuration Path](../../Getting-Started/choosing-a-configuration-path.md) compares them.
 
-| Goal | Path |
-|------|------|
-| Have a Pydantic model? | `stickler.evaluate(gt, pred)` |
-| Need per-field control? | A `StructuredModel` with `ComparableField`, or a JSON Schema |
+Some kinds of data have their own guide:
 
-Inference and JSON Schema infer differently, not as two steps of one workflow — see [Choosing a Configuration Path](../../Getting-Started/choosing-a-configuration-path.md).
-
-!!! tip "Evaluating a test set?"
-    If you need to evaluate many document pairs (not just one), use **`BulkStructuredModelEvaluator`** — it handles streaming aggregation, progress reporting, and metrics export. See the [Bulk Evaluation](bulk-evaluation.md) guide.
-
-!!! tip "Evaluating confidence scores?"
-    If your model produces confidence scores alongside predictions, see the [Confidence Evaluation](confidence-evaluation.md) guide for AUROC, Brier Score, ECE, and Error Capture at Review Budget metrics.
-
-!!! tip "Evaluating a decision model?"
-    If your model answers Choice, Score or Noul questions with probabilities (Strands Decider, OpenJev, Jev), see the [Evaluating Decision Models](decision-models.md) guide.
-
-!!! tip "Evaluating bounding boxes?"
-    If your model returns bounding boxes (via the `_bbox` rich-value key), see the [Bounding Box mAP Metrics](../../Advanced/bbox-map-metrics.md) page for COCO-style mean Average Precision over a configurable IoU-threshold range.
+- [Bulk Evaluation](bulk-evaluation.md) for a whole test set.
+- [Confidence Evaluation](confidence-evaluation.md) if your AI returns confidence scores.
+- [Evaluating Decision Models](decision-models.md) if your model answers Choice, Score or Noul questions with probabilities, as Strands Decider, OpenJev and Jev do.
+- [Bounding Box mAP Metrics](../../Advanced/bbox-map-metrics.md) if your model returns bounding boxes.
 
 ---
 
 ## How Evaluation Works
 
-Stickler evaluates structured data from the inside out. At the innermost layer, **Comparators** compute a raw similarity score (0.0–1.0) between two primitive values. Each **ComparableField** wraps a comparator with a threshold and weight — scores below the threshold are clipped to zero, and weights control how much the field matters. **StructuredModels** aggregate field scores into a weighted average. For list fields, the **Hungarian algorithm** finds the optimal one-to-one pairing between ground truth and prediction items before scoring.
+Stickler starts with single values and works up to the whole document:
+
+1. A **comparator** measures how similar two values are, from 0 to 1.
+2. The field's **threshold** decides whether that's close enough. By default, a value that misses its threshold scores 0.
+3. In a list, each item is first paired with its closest match, so the order of the items doesn't matter.
+4. The document's score is the average of its fields, where fields with a higher **weight** count for more.
 
 ```mermaid
 graph LR
@@ -55,21 +49,21 @@ graph LR
 
 ## ComparableField Parameters
 
-When defining a `StructuredModel` subclass in Python, each field is declared with `ComparableField(...)`. This function accepts comparison parameters that control how that specific field is evaluated.
+In a `StructuredModel`, you declare each field with `ComparableField(...)` and pass its settings as arguments.
 
 ### Parameter Reference
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `comparator` | `BaseComparator` | `LevenshteinComparator()` | The comparison algorithm to use. See [Comparators](../Comparators/README.md) for the full list. |
-| `threshold` | `float` (0.0--1.0) | `0.5` | Minimum similarity score required for a field to be classified as a match. |
+| `threshold` | `float` (0.0 to 1.0) | `0.5` | Minimum similarity score required for a field to be classified as a match. |
 | `weight` | `float` (> 0.0) | `1.0` | Relative importance of this field when computing aggregate scores. |
 | `clip_under_threshold` | `bool` | `True` (`False` on dict and plain-model fields, lists of them, and `List[StructuredModel]`) | When `True`, scores below `threshold` are zeroed out before contributing to the weighted average. List fields follow the [Score](../../Advanced/classification-logic.md#list-contract) rule of the list contract, which also covers a list of models spelled another way, such as `List[Union[...]]`, `List[Any]` or `Sequence[...]`. |
 | `required_match` | `bool` | `False` | When `True`, a score not at or above `threshold` vetoes the object pair when objects are matched inside a list. |
 
 ### How Each Parameter Affects Scoring
 
-**`comparator`** -- Determines which algorithm computes the raw similarity score between two field values. Different comparators suit different data types:
+**`comparator`**: Determines which algorithm computes the raw similarity score between two field values. Different comparators suit different data types:
 
 - `LevenshteinComparator` for names and addresses (edit-distance based)
 - `ExactComparator` for IDs and codes (binary match)
@@ -78,7 +72,7 @@ When defining a `StructuredModel` subclass in Python, each field is declared wit
 
 See the [Comparators](../Comparators/README.md) section for the complete list and detailed descriptions.
 
-**`threshold`** -- Acts as a binary classification cutoff. A similarity score at or above the threshold counts as a True Positive; below it counts as a False Discovery. See [Meeting a Threshold](../../Getting-Started/thresholds-and-metrics.md#meeting-a-threshold). Choose stricter thresholds (0.9--1.0) for critical fields and looser thresholds (0.5--0.7) for flexible fields. The field's threshold, set here or adopted from the comparator, must be a number from 0.0 to 1.0; anything else raises `ValueError` when the class is defined. An `Annotated` field that names something defined further down, its type or a value in its `ComparableField(...)`, is not yet checked at class definition when its annotation is a string, as every annotation is under `from __future__ import annotations`. The message reads:
+**`threshold`**: Acts as a binary classification cutoff. A similarity score at or above the threshold counts as a True Positive; below it counts as a False Discovery. See [Meeting a Threshold](../../Getting-Started/thresholds-and-metrics.md#meeting-a-threshold). Choose stricter thresholds (0.9 to 1.0) for critical fields and looser thresholds (0.5 to 0.7) for flexible fields. The field's threshold, set here or adopted from the comparator, must be a number from 0.0 to 1.0; anything else raises `ValueError` when the class is defined. An `Annotated` field that names something defined further down, its type or a value in its `ComparableField(...)`, is not yet checked at class definition when its annotation is a string, as every annotation is under `from __future__ import annotations`. The message reads:
 
 ```text
 ValueError: Invalid threshold for field 'vendor' of model 'Invoice': ComparableField(threshold=85) is out of range. A threshold is the minimum similarity score for a match, from 0.0 to 1.0. 85 is above 1.0, so even identical values would not match. If 85 is a percentage, write ComparableField(threshold=0.85). (Set at invoice_models.py:5.)
@@ -86,17 +80,17 @@ ValueError: Invalid threshold for field 'vendor' of model 'Invoice': ComparableF
 
 See [Valid Threshold Values](../../Getting-Started/thresholds-and-metrics.md#valid-threshold-values).
 
-**`weight`** -- Controls how much a field contributes to the overall score. The overall score is computed as:
+**`weight`**: Controls how much a field contributes to the overall score. The overall score is computed as:
 
 ```
 overall_score = sum(field_score * weight) / sum(weights)
 ```
 
-Fields with higher weights pull the overall score toward their individual result. At the dataset level, `BulkStructuredModelEvaluator.compute()` exposes this weight-aware aggregate as `weighted_overall_score` -- prefer it over `f1` when weights are non-uniform, since `f1` treats every field-match equally. See [Weighted Overall Score](bulk-evaluation.md#weighted-overall-score) in the bulk-evaluation guide.
+Fields with higher weights pull the overall score toward their individual result. At the dataset level, `BulkStructuredModelEvaluator.compute()` exposes this weight-aware aggregate as `weighted_overall_score`. Prefer it over `f1` when weights are non-uniform, since `f1` treats every field-match equally. See [Weighted Overall Score](bulk-evaluation.md#weighted-overall-score) in the bulk-evaluation guide.
 
-**`clip_under_threshold`** -- When enabled (the default, except on dict and plain-model fields), a field that scores below its threshold contributes 0.0 to the weighted average instead of its partial similarity. This prevents low-confidence matches from inflating the overall score. A list field follows the [Score](../../Advanced/classification-logic.md#list-contract) rule of the list contract instead.
+**`clip_under_threshold`**: When enabled (the default, except on dict and plain-model fields), a field that scores below its threshold contributes 0.0 to the weighted average instead of its partial similarity. This prevents low-confidence matches from inflating the overall score. A list field follows the [Score](../../Advanced/classification-logic.md#list-contract) rule of the list contract instead.
 
-**`required_match`** -- Without it, an object with one wrong field still matches when its overall score reaches the element class's `match_threshold`. Use it instead of `weight` when a wrong value must never pair two objects, however well the rest agrees.
+**`required_match`**: Without it, an object with one wrong field still matches when its overall score reaches the element class's `match_threshold`. Use it instead of `weight` when a wrong value must never pair two objects, however well the rest agrees.
 
 ```python
 class Det(StructuredModel):
@@ -135,7 +129,7 @@ class Invoice(StructuredModel):
     invoice_id: str = ComparableField(
         comparator=ExactComparator(),  # Must match exactly
         threshold=1.0,
-        weight=3.0,                    # Highest weight — wrong ID = wrong customer
+        weight=3.0,                    # Highest weight: wrong ID = wrong customer
         clip_under_threshold=True,
     )
 
@@ -151,7 +145,7 @@ class Invoice(StructuredModel):
     )
 
     notes: str = ComparableField(
-        comparator=FuzzyComparator(),  # Low threshold, minimal weight — cosmetic field
+        comparator=FuzzyComparator(),  # Low threshold, minimal weight: cosmetic field
         threshold=0.6,
         weight=0.3,
     )
@@ -205,8 +199,8 @@ for field, score in result['field_scores'].items():
 
 The default output contains two keys:
 
-- **`overall_score`** (float) -- Weighted average of all field scores (0.0 to 1.0; `1.0` with `unscored=True` when no field was scored).
-- **`field_scores`** (dict) -- Maps each field name to its similarity score.
+- **`overall_score`** (float): Weighted average of all field scores (0.0 to 1.0; `1.0` with `unscored=True` when no field was scored).
+- **`field_scores`** (dict): Maps each field name to its similarity score.
 
 ### Key Parameters
 
@@ -249,7 +243,7 @@ for nm in result.get('non_matches', []):
 
 ## JSON Schema Extensions
 
-For configuration-driven evaluation -- where you want to define models and comparison logic without writing Python code -- Stickler supports standard JSON Schema (Draft 7+) with custom `x-aws-stickler-*` extensions.
+You can keep the same settings in a JSON Schema (Draft 7 or later) instead of in Python. Each setting is a key that starts with `x-aws-stickler-`.
 
 ### Extension Reference
 
@@ -385,5 +379,5 @@ This format is what `BulkStructuredModelEvaluator` expects when aggregating resu
 
 ## Next Steps
 
-- [Bulk Evaluation](bulk-evaluation.md) -- Evaluate hundreds or thousands of document pairs with memory-efficient streaming.
-- [Understanding Results](understanding-results.md) -- Learn how to read confusion matrices, derived metrics, and non-match reports.
+- [Bulk Evaluation](bulk-evaluation.md): Evaluate hundreds or thousands of document pairs with memory-efficient streaming.
+- [Understanding Results](understanding-results.md): Learn how to read confusion matrices, derived metrics, and non-match reports.

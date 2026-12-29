@@ -22,10 +22,11 @@ from typing import (
     Union,
     get_args,
     get_origin,
+    get_type_hints,
 )
 
 import typing_extensions
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, ValidationInfo, field_validator
 from pydantic.json_schema import GenerateJsonSchema
 
 from stickler.algorithms.hungarian import ScoreOutOfRangeError
@@ -275,6 +276,48 @@ def _annotation_is_list(annotation: Any) -> bool:
     return any(_annotation_is_list(arg) for arg in union_args(annotation))
 
 
+def _annotation_is_parameterized_sequence(annotation: Any) -> bool:
+    """Whether ``annotation`` names ``Sequence[...]`` with a type parameter.
+
+    Includes ``Sequence[Any]``: a tuple there is still a finite sequence of
+    elements, not one opaque value (#664). Bare ``Sequence`` without ``[...]``
+    does not qualify. ``str`` and ``bytes`` are not coerced at the value layer.
+    """
+    annotation = unwrap_annotated(_unalias(annotation))
+    args = get_args(annotation)
+    if get_origin(annotation) is collections.abc.Sequence and args:
+        return True
+    return any(
+        _annotation_is_parameterized_sequence(arg) for arg in union_args(annotation)
+    )
+
+
+def _annotation_allows_a_tuple_type(annotation: Any) -> bool:
+    """Whether ``annotation`` is a tuple type, or a union with one in it."""
+    annotation = unwrap_annotated(_unalias(annotation))
+    kind = get_origin(annotation) or annotation
+    if isinstance(kind, type) and issubclass(kind, tuple):
+        return True
+    return any(_annotation_allows_a_tuple_type(arg) for arg in union_args(annotation))
+
+
+def _coerce_sequence_field_value(annotation: Any, value: Any) -> Any:
+    """``value`` as a list, if it is a tuple in a ``Sequence[...]`` field.
+
+    Pydantic turns a tuple into a list for ``List[...]`` but keeps it for
+    ``Sequence[...]``, so the same data scored differently (#664). Only a tuple
+    is rewritten: ``str`` and ``bytes`` are sequences too, and stay as they are.
+    So does a tuple in a union that names a tuple type, which asked for one.
+    """
+    if (
+        isinstance(value, tuple)
+        and _annotation_is_parameterized_sequence(annotation)
+        and not _annotation_allows_a_tuple_type(annotation)
+    ):
+        return list(value)
+    return value
+
+
 def _arms(annotation: Any) -> tuple:
     """The types ``annotation`` allows apart from ``None``, unwrapped."""
     annotation = unwrap_annotated(_unalias(annotation))
@@ -323,15 +366,24 @@ def _unreached_models(annotation: Any) -> Iterator[tuple]:
             yield from _models_compared_whole(arm, "")
 
 
-def _models_compared_whole(annotation: Any, where: str) -> Iterator[tuple]:
+def _models_compared_whole(
+    annotation: Any, where: str, seen: Optional[set] = None
+) -> Iterator[tuple]:
     """The models inside a mapping or an inner list, which is compared as one value."""
+    if seen is None:
+        seen = set()
     for arm in _arms(annotation):
         if _is_model(arm):
             yield arm, where, "is ignored there"
+            if arm in seen:
+                continue
+            seen.add(arm)
+            for field_info in arm.model_fields.values():
+                yield from _models_compared_whole(field_info.annotation, where, seen)
         elif (held := _held_by(arm, list, collections.abc.Sequence)) is not None:
-            yield from _models_compared_whole(held, where)
+            yield from _models_compared_whole(held, where, seen)
         elif (held := _held_by(arm, dict, collections.abc.Mapping)) is not None:
-            yield from _models_compared_whole(held, "as a Dict value")
+            yield from _models_compared_whole(held, "as a Dict value", seen)
 
 
 def _is_unresolved(annotation: Any) -> bool:
@@ -841,6 +893,25 @@ class StructuredModel(BaseModel):
             cls._collect_required_match_fields()
         return rebuilt
 
+    def _first_failed_required_match(self, other: Any) -> Optional[str]:
+        """Return the first required field of either object that fails, or ``None``.
+
+        ``self`` is the ground truth. Stops at the first failure so later
+        comparators are never invoked for an already-vetoed pair.
+        """
+        owners = (
+            (self.__class__, other.__class__)
+            if isinstance(other, StructuredModel) and other.__class__ is not self.__class__
+            else (self.__class__,)
+        )
+        for owner_class in owners:
+            for field_name, comparator, threshold in owner_class._required_match_checks:
+                if self._required_match_field_fails(
+                    owner_class, field_name, comparator, threshold, other
+                ):
+                    return field_name
+        return None
+
     def _fails_required_match(self, other: Any) -> bool:
         """Whether a required field of either object is not matched by the other.
 
@@ -849,45 +920,32 @@ class StructuredModel(BaseModel):
         itself is scored, because a comparator such as
         ``NumericComparator(relative_tolerance=...)`` is not symmetric.
         """
-        if self._fails_required_fields_of(self.__class__, other):
+        return self._first_failed_required_match(other) is not None
+
+    def _required_match_field_fails(
+        self,
+        owner_class: type,
+        field_name: str,
+        comparator: Any,
+        threshold: float,
+        other: Any,
+    ) -> bool:
+        """Whether one required field fails between ``self`` (ground truth) and ``other``."""
+        mine = getattr(self, field_name, None)
+        theirs = getattr(other, field_name, None)
+        mine_is_null = NullHelper.is_effectively_null_for_primitives(mine)
+        theirs_is_null = NullHelper.is_effectively_null_for_primitives(theirs)
+        if mine_is_null or theirs_is_null:
+            return mine_is_null != theirs_is_null
+        score = comparator.compare(mine, theirs)
+        if not ThresholdHelper.is_above_threshold(score, threshold):
+            if not score >= -1e-6:
+                raise ScoreOutOfRangeError(
+                    f"{type(comparator).__name__} on {owner_class.__name__}."
+                    f"{field_name} returned {score}. A comparator's score must "
+                    f"be a finite number between 0.0 and 1.0."
+                )
             return True
-        return (
-            isinstance(other, StructuredModel)
-            and other.__class__ is not self.__class__
-            and self._fails_required_fields_of(other.__class__, other)
-        )
-
-    def _fails_required_fields_of(self, owner_class: type, other: Any) -> bool:
-        """Whether a field ``owner_class`` requires fails, with ``self`` as ground truth.
-
-        A value null on one side fails and null on both passes. Otherwise the
-        field fails when the owner class's comparator, given the ground truth
-        value first, scores it under the owner class's resolved threshold, by
-        the same test every other classification gate uses.
-
-        Raises:
-            ScoreOutOfRangeError: If the failing score is not from 0.0 to 1.0. A
-                vetoed pair is not scored, so the matcher's own check never sees
-                it, and a broken comparator would look like a real mismatch.
-        """
-        for field_name, comparator, threshold in owner_class._required_match_checks:
-            mine = getattr(self, field_name, None)
-            theirs = getattr(other, field_name, None)
-            mine_is_null = NullHelper.is_effectively_null_for_primitives(mine)
-            theirs_is_null = NullHelper.is_effectively_null_for_primitives(theirs)
-            if mine_is_null or theirs_is_null:
-                if mine_is_null != theirs_is_null:
-                    return True
-                continue
-            score = comparator.compare(mine, theirs)
-            if not ThresholdHelper.is_above_threshold(score, threshold):
-                if not score >= -1e-6:
-                    raise ScoreOutOfRangeError(
-                        f"{type(comparator).__name__} on {owner_class.__name__}."
-                        f"{field_name} returned {score}. A comparator's score must "
-                        f"be a finite number between 0.0 and 1.0."
-                    )
-                return True
         return False
 
     @classmethod
@@ -1089,6 +1147,20 @@ class StructuredModel(BaseModel):
         "arbitrary_types_allowed": True,
         "extra": "allow",  # Allow extra fields to be stored in extra_fields
     }
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def _store_sequence_tuples_as_lists(cls, value: Any, info: ValidationInfo) -> Any:
+        """Hold a tuple in a ``Sequence[...]`` field as the list it stands for.
+
+        Done once here, so every reader of the field sees what it would see for
+        ``List[...]`` (#664).
+        """
+        if not isinstance(value, tuple):
+            return value
+        return _coerce_sequence_field_value(
+            cls.model_fields[info.field_name].annotation, value
+        )
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs):
@@ -1474,6 +1546,47 @@ class StructuredModel(BaseModel):
         """Initialize confidence storage after model creation."""
         # Use object.__setattr__ to bypass Pydantic field detection
         object.__setattr__(self, "__stickler_field_confidences__", {})
+        cls = self.__class__
+        if not cls.__pydantic_complete__:
+            # A forward-referenced nested class built only through a parent's
+            # list skips model_rebuild(), so check direct nested values here.
+            for field_name, field_info in cls.model_fields.items():
+                annotation = field_info.annotation
+                while True:
+                    inner = unwrap_optional(unwrap_annotated(annotation))[0]
+                    if inner is annotation:
+                        break
+                    annotation = inner
+                if not isinstance(annotation, (str, ForwardRef)):
+                    continue
+                value = getattr(self, field_name, None)
+                if not (
+                    isinstance(value, StructuredModel)
+                    and value.__class__._required_match_fields
+                ):
+                    continue
+                try:
+                    annotation = get_type_hints(
+                        cls,
+                        localns={value.__class__.__name__: value.__class__},
+                        include_extras=True,
+                    )[field_name]
+                except NameError:
+                    continue
+                while True:
+                    inner = unwrap_optional(unwrap_annotated(annotation))[0]
+                    if inner is annotation:
+                        break
+                    annotation = inner
+                if _is_model(annotation) and annotation._required_match_fields:
+                    required = list(annotation._required_match_fields)
+                    raise ValueError(
+                        f"Field '{field_name}' is a nested {annotation.__name__}, "
+                        f"which sets required_match on {required}. A nested object "
+                        f"is not paired, so the veto would never apply. Move the "
+                        f"required field up to this class, or make the field a "
+                        f"List[{annotation.__name__}]."
+                    )
 
     @classmethod
     def _is_list_of_structured_model_type(cls, field_type) -> bool:
@@ -2470,7 +2583,9 @@ class StructuredModel(BaseModel):
             PYTHON_TYPE_TO_JSON_TYPE,
             JsonSchemaFieldConverter,
             add_exportable_default,
+            first_model_in_type,
             string_accepts_every_value,
+            warn_dropped_model_default,
             warn_unmapped_export,
         )
 
@@ -2633,6 +2748,18 @@ class StructuredModel(BaseModel):
                                 effect="which re-import as strings and reject "
                                 "elements the original accepts",
                             )
+                        elif (
+                            get_origin(element_type) is list
+                            and (nested_model := first_model_in_type(element_type))
+                            is not None
+                        ):
+                            warn_unmapped_export(
+                                nested_model,
+                                f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                                'plain objects ("type": "object")',
+                                effect="so models inside the nested list rebuild as "
+                                "dicts and may score differently",
+                            )
                     # The same rule as a scalar field (#636): string items
                     # that reject some element values warn.
                     elif (
@@ -2660,6 +2787,12 @@ class StructuredModel(BaseModel):
                     is_nullable=annotation_is_nullable(field_info.annotation),
                     where=f"to_json_schema() field '{cls.__name__}.{field_name}'",
                     metadata=cls._export_metadata(field_name),
+                )
+
+            if "default" not in property_schema:
+                warn_dropped_model_default(
+                    f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                    field_info,
                 )
 
             schema["properties"][field_name] = property_schema
@@ -3024,7 +3157,9 @@ class StructuredModel(BaseModel):
         from .json_schema_field_converter import (
             JsonSchemaFieldConverter,
             add_exportable_default,
+            first_model_in_type,
             needs_optional_config_type,
+            warn_dropped_model_default,
             warn_unmapped_export,
         )
         from .type_resolver import resolve_type_string
@@ -3231,6 +3366,20 @@ class StructuredModel(BaseModel):
                             f'"{field_config["type"]}"',
                             effect="which model_from_json() cannot read",
                         )
+                    else:
+                        if (
+                            get_origin(element_type) is list
+                            and (nested_model := first_model_in_type(element_type))
+                            is not None
+                        ):
+                            warn_unmapped_export(
+                                nested_model,
+                                f"to_stickler_config() field "
+                                f"'{cls.__name__}.{field_name}'",
+                                f'"{field_config["type"]}"',
+                                effect="so models inside the nested list rebuild as "
+                                "dicts and may score differently",
+                            )
             else:
                 # Primitive type - use converter for consistent formatting
                 field_config = converter.field_to_stickler_config(
@@ -3238,6 +3387,12 @@ class StructuredModel(BaseModel):
                     field_info,
                     where=f"to_stickler_config() field '{cls.__name__}.{field_name}'",
                     metadata=cls._export_metadata(field_name),
+                )
+
+            if "default" not in field_config:
+                warn_dropped_model_default(
+                    f"to_stickler_config() field '{cls.__name__}.{field_name}'",
+                    field_info,
                 )
 
             config["fields"][field_name] = field_config

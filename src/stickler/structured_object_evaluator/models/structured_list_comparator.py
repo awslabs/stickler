@@ -104,6 +104,7 @@ class StructuredListComparator:
             verdicts,
             pair_thresholds,
             unscored_flags,
+            vetoed_pairs,
         ) = self._calculate_object_level_metrics(
             gt_list, pred_list, fallback_bar, field_name, info
         )
@@ -117,6 +118,7 @@ class StructuredListComparator:
                 "pair_thresholds": pair_thresholds,
                 "verdicts": verdicts,
                 "pair_results": {},
+                "vetoed_pairs": vetoed_pairs,
             }
         list_score, raw_similarity = self._calculate_struct_list_similarity(
             matched_pairs,
@@ -139,6 +141,10 @@ class StructuredListComparator:
             matching["pair_results"] = {
                 (gt_indices[i], pred_indices[j]): child
                 for (i, j), child in matching["pair_results"].items()
+            }
+            matching["vetoed_pairs"] = {
+                (gt_indices[i], pred_indices[j]): name
+                for (i, j), name in vetoed_pairs.items()
             }
             self.report_context.lists[field_name] = matching
 
@@ -225,14 +231,18 @@ class StructuredListComparator:
         # Pair scorable GT items before unasked-only GT items so an unasked
         # GT item (which scores 1.0 under compare()) never steals a prediction
         # from an asked GT item (#706).
-        matched_pairs, unscored_flags = model_list_helper(
+        helper = model_list_helper(
             gt_list,
             pred_list,
             info.comparator,
             threshold=info.threshold,
             model_cls=type(self.parent_model),
             field_name=field_name,
-        ).get_scorable_first_matching_info(gt_list, pred_list)
+        )
+        matched_pairs, unscored_flags = helper.get_scorable_first_matching_info(
+            gt_list, pred_list
+        )
+        vetoed_pairs = getattr(helper, "_vetoed_pairs", {})
         mixed = mixes_model_kinds(gt_list, pred_list)
         pair_thresholds = [
             None
@@ -278,6 +288,7 @@ class StructuredListComparator:
             verdicts,
             pair_thresholds,
             unscored_flags,
+            vetoed_pairs,
         )
 
     def _calculate_struct_list_similarity(

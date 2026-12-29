@@ -1,10 +1,11 @@
 ---
 title: Thresholds and Metrics
+description: "The four thresholds in Stickler, which one to set, and how precision, recall and F1 are calculated."
 ---
 
 # Thresholds and Metrics
 
-This page describes a hand-authored `StructuredModel`. With `stickler.evaluate`, `result.explain()` shows each field's threshold.
+Stickler gives every pair of values a similarity score from 0 to 1. A threshold is the lowest score that still counts as correct. This page explains which thresholds you can set, and how Stickler turns the results into precision, recall and F1.
 
 ## Which One Do I Set?
 
@@ -12,19 +13,19 @@ This page describes a hand-authored `StructuredModel`. With `stickler.evaluate`,
 - **Are these two list items the same item?** Set `match_threshold` on the item's class.
 - **Does the whole document pass?** Pass `match_threshold` to `evaluate()`.
 
-The rest of this page is reference.
+If you pass a plain Pydantic model to `evaluate()`, Stickler chooses the thresholds, and `result.explain()` shows them. The rest of this page is a reference for a `StructuredModel` you write yourself.
 
 ## The Four Thresholds
 
 ### 1. Comparator Threshold
 
-A threshold passed to a comparator instance (`LevenshteinComparator(threshold=0.8)`). It governs TP vs FD classification for any field that uses this comparator without setting a field threshold, and drives `binary_compare()`.
+You can pass a threshold to a comparator, as in `LevenshteinComparator(threshold=0.8)`. A field that uses this comparator and has no threshold of its own uses this one to decide whether a value is correct (TP) or wrong (FD). `binary_compare()` uses it too.
 
-A threshold on the field always wins. Only a threshold you *name* on the comparator is adopted: a comparator's own default is never adopted, because those defaults were chosen for `binary_compare()`, not as classification cutoffs (`LevenshteinComparator()` leaves the field at `0.5`, not `0.7`).
+If the field also has a threshold, the field's threshold wins. If you don't pass one to the comparator, the field ignores the comparator's built-in default. For example, `LevenshteinComparator()` leaves the field at `0.5`, even though its own default is `0.7`.
 
 ### 2. Field Threshold
 
-Set on `ComparableField(threshold=...)` (default `0.5`). It gates:
+Set it with `ComparableField(threshold=...)`. The default is `0.5`. It decides:
 
 - **TP vs FD classification:** `similarity >= threshold` (see [Meeting a Threshold](#meeting-a-threshold)) is TP; otherwise FD.
 - **Score clipping:** when `clip_under_threshold=True` (the default, except on dict, plain-model, and `List[StructuredModel]` fields), scores below the threshold are zeroed in the weighted average.
@@ -32,7 +33,7 @@ Set on `ComparableField(threshold=...)` (default `0.5`). It gates:
 
 ### 3. Model Match Threshold
 
-A class attribute `match_threshold` on a `StructuredModel` (default `0.7`). It gates:
+Set it with a `match_threshold` attribute on a `StructuredModel` class. The default is `0.7`. It decides:
 
 - **Hungarian matching:** in `List[StructuredModel]`, each paired object's overall similarity is compared against `match_threshold` for TP vs FD and to decide whether to recurse into its fields.
 - **Bare-annotated fields:** a field without `ComparableField` (`name: str`) takes `match_threshold` as its field threshold, unless it holds a `StructuredModel`.
@@ -41,7 +42,7 @@ A class attribute `match_threshold` on a `StructuredModel` (default `0.7`). It g
 
 The `match_threshold` passed to `evaluate()` or `eval_for()` (default: the class `match_threshold` on a `StructuredModel`, else `0.7`).
 
-It gates `EvalResult.matched` (`overall_score >= match_threshold`). On a `StructuredModel`, it changes nothing else. On a plain Pydantic model (zero-config), it also sets TP vs FD for `List[Model]` and `List[dict]` elements and the threshold of nested plain-model and `dict` fields.
+It decides whether `result.matched` is true, which means `overall_score` is at least this high. On a `StructuredModel`, it changes nothing else. On a plain Pydantic model (zero-config), it also sets TP vs FD for `List[Model]` and `List[dict]` elements and the threshold of nested plain-model and `dict` fields.
 
 ## Threshold Precedence
 
@@ -149,7 +150,7 @@ pred = Invoice(
 |--------------|------------|-----------|----------------|
 | `invoice_id` | 1.0 | 1.0 | **TP** |
 | `vendor` ("Acme Corporation" vs "Acme Corp") | 0.5625 | 0.8 | **FD** |
-| `notes` ("Net 30" vs null) | — | 0.6 | **FN** |
+| `notes` ("Net 30" vs null) | none | 0.6 | **FN** |
 | `line_items[0]` (SKU-A) | 1.0 | 0.7 | **TP** → recurse (2 field TPs) |
 | `line_items[1]` (SKU-B) | ~0.97 | 0.7 | **TP** → recurse (2 field TPs) |
 | `line_items[2]` (SKU-C vs SKU-X) | 0.083 | 0.7 | **FD** → atomic (no field breakdown) |
@@ -158,7 +159,7 @@ In `result.aggregate` (`confusion_matrix["aggregate"]` in the dictionary, leaf f
 
 ## See Also
 
-- [Known Issues](known-issues.md) — platform-specific installation notes
-- [Classification Logic](../Advanced/classification-logic.md) — detailed definitions
-- [Threshold-Gated Evaluation](../Advanced/threshold-gated-evaluation.md) — how below-threshold pairs are classified
-- [Hungarian Matching](../Advanced/hungarian-matching.md) — list pairing algorithm
+- [Known Issues](known-issues.md): platform-specific installation notes
+- [Classification Logic](../Advanced/classification-logic.md): detailed definitions
+- [Threshold-Gated Evaluation](../Advanced/threshold-gated-evaluation.md): how below-threshold pairs are classified
+- [Hungarian Matching](../Advanced/hungarian-matching.md): list pairing algorithm
