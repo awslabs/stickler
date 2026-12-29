@@ -22,6 +22,7 @@ from typing import (
     Union,
     get_args,
     get_origin,
+    get_type_hints,
 )
 
 import typing_extensions
@@ -365,15 +366,24 @@ def _unreached_models(annotation: Any) -> Iterator[tuple]:
             yield from _models_compared_whole(arm, "")
 
 
-def _models_compared_whole(annotation: Any, where: str) -> Iterator[tuple]:
+def _models_compared_whole(
+    annotation: Any, where: str, seen: Optional[set] = None
+) -> Iterator[tuple]:
     """The models inside a mapping or an inner list, which is compared as one value."""
+    if seen is None:
+        seen = set()
     for arm in _arms(annotation):
         if _is_model(arm):
             yield arm, where, "is ignored there"
+            if arm in seen:
+                continue
+            seen.add(arm)
+            for field_info in arm.model_fields.values():
+                yield from _models_compared_whole(field_info.annotation, where, seen)
         elif (held := _held_by(arm, list, collections.abc.Sequence)) is not None:
-            yield from _models_compared_whole(held, where)
+            yield from _models_compared_whole(held, where, seen)
         elif (held := _held_by(arm, dict, collections.abc.Mapping)) is not None:
-            yield from _models_compared_whole(held, "as a Dict value")
+            yield from _models_compared_whole(held, "as a Dict value", seen)
 
 
 def _is_unresolved(annotation: Any) -> bool:
@@ -1536,6 +1546,47 @@ class StructuredModel(BaseModel):
         """Initialize confidence storage after model creation."""
         # Use object.__setattr__ to bypass Pydantic field detection
         object.__setattr__(self, "__stickler_field_confidences__", {})
+        cls = self.__class__
+        if not cls.__pydantic_complete__:
+            # A forward-referenced nested class built only through a parent's
+            # list skips model_rebuild(), so check direct nested values here.
+            for field_name, field_info in cls.model_fields.items():
+                annotation = field_info.annotation
+                while True:
+                    inner = unwrap_optional(unwrap_annotated(annotation))[0]
+                    if inner is annotation:
+                        break
+                    annotation = inner
+                if not isinstance(annotation, (str, ForwardRef)):
+                    continue
+                value = getattr(self, field_name, None)
+                if not (
+                    isinstance(value, StructuredModel)
+                    and value.__class__._required_match_fields
+                ):
+                    continue
+                try:
+                    annotation = get_type_hints(
+                        cls,
+                        localns={value.__class__.__name__: value.__class__},
+                        include_extras=True,
+                    )[field_name]
+                except NameError:
+                    continue
+                while True:
+                    inner = unwrap_optional(unwrap_annotated(annotation))[0]
+                    if inner is annotation:
+                        break
+                    annotation = inner
+                if _is_model(annotation) and annotation._required_match_fields:
+                    required = list(annotation._required_match_fields)
+                    raise ValueError(
+                        f"Field '{field_name}' is a nested {annotation.__name__}, "
+                        f"which sets required_match on {required}. A nested object "
+                        f"is not paired, so the veto would never apply. Move the "
+                        f"required field up to this class, or make the field a "
+                        f"List[{annotation.__name__}]."
+                    )
 
     @classmethod
     def _is_list_of_structured_model_type(cls, field_type) -> bool:

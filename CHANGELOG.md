@@ -182,6 +182,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Catch forward-referenced nested `required_match` models built via a parent list and warn through nested containers.**
+  Direct forward-referenced nested models holding `required_match` fields now
+  raise `ValueError` even when instantiated only through a parent's list (where
+  `model_rebuild()` is skipped), and models holding `List[Det]` inside a `Dict`
+  or nested list now warn that `Det`'s `required_match` is ignored. Remaining
+  `required_match` edge cases are documented and tested
+  ([#882](https://github.com/awslabs/stickler/issues/882)).
 - **Model exports now warn when dropping a model default or losing models inside a nested list.**
   Both `to_json_schema()` and `to_stickler_config()` now emit a `UserWarning`
   when a `Model` or `List[Model]` default holds a model instance (which rebuilds

@@ -25,6 +25,13 @@ For each (GT[i], Pred[j]) pair, Stickler calls `GT[i].compare(Pred[j])` to obtai
 
 A pair is excluded when a field marked `required_match` is null on one side only, or scores below its threshold, on either object's class. The assignment then keeps as many allowed pairs as it can, even at lower similarity. See `required_match` in [Evaluation](../Guides/Evaluation/README.md).
 
+Edge cases:
+
+- **Mixed list starting with a non-model:** in a list such as `List[Union[str, Det]]`, `required_match` applies only when the first non-`None` ground-truth element is an object (Stickler warns at class definition).
+- **Different model classes:** because both classes' required fields are checked, a `Base` vs `Tracked` pair where `Tracked` requires a field absent on `Base` is vetoed (FN + FA in either order), matching [Classification Logic](classification-logic.md#objects-of-different-classes).
+- **Single nested model plus list on the same class:** defining both `det: Det` and `dets: List[Det]` raises `ValueError` at class definition because the single `det` field is never paired; move the required field up or use `List[Det]` for both.
+- **Model holding `List[Det]` inside a `Dict` or nested list:** Stickler warns at class definition that `Det`'s `required_match` is ignored there.
+
 ### 3. Hungarian Assignment
 
 The Hungarian algorithm solves the assignment problem in O(n^3) time, producing a one-to-one mapping that maximizes total similarity over the allowed pairs. When lists differ in length, or pairs were excluded, some items remain unmatched. When two pairings have the same total, the one with more pairs meeting the [bar](classification-logic.md#list-contract) wins, then the one where those pairs are more similar. If that ties too, element order decides. The item counts are the same either way, but the counts of the fields inside the items can differ, and so can the score when items have fields that are absent on both sides.
