@@ -227,6 +227,12 @@ Each release links to full notes on the
   ([#851](https://github.com/awslabs/stickler/issues/851)). Upgrade note: a
   frame with bad rows now reports a higher `fn` and lower recall and F1; pass
   `elide_errors=True` to keep the old counts.
+- **`stickler.evaluate()` accepts `None` inside a `List[Any]`.** `["x", None]`
+  raised a `ValidationError` ("Input should be a valid string") when the field
+  was annotated `List[Any]`, `List[object]` or bare `List`, and so did `None` in
+  a required `object` field. The `None` now scores as it does in a
+  `List[Optional[str]]`, and an exported schema or config marks these values as
+  nullable.
 - **An `Any` field holding an empty list against a value that is not a list is
   one `field_comparisons` row, `not comparable`.** A number or a boolean raised
   `TypeError` with `document_field_comparisons=True`, so the bulk evaluator
