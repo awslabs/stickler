@@ -1,3 +1,7 @@
+---
+description: "Reference for every built-in comparator."
+---
+
 # Comparators
 
 The following comparators are exported from `stickler`. BERT and LLM

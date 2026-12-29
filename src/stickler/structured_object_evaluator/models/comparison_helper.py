@@ -358,8 +358,8 @@ def scalar_pair_comparator(
 
     Two tuples, or two sets, are one value each and go to ``ExactComparator``
     instead (#391), as a tuple or set annotation already infers. The value
-    decides here, so an ``Any`` or ``Sequence[int]`` field holding them scores
-    the same as a ``Tuple`` or ``Set`` field.
+    decides here, so an ``Any`` field holding them scores the
+    same as a ``Tuple`` or ``Set`` field.
 
     Before #383 the dispatcher accepted only the first bullet, and a declared
     comparator for anything else was never called.

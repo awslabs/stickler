@@ -1,5 +1,6 @@
 ---
 title: Object Detections from Robots and Cameras
+description: "Score lists of detected objects from robots and cameras."
 ---
 
 # Evaluating Object Detections from Robots and Cameras

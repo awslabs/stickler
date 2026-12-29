@@ -2,6 +2,8 @@
 
 Quick reference for running and writing tests.
 
+> **Using uv (recommended):** Commands below use `uv run` so they run in the project's managed environment. If you installed with pip + venv, remove the `uv run` prefix and run the tools directly.
+
 The session-start guard in `conftest.py` requires `stickler` to import from
 this checkout's `src/` directory. Otherwise it stops the run with exit code 4
 before tests or xdist workers start, including runs of `xfail` tests. Packages
@@ -13,32 +15,32 @@ If an editable install points elsewhere, run `uv sync --frozen` here or set `PYT
 
 ```bash
 # Run all tests
-pytest tests/
+uv run pytest tests/
 
 # Run with verbose output
-pytest tests/ -v
+uv run pytest tests/ -v
 
 # Run with print statements shown
-pytest tests/ -v -s
+uv run pytest tests/ -v -s
 
 # Run specific module
-pytest tests/structured_object_evaluator/
+uv run pytest tests/structured_object_evaluator/
 
 # Run specific test file
-pytest tests/structured_object_evaluator/test_comparators.py
+uv run pytest tests/structured_object_evaluator/test_comparators.py
 
 # Run specific test
-pytest tests/structured_object_evaluator/test_comparators.py::TestLevenshteinComparator::test_exact_match
+uv run pytest tests/structured_object_evaluator/test_comparators.py::TestLevenshteinComparator::test_exact_match
 
 # Run tests matching pattern
-pytest tests/ -k "levenshtein"
+uv run pytest tests/ -k "levenshtein"
 
 # Run with coverage
-coverage run -m pytest tests/
-coverage report -m
+uv run coverage run -m pytest tests/
+uv run coverage report -m
 
 # Run in parallel (faster)
-pytest tests/ -n auto
+uv run pytest tests/ -n auto
 ```
 
 ## Directory Structure

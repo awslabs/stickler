@@ -1,5 +1,6 @@
 ---
 title: Model Export
+description: "Export a model to JSON Schema or Stickler configuration, and load it again."
 ---
 
 # Model Export
@@ -219,7 +220,7 @@ Not every Python type or field option survives export and re-import unchanged:
 | `Dict[K, V]` | `{"type": "object"}` with `additionalProperties` | `"Dict[K, V]"` or `"dict"` | `dict` (JSON Schema) or `Dict` (config) | Yes, without value coercion in JSON Schema |
 | Fixed-length `Tuple[...]` (e.g. `Tuple[float, float]`) | `array` with `prefixItems`, `minItems`, `maxItems` | Typing string for scalar/nested tuples, else `"tuple"` | `Tuple` (models/mappings inside become `dict`) | Yes |
 | Variable-length `Tuple[int, ...]`, bare `tuple`, or `Tuple[Decimal, int]` | `"string"` (warns) | `"Tuple[int, ...]"` or `"tuple"` | `str` (JSON Schema) or `Tuple` (config; `...` only as 2nd of 2 args) | Config: yes. JSON Schema: rejects tuples |
-| `List[List[T]]` | Nested arrays | `"List[List]"` | Nested list without inner element type | Yes for primitives; plain models become `dict` |
+| `List[List[T]]` | Nested arrays (warns when `T` holds a model) | `"List[List]"` (warns when `T` holds a model) | Nested list without inner element type | Yes for primitives; models (directly or inside a mapping) rebuild as `dict` and may score differently |
 | `Union` with a model arm, or `List[List[StructuredModel]]` | Raises `ValueError` | Raises `ValueError` | Cannot export (declare one model type, wrap the inner list in its own `StructuredModel`, or omit the field) | N/A |
 | `Union` / `List[Union[int, str]]` (built-in scalars) | `type` list or `anyOf` (e.g. `["integer", "string"]`) | `"List[Union[int, str]]"` (scalar `Union[int, str]` exports as `"str"`, warns) | `Union[int, str]` / `List[Union[int, str]]` (`union_mode` resets to smart) | Yes (except scalar `Union` in config) |
 | `Union[Dict, str]` / `List[Union[Dict, str]]` (with mapping or list arm) | `anyOf` (no warning) | `"str"` (warns); in a list, `"List[Union]"` (warns; re-import rejects) | JSON Schema: same union. Config: `str` | JSON Schema: yes. Config: no |
@@ -228,7 +229,8 @@ Not every Python type or field option survives export and re-import unchanged:
 | `Optional` with empty `[]` or `{}` default | Dict: nullable; List: `{"type": "array", "default": []}` (no `null`) | Omits empty default | JSON Schema list: `[]`; Config: nullable with `None` default (`model_dump(mode="json")` shows `null`) | Yes (`None` scores like `[]` or `{}`) |
 | `Optional` with non-empty default (`[1]`, `""`) or required `Optional` | Preserves `null` (list/mapping keeps default; scalar drops default) | Writes `Optional[...]` or `optional_structured_model` (required `Optional[List[Model]]` exports `list_structured_model` with `required: true` and warns) | Nullable (`None` accepted), except required `Optional[List[Model]]` in config | Yes (except required `Optional[List[Model]]` in config) |
 | Non-`Optional` scalar with literal default (`count: int = 3`) | Drops default | Writes default | JSON Schema: `None` default; Config: keeps default | Depends on whether `None` is expected |
-| `List[Model]` with non-empty literal, tuple, or custom `default_factory` | Omits default | Omits default | `Optional` with `None` default | Yes |
+| `Model`, `List[Model]`, or mapping field with a default or custom `default_factory` holding a model (e.g. `Sub(v="a")`, `[Sub(v="a")]`, `lambda: [Sub(v="a")]`) | Omits default (warns) | Omits default (warns; plain-model and mapping literal defaults currently keep the instance and fail `json.dumps()`) | `Optional` with `None` default | No: omitting the field scores differently against a non-`None` ground truth |
+| `List[Model]` with non-empty tuple holding a model (e.g. `(Sub(v="a"),)`) | Omits default (warns) | Omits default (warns) | `Optional` with `None` default | Yes |
 | `default_factory` other than `list`, `dict`, or `set` (or on scalar-exported `Set`) | Omits default | Omits default | `None` default | Depends on whether `None` is expected |
 
 - **String enums and `Literal` of strings:** `str`-valued `Enum` and `Literal` fields re-import as `str` without warning, though `Union[A, B]` of two string enums scores `A.X` vs `B.X` as `1.0` after re-import instead of `0.0` (because the original `ExactComparator` compares `"A.X"` vs `"B.X"`).

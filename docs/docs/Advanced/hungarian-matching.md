@@ -1,5 +1,6 @@
 ---
 title: Hungarian Matching
+description: "How Stickler pairs list items before scoring them."
 ---
 
 # Hungarian Matching
@@ -24,6 +25,13 @@ For each (GT[i], Pred[j]) pair, Stickler calls `GT[i].compare(Pred[j])` to obtai
 ### 2. Exclusion
 
 A pair is excluded when a field marked `required_match` is null on one side only, or scores below its threshold, on either object's class. The assignment then keeps as many allowed pairs as it can, even at lower similarity. See `required_match` in [Evaluation](../Guides/Evaluation/README.md).
+
+Edge cases:
+
+- **Mixed list starting with a non-model:** in a list such as `List[Union[str, Det]]`, `required_match` applies only when the first non-`None` ground-truth element is an object (Stickler warns at class definition).
+- **Different model classes:** because both classes' required fields are checked, a `Base` vs `Tracked` pair where `Tracked` requires a field absent on `Base` is vetoed (FN + FA in either order), matching [Classification Logic](classification-logic.md#objects-of-different-classes).
+- **Single nested model plus list on the same class:** defining both `det: Det` and `dets: List[Det]` raises `ValueError` at class definition because the single `det` field is never paired; move the required field up or use `List[Det]` for both.
+- **Model holding `List[Det]` inside a `Dict` or nested list:** Stickler warns at class definition that `Det`'s `required_match` is ignored there.
 
 ### 3. Hungarian Assignment
 

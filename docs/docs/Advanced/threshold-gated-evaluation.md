@@ -1,5 +1,6 @@
 ---
 title: Threshold-Gated Evaluation
+description: "What happens when a pair of list items falls below its threshold."
 ---
 
 # Threshold-Gated Evaluation

@@ -1,3 +1,7 @@
+---
+description: "How to write and run tests for Stickler."
+---
+
 # Testing Guide
 
 This guide covers testing conventions, patterns, and best practices for contributing tests to the Stickler project.
@@ -327,8 +331,8 @@ uv run pytest tests/structured_object_evaluator/test_comparators.py::TestLevensh
 # Run tests matching pattern
 uv run pytest tests/ -k "levenshtein"
 
-# Run tests excluding pattern
-uv run pytest tests/ -k "not slow"
+# Run tests excluding the `slow` marker
+uv run pytest tests/ -m "not slow"
 ```
 
 ### Coverage Commands
