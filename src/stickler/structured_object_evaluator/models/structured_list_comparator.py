@@ -96,6 +96,7 @@ class StructuredListComparator:
             matched_pairs,
             verdicts,
             pair_thresholds,
+            vetoed_pairs,
         ) = self._calculate_object_level_metrics(
             gt_list, pred_list, fallback_bar, field_name, info
         )
@@ -109,6 +110,7 @@ class StructuredListComparator:
                 "pair_thresholds": pair_thresholds,
                 "verdicts": verdicts,
                 "pair_results": {},
+                "vetoed_pairs": vetoed_pairs,
             }
         list_score, raw_similarity = self._calculate_struct_list_similarity(
             matched_pairs,
@@ -267,6 +269,7 @@ class StructuredListComparator:
             matched_pairs,
             verdicts,
             pair_thresholds,
+            hungarian_info.get("vetoed_pairs", {}),
         )
 
     def _calculate_struct_list_similarity(

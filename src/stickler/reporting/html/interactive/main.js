@@ -131,13 +131,26 @@ const captureConfusionMatrixData = () => {
 const captureNonMatchesData = () => 
     Array.from(getElements('#non-matches-table tbody tr')).map(row => {
         const cells = row.querySelectorAll('td');
-        return cells.length >= 5 ? {
+        if (cells.length < 5) return null;
+        const typeCell = cells[2];
+        const meta = typeCell.querySelector('[data-non-match-type]');
+        let requiredMatchFailed;
+        const rawRequiredFailed = meta?.getAttribute('data-required-match-failed');
+        if (rawRequiredFailed) {
+            try {
+                requiredMatchFailed = JSON.parse(rawRequiredFailed);
+            } catch {
+                requiredMatchFailed = undefined;
+            }
+        }
+        return {
             doc_id: cells[0].textContent,
             field_path: cells[1].textContent,
-            non_match_type: cells[2].textContent,
+            non_match_type: meta?.getAttribute('data-non-match-type') || typeCell.textContent,
             ground_truth_value: cells[3].textContent,
-            prediction_value: cells[4].textContent
-        } : null;
+            prediction_value: cells[4].textContent,
+            required_match_failed: requiredMatchFailed
+        };
     }).filter(Boolean);
 
 const captureDocumentFileData = () => {

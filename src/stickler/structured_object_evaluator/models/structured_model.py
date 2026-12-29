@@ -841,6 +841,25 @@ class StructuredModel(BaseModel):
             cls._collect_required_match_fields()
         return rebuilt
 
+    def _first_failed_required_match(self, other: Any) -> Optional[str]:
+        """Return the first required field of either object that fails, or ``None``.
+
+        ``self`` is the ground truth. Stops at the first failure so later
+        comparators are never invoked for an already-vetoed pair.
+        """
+        owners = (
+            (self.__class__, other.__class__)
+            if isinstance(other, StructuredModel) and other.__class__ is not self.__class__
+            else (self.__class__,)
+        )
+        for owner_class in owners:
+            for field_name, comparator, threshold in owner_class._required_match_checks:
+                if self._required_match_field_fails(
+                    owner_class, field_name, comparator, threshold, other
+                ):
+                    return field_name
+        return None
+
     def _fails_required_match(self, other: Any) -> bool:
         """Whether a required field of either object is not matched by the other.
 
@@ -849,13 +868,7 @@ class StructuredModel(BaseModel):
         itself is scored, because a comparator such as
         ``NumericComparator(relative_tolerance=...)`` is not symmetric.
         """
-        if self._fails_required_fields_of(self.__class__, other):
-            return True
-        return (
-            isinstance(other, StructuredModel)
-            and other.__class__ is not self.__class__
-            and self._fails_required_fields_of(other.__class__, other)
-        )
+        return self._first_failed_required_match(other) is not None
 
     def _required_match_field_fails(
         self,
@@ -882,44 +895,6 @@ class StructuredModel(BaseModel):
                 )
             return True
         return False
-
-    def _required_match_failures(self, other: Any) -> List[str]:
-        """Field names required by either object that failed against ``other``."""
-        owners = (
-            (self.__class__, other.__class__)
-            if isinstance(other, StructuredModel) and other.__class__ is not self.__class__
-            else (self.__class__,)
-        )
-        failed: List[str] = []
-        for owner_class in owners:
-            for field_name, comparator, threshold in owner_class._required_match_checks:
-                if field_name in failed:
-                    continue
-                if self._required_match_field_fails(
-                    owner_class, field_name, comparator, threshold, other
-                ):
-                    failed.append(field_name)
-        return failed
-
-    def _fails_required_fields_of(self, owner_class: type, other: Any) -> bool:
-        """Whether a field ``owner_class`` requires fails, with ``self`` as ground truth.
-
-        A value null on one side fails and null on both passes. Otherwise the
-        field fails when the owner class's comparator, given the ground truth
-        value first, scores it under the owner class's resolved threshold, by
-        the same test every other classification gate uses.
-
-        Raises:
-            ScoreOutOfRangeError: If the failing score is not from 0.0 to 1.0. A
-                vetoed pair is not scored, so the matcher's own check never sees
-                it, and a broken comparator would look like a real mismatch.
-        """
-        return any(
-            self._required_match_field_fails(
-                owner_class, field_name, comparator, threshold, other
-            )
-            for field_name, comparator, threshold in owner_class._required_match_checks
-        )
 
     @classmethod
     def _install_object_grade_comparators(cls) -> None:

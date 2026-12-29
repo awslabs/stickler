@@ -1,4 +1,5 @@
 import html
+import json
 import math
 from typing import Any, Dict, Optional, Union
 from urllib.parse import quote
@@ -210,11 +211,16 @@ class SectionGenerator:
         for nm in displayed:
             doc_id = html.escape(str(nm.get('doc_id', 'N/A')))
             field_path = html.escape(str(nm.get('field_path', 'N/A')))
-            non_match_type = html.escape(str(nm.get('non_match_type', 'N/A')).replace('NonMatchType.',''))
+            raw_non_match_type = str(nm.get('non_match_type', 'N/A')).replace('NonMatchType.','')
+            non_match_type = html.escape(raw_non_match_type)
             required_failed = nm.get('required_match_failed')
             if required_failed:
-                fields_text = html.escape(', '.join(str(f) for f in required_failed))
-                non_match_type += (
+                failed_list = [str(f) for f in required_failed]
+                fields_text = html.escape(', '.join(failed_list))
+                non_match_type = (
+                    f'<span data-non-match-type="{html.escape(raw_non_match_type, quote=True)}"'
+                    f' data-required-match-failed="{html.escape(json.dumps(failed_list), quote=True)}">'
+                    f'{non_match_type}</span>'
                     f'<br><small>required_match failed: {fields_text}</small>'
                 )
             ground_truth_value = _non_match_cell_value(nm.get('ground_truth_value'))
