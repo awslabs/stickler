@@ -203,6 +203,10 @@ Each release links to full notes on the
   left part of its counts and non-matches behind; now it adds only its error.
   Upgrade note: totals from a run with such failures change
   ([#507](https://github.com/awslabs/stickler/issues/507)).
+- **The HTML report fills the summary and field sections for an `EvalResult`.**
+  The summary had no F1, precision, recall or accuracy, and the field section
+  said "No field data available". Both now show what a bulk report of the same
+  document shows ([#884](https://github.com/awslabs/stickler/issues/884)).
 - **`EvaluationHTMLReporter.generate_report()` accepts an `EvalResult`.**
   Passing the result of `stickler.evaluate()` failed with `'EvalResult' object
   has no attribute 'get'`. The report now lists the same non-matches as one
