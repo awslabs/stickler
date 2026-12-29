@@ -1257,3 +1257,152 @@ class TestAccountingParenthesesBesideCurrency:
         lost = truth.compare_with(CreditNote(total="$1,250.00"))
         assert kept["overall_score"] == 1.0
         assert lost["overall_score"] == 0.0
+
+
+class TestStripUnits:
+    """``strip_units=False`` reads a value only when it is a number and nothing
+    else (#890)."""
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "10 kg",
+            "10kg",
+            "kg 10",
+            "10%",
+            "$10",
+            "$(10)",
+            "(10) USD",
+            "($10)",
+            "Rs. 10",
+            "10 USD",
+            "10\u00a0kr",
+            "Total: 10",
+            "10 (net)",
+            "1.5E+3 kg",
+            "10 20",
+            "1 250",
+            "2/5",
+            "(10",
+            "10)",
+            "１０kg",
+            "١٢٥٠ ريال",
+            "1,250.00 (١٬٢٥٠٫٠٠)",
+        ],
+    )
+    def test_anything_beside_the_number_reads_as_no_number(self, value):
+        assert NumericComparator()._extract_number(value) is not None
+        bare = NumericComparator(strip_units=False)
+        assert bare._extract_number(value) is None
+        # As for any value with no number, not even the same text matches.
+        assert bare.compare(value, value) == 0.0
+
+    @pytest.mark.parametrize(
+        "value, reading",
+        [
+            (10, "10"),
+            (10.5, "10.5"),
+            (Decimal("0.00000012"), "0.00000012"),
+            ("10", "10"),
+            (" 10\n", "10"),
+            ("+10", "10"),
+            ("-10", "-10"),
+            ("- 10", "-10"),
+            ("−10", "-10"),
+            ("(10)", "-10"),
+            (" ( 10 ) ", "-10"),
+            ("(-10)", "-10"),
+            ("-(10)", "-10"),
+            (".75", "0.75"),
+            ("-.75", "-0.75"),
+            ("10.", "10"),
+            ("1,250.50", "1250.50"),
+            ("1.5E+3", "1500"),
+            ("1.5E−3", "0.0015"),
+            ("\u200e-10\u200e", "-10"),
+            ("١٬٢٥٠٫٥٠", "1250.50"),
+            ("（１，２５０）", "-1250"),
+        ],
+    )
+    def test_a_number_alone_reads_as_it_does_by_default(self, value, reading):
+        assert NumericComparator()._extract_number(value) == Decimal(reading)
+        bare = NumericComparator(strip_units=False)
+        assert bare._extract_number(value) == Decimal(reading)
+
+    def test_never_reads_another_number_than_the_default(self):
+        """The setting only refuses values: on every string of up to five of these
+        parts it gives the default reading or none, and none beside a unit."""
+        parts = ("1", "٢", ",", ".", "-", "(", ")", " ", "$", "kg")
+        default, bare = NumericComparator(), NumericComparator(strip_units=False)
+        read = 0
+        for length in range(1, 6):
+            for chosen in itertools.product(parts, repeat=length):
+                value = "".join(chosen)
+                reading = bare._extract_number(value)
+                if reading is None:
+                    continue
+                read += 1
+                assert reading == default._extract_number(value), repr(value)
+                assert "$" not in value and "kg" not in value, repr(value)
+        assert read == 820
+
+    def test_scores_are_unchanged_by_default(self):
+        assert NumericComparator().strip_units is True
+        assert NumericComparator().compare("10 kg", "10 lb") == 1.0
+        assert NumericComparator(strip_units=True).compare("$10", "10") == 1.0
+
+    def test_tolerance_still_applies(self):
+        bare = NumericComparator(strip_units=False, absolute_tolerance=1)
+        assert bare.compare("10", "11") == 1.0
+        assert bare.compare("10", "12") == 0.0
+        assert bare.compare("10 kg", "11 kg") == 0.0
+
+    def test_config_holds_only_a_changed_setting(self):
+        assert NumericComparator().config is None
+        assert NumericComparator(strip_units=True).config is None
+        assert NumericComparator(strip_units=False).config == {"strip_units": False}
+
+    def test_survives_json_schema_export_and_reimport(self):
+        class Parcel(StructuredModel):
+            weight_kg: str = ComparableField(
+                comparator=NumericComparator(strip_units=False)
+            )
+
+        rebuilt = StructuredModel.from_json_schema(Parcel.to_json_schema())
+        for model in (Parcel, rebuilt):
+            truth = model(weight_kg="10")
+            assert truth.compare_with(model(weight_kg="10.0"))["overall_score"] == 1.0
+            assert truth.compare_with(model(weight_kg="10 lb"))["overall_score"] == 0.0
+
+    def test_named_in_a_model_config(self):
+        model = StructuredModel.model_from_json(
+            {
+                "model_name": "Parcel",
+                "fields": {
+                    "weight_kg": {
+                        "type": "str",
+                        "comparator": "NumericComparator",
+                        "comparator_config": {"strip_units": False},
+                    }
+                },
+            }
+        )
+        truth = model(weight_kg="10")
+        assert truth.compare_with(model(weight_kg="10.0"))["overall_score"] == 1.0
+        assert truth.compare_with(model(weight_kg="10 lb"))["overall_score"] == 0.0
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            " " * 20_000 + "x",
+            "1" * 20_000 + "x",
+            "1," * 10_000 + "x",
+            "(" + " " * 20_000 + "x",
+            "-" + " " * 20_000 + "x",
+        ],
+        ids=["spaces", "digits", "groups", "parenthesis", "minus"],
+    )
+    def test_a_long_value_is_refused_quickly(self, value):
+        start = time.perf_counter()
+        assert NumericComparator(strip_units=False)._extract_number(value) is None
+        assert time.perf_counter() - start < 1

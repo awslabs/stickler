@@ -7,6 +7,7 @@ evaluation are separate: only assigned pairs that meet the element model's
 ``match_threshold`` are evaluated field by field.
 """
 
+from statistics import fmean
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from .comparable_field import ComparableField
@@ -624,16 +625,18 @@ class StructuredListComparator:
         # Add derived metrics recursively
         self._add_derived_metrics_recursively(aggregated_result)
 
-        # Add metadata from first pair if available
-        if pair_results:
-            for key in [
-                "raw_similarity_score",
-                "similarity_score",
-                "threshold_applied_score",
-                "weight",
-            ]:
-                if key in pair_results[0]:
-                    aggregated_result[key] = pair_results[0][key]
+        # The mean over the matched pairs. List matching ignores order, so a
+        # reported score must too; `fmean` sums exactly, so it does (#428).
+        for key in (
+            "raw_similarity_score",
+            "similarity_score",
+            "threshold_applied_score",
+        ):
+            scores = [result[key] for result in pair_results if key in result]
+            if scores:
+                aggregated_result[key] = fmean(scores)
+        if pair_results and "weight" in pair_results[0]:
+            aggregated_result["weight"] = pair_results[0]["weight"]
 
         return (
             aggregated_result

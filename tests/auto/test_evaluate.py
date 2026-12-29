@@ -9,10 +9,10 @@ datetime, nested models, lists), weight hints, and provenance.
 import datetime
 import decimal
 import enum
-from typing import List, Optional, Union
+from typing import Annotated, Any, List, Optional, Union
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, create_model
 
 import stickler
 from stickler.auto.inference import infer_field_config, unwrap_optional
@@ -113,6 +113,50 @@ def test_optional_field_none_does_not_crash():
     pred = _invoice(note=None)
     result = stickler.evaluate(gt, pred)
     assert "note" in result.field_scores
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        List[Any],
+        List[object],
+        List,
+        Optional[List[Any]],
+        List[Annotated[Any, Field(description="a tag")]],
+        List[Union[Any, str]],
+    ],
+)
+def test_none_in_a_list_of_anything_does_not_crash(annotation):
+    model = create_model("Doc", tags=(annotation, ...))
+    doc = model(tags=["x", None, 1])
+    assert stickler.evaluate(doc, doc.model_copy()).overall_score == 1.0
+
+
+@pytest.mark.parametrize(
+    "gt, pred",
+    [
+        (["x", None], ["x"]),
+        (["x"], ["x", None]),
+        (["x", None], ["y", None]),
+        ([None], [None]),
+        ([None], []),
+        ([None], ["x"]),
+    ],
+)
+def test_none_in_a_list_of_any_scores_as_in_a_list_of_optional(gt, pred):
+    def evaluate_as(annotation):
+        model = create_model("Doc", tags=(annotation, ...))
+        result = stickler.evaluate(model(tags=gt), model(tags=pred))
+        return result.overall_score, result.overall
+
+    assert evaluate_as(List[Any]) == evaluate_as(List[Optional[str]])
+
+
+@pytest.mark.parametrize("annotation", [object, Union[Any, str]])
+def test_required_field_of_anything_accepts_none(annotation):
+    model = create_model("Doc", payload=(annotation, ...))
+    assert stickler.evaluate(model(payload=None), model(payload=None)).overall.tn == 1
+    assert stickler.evaluate(model(payload="x"), model(payload=None)).overall.fn == 1
 
 
 def test_reordered_list_matches_via_hungarian():

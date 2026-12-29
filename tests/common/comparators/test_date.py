@@ -7,8 +7,11 @@ covered by parametrized format-zoo and unparseable-input tests. Tiers
 
 from datetime import date, datetime, timedelta, timezone
 
+import pandas as pd
 import pytest
+from pydantic import BaseModel
 
+from stickler import evaluate
 from stickler.comparators import DateComparator
 
 # ---------------------------------------------------------------------------
@@ -1156,6 +1159,113 @@ class TestAwareDateMatchesSameDayInRanges:
         graded = DateComparator()
         assert graded.compare(rng, "2023-12-30 to 2024-01-01") == 1.0
         assert graded.compare("2023-12-30 to 2024-01-01", rng) == 1.0
+
+
+class TestDatesAtTheEdgeOfTheCalendar:
+    """A date near year 1 or year 9999 scores like any other date.
+
+    ``9999-12-31T23:59:59-05:00`` ("no expiry") falls in year 10000 once
+    converted to UTC, which ``datetime`` cannot hold.
+    """
+
+    LAST = "9999-12-31T23:59:59-05:00"
+    FIRST = "0001-01-01T00:00:00+01:00"
+
+    @pytest.mark.parametrize("value", [LAST, FIRST])
+    def test_matches_itself(self, value):
+        cmp = DateComparator()
+        assert cmp.compare(value, value) == 1.0
+        assert cmp.compare(datetime.fromisoformat(value), value) == 1.0
+
+    @pytest.mark.parametrize("value", [LAST, FIRST])
+    def test_does_not_match_an_ordinary_date(self, value):
+        cmp = DateComparator()
+        assert cmp.compare(value, "2024-01-01T00:00:00Z") == 0.0
+        assert cmp.compare("2024-01-01T00:00:00Z", value) == 0.0
+
+    def test_first_and_last_dates_differ(self):
+        assert DateComparator().compare(self.FIRST, self.LAST) == 0.0
+
+    def test_neighbouring_utc_days_stay_apart(self):
+        cmp = DateComparator()
+        # FIRST is one UTC day before this value.
+        assert cmp.compare(self.FIRST, "0001-01-01T12:00:00Z") == 0.0
+        # LAST is one UTC day after this value, so they match only with a
+        # one-day tolerance.
+        day_before = "9999-12-31T01:00:00Z"
+        assert cmp.compare(self.LAST, day_before) == 0.0
+        assert DateComparator(tolerance=1).compare(self.LAST, day_before) == 1.0
+
+    def test_subday_tolerance_uses_elapsed_time(self):
+        cmp = DateComparator(tolerance=timedelta(hours=2))
+        assert cmp.compare(self.LAST, "9999-12-31T22:30:00-05:00") == 1.0
+        assert cmp.compare(self.LAST, "9999-12-31T21:30:00-05:00") == 0.0
+
+    def test_open_ended_range(self):
+        open_ended = f"2024-01-01T00:00:00-05:00 to {self.LAST}"
+        assert DateComparator().compare(open_ended, open_ended) == 1.0
+        contains = DateComparator(range_mode="contains")
+        assert contains.compare("2024-06-01T00:00:00-05:00", open_ended) == 1.0
+        assert contains.compare("2023-06-01T00:00:00-05:00", open_ended) == 0.0
+
+    def test_yearless_range_against_the_last_days_of_9999(self):
+        cmp = DateComparator(allow_partial_year=True)
+        assert cmp.compare(
+            "Dec 1 to Dec 31", "12/1/9999 to 12/31/9999"
+        ) == pytest.approx(0.7)
+
+    def test_impossible_utc_offset_scores_zero(self):
+        """An offset of 24 hours or more parses, but arithmetic rejects it."""
+        value = "2024-01-01 10:00 +9999"
+        assert DateComparator().compare(value, value) == 0.0
+
+    def test_evaluate_scores_a_no_expiry_datetime(self):
+        class Policy(BaseModel):
+            policy_id: str
+            expires: datetime
+
+        policy = Policy(policy_id="A1", expires=self.LAST)
+        assert evaluate(policy, policy.model_copy()).overall_score == 1.0
+
+
+class TestNanosecondTimestamps:
+    """A pandas ``Timestamp`` in nanoseconds scores like the same ``datetime``.
+
+    ``read_csv(parse_dates=...)`` and ``to_datetime`` on a column produce them.
+    They cannot hold year 1, so arithmetic against ``datetime.min`` raises.
+    """
+
+    @staticmethod
+    def _nanosecond(value: str) -> pd.Timestamp:
+        # Built from a string, a Timestamp would use seconds in pandas 2.x.
+        return pd.Timestamp(value).as_unit("ns")
+
+    def test_matches_itself_and_the_same_day(self):
+        cmp = DateComparator()
+        due = self._nanosecond("2024-01-01")
+        assert cmp.compare(due, due) == 1.0
+        assert cmp.compare(due, "2024-01-01") == 1.0
+        assert cmp.compare("2024-01-01", due) == 1.0
+        assert cmp.compare(due, "2024-01-02") == 0.0
+
+    def test_parsed_column_value_matches_itself(self):
+        due = pd.to_datetime(pd.Series(["2024-01-01"]))[0]
+        assert DateComparator().compare(due, due) == 1.0
+
+    def test_digits_below_a_microsecond_do_not_split_a_day(self):
+        due = self._nanosecond("2024-01-01") + pd.Timedelta(nanoseconds=1)
+        assert DateComparator().compare(due, "2024-01-01") == 1.0
+
+    def test_aware_value_is_compared_in_utc(self):
+        cmp = DateComparator()
+        due = self._nanosecond("2023-12-31T20:00:00-05:00")
+        assert cmp.compare(due, "2024-01-01T00:00:00Z") == 1.0
+        assert cmp.compare(due, "2023-12-31T00:00:00Z") == 0.0
+
+    def test_inside_a_range(self):
+        due = self._nanosecond("2024-01-01")
+        rng = "2023-12-01 to 2024-02-01"
+        assert DateComparator().compare(due, rng) == 0.5
 
 
 # ---------------------------------------------------------------------------
