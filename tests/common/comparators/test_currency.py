@@ -42,6 +42,20 @@ class TestScores:
             ("100 kr", "100 NOK", 1.0),
             ("¥100", "100 CNY", 1.0),
             ("¥100", "₩100", 0.0),
+            # "$" is also how Hong Kong and Macau write their dollars.
+            ("$1,250.00", "HKD 1,250.00", 1.0),
+            ("$1,250.00", "HK$1,250.00", 1.0),
+            ("$1,250.00 HKD", "HKD 1,250.00", 1.0),
+            ("$1,250.00", "MOP 1,250.00", 1.0),
+            ("HK$100", "US$100", 0.0),
+            # Symbols on real invoices that the locale data does not list.
+            ("1.250,00 TL", "TRY 1,250.00", 1.0),
+            ("1.250,00 TL", "₺1.250,00", 1.0),
+            ("1.250,00 TL", "1.250,00 USD", 0.0),
+            ("TT$100", "100 TTD", 1.0),
+            ("KY$100", "100 KYD", 1.0),
+            ("ZK 100", "100 ZMW", 1.0),
+            ("TT$100", "US$100", 0.0),
             # The amount counts as well.
             ("$100", "$101", 0.0),
             ("$100", "-$100", 0.0),
@@ -57,6 +71,10 @@ class TestScores:
         comparator = CurrencyComparator()
         assert comparator.compare(first, second) == score
         assert comparator.compare(second, first) == score
+
+    def test_lira_with_and_without_decimals(self):
+        comparator = CurrencyComparator(decimal_separator=",")
+        assert comparator.compare("1.250,00 TL", "1.250 TL") == 1.0
 
     def test_an_unreadable_value_matches_only_the_same_text(self):
         comparator = CurrencyComparator()
