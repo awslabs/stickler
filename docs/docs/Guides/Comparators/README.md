@@ -237,6 +237,8 @@ class Invoice(StructuredModel):
 
 **Units and currencies are ignored by default:** `"10 kg"` matches `"10 lb"`, and `"100 USD"` matches `"100 EUR"`. Set `strip_units=False` when the field must hold the number alone. `"10 kg"` then scores 0.0 against anything, even `"10 kg"`. A sign, separators and accounting parentheses belong to the number, so `"(1,250.00)"` still reads -1250.00, but a space between digits does not (`"1 250"`).
 
+If you set both tolerances, a value matches when it is within either one. The relative difference is measured against the ground truth. If the ground truth is zero, `relative_tolerance` is compared with the prediction's absolute value.
+
 ---
 
 ### AngleComparator

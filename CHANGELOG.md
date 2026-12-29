@@ -605,6 +605,14 @@ Each release links to full notes on the
   `"default": {}`, and `Set[str] = ComparableField(default={"a"})` exported a
   list default on a `"str"` field; both now export no default and re-import as
   `None` ([#435](https://github.com/awslabs/stickler/issues/435)).
+- **`NumericComparator` applies `absolute_tolerance` when the reference is
+  zero.** With both tolerances set, a reference of `0` was judged by
+  `relative_tolerance` alone, so `0` against `4` failed with
+  `absolute_tolerance=5`. It now matches if it is within either tolerance, as
+  other references do. Upgrade note: these pairs score `1.0` instead of `0.0`.
+  This includes a float field with `"comparator": "auto"` and an
+  `absolute_tolerance`, because `auto` adds a relative tolerance of `0.001`
+  ([#857](https://github.com/awslabs/stickler/issues/857)).
 - **`NumericComparator` reads a number in scientific notation.** Upgrade note:
   scores move for values in scientific notation: `"1.5e3"` against `"1500"`
   goes from 0.0 to 1.0, and against `"1.53"` from 1.0 to 0.0. The `E` was
