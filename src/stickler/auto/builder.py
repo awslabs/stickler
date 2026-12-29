@@ -245,15 +245,25 @@ def _collect_specs(
                 # which is the surface half of #210: a model that looks configured
                 # and is not.
                 inferred_trail = _inferred_provenance(cls, name)
+                provenance = (
+                    list(inferred_trail)
+                    if inferred_trail
+                    else ["explicit: configured on the StructuredModel class"]
+                )
+                # The bare name would claim a score that a pair of tuples, or of
+                # sets, never gets (#718).
+                if info.per_value_exact:
+                    provenance.append(
+                        "value:tuple|set -> ExactComparator per value "
+                        "(two tuples, or two sets, are compared exactly)"
+                    )
                 result[path] = InferredSpec(
                     comparator_name=comp_name,
                     threshold=info.threshold,
                     weight=info.weight,
                     clip_under_threshold=info.clip_under_threshold,
                     required_match=name in cls._required_match_fields,
-                    provenance=list(inferred_trail)
-                    if inferred_trail
-                    else ["explicit: configured on the StructuredModel class"],
+                    provenance=provenance,
                 )
                 if kind == "model":
                     _collect_specs(

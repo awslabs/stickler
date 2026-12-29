@@ -324,7 +324,7 @@ non-primitive with its own entry, at `NumericComparator` `0.5`.
 - JSON Schema Draft 7 compatibility
 
 See `examples/scripts/json_schema_demo.py` for complete examples, and the
-[extension reference](../../../README.md#json-schema-extensions-x-aws-stickler--complete-reference)
+[extension reference](../../../docs/docs/Advanced/dynamic-models.md#json-schema-extension-reference)
 in the top-level README for per-extension detail.
 
 ## Field Comparison Configuration

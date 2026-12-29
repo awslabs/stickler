@@ -1008,6 +1008,7 @@ class ConfigurationHelper:
                 from .comparison_info import ComparableFieldConfig
 
                 return ComparableFieldConfig(
+                    annotation=field_info.annotation,
                     comparator=comparator,
                     threshold=threshold,
                     weight=weight,
@@ -1062,6 +1063,7 @@ class ConfigurationHelper:
                 from .comparison_info import ComparableFieldConfig
 
                 return ComparableFieldConfig(
+                    annotation=field_info.annotation,
                     comparator=comparator,
                     threshold=threshold,
                     weight=weight,
@@ -1075,6 +1077,7 @@ class ConfigurationHelper:
             from .comparison_info import ComparableFieldConfig
 
             return ComparableFieldConfig(
+                annotation=field_info.annotation,
                 comparator=StructuredModelComparator(),
                 threshold=0.9,  # Higher threshold for structured object matching
                 weight=1.0,
@@ -1112,6 +1115,7 @@ class ConfigurationHelper:
             # class declared. Falls back to 0.7 rather than the primitive
             # path's 0.5 because a mapping is judged as an object.
             return ComparableFieldConfig(
+                annotation=field_info.annotation,
                 comparator=ANLSStarComparator(),
                 threshold=getattr(cls, "match_threshold", 0.7),
                 weight=1.0,
@@ -1127,6 +1131,7 @@ class ConfigurationHelper:
         # the same terms.
         if ConfigurationHelper._is_exact_collection_field(field_info):
             return ComparableFieldConfig(
+                annotation=field_info.annotation,
                 comparator=ExactComparator(),
                 threshold=default_threshold,
                 weight=1.0,
@@ -1140,6 +1145,7 @@ class ConfigurationHelper:
             cls, field_name, field_info
         )
         return ComparableFieldConfig(
+            annotation=field_info.annotation,
             comparator=LevenshteinComparator(),
             threshold=default_threshold,
             weight=1.0,

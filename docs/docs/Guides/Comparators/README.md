@@ -279,6 +279,8 @@ class Invoice(StructuredModel):
 
 Nothing is converted between currencies. A label, a second number or the `M` of `"$5M"` makes a value unreadable, and so does a minus sign after the number. An unreadable value scores 0.0 against a readable one, and two unreadable strings match only when they are the same text.
 
+If you set both tolerances, a value matches when it is within either one. The relative difference is measured against the ground truth. If the ground truth is zero, `relative_tolerance` is compared with the prediction's absolute value.
+
 ---
 
 ### AngleComparator
@@ -692,6 +694,10 @@ model and in a list-of-models item too. With no comparator named, a tuple agains
 scores 0.0. A tuple or set against a list scores 0.0 from `compare()` and `compare_with()` alike,
 even with a comparator named. Inside a `List[Any]`, a tuple or set uses `ExactComparator` if no
 comparator is declared; a tuple scores 0.0 against a set or a string element.
+
+`explain()` reports when two tuples, or two sets, are compared exactly. The `why` list of an `Any` or
+`List[Any]` field that names no comparator ends with a `value:tuple|set -> ExactComparator per value` line. A field that declares a
+comparator has no such line, because its comparator scores every pair.
 
 A `Sequence[int]` field, or any other `Sequence[...]`, stores a tuple as a list, so it is scored element by
 element exactly as a `List[int]` field is. The order of the elements does not matter, and a tuple can match
