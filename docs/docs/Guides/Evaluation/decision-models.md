@@ -231,6 +231,48 @@ Every bounded metric keeps its place in the nested result, as `{"low", "high"}`.
 
 These are percentile intervals. `ece_mass` is biased upward under resampling, so on a small run its interval can sit above the estimate.
 
+## Cut-off tables from plain arrays
+
+`cutoff_table` answers the accept-or-escalate question for answers scored outside Stickler, with no model class. Pass the probability of each answer given (for a "no", `1 - P(yes)`), the answers and the gold answers. It adds an upper bound on the error rate, and `by` adds a table per question or per class:
+
+```python
+from stickler.decisions import cutoff_table, disagreements
+
+table = cutoff_table(
+    probabilities=[0.97, 0.93, 0.91, 0.62, 0.95, 0.70, None],
+    answers=["yes", "no", "yes", "no", "billing", "sales", "other"],
+    gold=["yes", "no", "yes", "yes", "billing", "billing", "other"],
+    case_ids=["t1", "t2", "t3", "t4", "t1", "t2", "t3"],
+    by=["urgent", "urgent", "urgent", "urgent", "queue", "queue", "queue"],
+    cutoffs=[0.6, 0.9],
+)
+print(table.table())
+```
+
+```
+all  (n=7)
+  cut-off        accepted  wrong among those  upper bound  mistakes escalated
+  0.6           85.7% (6)              33.3%        66.7%               0 / 2
+  0.9           57.1% (4)               0.0%       100.0%               2 / 2
+
+urgent  (n=4)
+  cut-off        accepted  wrong among those  upper bound  mistakes escalated
+  0.6          100.0% (4)              25.0%        51.2%               0 / 1
+  0.9           75.0% (3)               0.0%       100.0%               1 / 1
+
+queue  (n=3)
+  cut-off        accepted  wrong among those  upper bound  mistakes escalated
+  0.6           66.7% (2)              50.0%       100.0%               0 / 1
+  0.9           33.3% (1)               0.0%       100.0%               1 / 1
+
+upper bound: 95% one-sided, bootstrap over cases; 3 / cases accepted when there are no mistakes
+```
+
+- **`None` or NaN as a probability** means there is nothing to gate on. The row is escalated at every cut-off, and counts as a mistake only if its answer differs from gold. An answer of `None` is always a mistake.
+- **The upper bound** is 95% one-sided. It resamples cases (`case_ids`), because answers about one case tend to be wrong together. When no accepted answer is wrong, it is 3 divided by the number of cases accepted, so a few right answers do not read as a 0% error rate.
+- **Choose a cut-off per question**, from `table.by["urgent"].rows`: a question with more errors than the rest can miss a target the pooled table meets. As above, choose on a dev run and report on a test run.
+- **When gold comes from an LLM judge**, pass `reference="judge"`. The table then says "disagree", since the judge can be wrong too. `disagreements(answers, gold, case_ids)` lists the cases to read.
+
 ## Nested and list fields
 
 Decision fields work inside nested models and lists of models. Metrics are keyed by path, with list indexes removed so every item contributes to one set of metrics:

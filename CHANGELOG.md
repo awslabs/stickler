@@ -14,6 +14,13 @@ Each release links to full notes on the
 
 ### Added
 
+- **`cutoff_table` and `disagreements` in `stickler.decisions`.** `cutoff_table`
+  takes plain arrays (the probability of each answer, the answers and the gold
+  answers), so answers scored outside Stickler need no model class. For each
+  confidence cut-off it reports how many answers are accepted, their error rate
+  with a 95% upper bound that resamples cases, and the mistakes escalated,
+  overall and per question or class. `disagreements` lists the cases whose
+  answer differs from the reference, such as an LLM judge's.
 - **Unmatched list items vetoed by `required_match` now name the failing field(s).**
   `non_matches` records carry `required_match_failed` (deduplicated list of
   failing field names across candidate pairs) and append it to `reason`; the
