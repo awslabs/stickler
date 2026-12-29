@@ -68,7 +68,7 @@ def _readers(model, gt, pred):
     result = model(f=gt).compare_with(model(f=pred), include_confusion_matrix=True)
     counts = result["confusion_matrix"]["fields"]["f"]["overall"]
     label = [k for k in ("tp", "fd", "fa", "fn", "tn") if counts[k]]
-    raw = model(f=gt).compare_field_raw("f", pred)
+    raw = model(f=gt).compare_field_raw("f", model(f=pred).f)
     return result["field_scores"]["f"], label, raw
 
 
@@ -480,18 +480,12 @@ class TestADeclaredComparatorFollowsOneGateInCompare:
                 (1.0, 2.0),
                 [1.0, 2.0],
             ),
-            (
-                Sequence[float],
-                PointDistanceComparator(max_distance=1.0),
-                (1.0, 2.0),
-                [1.0, 2.0],
-            ),
             (Any, _FixedScore(), (1.0, 2.0), [1.0, 2.0]),
             (Any, _FixedScore(), [1.0, 2.0], (1.0, 2.0)),
             (Any, _FixedScore(), {1, 2}, [1, 2]),
             (Any, _FixedScore(), (1, 2), {"a": 1}),
             (Any, _FixedScore(), {1, 2}, _NestedPayload(value=1)),
-            (Sequence[float], BBoxIoUComparator(), (0, 0, 10, 10), [0, 0, 10, 10]),
+            (Any, BBoxIoUComparator(), (0, 0, 10, 10), [0, 0, 10, 10]),
         ],
     )
     def test_a_structured_value_against_a_tuple_or_set_mismatches_in_both_readers(

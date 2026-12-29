@@ -358,8 +358,8 @@ def scalar_pair_comparator(
 
     Two tuples, or two sets, are one value each and go to ``ExactComparator``
     instead (#391), as a tuple or set annotation already infers. The value
-    decides here, so an ``Any`` or ``Sequence[int]`` field holding them scores
-    the same as a ``Tuple`` or ``Set`` field.
+    decides here, so an ``Any`` field holding them scores the
+    same as a ``Tuple`` or ``Set`` field.
 
     Before #383 the dispatcher accepted only the first bullet, and a declared
     comparator for anything else was never called.
@@ -725,13 +725,6 @@ class ComparisonHelper:
 
         # Get field value from self
         self_value = getattr(structured_model_instance, field_name)
-        field_info = structured_model_instance.__class__.model_fields.get(field_name)
-        if field_info is not None:
-            from .structured_model import _coerce_sequence_field_value
-
-            annotation = field_info.annotation
-            self_value = _coerce_sequence_field_value(annotation, self_value)
-            other_value = _coerce_sequence_field_value(annotation, other_value)
 
         # Read absence the same way `ComparisonDispatcher` does. It scores a
         # field absent on both sides as a true negative worth 1.0 and a field

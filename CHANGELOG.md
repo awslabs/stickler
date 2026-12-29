@@ -700,6 +700,17 @@ Each release links to full notes on the
   `pct_errors_random` and `gain` can move by one field for budgets such as
   `0.7`, `0.35` or `0.29` at some field counts. The default budgets (`0.1`,
   `0.3`, `0.5`) give the same counts as before for up to a million fields.
+- **A tuple in a `Sequence[...]` field of a `StructuredModel` is scored like a
+  list.** Pydantic turns a tuple into a list for `List[int]` but keeps it for
+  `Sequence[int]`, so the same data scored differently: a box given as a tuple
+  scored `0.0` against the same box as a list, and `()` against `None` was a
+  false negative. The model now stores the tuple as a list, so both annotations
+  give the same scores, counts and reports. Upgrade note: two tuples in a `Sequence[...]` field are now
+  compared element by element in any order, with one count for each element,
+  where they were one value compared exactly. The field also reads back as a
+  list. Annotate it as `Tuple[...]` to keep the old behaviour. `Tuple`, `Any`,
+  bare `Sequence` and a union that names a tuple type are unchanged
+  ([#664](https://github.com/awslabs/stickler/issues/664)).
 
 ### Documentation
 

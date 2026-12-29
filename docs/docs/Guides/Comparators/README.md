@@ -635,12 +635,16 @@ points, [`BBoxIoUComparator`](#bboxioucomparator) for boxes, or your own. A `Tup
 the partial credit its strings would get as separate `str` fields: `("Acme Corp", "NY")` against
 `("Acme Corporation", "NY")` scores 0.0. Use two fields if each string needs it.
 
-`"comparator": "auto"` in a Stickler config picks the same `ExactComparator`. A field typed `Any` or
-`Sequence[int]` that names no comparator compares two tuples, or two sets, the same way, on a nested
+`"comparator": "auto"` in a Stickler config picks the same `ExactComparator`. A field typed `Any`
+that names no comparator compares two tuples, or two sets, the same way, on a nested
 model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
 scores 0.0. A tuple or set against a list scores 0.0 from `compare()` and `compare_with()` alike,
 even with a comparator named. Inside a `List[Any]`, a tuple or set uses `ExactComparator` if no
 comparator is declared; a tuple scores 0.0 against a set or a string element.
+
+A `Sequence[int]` field, or any other `Sequence[...]`, stores a tuple as a list, so it is scored element by
+element exactly as a `List[int]` field is. The order of the elements does not matter, and a tuple can match
+a list. If the order matters, annotate the field as a `Tuple`.
 
 Nested `BaseModel` fields and dicts default to ANLS\*; nested `StructuredModel` fields are scored field by field. A plain model in a field annotated `Any`, `object`, `List[Any]`, or a union with any member besides the model and `None` (such as `Union[LineItem, str]`), scores `0.0` (`fd=1`) and warns. Annotate the field `LineItem` or `Optional[LineItem]`, or declare `ANLSStarComparator`. See [Classification Logic](../../Advanced/classification-logic.md).
 
