@@ -2519,10 +2519,6 @@ class StructuredModel(BaseModel):
                     metadata, output_format="json_schema"
                 )
                 property_schema.update(extensions)
-                warn_dropped_model_default(
-                    f"to_json_schema() field '{cls.__name__}.{field_name}'",
-                    field_info,
-                )
             elif get_origin(field_type) is list:
                 # Handle List[StructuredModel] or List[primitive]
                 args = get_args(field_type)
@@ -2559,11 +2555,6 @@ class StructuredModel(BaseModel):
                     # Without the factory's `[]`, `default_factory=list`
                     # imported back as None (#360).
                     add_exportable_default(property_schema, field_info)
-                    if "default" not in property_schema:
-                        warn_dropped_model_default(
-                            f"to_json_schema() field '{cls.__name__}.{field_name}'",
-                            field_info,
-                        )
                     metadata = cls._export_metadata(field_name)
                     metadata.pop("comparator", None)
                     # Drop the threshold for the same reason as the comparator:
@@ -2671,6 +2662,12 @@ class StructuredModel(BaseModel):
                     is_nullable=annotation_is_nullable(field_info.annotation),
                     where=f"to_json_schema() field '{cls.__name__}.{field_name}'",
                     metadata=cls._export_metadata(field_name),
+                )
+
+            if "default" not in property_schema:
+                warn_dropped_model_default(
+                    f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                    field_info,
                 )
 
             schema["properties"][field_name] = property_schema
@@ -3098,10 +3095,6 @@ class StructuredModel(BaseModel):
                     metadata, output_format="stickler_config"
                 )
                 field_config.update(extensions)
-                warn_dropped_model_default(
-                    f"to_stickler_config() field '{cls.__name__}.{field_name}'",
-                    field_info,
-                )
             elif get_origin(field_type) is list:
                 # Handle List[StructuredModel] or List[primitive]
                 args = get_args(field_type)
@@ -3161,11 +3154,6 @@ class StructuredModel(BaseModel):
                         include_literal=isinstance(literal, list) and not literal,
                         stickler_config=True,
                     )
-                    if "default" not in field_config:
-                        warn_dropped_model_default(
-                            f"to_stickler_config() field '{cls.__name__}.{field_name}'",
-                            field_info,
-                        )
                     metadata = cls._export_metadata(field_name)
                     metadata.pop("comparator", None)
                     extensions = converter._build_comparison_extensions(
@@ -3274,6 +3262,12 @@ class StructuredModel(BaseModel):
                     field_info,
                     where=f"to_stickler_config() field '{cls.__name__}.{field_name}'",
                     metadata=cls._export_metadata(field_name),
+                )
+
+            if "default" not in field_config:
+                warn_dropped_model_default(
+                    f"to_stickler_config() field '{cls.__name__}.{field_name}'",
+                    field_info,
                 )
 
             config["fields"][field_name] = field_config

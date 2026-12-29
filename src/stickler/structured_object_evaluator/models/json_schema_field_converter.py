@@ -360,13 +360,22 @@ def first_model_in_type(annotation: Any) -> Optional[Type[BaseModel]]:
 
 
 def warn_dropped_model_default(where: str, field_info: FieldInfo) -> None:
-    """Warn when a non-required field's default holds a model and was dropped."""
-    if (
-        field_info.is_required()
-        or field_info.default is PydanticUndefined
-        or field_info.default is None
-        or not _contains_model(field_info.default)
-    ):
+    """Warn when a non-required field's default or factory holds a model and was dropped."""
+    if field_info.is_required():
+        return
+    has_dropped_literal = (
+        field_info.default is not PydanticUndefined
+        and field_info.default is not None
+        and _contains_model(field_info.default)
+    )
+    has_dropped_factory = (
+        field_info.default_factory is not None
+        and not any(
+            field_info.default_factory is safe for safe in _SAFE_EXPORT_FACTORIES
+        )
+        and first_model_in_type(field_info.annotation) is not None
+    )
+    if not (has_dropped_literal or has_dropped_factory):
         return
     warnings.warn(
         f"{where} drops its default because defaults holding a model are not "
