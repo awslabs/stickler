@@ -45,7 +45,7 @@ Continuous clustering + ordering metrics from the DocSplit paper.
 |-----|------|-------------|
 | `section_id` | `str` | Unique identifier for this section. Optional — auto-generated if missing. |
 | `document_class` | `str` or `dict` | Document type label. Can be a plain string (`"invoice"`) or a dict with a `"type"` key (`{"type": "invoice"}`). |
-| `page_indices` | `list[int]` | Zero-based page indices belonging to this section. Can also be nested under `split_document.page_indices`. |
+| `page_indices` | `list[int]` | Zero-based page indices belonging to this section. A NumPy array or pandas Series is read the same way. Can also be nested under `split_document.page_indices`. |
 
 #### Example: flat format
 
@@ -96,6 +96,7 @@ Also supported — `document_class` as a dict and `page_indices` nested under `s
 - A page index should appear in exactly one section per list.
 - The two lists (gt and pred) do not need the same number of sections.
 - `section_id` values do not need to match between gt and pred — matching is done by page set and class.
+- The markdown report tells predicted sections apart by `section_id` (`0` and `""` included), so give each predicted section a distinct ID.
 
 ---
 

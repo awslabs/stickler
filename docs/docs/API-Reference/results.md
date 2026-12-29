@@ -98,19 +98,54 @@ for row in result.failures:
 ```
 
 **Gate a build.** `matched` is a verdict on the average score, so check the fields that must be right
-yourself.
+yourself, by counting the errors on each path. Name each list and nested object as well as its
+leaves: a missing item counts on the list (`items`), and a missing object counts on its own path
+(`billing`).
 
 ```python
-passed = result.matched and result["vendor"].f1 == 1.0
+def gate(document, must_be_right):
+    """True when the document matched and no path in must_be_right has an error."""
+    return document.matched and not any(
+        document[p].overall.fd + document[p].overall.fa + document[p].overall.fn
+        for p in must_be_right
+    )
+
+
+must_be_right = ["vendor", "billing", "billing.city", "items", "items.description"]
+# With billing right, the only error left is the missing items[1].
+document = stickler.evaluate(expected, predicted.model_copy(update={"billing": expected.billing}))
+print(document.matched, gate(document, must_be_right))
 ```
 
+```text
+True False
+```
+
+An object's own path counts an error only when the object as a whole scores below its threshold, so
+`billing` alone passes a document whose only error is `billing.city`. Name the leaves too.
+
+Do not gate on a field's `f1`: a field null on both sides counts as `tn`, so its f1 is 0.0 on a
+correct document. To gate a bulk run, see
+[Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md#gate-a-run).
+
 **Save and reload.** The [JSON Schema](eval-result.schema.json) describes the saved form.
+A field's rates are saved in its counts: `result["vendor"].f1` is `fields.vendor.overall.f1`.
+Loading recomputes them from the counts.
 
 ```python
 saved = result.model_dump_json()
 loaded = stickler.EvalResult.model_validate_json(saved)
 assert loaded.fields == result.fields
 ```
+
+A saved result records the release that scored it in `stickler_version`. Scores can move between
+releases, so when two saved results differ, check that their versions match first. On a
+`ProcessEvaluation` it is `None` when the documents were not all scored by one known release.
+
+`schema_version` is the version of the saved shape, not of the scoring. It changes only when a field
+is removed or changes meaning. Loading a result with a `schema_version` this release does not know
+raises `ValidationError`: load it with the release in its `stickler_version`, or score the documents
+again.
 
 **Load into pandas.**
 
@@ -132,7 +167,10 @@ ProcessEvaluation
 └── documents               DocumentSummary rows, with keep_documents=True
 ```
 
-`print(result)`, `result["billing.city"]` and `model_dump_json()` work as they do on an `EvalResult`.
+`print(result)`, `result["billing.city"]` and `model_dump_json()` work as they do on an `EvalResult`,
+and `stickler.ProcessEvaluation.model_validate_json(saved)` loads it back. The saved
+rates are in each `overall`: `result.f1` is `overall.f1`, and `result["vendor"].f1` is
+`fields.vendor.overall.f1`.
 See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) for examples and
 [the reference below](#stickler.utils.process_evaluation.ProcessEvaluation) for every attribute. The
 [JSON Schema](process-evaluation.schema.json) describes the saved form.
@@ -152,9 +190,7 @@ See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) for examples and
 | `raw["field_comparisons"][0]["expected_key"]` | `result.field_comparisons[0].expected_key` |
 
 `failures` takes the place of `non_matches`, with different rows: `expected_key`, `expected_value`
-and `actual_value` instead of `field_path`, `ground_truth_value` and `prediction_value`. When a list
-item matched but an object or list nested inside it holds a wrong value, that value is only in
-`result.non_matches`.
+and `actual_value` instead of `field_path`, `ground_truth_value` and `prediction_value`.
 
 `evaluate()` takes none of the `compare_with()` options. [Which call do I use?](../Guides/Evaluation/README.md#which-call-do-i-use)
 lists what still needs `compare_with()`.
@@ -181,7 +217,6 @@ lists what still needs `compare_with()`.
     options:
       heading_level: 3
       show_source: false
-      inherited_members: [precision, recall, f1, accuracy]
 
 ::: stickler.utils.process_evaluation.ProcessEvaluation
     options:

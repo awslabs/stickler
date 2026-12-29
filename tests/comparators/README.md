@@ -9,6 +9,11 @@ a unit test of the class alone would not catch the defect.
 `test_normalized_mapping.py` checks that both StructuredModel comparison APIs
 warn and complete when a text-only NormalizedComparator is named for a mapping.
 
+`test_llm_agent_history.py` runs `LLMComparator` through a real strands
+`Agent` on a stub `Model` (no network) and checks that each request carries
+only its own prompt. The unit tests mock the `Agent`, which keeps no history.
+Skipped without `strands-agents`.
+
 ## `test_anls_star.py`
 
 `ANLSStarComparator` scores mappings structurally. Its correctness depends on

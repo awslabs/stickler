@@ -14,6 +14,12 @@ and ``--model``, with the API key in ``TYPESAFE_API_KEY``.
 A refusal (HTTP 422, the server declining the request) is recorded as a
 ticket with no answers, so the evaluation counts its questions as missing.
 
+With ``TYPESAFE_API_KEY`` set, ``--url`` must be ``https://`` or a loopback
+host (``localhost``, ``127.0.0.1``, ``::1``): the script refuses to start
+otherwise, rather than send the key in plaintext to a remote host. A redirect
+response is never followed, so the key cannot be replayed to a different host
+that way either.
+
 Stdlib only. Nothing is written until every ticket has a response, so a failed
 run leaves the fixture untouched. The provenance records the model and version,
 never the endpoint URL, which can name a private host or carry a token. Exit
@@ -22,14 +28,17 @@ codes:
     1  a request failed: server not running, wrong URL, HTTP error other than 422, timeout
     2  a response was not a System One response, or answered a question it was not asked
     3  a 200 response answered none of its questions, or the run has no answers at all
+    4  TYPESAFE_API_KEY is set but --url is not https:// or a loopback host
 """
 
 import argparse
 import datetime
 import importlib.metadata
+import ipaddress
 import json
 import os
 import pathlib
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -44,6 +53,57 @@ def read_jsonl(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+def _is_loopback_host(host):
+    """Whether ``host`` (already split out of a URL) is localhost or a loopback IP."""
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False  # not an IP literal, and not "localhost"
+    if addr.is_loopback:
+        return True
+    # Whether an IPv4-mapped IPv6 address (::ffff:a.b.c.d) counts as loopback when
+    # a.b.c.d does changed across Python patch releases (e.g. true on 3.11.15 but
+    # not 3.11.9), so check the unwrapped address ourselves instead of relying on
+    # whichever behavior the running interpreter happens to have (#733 review).
+    mapped = getattr(addr, "ipv4_mapped", None)
+    return mapped is not None and mapped.is_loopback
+
+
+_HOST_RE = re.compile(r"(?:\[([^\[\]]+)\]|([^:@\[\]]+))(?::\d+)?")
+
+
+def url_safe_for_key(url):
+    """Whether an API key may be sent to ``url``: https, or a loopback host on any scheme.
+
+    Reads the host ``urllib.request.Request`` will actually connect to, not
+    ``urlsplit(url).hostname``: on some supported Python versions the two
+    disagree for a host like ``[::1].evil.example``, where ``urlsplit`` stops
+    at the closing bracket and reports ``::1`` while urllib looks up the whole
+    name in DNS and connects to whatever it resolves to (#733).
+    """
+    try:
+        if urllib.parse.urlsplit(url).scheme == "https":
+            return True
+        host = urllib.request.Request(url).host or ""
+    except ValueError:
+        return False  # malformed URL: not confirmed safe, so refuse
+    match = _HOST_RE.fullmatch(host)
+    return bool(match) and _is_loopback_host((match[1] or match[2]).lower())
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Turn a redirect response into an HTTPError instead of following it - otherwise
+    urllib resends every header, including Authorization, to whatever host and scheme
+    the response named (#733)."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def post(url, body, timeout, api_key):
     headers = {"content-type": "application/json"}
     if api_key:
@@ -53,9 +113,24 @@ def post(url, body, timeout, api_key):
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(), headers=headers, method="POST"
     )
-    # The scheme is checked above, so B310's file:// risk does not apply.
+    # Built per call, not at import, so HTTP_PROXY set after import still takes effect
+    # (and so a test can set it first). When a key is sent, the http entry is dropped:
+    # urllib does not exempt a loopback URL from it, so a request this function
+    # approved as safe would otherwise still go to the proxy in plaintext (#733).
+    # With no key there is nothing to protect, so the proxy is left alone - a network
+    # that requires it to reach the target keeps working (#733 review).
+    # https/no_proxy are unaffected either way.
+    proxies = urllib.request.getproxies()
+    if api_key:
+        proxies = {scheme: proxy for scheme, proxy in proxies.items() if scheme != "http"}
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler(proxies),
+        _NoRedirectHandler,
+    )
+    # The scheme is checked above, so B310's file:// risk does not apply. Redirects
+    # are not followed (_NoRedirectHandler), so a response cannot retarget the request.
     # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+    with opener.open(req, timeout=timeout) as resp:  # nosec B310
         return json.loads(resp.read().decode())
 
 
@@ -94,6 +169,15 @@ def main(argv=None):
     questions = json.loads((HERE / "questions.json").read_text())
     tickets = read_jsonl(HERE / "tickets.jsonl")
     api_key = os.environ.get("TYPESAFE_API_KEY")
+    if api_key and not url_safe_for_key(args.url):
+        print(
+            f"TYPESAFE_API_KEY is set but --url {args.url!r} is neither https:// nor a "
+            "loopback host (localhost, 127.0.0.1, ::1); refusing to send the key in "
+            "plaintext to a remote host. Use an https:// --url, or unset "
+            "TYPESAFE_API_KEY to send no key.",
+            file=sys.stderr,
+        )
+        return 4
 
     lines, models, refused, answered = [], [], 0, 0
     for n, ticket in enumerate(tickets, 1):

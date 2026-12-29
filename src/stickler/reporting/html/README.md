@@ -79,7 +79,7 @@ class ReportResult:
 
 The reporter accepts two types of evaluation results:
 
-1. **Individual Results**: Dictionary containing evaluation metrics for a single document
+1. **Individual Results**: an `EvalResult` from `stickler.evaluate()`, or a `compare_with()` dictionary, for a single document. An `EvalResult` loaded from JSON has no comparison to report, so the report fails and `errors` says why
 2. **Bulk Results**: `ProcessEvaluation` object containing aggregated metrics across multiple documents
 
 Pass `model_schema` (your `StructuredModel` class) to show each field's threshold beside its F1 score, with or without per-document results. The threshold is the similarity one value needs to count as a match, not a target for F1. For a `List[StructuredModel]` field it is the element class's `match_threshold`.

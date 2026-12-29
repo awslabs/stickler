@@ -96,6 +96,9 @@ class EvalResult(_ByPath, BaseModel):
     schema_version: Literal[1] = 1
     """Version of this shape. Changes only when a field is removed or changes
     meaning."""
+    stickler_version: Optional[str] = None
+    """The stickler release that computed the scores. Loading keeps the saved value,
+    or ``None`` if none was saved."""
     doc_id: Optional[Union[str, int]] = None
     """The id passed to ``evaluate()``, if any."""
     overall_score: float
@@ -127,8 +130,7 @@ class EvalResult(_ByPath, BaseModel):
     """Dotted path to that field's result. Holds every path the model declares, even
     when this document has no data there, plus any path found only in the data."""
     field_comparisons: List[FieldComparison] = []
-    """Each expected value next to the value it was compared with. A nested object or
-    list inside a list item is one row, not one per value."""
+    """Each expected value next to the value it was compared with."""
 
     _raw: Optional[Dict[str, Any]] = PrivateAttr(None)
     _confusion_matrix: Dict[str, Any] = PrivateAttr(default_factory=dict)
@@ -154,6 +156,9 @@ class EvalResult(_ByPath, BaseModel):
         if raw is None:
             super().__init__(**data)
             return
+        # Imported here because `stickler` imports this module first.
+        from stickler import __version__
+
         cm = raw.get("confusion_matrix", {}) or {}
         derived = (cm.get("overall", {}) or {}).get("derived", {}) or {}
         overall_score = raw.get("overall_score", 0.0)
@@ -161,6 +166,7 @@ class EvalResult(_ByPath, BaseModel):
             data.pop("field_comparisons", None) or raw.get("field_comparisons", [])
         )
         super().__init__(
+            stickler_version=__version__,
             overall_score=overall_score,
             match_threshold=spec._match_threshold,
             # The model-level verdict, defined on the score beside it so the two
@@ -226,8 +232,7 @@ class EvalResult(_ByPath, BaseModel):
         """The ``field_comparisons`` that did not match.
 
         Does not list predicted keys the model does not declare (``overall.fa``
-        counts them), or a wrong value inside a nested object that still matched as
-        a whole within a list item (``non_matches`` lists it).
+        counts them).
         """
         return [row for row in self.field_comparisons if not row.match]
 

@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, PrivateAttr, model_validator
 
 from stickler.results import (
     Counts,
@@ -10,6 +10,7 @@ from stickler.results import (
     _Rates,
     build_field_metrics,
     counts_from_metrics,
+    merge_paths,
     render_bulk,
 )
 from stickler.utils.markdown_util import MarkdownUtil
@@ -32,6 +33,10 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
     schema_version: Literal[1] = 1
     """Version of this shape. Changes only when a field is removed or changes
     meaning."""
+    stickler_version: Optional[str] = None
+    """The stickler release that scored every document. ``None`` when that is not known:
+    documents scored by different releases, any added from a saved ``compare_with()``
+    result, or a result saved without a release. Loading keeps the saved value."""
     document_count: Optional[int] = None
     """Documents counted. Leaves out documents that raised (see ``errors``) and
     repeats an accumulator rejected."""
@@ -62,7 +67,8 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
     """Seconds since the evaluator was created or reset."""
     non_matches: Optional[List[Dict[str, Any]]] = None
     """The failure records of every document, each with its ``doc_id``. ``None`` when
-    ``document_non_matches`` is off."""
+    ``document_non_matches`` is off, or after ``load_state()`` or ``merge_state()``
+    brought in documents, whose rows the state does not carry."""
     confidence_metrics: Optional[Dict[str, Any]] = None
     """``accumulator_metrics["confidence_metrics"]``."""
     decision_metrics: Optional[Dict[str, Any]] = None
@@ -74,6 +80,10 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
     """How many documents each accumulator failed on. ``None`` when none failed. Those
     documents still count everywhere else."""
 
+    # True when `non_matches` is empty because a comparison result carried no
+    # records, so the reports do not read `[]` as "every field matched" (#425).
+    _non_matches_uncollected: bool = PrivateAttr(False)
+
     @model_validator(mode="after")
     def _type_the_dicts(self) -> "ProcessEvaluation":
         """Fill the typed fields of a result built from the dicts alone."""
@@ -83,11 +93,36 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
             self.overall = counts_from_metrics(metrics)
         if "weighted_overall_score" not in given:
             score = metrics.get("weighted_overall_score")
-            if isinstance(score, (int, float)):
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
                 self.weighted_overall_score = float(score)
         if "fields" not in given and self.field_metrics:
             self.fields = build_field_metrics(self.field_metrics, self.field_metrics)
         return self
+
+    def model_copy(
+        self,
+        *,
+        update: Optional[Dict[str, Any]] = None,
+        deep: bool = False,
+    ) -> "ProcessEvaluation":
+        copy = super().model_copy(update=update, deep=deep)
+        if not update:
+            return copy
+        if "metrics" in update:
+            metrics = copy.metrics or {}
+            if "overall" not in update:
+                copy.overall = counts_from_metrics(metrics)
+            if "weighted_overall_score" not in update:
+                score = metrics.get("weighted_overall_score")
+                copy.weighted_overall_score = (
+                    float(score)
+                    if isinstance(score, (int, float)) and not isinstance(score, bool)
+                    else 0.0
+                )
+        if "field_metrics" in update and "fields" not in update:
+            entries = copy.field_metrics or {}
+            copy.fields = build_field_metrics(merge_paths(self.fields, entries), entries)
+        return copy
 
     if TYPE_CHECKING:
 
