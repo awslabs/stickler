@@ -228,6 +228,8 @@ class Invoice(StructuredModel):
 | `absolute_tolerance` | `0.0` | Largest absolute difference that still matches (e.g., `0.01` for cents) |
 | `tolerance` | `None` | Alias for `absolute_tolerance` (backward compatibility) |
 
+If you set both tolerances, a value matches when it is within either one. The relative difference is measured against the ground truth. If the ground truth is zero, `relative_tolerance` is compared with the prediction's absolute value.
+
 ---
 
 ### AngleComparator

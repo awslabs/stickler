@@ -700,6 +700,14 @@ Each release links to full notes on the
   `pct_errors_random` and `gain` can move by one field for budgets such as
   `0.7`, `0.35` or `0.29` at some field counts. The default budgets (`0.1`,
   `0.3`, `0.5`) give the same counts as before for up to a million fields.
+- **`NumericComparator` applies `absolute_tolerance` when the reference is
+  zero.** With both tolerances set, a reference of `0` was judged by
+  `relative_tolerance` alone, so `0` against `4` failed with
+  `absolute_tolerance=5`. It now matches if it is within either tolerance, as
+  other references do. Upgrade note: these pairs score `1.0` instead of `0.0`.
+  This includes a float field with `"comparator": "auto"` and an
+  `absolute_tolerance`, because `auto` adds a relative tolerance of `0.001`
+  ([#857](https://github.com/awslabs/stickler/issues/857)).
 
 ### Documentation
 
