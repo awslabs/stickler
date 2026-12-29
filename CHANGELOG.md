@@ -14,6 +14,10 @@ Each release links to full notes on the
 
 ### Added
 
+- **`NumericComparator(strip_units=False)` reads a value only when it is a
+  number and nothing else.** `"10 kg"` then matches neither `"10 lb"` nor `"10"`.
+  The default, `True`, compares only the number and keeps every score
+  ([#890](https://github.com/awslabs/stickler/issues/890)).
 - **`BulkStructuredModelEvaluator` accepts plain Pydantic objects.** Pass a
   plain class as `target_schema` and ordinary instances to `update()`; they
   score as `stickler.evaluate()` scores them. Upgrade note: plain instances
