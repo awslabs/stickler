@@ -2089,7 +2089,9 @@ class StructuredModel(BaseModel):
             field_name=field_name,
         )
 
-    def compare_field_raw(self, field_name: str, other_value: Any) -> float:
+    def compare_field_raw(
+        self, field_name: str, other_value: Any
+    ) -> Optional[float]:
         """Compare a single field with a value WITHOUT applying thresholds.
 
         This version is used by the compare method to get raw similarity scores.
@@ -2099,7 +2101,9 @@ class StructuredModel(BaseModel):
             other_value: Value to compare with
 
         Returns:
-            Raw similarity score between 0.0 and 1.0 without threshold filtering
+            Raw similarity score between 0.0 and 1.0 without threshold filtering,
+            or ``None`` when the field has no scorable content (for example, a
+            nested model or list with only unasked decisions).
         """
         # Get our field value
         my_value = getattr(self, field_name)
@@ -2127,6 +2131,8 @@ class StructuredModel(BaseModel):
                 evaluator_format=False,
                 recall_with_fd=False,
             )
+            if comparison_result.get("unscored"):
+                return None
             return comparison_result["overall_score"]
 
         # For non-StructuredModel fields, use existing logic
@@ -2261,6 +2267,12 @@ class StructuredModel(BaseModel):
                 else:
                     field_score = self.compare_field_raw(field_name, other_value)
 
+                # A nested model with only unasked decisions returns None from
+                # compare_with(); treat it as unscored and leave it out of
+                # total_weight, just like an unasked decision field (#706).
+                if field_score is None:
+                    continue
+
                 # Update total score
                 compared_fields += 1
                 total_score += field_score * weight
@@ -2350,6 +2362,7 @@ class StructuredModel(BaseModel):
             ``evaluator_format=True`` only the keys named under that parameter):
             - field_scores: Scores for each field
             - overall_score: Weighted average score
+            - unscored: (optional) True when no field was scored, in which case overall_score is 1.0
             - confusion_matrix: (optional) Confusion matrix data if requested
             - non_matches: (optional) Non-match documentation if requested
             - field_comparisons: (optional) Field level comparison information; added by document_field_comparisons, add_confidence_metrics or add_bbox_metrics

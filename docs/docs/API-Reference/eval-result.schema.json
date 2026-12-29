@@ -324,7 +324,7 @@
       "title": "Doc Id"
     },
     "overall_score": {
-      "description": "Weighted mean of ``field_scores``, from 0.0 to 1.0.",
+      "description": "Weighted mean of ``field_scores``, from 0.0 to 1.0 (``1.0`` when ``unscored`` is ``True``).",
       "title": "Overall Score",
       "type": "number"
     },
@@ -336,6 +336,12 @@
     "matched": {
       "description": "Whether ``overall_score`` meets ``match_threshold``. Not a promise about every\nfield: check ``failures`` for that.",
       "title": "Matched",
+      "type": "boolean"
+    },
+    "unscored": {
+      "default": false,
+      "description": "``True`` when no field was scored (for example, all decision fields were unasked).\n``overall_score`` stays ``1.0`` in 1.x for backwards compatibility, and bulk evaluation\nexcludes unscored documents from ``weighted_overall_score``.",
+      "title": "Unscored",
       "type": "boolean"
     },
     "precision": {

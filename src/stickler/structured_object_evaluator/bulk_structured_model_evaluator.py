@@ -707,7 +707,9 @@ class BulkStructuredModelEvaluator:
         if non_matches:
             self._non_matches.extend(non_matches)
         self._non_matches_uncollected |= uncollected
-        if "overall_score" in comparison_result:
+        if "overall_score" in comparison_result and not comparison_result.get(
+            "unscored"
+        ):
             self._accumulate_overall_score(comparison_result["overall_score"])
         if document is not None:
             self._documents.append(document)
@@ -745,7 +747,11 @@ class BulkStructuredModelEvaluator:
     ) -> Tuple[Any, ...]:
         """``(doc_id, overall_score, matched, tp, fd, fa, fn, tn)``."""
         score = comparison_result.get("overall_score")
-        score = float(score) if self._is_valid_score(score) else None
+        score = (
+            float(score)
+            if not comparison_result.get("unscored") and self._is_valid_score(score)
+            else None
+        )
         matched = None
         if score is not None and self.target_schema is not None:
             matched = bool(
