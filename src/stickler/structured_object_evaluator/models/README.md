@@ -74,12 +74,20 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   holds models is read from its first present element
   (`NullHelper.first_present`), not from `[0]` of the raw list (#386, #322). The rule is in
   `docs/docs/Advanced/classification-logic.md`, "`None` elements in a list".
+  Two elements that can never match, such as models of different classes, are
+  named by `is_refused_pair` (`hungarian_helper.py`): the matcher scores them 0.0
+  and every reader counts one FD, whatever the threshold. A list holding plain
+  models beside `StructuredModel`s (`mixes_model_kinds`) goes to
+  `structured_list_comparator.py` in any element order.
   A new pair-level warning must go through `warn_if_kept()`
   (`stickler/utils/pair_warnings.py`), so the matcher emits it only for a pair it
   keeps.
 - `field_comparison_collector.py` / `field_comparison_helper.py` — produce the
   `field_comparisons` rows (each carries a GT-side `expected_key` and a
-  prediction-side `actual_key`, which diverge for reordered list items).
+  prediction-side `actual_key`, which diverge for reordered list items). For
+  accepted `List[StructuredModel]` pairs on the standard `compare_with` path,
+  `field_comparison_helper.py` delegates to `FieldComparisonCollector` so raw
+  scores and nested lists or objects expand the same way as at top level.
 - `non_match_collector.py`, `null_helper.py`, `result_helper.py`,
   `evaluator_format_helper.py` — result shaping. Evaluator-format output
   carries `non_matches` only with `document_non_matches=True`, as the default

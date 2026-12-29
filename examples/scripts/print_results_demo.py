@@ -12,6 +12,7 @@ Usage:
 
 from typing import List
 
+import stickler
 from stickler import (
     ComparableField,
     LevenshteinComparator,
@@ -89,11 +90,14 @@ def demo_individual_model_printing():
         f"Pred: {pred_invoice.invoice_id} | {pred_invoice.vendor} | ${pred_invoice.amount}"
     )
 
-    # Compare using compare_with method
-    result = gt_invoice.compare_with(pred_invoice, include_confusion_matrix=True)
+    result = stickler.evaluate(gt_invoice, pred_invoice)
 
+    print("\n🎯 Using print():")
+    print(result)
+
+    # print_confusion_matrix() reads the raw dictionary
     print("\n🎯 Using print_confusion_matrix():")
-    print_confusion_matrix(result, show_details=True)
+    print_confusion_matrix(result.raw, show_details=True)
 
 
 def demo_evaluator_printing():
@@ -250,8 +254,11 @@ def main():
     # Summary
     print("\n🎯 SUMMARY OF PRINT METHODS")
     print("=" * 50)
-    print("✅ print_confusion_matrix() - Universal pretty printer")
-    print("   • Works with: compare_with(), bulk results")
+    print("✅ print(result) - Verdict, failures and every field")
+    print("   • Works with: stickler.evaluate(), bulk results")
+
+    print("\n✅ print_confusion_matrix() - Bars, colors, filtering and sorting")
+    print("   • Works with: result.raw, compare_with(), bulk results")
     print("   • Features: Colors, bars, filtering, sorting")
     print(
         "   • Import: from stickler.structured_object_evaluator.utils.pretty_print import print_confusion_matrix"
@@ -276,8 +283,9 @@ def main():
     print(
         "   from stickler.structured_object_evaluator.utils.pretty_print import print_confusion_matrix"
     )
-    print("   result = model1.compare_with(model2, include_confusion_matrix=True)")
-    print("   print_confusion_matrix(result)")
+    print("   result = stickler.evaluate(model1, model2)")
+    print("   print(result)")
+    print("   print_confusion_matrix(result.raw)")
 
     print("\n   # For bulk evaluator:")
     print("   bulk_evaluator.pretty_print_metrics()  # Built-in method")

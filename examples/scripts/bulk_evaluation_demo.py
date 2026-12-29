@@ -13,6 +13,7 @@ import random
 import time
 from typing import List
 
+import stickler
 from stickler import ComparableField, LevenshteinComparator, StructuredModel
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
@@ -298,12 +299,7 @@ def demo_performance_comparison():
     individual_f1_scores = []
 
     for gt_doc, pred_doc, doc_id in documents[:100]:  # Sample only for speed
-        result = gt_doc.compare_with(pred_doc, include_confusion_matrix=True)
-        # Extract F1 from confusion matrix if available
-        cm = result.get("confusion_matrix", {})
-        overall = cm.get("overall", {})
-        f1 = overall.get("derived", {}).get("cm_f1", 0)
-        individual_f1_scores.append(f1)
+        individual_f1_scores.append(stickler.evaluate(gt_doc, pred_doc).f1)
 
     individual_time = time.time() - start_time
     avg_f1 = (

@@ -122,6 +122,9 @@ class AggregateMetricsCalculator:
         # public matrix, so it is dropped here, on the copy: the collector reads
         # the original result (#509).
         result_copy.pop("not_comparable", None)
+        # Accepted list elements with no fields of their own; see
+        # StructuredListComparator. Internal in the same way.
+        fieldless_items = result_copy.pop("fieldless_items", 0)
 
         # Calculate aggregate for this node
         aggregate_metrics = {"tp": 0, "fa": 0, "fd": 0, "fp": 0, "tn": 0, "fn": 0}
@@ -183,6 +186,10 @@ class AggregateMetricsCalculator:
                         if metric in result_copy:
                             del result_copy[metric]
                     # Preserve other keys like derived, raw_similarity_score, etc.
+
+        else:
+            # Each is one leaf, beside the leaves of the other elements.
+            aggregate_metrics["tp"] += fieldless_items
 
         # Always sum child field metrics if no child aggregates were found
         # This handles the deep nesting case where leaf nodes have overall metrics but empty fields

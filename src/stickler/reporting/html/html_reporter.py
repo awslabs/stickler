@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from stickler.auto.facade import EvalResult
 from stickler.reporting.html.report_config import ReportConfig, ReportResult
 from stickler.reporting.html.section_generator import SectionGenerator
 from stickler.reporting.html.utils.data_extractors import DataExtractor
@@ -20,6 +21,14 @@ from stickler.structured_object_evaluator.models.structured_model import Structu
 from stickler.utils.process_evaluation import ProcessEvaluation
 
 logger = logging.getLogger(__name__)
+
+# Pinned pdf.js 3.11.174 assets loaded from cdnjs with Subresource Integrity.
+PDFJS_VERSION = "3.11.174"
+PDFJS_CDN_BASE = f"https://cdnjs.cloudflare.com/ajax/libs/pdf.js/{PDFJS_VERSION}"
+PDFJS_SCRIPT_URL = f"{PDFJS_CDN_BASE}/pdf.min.js"
+PDFJS_SCRIPT_INTEGRITY = "sha512-q+4liFwdPC/bNdhUpZx6aXDx/h77yEQtn4I1slHydcbZK34nLaR3cAeYSJshoxIOq3mjEf7xJE8YWIUHMn+oCQ=="  # pragma: allowlist secret
+PDFJS_WORKER_URL = f"{PDFJS_CDN_BASE}/pdf.worker.min.js"
+PDFJS_WORKER_INTEGRITY = "sha512-BbrZ76UNZq5BhH7LL7pn9A4TKQpQeNCHOo65/akfelcIBbcVvYWOFQKPXIrykE3qZxYjmDX573oa4Ywsc7rpTw=="  # pragma: allowlist secret
 
 # A browser ends a <script> block at the first `</script`, even inside a JSON
 # string, and `json.dumps` leaves `<` as is. Escaping these as `\uXXXX` keeps
@@ -74,7 +83,7 @@ class EvaluationHTMLReporter:
 
     def generate_report(
         self,
-        evaluation_results: Union[Dict[str, Any], ProcessEvaluation],
+        evaluation_results: Union[Dict[str, Any], EvalResult, ProcessEvaluation],
         output_path: str,
         config: Optional[ReportConfig] = None,
         document_files: Optional[Dict[str, str]] = None,
@@ -86,7 +95,8 @@ class EvaluationHTMLReporter:
         Generate HTML report from evaluation results.
         
         Args:
-            evaluation_results: Results from evaluator (individual or bulk)
+            evaluation_results: An ``EvalResult`` from ``evaluate()``, a
+                ``compare_with()`` dict, or a bulk ``ProcessEvaluation``
             output_path: Path where HTML report will be saved
             config: Report configuration options
             document_files: Dictionary mapping document IDs to file paths
@@ -100,6 +110,19 @@ class EvaluationHTMLReporter:
         config = config or ReportConfig()
         
         try:
+            if isinstance(evaluation_results, EvalResult):
+                # `raw` has no non-match records; `EvalResult` computes them on
+                # request, so `raw` alone would leave out the failed fields (#425).
+                # That request is a second comparison, so skip it when unused.
+                results = dict(evaluation_results.raw)
+                if config.include_non_matches:
+                    non_matches = evaluation_results.non_matches
+                    doc_id = evaluation_results.doc_id
+                    if doc_id is not None:
+                        non_matches = [{**row, "doc_id": doc_id} for row in non_matches]
+                    results["non_matches"] = non_matches
+                evaluation_results = results
+
             # Determine if this is bulk or individual results
             is_bulk = isinstance(evaluation_results, ProcessEvaluation)
             
@@ -301,10 +324,22 @@ class EvaluationHTMLReporter:
                 <title>{html.escape(title)}</title>
                 <style>{css}</style>
                 <!-- PDF.js CDN -->
-                <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+                <script src="{PDFJS_SCRIPT_URL}" integrity="{PDFJS_SCRIPT_INTEGRITY}" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
                 <script>
-                    // Configure PDF.js worker
-                    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+                    // Configure PDF.js worker with Subresource Integrity verification
+                    window.__sticklerPdfWorkerReady = fetch('{PDFJS_WORKER_URL}', {{
+                        integrity: '{PDFJS_WORKER_INTEGRITY}',
+                        mode: 'cors',
+                        credentials: 'omit',
+                    }}).then(function(response) {{
+                        if (!response.ok) {{
+                            throw new Error('Failed to load PDF.js worker: ' + response.status);
+                        }}
+                        return response.text();
+                    }}).then(function(source) {{
+                        var blob = new Blob([source], {{ type: 'application/javascript' }});
+                        pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
+                    }});
                 </script>
             </head>
             <body>

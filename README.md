@@ -26,7 +26,8 @@ That installs the comparison engine and confidence calibration, which is everyth
 | `[bert]` | evaluate, torch, bert-score | `BERTComparator` (BERTScore similarity) |
 | `[docsplit]` | pandas | Document packet splitting metrics |
 | `[reporting]` | pandas | Passing a DataFrame as `ProcessEvaluation.matrix` (HTML reports need no extra) |
-| `[all]` | all of the above except the ML stack | Convenience |
+| `[mlflow]` | mlflow | `SticklerScorer` for `mlflow.genai.evaluate` |
+| `[all]` | all of the above except the ML stack and `[mlflow]` | Convenience |
 
 Importing a feature without its extra raises an error naming the extra to install.
 
@@ -48,7 +49,7 @@ print(result.explain())   # per-field: comparator, threshold, weight, and why
 
 See the [Ultra Quick Start](https://awslabs.github.io/stickler/Getting-Started/ultra-quick-start/) for the full walkthrough and [Result Objects](https://awslabs.github.io/stickler/API-Reference/results/) for every attribute.
 
-This is one of two independent configuration paths, not the first rung of one ladder. It takes a live Pydantic class; the [JSON Schema path](#json-schema-extensions-x-aws-stickler--complete-reference) below takes a schema dict, reads structure rather than field names, and uses different thresholds. Neither accepts the other's input — `stickler.evaluate` cannot take a JSON Schema. [Choosing a Configuration Path](https://awslabs.github.io/stickler/Getting-Started/choosing-a-configuration-path/) compares them field by field and shows how far the two scores drift on the same data.
+This is one of two independent configuration paths, not the first rung of one ladder. It takes a live Pydantic class; the [JSON Schema path](#json-schema-extensions-x-aws-stickler--complete-reference) below takes a schema dict, reads structure rather than field names, and uses different thresholds. Neither accepts the other's input — `stickler.evaluate` cannot take a JSON Schema. [Dynamic Model Creation](https://awslabs.github.io/stickler/Advanced/dynamic-models/#how-the-defaults-diverge-from-inference) compares them field by field and shows how far the two scores drift on the same data.
 
 ## Get Started in 30 Seconds
 
@@ -61,12 +62,12 @@ from stickler import StructuredModel, ComparableField, ExactComparator, NumericC
 # Define your models
 class LineItem(StructuredModel):
     product: str = ComparableField(comparator=LevenshteinComparator(), weight=1.0)
-    quantity: int = ComparableField(weight=0.8)
-    price: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=1.2)
+    quantity: int = ComparableField(comparator=NumericComparator(), weight=0.8)
+    price: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=1.2)
 
 class Invoice(StructuredModel):
     shipment_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)  # Critical
-    amount: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=2.0)
+    amount: float = ComparableField(comparator=NumericComparator(absolute_tolerance=0.01), weight=2.0)
     line_items: List[LineItem] = ComparableField(weight=2.0)  # Hungarian matching!
 
 # JSON from your systems (agent output, ground truth, etc.)
@@ -287,7 +288,7 @@ Add these to any property in your JSON Schema to control comparison behavior:
 
 Specifies the comparison algorithm for this field.
 
-Omitting it is safe but blunt. The fallback reads structure and never field names: the schema is resolved to a Python annotation and the comparator comes from that, so a `"format": "date"`, an `enum` or a `const` does sharpen the choice, but every plain `"type": "string"` becomes `LevenshteinComparator` at threshold `0.5` whether it holds an invoice ID, a person's name, or a paragraph of notes. This is a different mechanism from the inference behind `stickler.evaluate`, which also reads field names and would give those three fields three different comparators. See [Choosing a Configuration Path](https://awslabs.github.io/stickler/Getting-Started/choosing-a-configuration-path/) before relying on either default.
+Omitting it is safe but blunt. The fallback reads structure and never field names: the schema is resolved to a Python annotation and the comparator comes from that, so a `"format": "date"`, an `enum` or a `const` does sharpen the choice, but every plain `"type": "string"` becomes `LevenshteinComparator` at threshold `0.5` whether it holds an invoice ID, a person's name, or a paragraph of notes. This is a different mechanism from the inference behind `stickler.evaluate`, which also reads field names and would give those three fields three different comparators. See [Dynamic Model Creation](https://awslabs.github.io/stickler/Advanced/dynamic-models/#how-the-defaults-diverge-from-inference) before relying on either default.
 
 **Available Comparators:**
 
@@ -366,7 +367,7 @@ scalars, and an array of models; `0.7` for an object with `properties`; `1.0` fo
 `{"type": "object"}` (or an array of them) and for any property or array `items` with `enum`,
 `const`, or a string `format` of `date`/`date-time`/`uri`/`uuid`/`time`, whether or not a
 comparator is declared. See the table in
-[Evaluation](https://awslabs.github.io/stickler/Guides/Evaluation/#extension-reference).
+[Dynamic Model Creation](https://awslabs.github.io/stickler/Advanced/dynamic-models/#default-comparators-and-thresholds).
 
 Minimum similarity score required for binary match classification.
 
@@ -701,7 +702,7 @@ print(f"Line Items: {result.field_scores['line_items']:.3f}")  # 1.000 - reorder
 
 ### Quick Reference
 
-Every extension, its default, and the default threshold for each field position are listed in [Evaluation: Extension Reference](https://awslabs.github.io/stickler/Guides/Evaluation/#extension-reference).
+Every extension, its default, and the default threshold for each field position are listed in [Dynamic Model Creation: JSON Schema Extension Reference](https://awslabs.github.io/stickler/Advanced/dynamic-models/#json-schema-extension-reference).
 
 ### Additional Resources
 

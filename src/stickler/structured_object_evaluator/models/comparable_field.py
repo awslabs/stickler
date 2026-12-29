@@ -164,7 +164,9 @@ def ComparableField(
                   partner is a false negative or a false alarm, never a false
                   discovery. A field that is null on one side fails, null on
                   both passes.
-                  Only primitive fields may be required.
+                  Supported fields are str, int, float, bool, Enum and Literal,
+                  including their Optional forms. Required Enum and Literal
+                  fields default to ExactComparator at 1.0.
         alias: Pydantic field alias for serialization (default: None)
         description: Field description for documentation (default: None)
         examples: Example values for the field (default: None)
@@ -244,6 +246,9 @@ def ComparableField(
         "threshold": threshold,
         "weight": weight,
         "clip_under_threshold": clip_under_threshold,
+        # Read back when a field is rebuilt from this dict, so an inferred
+        # comparator is not restored as a declared one (#432).
+        "comparator_explicit": comparator_was_explicit,
     }
 
     caller_extra = field_kwargs.pop("json_schema_extra", None)
@@ -304,75 +309,6 @@ def ComparableField(
     )
 
     return field
-
-
-def _reconstruct_comparator_from_type(
-    comparator_type: str, config: Optional[Dict[str, Any]] = None
-) -> BaseComparator:
-    """Reconstruct a comparator instance from its type name and configuration.
-
-    Args:
-        comparator_type: Name of the comparator class
-        config: Configuration dictionary for the comparator
-
-    Returns:
-        Reconstructed comparator instance
-    """
-    config = config or {}
-
-    # Map of comparator type names to their classes
-    comparator_map: Dict[str, type] = {
-        "LevenshteinComparator": LevenshteinComparator,
-    }
-
-    # Import additional comparators as needed
-    try:
-        from stickler.comparators.exact import ExactComparator
-
-        comparator_map["ExactComparator"] = ExactComparator
-    except ImportError:
-        pass
-
-    try:
-        from stickler.comparators.normalized import NormalizedComparator
-
-        comparator_map["NormalizedComparator"] = NormalizedComparator
-    except ImportError:
-        pass
-
-    try:
-        from stickler.comparators.phone import PhoneComparator
-
-        comparator_map["PhoneComparator"] = PhoneComparator
-    except ImportError:
-        pass
-
-    try:
-        from stickler.comparators.numeric import NumericComparator
-
-        comparator_map["NumericComparator"] = NumericComparator
-    except ImportError:
-        pass
-
-    try:
-        from stickler.comparators.structured import StructuredModelComparator
-
-        comparator_map["StructuredModelComparator"] = StructuredModelComparator
-    except ImportError:
-        pass
-
-    # Get the comparator class and instantiate it
-    comparator_class = comparator_map.get(comparator_type)
-    if comparator_class:
-        try:
-            # Try to instantiate with config if the constructor accepts it
-            return comparator_class(**config)
-        except TypeError:
-            # Fallback to parameterless constructor
-            return comparator_class()
-
-    # Default fallback
-    return LevenshteinComparator()
 
 
 __all__ = ["ComparableField"]

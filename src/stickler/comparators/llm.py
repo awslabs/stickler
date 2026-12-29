@@ -28,8 +28,11 @@ Example:
 """
 
 import html
+import logging
 import warnings
 from typing import TYPE_CHECKING, Any, Dict, Optional, Union
+
+from pydantic import BaseModel, Field
 
 from stickler.comparators.base import BaseComparator, _is_missing
 
@@ -40,6 +43,7 @@ try:
     from botocore.exceptions import NoCredentialsError
     from strands import Agent
     from strands.models import Model
+    from strands.types.exceptions import ModelThrottledException
 
     STRANDS_AVAILABLE = True
 except ImportError:
@@ -55,6 +59,18 @@ except ImportError:
     class NoCredentialsError(Exception):
         pass
 
+    class ModelThrottledException(Exception):
+        pass
+
+
+logger = logging.getLogger(__name__)
+
+#: Appended to the prompt only for the plain-text fallback; the structured call
+#: answers through ``_LLMVerdict`` instead.
+_TEXT_REPLY_INSTRUCTION = (
+    "If the values are equivalent, return 'true'. If not, return 'false'. "
+    "Only return one word: 'true' or 'false'."
+)
 
 #: Quote, backtick and markdown-emphasis characters stripped from both ends of
 #: a reply, along with whitespace, before it is read as a verdict.
@@ -63,6 +79,12 @@ _VERDICT_WRAPPERS = "\"'`*_“”‘’"
 _VERDICT_TRAILING_PUNCTUATION = ".,;:!?"
 #: Longest reply shown in the unparseable-verdict warning.
 _REPLY_PREVIEW_CHARS = 80
+
+
+class _LLMVerdict(BaseModel):
+    """Your verdict on whether the two values are equivalent."""
+
+    match: bool = Field(description="True if the two values are equivalent.")
 
 
 def _parse_verdict(response: str) -> Optional[bool]:
@@ -172,7 +194,7 @@ class LLMComparator(BaseComparator):
         Returns:
             str: System prompt instructing the LLM to perform binary comparisons.
         """
-        return "You are a helpful assistant that compares two values and determines if they are equivalent. Only return one word: 'true' or 'false'."
+        return "You are a helpful assistant that compares two values and determines if they are equivalent."
 
     def _default_prompt_template(self) -> "Template":
         """Generate the default Jinja2 template for comparison prompts.
@@ -207,27 +229,53 @@ class LLMComparator(BaseComparator):
             {{ eval_guidelines }}
             </guidelines>
             {% endif %}
-
-            If the values are equivalent, return 'true'. If not, return 'false'. Only return one word: 'true' or 'false'.
             """
 
         template = Template(prompt_template)
         return template
 
     def _invoke_agent(self, prompt: str) -> str:
-        """Invoke the LLM agent with a formatted prompt.
+        """Ask the LLM for a verdict on a formatted prompt.
+
+        Asks for a structured verdict (``_LLMVerdict``) first and returns it as
+        ``"true"`` or ``"false"``, so a chatty reply cannot be misread. If the
+        structured call fails for any reason but missing credentials or
+        throttling (for example, a model without tool use), asks again for a
+        one-word text reply, which the caller reads strictly (#506).
+
+        Each attempt starts from an empty agent history, so a request carries
+        only this prompt and never an earlier comparison or failed attempt.
 
         Args:
             prompt: The formatted prompt string to send to the LLM.
 
         Returns:
-            str: The reply's text blocks, joined. Other blocks, such as the
+            str: ``"true"`` or ``"false"`` from a structured verdict, otherwise
+                the reply's text blocks, joined. Other blocks, such as the
                 ``reasoningContent`` a reasoning model sends first, are skipped.
 
         Raises:
-            Exception: If the agent call fails or response format is unexpected.
+            NoCredentialsError: If AWS credentials are not found.
+            ModelThrottledException: If the model is throttled.
+            ValueError: If the text reply has no text block.
+            Exception: If the plain-text call fails.
         """
-        result = self.agent(prompt)
+        self.agent.messages.clear()
+        try:
+            result = self.agent(prompt, structured_output_model=_LLMVerdict)
+        except (NoCredentialsError, ModelThrottledException):
+            raise
+        except Exception as e:
+            logger.debug(
+                "LLMComparator: structured verdict failed (%s), asking for text",
+                type(e).__name__,
+            )
+            self.agent.messages.clear()
+            result = self.agent(f"{prompt}\n{_TEXT_REPLY_INSTRUCTION}")
+        else:
+            verdict = getattr(result, "structured_output", None)
+            if isinstance(verdict, _LLMVerdict):
+                return "true" if verdict.match else "false"
         content = result.message["content"]
         texts = [block["text"] for block in content if "text" in block]
         if not texts:
@@ -330,7 +378,9 @@ class LLMComparator(BaseComparator):
         Returns:
             Dict[str, Any]: Dictionary containing comparison details:
                 - 'prompt' (str or None): The formatted prompt sent to the LLM
-                - 'llm_response' (str or None): Raw response from the LLM
+                - 'llm_response' (str or None): The verdict as ``'true'`` or
+                  ``'false'``, or the raw text reply when structured output
+                  was unavailable
                 - 'model_id' (Union[Model, str]): The model used (string ID or Model instance)
                 - 'comparison_result' (float): Final similarity score (0.0 or 1.0)
 

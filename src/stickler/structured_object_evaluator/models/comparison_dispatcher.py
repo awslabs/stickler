@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 from pydantic import BaseModel
 
 from .comparison_helper import (
+    is_model_list_pair,
     list_pair_is_one_value,
     scalar_pair_comparator,
 )
@@ -251,9 +252,7 @@ class ComparisonDispatcher:
         # CASE 2: Both are lists (non-empty, null/empty cases already handled in STEP 3)
         # Determine if this is a structured list or primitive list by inspecting elements
         elif isinstance(gt_val, list) and isinstance(pred_val, list):
-            # Check if this is a List[StructuredModel] by inspecting the first
-            # element that is not None (#386).
-            if isinstance(NullHelper.first_present(gt_val, pred_val), StructuredModel):
+            if is_model_list_pair(gt_val, pred_val):
                 # Delegate to StructuredListComparator for List[StructuredModel]
                 return self.structured_list_comparator.compare_struct_list_with_scores(
                     gt_val, pred_val, field_name
@@ -266,16 +265,15 @@ class ComparisonDispatcher:
                     )
                 )
 
-        # CASE 3: Nested StructuredModel fields
+        # CASE 3: Two nested StructuredModels of one class
         # Delegate to FieldComparator for nested object comparison
-        elif isinstance(gt_val, StructuredModel) and isinstance(
-            pred_val, StructuredModel
-        ):
+        elif isinstance(gt_val, StructuredModel) and type(gt_val) is type(pred_val):
             return self.field_comparator.compare_structured_field(
                 gt_val, pred_val, field_name, threshold
             )
 
-        # CASE 4/5: Dicts and plain BaseModels are scored as whole objects.
+        # CASE 4/5: Dicts and plain BaseModels are scored as whole objects. Two
+        # StructuredModels of different classes also land here, and are refused.
         # The shared gate checks shape and comparator support (#297, #319).
         # Pass values unchanged: the comparator decides coercion (#135).
         # Reuse the resolved comparator without another configuration lookup.
