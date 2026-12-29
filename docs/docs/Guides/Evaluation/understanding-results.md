@@ -226,14 +226,19 @@ Use this as a yes or no answer. A mistake that shows up in both is counted twice
 
 ### Seeing inside an item that didn't match
 
-An item that scores below its class's `match_threshold` counts as one wrong item, and `aggregate` doesn't include its fields. To see them, lower `match_threshold` on the item's class. For example, take two items with six fields each, where the second has two wrong fields and scores 0.667:
+An item that scores below its `match_threshold` counts as one wrong item, and `aggregate` doesn't include its fields. To see them, lower the threshold. Where you set it depends on the kind of model:
+
+- **Plain Pydantic models:** pass `match_threshold` to `evaluate()`. This also lowers the score the whole document needs to match.
+- **`StructuredModel`:** set `match_threshold` on the item's class.
+
+For example, take two items with six fields each, where the second has two wrong fields and scores 0.667:
 
 | `match_threshold` | Second item | `overall` | `aggregate` |
 |---|---|---|---|
 | 0.70 | Doesn't match | `tp` 1, `fd` 1 | `tp` 6, `fd` 0 |
 | 0.66 | Matches | `tp` 2, `fd` 0 | `tp` 10, `fd` 2 |
 
-This only applies to lists. A nested object that isn't in a list always has its fields in `aggregate`.
+This only applies to lists. A nested object that isn't in a list has its fields in `aggregate` whatever it scores, as long as both sides have the object. If one side is missing it, it counts once.
 
 ### When a list's items are all rejected {: #aggregate-counts-objects-for-an-all-rejected-list }
 
@@ -245,7 +250,7 @@ This matters if you rank fields by their number of errors, because you'd be comp
 
 `expected.compare_with(predicted)` is the older way to score a `StructuredModel`. It returns the same numbers as a dictionary. You need it for a few options, such as `recall_with_fd` and confidence metrics. [Which call do I use?](README.md#which-call-do-i-use) lists them, and [Coming from `compare_with()`](../../API-Reference/results.md#coming-from-compare_with) shows where each key went in `evaluate()`.
 
-By default, the dictionary has only `overall_score` and `field_scores`. Each of these arguments adds a key:
+By default, the dictionary has `overall_score` and `field_scores`. If the prediction was built with `from_json()`, it also has `prediction_raw`, the JSON you passed in. Each of these arguments adds a key:
 
 | Argument | Adds |
 |---|---|
