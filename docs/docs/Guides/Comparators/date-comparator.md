@@ -1,5 +1,6 @@
 ---
 title: Date Comparator
+description: "Compare dates in different formats, partial dates and date ranges."
 ---
 
 # DateComparator
@@ -81,7 +82,7 @@ By default, surface-form differences score `1.0`, while missing years, reduced-p
 
 ## Surface-form variation
 
-Same calendar day, different rendering — all score `1.0` with defaults:
+Same calendar day, written differently. All of these score `1.0` with defaults:
 
 | Ground truth | Prediction | Notes |
 |---|---|---|
@@ -246,4 +247,4 @@ To change parsing or scoring, subclass `DateComparator` and override `_compare`.
 ## See also
 
 - [Comparators index](README.md)
-- [Customizing Your Evaluation](../Evaluation/README.md) — how `threshold`, `weight`, and `clip_under_threshold` interact at `ComparableField`.
+- [Customizing Your Evaluation](../Evaluation/README.md): how `threshold`, `weight`, and `clip_under_threshold` interact at `ComparableField`.

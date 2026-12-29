@@ -1,5 +1,6 @@
 ---
 title: Bounding Box mAP Metrics
+description: "Measure how accurately a model locates values on a page, using mean Average Precision."
 ---
 
 # Bounding Box mAP Metrics
@@ -50,8 +51,8 @@ Bounding boxes are provided through the [Rich Value Pattern](rich-value-pattern.
 
 Two bounding box formats are accepted:
 
-- **Two-point**: `[[x1, y1], [x2, y2]]` — top-left and bottom-right corners
-- **Flat**: `[x1, y1, x2, y2]` — four coordinates in a single list
+- **Two-point**: `[[x1, y1], [x2, y2]]`: top-left and bottom-right corners
+- **Flat**: `[x1, y1, x2, y2]`: four coordinates in a single list
 
 Coordinates can be in any unit system (pixels, normalized 0-1, etc.) as long as ground truth and predictions use the same system.
 
@@ -154,7 +155,7 @@ print(f"AUROC: {auroc}")  # None when undefined, e.g. every field right or every
 
 ### Single-document sanity check
 
-For a quick check on one document pair, `compare_with(add_bbox_metrics=True)` computes the same metrics inline. This emits a `UserWarning` recommending bulk evaluation — per-document mAP over a handful of fields is noisy and not statistically meaningful.
+For a quick check on one document pair, `compare_with(add_bbox_metrics=True)` computes the same metrics inline. This emits a `UserWarning` recommending bulk evaluation, because per-document mAP over a handful of fields is noisy and not statistically meaningful.
 
 ```python
 result = ground_truth.compare_with(
@@ -201,7 +202,7 @@ AP is computed COCO-style, matching the [pycocotools](https://github.com/cocodat
 
 1. Rank a field's predicted boxes by `_confidence` (descending).
 2. Walk the ranking, labelling each detection TP or FP at the IoU threshold and tracking cumulative precision and recall (recall denominator = number of ground-truth boxes).
-3. Apply the precision envelope (make precision monotonically non-increasing from the right — "remove zig-zags").
+3. Apply the precision envelope (make precision monotonically non-increasing from the right: "remove zig-zags").
 4. Sample precision at 101 fixed recall points (0.00, 0.01, ..., 1.00) and average them.
 
 Predicted boxes are ranked by `_confidence`, which rides the same rich-value pattern (`{"_value": ..., "_confidence": ..., "_bbox": ...}`). When a prediction has no `_confidence` it defaults to `1.0`; without real confidence scores the ranking is uninformative, so providing `_confidence` is recommended for meaningful AP.
@@ -220,7 +221,7 @@ mean_ap = mean over IoU thresholds of [ mean over classes of AP ]
 
 Two things worth knowing about the class denominator:
 
-- **Macro-average over classes.** Each field-type class weighs equally regardless of how many observations it has — a class seen once counts the same as one seen a thousand times. A class enters the mean if *any* document carried a ground-truth box for it.
+- **Macro-average over classes.** Each field-type class weighs equally regardless of how many observations it has: a class seen once counts the same as one seen a thousand times. A class enters the mean if *any* document carried a ground-truth box for it.
 - **List indices are normalized into one class.** `LineItems[0].StartDate` and `LineItems[2].StartDate` are grouped under `LineItems[].StartDate`, so AP is measured per field-type rather than per list slot.
 
 `coverage` counts (document, field) pairs; `mean_ap` averages field types. When no field carries a ground-truth box, `mean_ap` is `None`.
@@ -275,7 +276,7 @@ print(f"IoU: {iou:.3f}")
 
 ## See Also
 
-- [Rich Value Pattern](rich-value-pattern.md) — how fields carry `_value`, `_confidence`, and `_bbox` metadata
-- [Confidence Metrics](confidence-metrics.md) — evaluating prediction confidence quality
-- [Classification Logic](classification-logic.md) — how match/no-match is determined
-- [Comparators](../Guides/Comparators/README.md) — all available comparators
+- [Rich Value Pattern](rich-value-pattern.md): how fields carry `_value`, `_confidence`, and `_bbox` metadata
+- [Confidence Metrics](confidence-metrics.md): evaluating prediction confidence quality
+- [Classification Logic](classification-logic.md): how match/no-match is determined
+- [Comparators](../Guides/Comparators/README.md): all available comparators

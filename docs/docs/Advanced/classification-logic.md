@@ -1,5 +1,6 @@
 ---
 title: Classification Logic
+description: "How Stickler decides whether each value is correct, wrong, missing or made up."
 ---
 
 # Classification Logic

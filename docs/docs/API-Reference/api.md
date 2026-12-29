@@ -1,3 +1,7 @@
+---
+description: "Everything you can import directly from stickler."
+---
+
 # API Reference
 
 The names below are exported from `stickler`. Follow each link for the detailed reference.

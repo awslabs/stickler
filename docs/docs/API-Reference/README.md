@@ -1,3 +1,7 @@
+---
+description: "Reference for Stickler's classes and functions."
+---
+
 # API Reference
 
 Complete API reference for the Stickler library.

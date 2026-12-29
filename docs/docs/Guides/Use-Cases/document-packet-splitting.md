@@ -1,5 +1,6 @@
 ---
 title: Document Packet Splitting
+description: "Score how well a multi-page packet was split into documents."
 ---
 
 # Document Packet Splitting

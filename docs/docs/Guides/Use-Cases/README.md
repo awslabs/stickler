@@ -1,5 +1,6 @@
 ---
 title: Use Cases
+description: "How to apply Stickler to different kinds of structured output, with a worked example."
 ---
 
 # Use Cases
