@@ -6,6 +6,9 @@ from pathlib import Path
 
 import pytest
 
+# The script needs tomllib (Python 3.11+); CI also runs this suite on 3.10.
+pytest.importorskip("tomllib")
+
 _SCRIPT_PATH = (
     Path(__file__).resolve().parents[1] / ".github" / "scripts" / "check_uv_cooldown.py"
 )
@@ -111,3 +114,19 @@ def test_tool_uv_pip_override_fails(tmp_path, key):
     py = _VALID_PYPROJECT + f'[tool.uv.pip]\n{key} = "1 day"\n'
     err, _ = check_cooldown(_write_repo(tmp_path, py, _VALID_LOCK), now=_NOW)
     assert any(f"[tool.uv.pip] {key}" in msg for msg in err)
+
+
+@pytest.mark.parametrize(
+    "event, ref, code",
+    [
+        ("push", "refs/heads/dev", 1),
+        ("push", "refs/heads/main", 0),
+        ("pull_request", "refs/pull/1/merge", 0),
+    ],
+)
+def test_main_fails_stale_only_on_dev_push(tmp_path, monkeypatch, event, ref, code):
+    py = _VALID_PYPROJECT + 'exclude-newer-package = { foo = "2020-01-01T00:00:00Z" }\n'
+    monkeypatch.chdir(_write_repo(tmp_path, py, _VALID_LOCK))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    monkeypatch.setenv("GITHUB_REF", ref)
+    assert _MODULE.main() == code
