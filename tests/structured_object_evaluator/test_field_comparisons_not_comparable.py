@@ -18,6 +18,9 @@ from typing import Any
 import pytest
 
 from stickler import ComparableField, StructuredModel
+from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
+    BulkStructuredModelEvaluator,
+)
 
 
 def _compare(gt, pred, threshold: float = 0.0):
@@ -170,3 +173,38 @@ def test_the_mark_stays_out_of_a_nested_models_matrix_too():
     # The matrix still counts the false discovery at the leaf.
     leaf = result["confusion_matrix"]["fields"]["inner"]["fields"]["v"]["overall"]
     assert (leaf["tp"], leaf["fd"]) == (0, 1)
+
+
+class _AnyItem(StructuredModel):
+    x: str = "a"
+
+
+class _AnyHolder(StructuredModel):
+    f: Any = None
+
+
+@pytest.mark.parametrize("empty", [[], [None]], ids=["empty", "only_none"])
+@pytest.mark.parametrize("empty_is_ground_truth", [True, False])
+@pytest.mark.parametrize(
+    "value",
+    [3, 0, "abc", {"k": 1}, (1, 2), {1}, _AnyItem()],
+    ids=["int", "zero", "str", "dict", "tuple", "set", "model"],
+)
+def test_an_empty_list_against_a_non_list_is_one_row(value, empty, empty_is_ground_truth):
+    """It is one pair and one FD, so the other value is not split into items."""
+    gt_val, pred_val = (empty, value) if empty_is_ground_truth else (value, empty)
+    gt, pred = _AnyHolder(f=gt_val), _AnyHolder(f=pred_val)
+    result = gt.compare_with(
+        pred, include_confusion_matrix=True, document_field_comparisons=True
+    )
+    (row,) = result["field_comparisons"]
+    assert (row["expected_value"], row["actual_value"]) == (gt_val, pred_val)
+    assert (row["match"], row["score"], row["reason"]) == (False, 0.0, "not comparable")
+    assert result["confusion_matrix"]["overall"]["fd"] == 1
+
+
+def test_the_bulk_evaluator_keeps_a_document_with_an_empty_list_against_a_scalar():
+    evaluator = BulkStructuredModelEvaluator(_AnyHolder)
+    evaluator.update(_AnyHolder(f=[]), _AnyHolder(f=3), doc_id="d1")
+    result = evaluator.compute()
+    assert (result.document_count, result.errors) == (1, [])

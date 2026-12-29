@@ -8,12 +8,13 @@ dispatcher, collectors, and calculators.
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Union
 
+from pydantic import BaseModel
+
 from stickler.structured_object_evaluator.models.bbox import MAPCalculator
 from stickler.utils.deprecation import warn_once
 
 from .aggregate_metrics_calculator import AggregateMetricsCalculator
 from .derived_metrics_calculator import DerivedMetricsCalculator
-from .null_helper import NullHelper
 from .reporting_context import ReportingContext
 from .score_change_notice import ScoreChange
 
@@ -165,6 +166,13 @@ class ComparisonEngine:
             >>> result = engine.compare_recursive(pred_model)
             >>> print(result["overall"]["similarity_score"])
         """
+        from .structured_model import StructuredModel
+
+        if isinstance(other, BaseModel) and not isinstance(other, StructuredModel):
+            raise TypeError(
+                f"{type(self.model).__name__}.compare_with() needs another "
+                f"StructuredModel, got a plain pydantic {type(other).__name__}"
+            )
         if _ACTIVE_LIST_MATCHES.get() is not None:
             return self._compare_recursive(
                 other, _report_context=_report_context, _nested_scores=_nested_scores
@@ -262,8 +270,9 @@ class ComparisonEngine:
         # Calculate overall similarity score from percolated scores
         if total_weight > 0:
             result["overall"]["similarity_score"] = total_score / total_weight
-        elif unasked_fields and not scored_fields:
-            # Only unasked decisions: nothing disagreed, as compare() also says.
+        elif not scored_fields and (unasked_fields or not result["fields"]):
+            # Only unasked decisions, or no fields: nothing disagreed, as
+            # compare() also says.
             result["overall"]["similarity_score"] = 1.0
 
         return result
@@ -377,6 +386,7 @@ class ComparisonEngine:
         # Extract overall metrics
         overall_result = recursive_result["overall"]
         overall_score = overall_result.get("similarity_score", 0.0)
+        self.unclipped_score = self._unclipped_score(recursive_result)
 
         # Build basic result structure
         result = {
@@ -467,7 +477,7 @@ class ComparisonEngine:
                 "The 'auroc_confidence_metric' result key is deprecated; "
                 "use "
                 "result['confidence_metrics']['overall']['auroc']['value'] "
-                "instead. The legacy key will be removed in 0.5.0.",
+                "instead. The legacy key will be removed in a future release.",
                 stacklevel=_COMPARE_WITH_WARN_ONCE_STACKLEVEL,
             )
 
@@ -569,6 +579,27 @@ class ComparisonEngine:
 
         return result
 
+    def _unclipped_score(self, recursive_result: Dict[str, Any]) -> float:
+        """``overall_score`` with no field clipped.
+
+        The same weighted mean, over each field's ``raw_similarity_score``. Not
+        :meth:`StructuredModel.compare`, which leaves out a field absent on both
+        sides and so can fall below ``overall_score``.
+        """
+        total_score = total_weight = 0.0
+        for field_name, field_result in recursive_result["fields"].items():
+            if getattr(self.model, field_name) is None and self._is_decision_field(
+                field_name
+            ):
+                continue
+            if "similarity_score" in field_result and "weight" in field_result:
+                weight = field_result["weight"]
+                total_score += field_result["raw_similarity_score"] * weight
+                total_weight += weight
+        if total_weight > 0:
+            return total_score / total_weight
+        return recursive_result["overall"]["similarity_score"]
+
     def _aggregate_to_overall(self, field_result: dict, overall: dict) -> None:
         """Simple aggregation to overall metrics.
         
@@ -632,6 +663,7 @@ class ComparisonEngine:
             fa_count += len(other.__pydantic_extra__)
 
         # Also recursively check nested StructuredModel objects for extra fields
+        from .comparison_helper import is_model_list_pair
         from .structured_model import StructuredModel
 
         active_matches = _ACTIVE_LIST_MATCHES.get()
@@ -656,9 +688,8 @@ class ComparisonEngine:
                 and gt_val
                 and pred_val
             ):
-                # Check if list contains StructuredModel instances
-                representative = NullHelper.first_present(gt_val, pred_val)
-                if isinstance(representative, StructuredModel):
+                # Pairs are recorded only for a list compared as models.
+                if is_model_list_pair(gt_val, pred_val):
                     entry = (
                         active_matches.get((id(gt_val), id(pred_val)))
                         if active_matches is not None

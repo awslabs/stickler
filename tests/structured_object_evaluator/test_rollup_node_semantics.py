@@ -49,6 +49,7 @@ from typing import List, Optional
 
 import pytest
 
+from stickler import BulkStructuredModelEvaluator
 from stickler.comparators.exact import ExactComparator
 from stickler.structured_object_evaluator.models.comparable_field import (
     ComparableField,
@@ -172,11 +173,11 @@ def _authored_prose(repo_root: Path):
             continue
         relative = path.relative_to(repo_root)
         for number, line in enumerate(
-            path.read_text(errors="ignore").splitlines(), start=1
+            path.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1
         ):
             yield relative, number, line
 
-    lines = (repo_root / "CHANGELOG.md").read_text().splitlines()
+    lines = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
     starts = [i for i, line in enumerate(lines) if line.startswith("## [")]
     assert starts, "CHANGELOG.md has no `## [...]` heading to scan"
     # The NEWEST notes: `## [Unreleased]` between releases, and the just-cut version
@@ -632,7 +633,7 @@ class TestTheDocsAndTheEngineCannotDrift:
                 # retired form. Both still run below.
                 publishes = "clean = (" in text
             else:
-                text = page.read_text()
+                text = page.read_text(encoding="utf-8")
                 publishes = True
                 assert "clean = (" in text, f"{relative} no longer publishes the check"
 
@@ -703,7 +704,7 @@ class TestTheDocsAndTheEngineCannotDrift:
         """
         repo_root = Path(__file__).resolve().parents[2]
         scanned = {(path, number) for path, number, _ in _authored_prose(repo_root)}
-        changelog = (repo_root / "CHANGELOG.md").read_text().splitlines()
+        changelog = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
         # `startswith`, matching `_authored_prose`. Exact equality meant the two
         # disagreed the moment a heading gained a suffix (`## [Unreleased] - TBD`).
         starts = [
@@ -761,7 +762,10 @@ class TestTheDocsAndTheEngineCannotDrift:
         )
 
     def test_no_page_reads_an_evalresult_attribute_off_a_compare_with_result(self):
-        """`compare_with()` returns a `dict`; only `evaluate()` returns an `EvalResult`.
+        """`compare_with()` returns a `dict`; `evaluate()` returns an `EvalResult`.
+
+        `BulkStructuredModelEvaluator.compute()` returns a `ProcessEvaluation`, which
+        has some of the same attributes, so a page may read those off it.
 
         The `EvalResult.precision` note was written into a page whose every example
         is `compare_with()`, and told the reader that "on the first example above
@@ -785,17 +789,26 @@ class TestTheDocsAndTheEngineCannotDrift:
         )
         reads = re.compile(r"(?<![\w.])result\.(" + "|".join(attributes) + r")\b")
         binds = re.compile(r"(?<![\w.])result\s*=\s*(?P<rhs>.+)")
+        bulk = BulkStructuredModelEvaluator().compute()
         offenders = []
+
+        def returns_it(rhs, attribute):
+            return "evaluate(" in rhs or (
+                ".compute()" in rhs and hasattr(bulk, attribute)
+            )
 
         for page in sorted(repo_root.glob("docs/**/*.md")):
             binding = None
             for number, line in enumerate(
-                page.read_text(errors="ignore").splitlines(), start=1
+                page.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1
             ):
                 bound = binds.search(line)
                 if bound:
                     binding = (number, bound.group("rhs"))
-                if reads.search(line) and binding and "evaluate(" not in binding[1]:
+                if binding and any(
+                    not returns_it(binding[1], attribute)
+                    for attribute in reads.findall(line)
+                ):
                     offenders.append(
                         f"{page.relative_to(repo_root)}:{number} reads an EvalResult "
                         f"attribute, but `result` was bound at :{binding[0]} by "
@@ -834,7 +847,7 @@ class TestTheDocsAndTheEngineCannotDrift:
         for path in sorted(set(candidates)):
             if path == Path(__file__).resolve():
                 continue
-            lines = path.read_text(errors="ignore").splitlines()
+            lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
             for number, line in enumerate(lines):
                 if "clean = (" not in line:
                     continue
@@ -1330,7 +1343,7 @@ class TestTheUnitLabelPublishedForRankingSections:
         ):
             page = repo_root / relative
             assert page.exists(), page
-            text = " ".join(page.read_text().split()).lower()
+            text = " ".join(page.read_text(encoding="utf-8").split()).lower()
             for phrase in required:
                 assert phrase in text, (
                     f"{relative} no longer says '{phrase}'. The unit cannot be read "
@@ -1348,7 +1361,7 @@ class TestTheUnitLabelPublishedForRankingSections:
         repo_root = Path(__file__).resolve().parents[2]
         page = (
             repo_root / "docs/docs/Guides/Evaluation/understanding-results.md"
-        ).read_text()
+        ).read_text(encoding="utf-8")
         cond = re.search(r"^\s*counts_objects = (.+)$", page, re.M)
         unit = re.search(r"^\s*unit = (.+)$", page, re.M)
         assert cond and unit, "the ranking snippet lost its unit label"

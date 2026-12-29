@@ -41,7 +41,6 @@ from typing import (
     Literal,
     Optional,
     Tuple,
-    get_args,
     get_origin,
 )
 
@@ -52,7 +51,7 @@ from ..structured_object_evaluator.models.comparator_registry import (
     ComparatorRegistry,
     get_global_registry,
 )
-from ..utils.optional_annotation import is_union as _is_union
+from ..utils.optional_annotation import annotation_is_nullable as _is_nullable
 from ..utils.optional_annotation import unwrap_optional as _unwrap_optional
 
 # Comparators we will never auto-select: they need models/embeddings/creds and
@@ -134,7 +133,7 @@ def unwrap_optional(annotation: Any) -> Tuple[Any, bool]:
     inner, was_optional = _unwrap_optional(annotation)
     if was_optional:
         return inner, True
-    if _is_union(annotation) and type(None) in get_args(annotation):
+    if _is_nullable(annotation):
         return annotation, True
     return annotation, False
 
@@ -398,8 +397,8 @@ def _gate(
     """Ensure ``comparator_name`` can actually be built in this environment.
 
     Falls back to Levenshtein (or Exact for Date) and records the degrade if
-    the comparator is unregistered or fails to instantiate (e.g. rapidfuzz or
-    python-dateutil not installed). ``_NEVER_AUTO`` comparators should never
+    the comparator is unregistered or fails to instantiate. ``_NEVER_AUTO``
+    comparators should never
     reach here, but are also downgraded defensively.
     """
     if comparator_name in _NEVER_AUTO:

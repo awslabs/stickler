@@ -202,7 +202,7 @@ document_schema = {
     "properties": {
         "title": {
             "type": "string",
-            "x-aws-stickler-comparator": "FuzzyComparator",  # token-based string matching
+            "x-aws-stickler-comparator": "FuzzyComparator",  # fuzzy string matching
             "x-aws-stickler-threshold": 0.8,                 # require 80% similarity
         },
         "priority": {
@@ -379,7 +379,9 @@ Available comparators:
 
 - `LevenshteinComparator`: String similarity based on edit distance
 - `ExactComparator`: Exact match comparison
-- `FuzzyComparator`: Token-based fuzzy matching, order-independent
+- `FuzzyComparator`: Fuzzy text matching. Word order matters unless `method` is `"token_sort_ratio"` or `"token_set_ratio"`
+- `NormalizedComparator`: Equality after ignoring case, whitespace and punctuation
+- `ANLSStarComparator`: ANLS* score for dicts and nesting whose keys are not declared
 - `NumericComparator`: Numeric comparison with tolerance
 - `AngleComparator`: Angle comparison with wraparound, such as heading or yaw
 - `DateComparator`: Date comparison across formats

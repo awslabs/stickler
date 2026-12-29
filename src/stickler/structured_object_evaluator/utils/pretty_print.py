@@ -12,6 +12,8 @@ import re
 import sys
 from typing import Any, Dict, List, Optional, Union
 
+from stickler.utils.process_evaluation import ProcessEvaluation
+
 
 # ANSI color codes for terminal output
 class Colors:
@@ -293,6 +295,7 @@ def print_confusion_matrix(
     use_color: bool = True,
     output_file: Optional[str] = None,
     nested_detail: str = "standard",
+    show_aggregates: bool = True,
 ) -> None:
     """
     Pretty print confusion matrix metrics in a readable, visually appealing format.
@@ -308,6 +311,7 @@ def print_confusion_matrix(
                        'minimal' - Show only top-level fields
                        'standard' - Show nested fields with basic metrics (default)
                        'detailed' - Show comprehensive metrics for nested fields and their items
+        show_aggregates: Whether to mark rows with child fields as [aggregate]
     """
     # Normalize results format
     normalized_results = _normalize_results_format(results)
@@ -333,7 +337,12 @@ def print_confusion_matrix(
                 _print_bulk_info_summary(results, use_color)
             if show_details:
                 _print_field_details(
-                    results, field_filter, sort_by, use_color, nested_detail
+                    results,
+                    field_filter,
+                    sort_by,
+                    use_color,
+                    nested_detail,
+                    show_aggregates,
                 )
                 _print_matrix_visualization(results, use_color)
 
@@ -439,6 +448,7 @@ def _print_field_details(
     sort_by: str = "name",
     use_color: bool = True,
     nested_detail: str = "standard",
+    show_aggregates: bool = True,
 ) -> None:
     """
     Print detailed field-level confusion matrix metrics.
@@ -449,6 +459,7 @@ def _print_field_details(
         sort_by: How to sort fields
         use_color: Whether to use color in the output
         nested_detail: Level of detail for nested objects ('minimal', 'standard', or 'detailed')
+        show_aggregates: Whether to mark rows with child fields as [aggregate]
     """
     # A standard compare_with() result nests each field's counts under "overall";
     # evaluator-format and bulk results hold them on the field itself.
@@ -456,6 +467,13 @@ def _print_field_details(
         name: {**data, **data["overall"]} if "overall" in data else data
         for name, data in results["confusion_matrix"]["fields"].items()
     }
+
+    # Single-document results carry child fields inside each row; bulk results
+    # use dotted paths. Detect containers before filtering out their children.
+    aggregate_fields = {name for name, data in cm_fields.items() if data.get("fields")}
+    for name in cm_fields:
+        parts = name.split(".")
+        aggregate_fields.update(".".join(parts[:i]) for i in range(1, len(parts)))
 
     print(_create_header("FIELD-LEVEL METRICS", "=", use_color))
     print()
@@ -482,7 +500,21 @@ def _print_field_details(
         sorted_fields = sorted(cm_fields.items(), key=get_metric, reverse=True)
 
     # Prepare format strings for the table
-    name_width = max(max((len(name) for name in cm_fields.keys()), default=0), 20)
+    name_width = max(
+        max(
+            (
+                len(name)
+                + (
+                    len(" [aggregate]")
+                    if show_aggregates and name in aggregate_fields
+                    else 0
+                )
+                for name in cm_fields
+            ),
+            default=0,
+        ),
+        20,
+    )
     row_format = (
         "{:<"
         + str(name_width)
@@ -518,20 +550,10 @@ def _print_field_details(
 
     # Print each group
     for top_level, fields in grouped_fields.items():
-        # Determine which fields are containers (have nested fields under them)
-        field_children = {}
-        for name, field_data in fields:
-            parts = name.split(".")
-            if len(parts) > 1:
-                parent = ".".join(parts[:-1])
-                if parent not in field_children:
-                    field_children[parent] = []
-                field_children[parent].append(name)
-
         # Print top-level field
         for name, field_data in fields:
             if name == top_level:  # This is the top-level field itself
-                is_container = top_level in field_children
+                is_container = show_aggregates and name in aggregate_fields
                 _print_field_row(
                     name, field_data, row_format, 0, use_color, is_container
                 )
@@ -544,7 +566,7 @@ def _print_field_details(
                 if name != top_level and "." in name:  # This is a nested field
                     parts = name.split(".")
                     level = len(parts) - 1
-                    is_container = name in field_children
+                    is_container = show_aggregates and name in aggregate_fields
                     _print_field_row(
                         name, field_data, row_format, level, use_color, is_container
                     )
@@ -589,10 +611,10 @@ def _print_field_row(
     else:
         base_name = _format_field_name(name, use_color)
 
-    # Add container indicator for object fields
+    # Keep aggregate rows identifiable in plain text and saved reports.
     display_name = base_name
     if is_container:
-        display_name += _colorize(" {obj}", Colors.CYAN, use_color)
+        display_name += _colorize(" [aggregate]", Colors.CYAN, use_color)
 
     # Get metrics
     tp = field_data.get("tp", 0)
@@ -847,9 +869,13 @@ def _extract_non_matches(
     # `results` into a plain dict whose `non_matches` key does not exist -- which
     # is why the printer reported "all fields matched" over a failing document.
     # This also still covers ProcessEvaluation from the bulk evaluator, whose
-    # `non_matches` is None when it was built with `document_non_matches=False`.
+    # `non_matches` is None when it was built with `document_non_matches=False`,
+    # and empty but uncollected when it was given results without records.
     if hasattr(results, "non_matches"):
-        return results.non_matches
+        non_matches = results.non_matches
+        if not non_matches and getattr(results, "_non_matches_uncollected", False):
+            return None
+        return non_matches
 
     # Otherwise fall through to the dictionary formats, unwrapping `raw`.
     raw_results = getattr(results, "raw", None)
@@ -896,9 +922,28 @@ def _print_no_non_matches(
             "No non-match records in these results. Call compare_with() or the "
             "bulk evaluator with document_non_matches=True."
         )
+        # Only the bulk result can have lost its rows to a load or merge.
+        if isinstance(results, ProcessEvaluation):
+            message += " load_state() and merge_state() do not carry them."
         # Only a default compare_with() dict can be an EvalResult's .raw.
         if isinstance(results, dict) and "overall_score" in results:
             message += " For an EvalResult's .raw, pass the EvalResult itself."
+        print(_colorize(message, Colors.YELLOW, use_color))
+        return
+
+    # A document that raised was never compared, so it has no records and is
+    # not clean (#425). A failed accumulator is not counted: its document was
+    # compared.
+    failed = sum(
+        1
+        for error in getattr(results, "errors", None) or []
+        if "accumulator" not in error and "jsonl" not in error
+    )
+    if failed:
+        message = (
+            "No non-matches in the documents that were compared. "
+            f"{failed} could not be compared; see errors on the results."
+        )
         print(_colorize(message, Colors.YELLOW, use_color))
     else:
         print(_colorize("✅ No non-matches found.", Colors.GREEN, use_color))
@@ -1141,7 +1186,8 @@ def print_evaluation_results(
         results: Results from StructuredModel.compare_with() or ProcessEvaluation from bulk evaluator
         show_confusion_matrix: Whether to show confusion matrix metrics
         show_non_matches: Whether to show non-match analysis
-        show_aggregates: Whether to highlight aggregate fields in confusion matrix
+        show_aggregates: Whether to mark object/list rows with child fields as
+                         [aggregate] in the confusion matrix (default True)
         use_color: Whether to use color in the output
         output_file: Optional file path to write the output to
     """
@@ -1156,7 +1202,11 @@ def print_evaluation_results(
             if output is not None:
                 use_color = False
             _print_evaluation_results_content(
-                results, show_confusion_matrix, show_non_matches, show_aggregates, use_color
+                results,
+                show_confusion_matrix,
+                show_non_matches,
+                show_aggregates,
+                use_color,
             )
 
 
@@ -1175,7 +1225,12 @@ def _print_evaluation_results_content(
 
     # Show confusion matrix if requested
     if show_confusion_matrix:
-        print_confusion_matrix(results, use_color=use_color, show_details=True)
+        print_confusion_matrix(
+            results,
+            use_color=use_color,
+            show_details=True,
+            show_aggregates=show_aggregates,
+        )
 
     # Show non-matches if requested and available
     if show_non_matches:

@@ -119,7 +119,47 @@ class Invoice(StructuredModel):
 ```
 
 !!! tip "Dataset-level headline: use `weighted_overall_score`"
-    When evaluating a corpus with `BulkStructuredModelEvaluator`, read the headline number from `result.metrics["weighted_overall_score"]` -- it preserves your declared weights across the dataset. `cm_f1` ignores weights and treats every field-match equally, so a high-weight field being wrong can look identical to a low-weight field being wrong in that single number. See [Weighted Overall Score](../Evaluation/bulk-evaluation.md#weighted-overall-score).
+    When evaluating a corpus with `BulkStructuredModelEvaluator`, read the headline number from `result.weighted_overall_score` -- it preserves your declared weights across the dataset. `f1` ignores weights and treats every field-match equally, so a high-weight field being wrong can look identical to a low-weight field being wrong in that single number. See [Weighted Overall Score](../Evaluation/bulk-evaluation.md#weighted-overall-score).
+
+---
+
+## Sparse Objects
+
+Worth knowing if your objects are mostly empty most of the time.
+
+!!! warning "Changes in 1.3.0"
+
+    From 1.3.0, a field absent on both sides carries no weight in `overall_score`.
+    The first comparison this would affect emits a `FutureWarning`. Before
+    upgrading, re-check any threshold you apply to `overall_score`, `matched` or
+    `weighted_overall_score`: in the ten-field example below, `overall_score` goes
+    from `0.9` to `0.0` and `matched` becomes `False`. A perfect extraction still
+    scores `1.0`, and `accuracy` still credits correct absence.
+
+A field absent on **both** sides scores `1.0` and carries its full weight. That is the right call on its own terms: a value the model correctly left blank is a value it got right. But it means the fields carrying no information still vote, so on a sparse object they can outvote the ones that do.
+
+The practical effect is on `matched`, which is just `overall_score >= match_threshold`. Ten optional fields, one populated on the page, prediction returns nothing:
+
+```python
+result = stickler.evaluate(gt, pred)
+# overall_score 0.9   matched True   <-- nine fields correctly left blank
+# f1            0.0                  <-- nothing was actually found
+```
+
+So on sparse objects do not lean on `matched` alone. `recall` tells you whether the values that exist were found, `precision` whether anything was invented, and `f1` both. None of the three count correct absence, which is what you want here.
+
+**Set weights higher on the fields you actually expect to be populated.** This is the real fix and it is already in your hands. Same case as above, three fields expected populated and seven rare, prediction still returns nothing:
+
+| Weight on the expected-populated fields | `overall_score` | `matched` |
+|---|---|---|
+| 1.0 (default) | 0.700 | `True` |
+| 2.0 | 0.538 | `False` |
+| 3.0 | 0.438 | `False` |
+| 5.0 | 0.318 | `False` |
+
+Weighting by what you expect to see makes `overall_score` mean what you wanted it to mean, and `matched` follows.
+
+One related asymmetry: the object similarity used for list matching **excludes** absent-on-both instead of crediting it, because a field blank on every candidate gives the Hungarian cost matrix nothing to discriminate with. The same pair can therefore score `0.0` through `compare()` and `0.9` through `evaluate()`. See [Hungarian Matching](../../Advanced/hungarian-matching.md).
 
 ---
 
@@ -135,7 +175,7 @@ Comparators vary significantly in computational cost. Choose the simplest compar
     **`BulkStructuredModelEvaluator` is the recommended default for evaluating test sets in production.** It handles streaming aggregation, progress reporting, and metrics export. See the [Bulk Evaluation](../Evaluation/bulk-evaluation.md) guide for the full reference.
 
 ```python
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import BulkStructuredModelEvaluator
+from stickler import BulkStructuredModelEvaluator
 
 evaluator = BulkStructuredModelEvaluator(target_schema=MyModel, verbose=True)
 
@@ -241,6 +281,7 @@ When your evaluation criteria need to change without code modifications -- for e
 
 ```python
 import json
+import stickler
 from stickler import StructuredModel
 
 with open("invoice_schema.json") as f:
@@ -250,7 +291,7 @@ InvoiceModel = StructuredModel.from_json_schema(schema)
 
 gt = InvoiceModel(**ground_truth_data)
 pred = InvoiceModel(**prediction_data)
-result = gt.compare_with(pred)
+result = stickler.evaluate(gt, pred)
 ```
 
 This pattern is particularly useful for:
