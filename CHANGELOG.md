@@ -182,6 +182,9 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`NormalizedComparator` now matches equivalent accented letters across case.**
+  Upgrade note: With the default settings, `"Μαΐου"` and its uppercase spelling
+  now score `1.0` instead of `0.0`. Removing the acute accent still changes the score.
 - **Catch forward-referenced nested `required_match` models built via a parent list and warn through nested containers.**
   Direct forward-referenced nested models holding `required_match` fields now
   raise `ValueError` even when instantiated only through a parent's list (where
