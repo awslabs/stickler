@@ -910,8 +910,8 @@ class BulkStructuredModelEvaluator:
         recorded only where a node carries a finite
         ``threshold_applied_score``. Inside a list element, only the
         element's own StructuredModel and list-of-StructuredModel fields
-        (``items.addr``, ``items.parts``) carry one, copied from the first
-        matched element pair. Every other path inside an element (leaves,
+        (``items.addr``, ``items.parts``) carry one, the mean over the
+        document's matched element pairs. Every other path inside an element (leaves,
         primitive lists, ``items.addr.geo``) carries CM counts only, so it
         gets no ``mean_score`` (see #249). An element pair below the match
         threshold emits no element fields, so every path inside an element

@@ -172,7 +172,7 @@
             }
           ],
           "default": null,
-          "description": "Mean of the field's score over the documents that scored it. ``None`` when none\ndid, and for a value inside a list. For an object or list inside a list, each\ndocument contributes only its first matched item.",
+          "description": "Mean of the field's score over the documents that scored it. ``None`` when none\ndid, and for a value inside a list. For an object or list inside a list, each\ndocument contributes the mean over its matched items.",
           "title": "Mean Score"
         }
       },
