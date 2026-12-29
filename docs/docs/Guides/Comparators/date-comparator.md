@@ -148,7 +148,7 @@ Dates can be written at different resolutions: `2024` (year), `Jan 2024` (month)
 
 ## Range comparisons
 
-A range is any string with `' to '`, `' through '`, or `' - '` (with spaces) splitting two parsable dates.
+A range is any string with `' to '`, `' through '`, or `' - '` (with spaces) splitting two parsable dates. When only one date names the year, as in `Jan 15 - Jan 20, 2024`, the other date takes that year.
 
 ### Modes at a glance
 

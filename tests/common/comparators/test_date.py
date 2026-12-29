@@ -546,6 +546,41 @@ class TestYearPresenceMultiplierInRanges:
         )
 
 
+class TestRangeWithYearWrittenOnce:
+    """A range may write its year once, on one endpoint only.
+
+    ``"Jan 15 - Jan 20, 2024"`` is one week in 2024. The bare endpoint takes
+    the year of the other one, rather than the parser's default year.
+    """
+
+    RANGE = "Jan 15 - Jan 20, 2024"
+
+    def test_identical_ranges_match(self):
+        assert DateComparator().compare(self.RANGE, self.RANGE) == 1.0
+
+    def test_matches_range_with_year_on_both_endpoints(self):
+        cmp = DateComparator()
+        assert cmp.compare("Jan 15, 2024 - Jan 20, 2024", self.RANGE) == 1.0
+
+    def test_year_on_start_only(self):
+        cmp = DateComparator()
+        assert cmp.compare("2024-01-15 to 2024-01-20", "Jan 15, 2024 - Jan 20") == 1.0
+
+    @pytest.mark.parametrize("mode, expected", [("graded", 0.5), ("contains", 1.0)])
+    def test_single_inside_range(self, mode, expected):
+        cmp = DateComparator(range_mode=mode)
+        assert cmp.compare("Jan 17, 2024", self.RANGE) == expected
+        assert cmp.compare("Jan 17, 2025", self.RANGE) == 0.0
+
+    def test_range_across_new_year(self):
+        cmp = DateComparator()
+        assert cmp.compare("Dec 28, 2023 - Jan 3, 2024", "Dec 28 - Jan 3, 2024") == 1.0
+        assert cmp.compare("Dec 28, 2024 - Jan 3, 2025", "Dec 28, 2024 - Jan 3") == 1.0
+
+    def test_february_29_in_a_common_year_is_no_date(self):
+        assert DateComparator().compare("Feb 29 - Mar 2, 2023", "2023-03-01") == 0.0
+
+
 class TestYearMismatchRangeVsRange:
     """Year-less range vs year-bearing range under allow_partial_year.
 
