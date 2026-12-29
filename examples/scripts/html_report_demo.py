@@ -2,7 +2,12 @@
 Demo script showing how to use the EvaluationHTMLReporter with bulk evaluation.
 """
 
-from stickler import ComparableField, LevenshteinComparator, StructuredModel
+from stickler import (
+    ComparableField,
+    LevenshteinComparator,
+    NumericComparator,
+    StructuredModel,
+)
 from stickler.reporting.html import EvaluationHTMLReporter, ReportConfig
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
@@ -20,7 +25,8 @@ class Product(StructuredModel):
     )
     
     price: float = ComparableField(
-        threshold=0.95,  # Very strict for prices
+        comparator=NumericComparator(relative_tolerance=0.01),  # Within 1%
+        threshold=0.95,
         weight=1.5
     )
     
@@ -55,7 +61,7 @@ def demo_html_report():
     
     pred_product1 = Product(
         name="Wireless Mouse",  # Exact match
-        price=25.95,  # Close but not exact (should pass threshold)
+        price=25.95,  # Close but not exact (within 1%)
         category="Electronic Devices"  # Similar but different
     )
     

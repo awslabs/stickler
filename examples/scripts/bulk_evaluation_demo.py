@@ -13,6 +13,7 @@ import random
 import time
 from typing import List
 
+import stickler
 from stickler import ComparableField, LevenshteinComparator, StructuredModel
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
@@ -161,20 +162,17 @@ def demo_basic_bulk_evaluation():
     print(f"  Rate: {len(documents) / elapsed:.1f} docs/sec")
 
     print("\n📈 Overall Metrics:")
-    metrics = result.metrics or {}
-    derived = metrics.get("derived", {}) or {}
-    print(f"  Precision: {derived.get('cm_precision', 0):.3f}")
-    print(f"  Recall:    {derived.get('cm_recall', 0):.3f}")
-    print(f"  F1 Score:  {derived.get('cm_f1', 0):.3f}")
-    print(f"  Accuracy:  {derived.get('cm_accuracy', 0):.3f}")
+    metrics = result.metrics
+    print(f"  Precision: {metrics['cm_precision']:.3f}")
+    print(f"  Recall:    {metrics['cm_recall']:.3f}")
+    print(f"  F1 Score:  {metrics['cm_f1']:.3f}")
+    print(f"  Accuracy:  {metrics['cm_accuracy']:.3f}")
 
     print("\n📋 Field-Level Performance:")
-    field_metrics = result.field_metrics or {}
-    for field, metrics in field_metrics.items():
-        field_derived = (metrics or {}).get("derived", {}) or {}
-        precision = field_derived.get("cm_precision", 0)
-        recall = field_derived.get("cm_recall", 0)
-        f1 = field_derived.get("cm_f1", 0)
+    for field, metrics in result.field_metrics.items():
+        precision = metrics["cm_precision"]
+        recall = metrics["cm_recall"]
+        f1 = metrics["cm_f1"]
         print(f"  {field:10}: P={precision:.3f} R={recall:.3f} F1={f1:.3f}")
 
     return evaluator
@@ -205,9 +203,7 @@ def demo_batch_processing():
         # Show intermediate progress
         current_metrics = evaluator.get_current_metrics()
         processed = evaluator._processed_count
-        current_metrics_dict = current_metrics.metrics or {}
-        current_derived = current_metrics_dict.get("derived", {}) or {}
-        f1_score = current_derived.get("cm_f1", 0)
+        f1_score = current_metrics.metrics["cm_f1"]
         print(f"  Processed {processed:,} docs, Current F1: {f1_score:.3f}")
 
     # Final results
@@ -218,9 +214,7 @@ def demo_batch_processing():
     print(f"  Total Documents: {len(documents):,}")
     print(f"  Total Time: {elapsed:.2f}s")
     print(f"  Rate: {len(documents) / elapsed:.1f} docs/sec")
-    final_metrics = final_result.metrics or {}
-    final_derived = final_metrics.get("derived", {}) or {}
-    print(f"  Final F1 Score: {final_derived.get('cm_f1', 0):.3f}")
+    print(f"  Final F1 Score: {final_result.metrics['cm_f1']:.3f}")
 
 
 def demo_evaluation_with_output():
@@ -297,22 +291,15 @@ def demo_performance_comparison():
 
     print(f"  Time: {bulk_time:.2f}s")
     print(f"  Rate: {len(documents) / bulk_time:.1f} docs/sec")
-    bulk_metrics = bulk_result.metrics or {}
-    bulk_derived = bulk_metrics.get("derived", {}) or {}
-    print(f"  F1 Score: {bulk_derived.get('cm_f1', 0):.3f}")
+    print(f"  F1 Score: {bulk_result.metrics['cm_f1']:.3f}")
 
     # Method 2: Individual comparisons (for comparison)
-    print("\n🐌 Method 2: Individual Comparisons")
+    print("\n🔎 Method 2: Individual Comparisons")
     start_time = time.time()
     individual_f1_scores = []
 
     for gt_doc, pred_doc, doc_id in documents[:100]:  # Sample only for speed
-        result = gt_doc.compare_with(pred_doc, include_confusion_matrix=True)
-        # Extract F1 from confusion matrix if available
-        cm = result.get("confusion_matrix", {})
-        overall = cm.get("overall", {})
-        f1 = overall.get("derived", {}).get("cm_f1", 0)
-        individual_f1_scores.append(f1)
+        individual_f1_scores.append(stickler.evaluate(gt_doc, pred_doc).f1)
 
     individual_time = time.time() - start_time
     avg_f1 = (
@@ -325,10 +312,9 @@ def demo_performance_comparison():
     print(f"  Estimated rate: {100 / individual_time:.1f} docs/sec")
     print(f"  Average F1: {avg_f1:.3f}")
 
-    # Show performance improvement
-    speed_improvement = (100 / individual_time) / (len(documents) / bulk_time)
-    print("\n⚡ Performance Improvement:")
-    print(f"  Bulk evaluator is {speed_improvement:.1f}x faster!")
+    # Compare the two rates
+    speed_ratio = (len(documents) / bulk_time) / (100 / individual_time)
+    print(f"\n⚡ Bulk rate / individual rate: {speed_ratio:.1f}x")
 
 
 def main():
@@ -356,7 +342,6 @@ def main():
     print("✅ Bulk evaluation handles large datasets efficiently")
     print("✅ Batch processing provides memory management")
     print("✅ Individual results can be saved for analysis")
-    print("✅ Significantly faster than individual comparisons")
     print("✅ Stateful design allows streaming processing")
 
     print("\n🚀 Key Benefits:")

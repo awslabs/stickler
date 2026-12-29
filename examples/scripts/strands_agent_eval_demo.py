@@ -138,14 +138,7 @@ def main() -> None:
     print("\n" + "=" * 60)
     print("EVALUATION")
     print("=" * 60)
-    print(f"Overall score: {result.overall_score:.3f}")
-    print(f"Precision:     {result.precision:.3f}")
-    print(f"Recall:        {result.recall:.3f}")
-    print(f"F1:            {result.f1:.3f}\n")
-
-    print("Per-field scores:")
-    for field, score in result.field_scores.items():
-        print(f"  {field:14} {score:.3f}")
+    print(result)
 
     # --- 5. Defend every decision -------------------------------------------
     print("\n" + "=" * 60)

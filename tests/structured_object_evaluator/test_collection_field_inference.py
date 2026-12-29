@@ -53,6 +53,10 @@ class Coord(NamedTuple):
     y: float
 
 
+class _NestedPayload(StructuredModel):
+    value: int
+
+
 def _holder(annotation, field=None):
     attrs = {"__annotations__": {"f": annotation}}
     if field is not None:
@@ -430,30 +434,18 @@ class _FixedScore(BaseComparator):
         return 0.42
 
 
-class TestADeclaredComparatorKeepsItsReachInCompare:
-    """compare() calls a declared comparator on a pair holding a tuple or set,
-    even against a list or a set, as before #391; an inferred one does not."""
+class TestADeclaredComparatorFollowsOneGateInCompare:
+    """compare() calls a declared comparator on a tuple against a set, as
+    compare_with() does, and an inferred one on neither. A tuple or set against
+    a structured value (list, dict, or model) is a mismatch in both readers
+    (#719): compare() used to call the declared comparator there, while
+    compare_with() reported a false discovery.
+    """
 
     @pytest.mark.parametrize(
         "annotation, comparator, gt, pred, score",
         [
-            (
-                Sequence[float],
-                PointDistanceComparator(max_distance=1.0),
-                (1.0, 2.0),
-                [1.0, 2.0],
-                1.0,
-            ),
-            (Any, _FixedScore(), (1.0, 2.0), [1.0, 2.0], 0.42),
-            (Any, _FixedScore(), [1.0, 2.0], (1.0, 2.0), 0.42),
             (Any, _FixedScore(), {1, 2}, (1, 2), 0.42),
-            (
-                Sequence[float],
-                BBoxIoUComparator(),
-                (0, 0, 10, 10),
-                [0, 0, 10, 10],
-                1.0,
-            ),
             (Any, LevenshteinComparator(), (1, 2), {1, 2}, 0.6667),
         ],
     )
@@ -463,6 +455,56 @@ class TestADeclaredComparatorKeepsItsReachInCompare:
             score, abs=1e-4
         )
         assert model(f=gt).compare(model(f=pred)) == pytest.approx(score, abs=1e-4)
+
+    @pytest.mark.parametrize(
+        "annotation, comparator, gt, pred",
+        [
+            (
+                Any,
+                PointDistanceComparator(max_distance=1.0),
+                (1.0, 2.0),
+                [1.0, 2.0],
+            ),
+            (
+                Sequence[float],
+                PointDistanceComparator(max_distance=1.0),
+                (1.0, 2.0),
+                [1.0, 2.0],
+            ),
+            (Any, _FixedScore(), (1.0, 2.0), [1.0, 2.0]),
+            (Any, _FixedScore(), [1.0, 2.0], (1.0, 2.0)),
+            (Any, _FixedScore(), {1, 2}, [1, 2]),
+            (Any, _FixedScore(), (1, 2), {"a": 1}),
+            (Any, _FixedScore(), {1, 2}, _NestedPayload(value=1)),
+            (Sequence[float], BBoxIoUComparator(), (0, 0, 10, 10), [0, 0, 10, 10]),
+        ],
+    )
+    def test_a_structured_value_against_a_tuple_or_set_mismatches_in_both_readers(
+        self, annotation, comparator, gt, pred
+    ):
+        model = _holder(annotation, ComparableField(comparator=comparator))
+        assert _readers(model, gt, pred) == (0.0, ["fd"], 0.0)
+        assert model(f=gt).compare(model(f=pred)) == 0.0
+
+    def test_listed_models_do_not_pair_on_a_tuple_against_a_list(self):
+        """Pairing reads compare(), so the item paired at 1.0 and counted as a
+        true positive whose only field compare_with() scored 0.0."""
+
+        class Point(StructuredModel):
+            pt: Any = ComparableField(
+                comparator=PointDistanceComparator(max_distance=1.0)
+            )
+
+        class Scene(StructuredModel):
+            pts: List[Point] = ComparableField()
+
+        gt = Scene(pts=[Point(pt=(1.0, 2.0))])
+        pred = Scene(pts=[Point(pt=[1.0, 2.0])])
+        assert gt.pts[0].compare(pred.pts[0]) == 0.0
+        result = gt.compare_with(pred, include_confusion_matrix=True)
+        counts = result["confusion_matrix"]["fields"]["pts"]["overall"]
+        assert (counts["tp"], counts["fd"]) == (0, 1)
+        assert result["field_scores"]["pts"] == 0.0
 
     @pytest.mark.parametrize("gt, pred", [((1.0, 2.0), [1.0, 2.0]), ((1, 2), {1, 2})])
     def test_an_inferred_one_is_not_called(self, gt, pred):
@@ -492,8 +534,9 @@ class TestADeclaredComparatorScoresAsBefore:
     """A declared comparator on an ``Any`` field, measured before #391.
 
     Each row is ``(compare(), compare_with())`` for the pairs above, in order.
-    A tuple against a list still scores in ``compare()`` and 0.0 in
-    ``compare_with()``, as it did.
+    The rows that hold a list are the exception: ``compare()`` scored them, and
+    since #719 it gives 0.0 as ``compare_with()`` does. Where the two numbers
+    still differ, the raw score is under the field's threshold.
     """
 
     @pytest.mark.parametrize(
@@ -502,8 +545,8 @@ class TestADeclaredComparatorScoresAsBefore:
             pytest.param(
                 PointDistanceComparator(max_distance=1.0),
                 [
-                    (1.0, 0.0),
-                    (1.0, 0.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
                     (1.0, 1.0),
                     (0.0, 0.0),
                     (0.0, 0.0),
@@ -517,36 +560,36 @@ class TestADeclaredComparatorScoresAsBefore:
             pytest.param(
                 _TypeAware(),
                 [
-                    (0.7, 0.0),
-                    (0.7, 0.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
                     (0.3, 0.0),
                     (0.3, 0.0),
                     (0.7, 0.7),
                     (0.7, 0.7),
                     (0.3, 0.0),
-                    (0.7, 0.0),
-                    (0.7, 0.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
                 ],
                 id="custom",
             ),
             pytest.param(
                 LevenshteinComparator(),
                 [
-                    (0.8, 0.0),
-                    (0.8, 0.0),
+                    (0.0, 0.0),
+                    (0.0, 0.0),
                     (1.0, 1.0),
                     (0.8, 0.8),
                     (0.6667, 0.6667),
                     (0.6667, 0.6667),
                     (0.5, 0.5),
-                    (0.8571, 0.0),
+                    (0.0, 0.0),
                     (0.0, 0.0),
                 ],
                 id="levenshtein",
             ),
             pytest.param(
                 BBoxIoUComparator(),
-                [(0.0, 0.0)] * 7 + [(1.0, 0.0), (0.0, 0.0)],
+                [(0.0, 0.0)] * 9,
                 id="bbox-iou",
             ),
         ],
@@ -600,9 +643,8 @@ class TestTheReportSaysTuplesAndSetsAreExact:
     score the field never produces for a whole value that is two tuples or two
     sets, which is scored exactly, so the report says that too.
 
-    Only where the rule can apply. A ``List[...]`` field's elements keep the
-    list's comparator, and a ``str`` or ``int`` field cannot hold a tuple at
-    all, so neither carries the line or the suffix.
+    Only where the rule can apply: a ``str`` or ``int`` field cannot hold a tuple
+    at all, so it carries neither the line nor the suffix.
     """
 
     @pytest.mark.parametrize(
@@ -642,18 +684,14 @@ class TestTheReportSaysTuplesAndSetsAreExact:
             "(two tuples, or two sets, are compared exactly)"
         )
 
-    def test_a_list_field_keeps_its_own_comparator(self):
-        # `[Any]` holding `[(1, 2)]` is a list of values, not one value: the
-        # elements are scored by the list's comparator (#718 review, M1).
+    def test_a_list_says_it_about_its_elements(self):
+        # A tuple inside a `List[Any]` is compared exactly too (#717).
         from stickler.auto import eval_for
 
         model = _holder(List[Any], ComparableField())
-        info = model._get_comparison_info("f")
-        assert info.per_value_exact is False
-        assert info.comparator_description == "LevenshteinComparator"
         why = eval_for(model).explain()["f"]["why"]
-        assert not [w for w in why if w.startswith("value:tuple|set")]
-        assert model(f=[(1, 2)]).compare_with(model(f=[(2, 1)]))["field_scores"]["f"] > 0
+        assert why[-1].startswith("value:tuple|set -> ExactComparator")
+        assert model(f=[(1, 2)]).compare(model(f=[(2, 1)])) == 0.0
 
     @pytest.mark.parametrize(
         "annotation", [str, int, float, Union[int, str], List[str], List[Tuple[int, int]]]
@@ -668,22 +706,23 @@ class TestTheReportSaysTuplesAndSetsAreExact:
         why = eval_for(model).explain()["f"]["why"]
         assert not [w for w in why if w.startswith("value:tuple|set")]
 
-    def test_the_annotation_is_read_once_per_field(self):
-        # `get_comparison_info` runs for every field of every pairwise
-        # comparison, so the annotation is unwrapped once per (class, field) and
-        # remembered with the annotation it came from (#718 review, M2).
-        model = _holder(Any, ComparableField())
-        model._get_comparison_info("f")
-        cache = model.__dict__.get("_stickler_per_value_exact_cache")
-        assert cache is not None and cache["f"][0] is Any and cache["f"][1] is True
-        assert model._get_comparison_info("f").per_value_exact is True
-        # A subclass reads its own dict, so it does not inherit the entry.
-        class Child(model):
-            pass
+    def test_scoring_does_not_ask(self, monkeypatch):
+        # Only reports read it. Working it out for every field of every pair made
+        # `compare_with` measurably slower (#718 review, M2).
+        from stickler.structured_object_evaluator.models import comparison_info
 
-        assert "_stickler_per_value_exact_cache" not in Child.__dict__
-        Child._get_comparison_info("f")
-        assert "f" in Child.__dict__["_stickler_per_value_exact_cache"]
+        def fail(annotation):
+            raise AssertionError("asked while scoring")
+
+        monkeypatch.setattr(comparison_info, "_may_hold_a_tuple_or_set", fail)
+        model = _holder(Any, ComparableField())
+        assert model(f=(1, 2)).compare_with(model(f=(1, 2)))["overall_score"] == 1.0
+
+    def test_a_forward_reference_is_read_after_it_resolves(self):
+        model = _holder("Later", ComparableField())
+        assert model._get_comparison_info("f").per_value_exact is False
+        model.model_rebuild(_types_namespace={"Later": Any})
+        assert model._get_comparison_info("f").per_value_exact is True
 
     def test_a_declared_comparator_carries_no_line(self):
         # A declared comparator is called for a tuple pair too, so the inferred
@@ -708,3 +747,64 @@ class TestTheReportSaysTuplesAndSetsAreExact:
         for name in ("inner", "inners"):
             why = explained[name]["why"]
             assert not [w for w in why if w.startswith("value:tuple|set")]
+
+
+class TestCollectionsInsideListOfAny:
+    """Tuples and sets inside List[Any] score as one value under an inferred comparator (#717)."""
+
+    @pytest.mark.parametrize("field", [ComparableField(), None], ids=["field", "bare"])
+    @pytest.mark.parametrize(
+        "gt, pred, expected_score",
+        [
+            ([(1, 2)], [(1, 2)], 1.0),
+            ([(1, 2)], [(2, 1)], 0.0),
+            ([{"a", "b"}], [{"b", "a"}], 1.0),
+            ([{"a", "b"}], [{"a", "c"}], 0.0),
+            ([frozenset({"a", "b"})], [{"b", "a"}], 1.0),
+            ([(1, 2)], [{1, 2}], 0.0),
+            ([(1, 2)], ["(1, 2)"], 0.0),
+            ([(1, 2), {"a", "b"}], [{"b", "a"}, (1, 2)], 1.0),
+            ([(1, 2), "hello"], [(2, 1), "hello"], 0.5),
+        ],
+    )
+    def test_both_readers_agree(self, field, gt, pred, expected_score):
+        model = _holder(List[Any], field)
+        left, right = model(f=gt), model(f=pred)
+        assert left.compare_with(right)["overall_score"] == expected_score
+        assert left.compare(right) == expected_score
+
+    @pytest.mark.parametrize("seed", ["5", "24", "30"])
+    def test_equal_sets_score_one_under_any_hash_seed(self, seed):
+        script = (
+            "from typing import Any, List\n"
+            "from stickler import ComparableField, StructuredModel\n"
+            "class L(StructuredModel):\n"
+            "    f: List[Any] = ComparableField()\n"
+            "a, b = L(f=[{'a', 'b'}]), L(f=[{'b', 'a'}])\n"
+            "assert a.compare_with(b)['overall_score'] == 1.0\n"
+            "assert a.compare(b) == 1.0\n"
+        )
+        env = dict(os.environ, PYTHONHASHSEED=seed)
+        subprocess.run([sys.executable, "-c", script], env=env, check=True)
+
+    def test_explicit_comparator_is_not_overridden(self):
+        model = _holder(List[Any], ComparableField(comparator=LevenshteinComparator()))
+        left, right = model(f=[(1, 2)]), model(f=[(2, 1)])
+        assert left.compare_with(right)["overall_score"] > 0.0
+        assert left.compare(right) > 0.0
+
+    def test_mixed_tuple_and_plain_model_keeps_class_gate(self):
+        from pydantic import BaseModel
+
+        class PlainItem(BaseModel):
+            quantity: int
+            currency: str
+
+        model = _holder(List[Any], ComparableField())
+        gt = model(f=[(1, 2), PlainItem(quantity=2, currency="USD")])
+        pred = model(f=[(1, 2), PlainItem(quantity=9, currency="EUR")])
+        res = gt.compare_with(pred, include_confusion_matrix=True)
+        assert res["overall_score"] == 0.5
+        assert res["confusion_matrix"]["overall"]["tp"] == 1
+        assert res["confusion_matrix"]["overall"]["fd"] == 1
+        assert gt.compare(pred) == 0.5

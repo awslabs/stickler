@@ -12,7 +12,13 @@ Usage:
 
 from typing import List
 
-from stickler import ComparableField, LevenshteinComparator, StructuredModel
+import stickler
+from stickler import (
+    ComparableField,
+    LevenshteinComparator,
+    NumericComparator,
+    StructuredModel,
+)
 from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
     BulkStructuredModelEvaluator,
 )
@@ -35,7 +41,9 @@ class Invoice(StructuredModel):
         comparator=LevenshteinComparator(), threshold=0.7, weight=1.5
     )
 
-    amount: float = ComparableField(threshold=0.95, weight=2.0)
+    amount: float = ComparableField(
+        comparator=NumericComparator(relative_tolerance=0.01), threshold=0.95, weight=2.0
+    )
 
 
 class Product(StructuredModel):
@@ -45,7 +53,9 @@ class Product(StructuredModel):
         comparator=LevenshteinComparator(), threshold=0.8, weight=2.0
     )
 
-    price: float = ComparableField(threshold=0.95, weight=1.5)
+    price: float = ComparableField(
+        comparator=NumericComparator(relative_tolerance=0.01), threshold=0.95, weight=1.5
+    )
 
 
 class Order(StructuredModel):
@@ -80,11 +90,14 @@ def demo_individual_model_printing():
         f"Pred: {pred_invoice.invoice_id} | {pred_invoice.vendor} | ${pred_invoice.amount}"
     )
 
-    # Compare using compare_with method
-    result = gt_invoice.compare_with(pred_invoice, include_confusion_matrix=True)
+    result = stickler.evaluate(gt_invoice, pred_invoice)
 
+    print("\n🎯 Using print():")
+    print(result)
+
+    # print_confusion_matrix() reads the raw dictionary
     print("\n🎯 Using print_confusion_matrix():")
-    print_confusion_matrix(result, show_details=True)
+    print_confusion_matrix(result.raw, show_details=True)
 
 
 def demo_evaluator_printing():
@@ -241,8 +254,11 @@ def main():
     # Summary
     print("\n🎯 SUMMARY OF PRINT METHODS")
     print("=" * 50)
-    print("✅ print_confusion_matrix() - Universal pretty printer")
-    print("   • Works with: compare_with(), bulk results")
+    print("✅ print(result) - Verdict, failures and every field")
+    print("   • Works with: stickler.evaluate(), bulk results")
+
+    print("\n✅ print_confusion_matrix() - Bars, colors, filtering and sorting")
+    print("   • Works with: result.raw, compare_with(), bulk results")
     print("   • Features: Colors, bars, filtering, sorting")
     print(
         "   • Import: from stickler.structured_object_evaluator.utils.pretty_print import print_confusion_matrix"
@@ -267,8 +283,9 @@ def main():
     print(
         "   from stickler.structured_object_evaluator.utils.pretty_print import print_confusion_matrix"
     )
-    print("   result = model1.compare_with(model2, include_confusion_matrix=True)")
-    print("   print_confusion_matrix(result)")
+    print("   result = stickler.evaluate(model1, model2)")
+    print("   print(result)")
+    print("   print_confusion_matrix(result.raw)")
 
     print("\n   # For bulk evaluator:")
     print("   bulk_evaluator.pretty_print_metrics()  # Built-in method")

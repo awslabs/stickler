@@ -59,6 +59,7 @@ See https://github.com/awslabs/stickler/issues/318 and
 https://github.com/awslabs/stickler/issues/321
 """
 
+import itertools
 import warnings
 from typing import Annotated, Any, Dict, List, Optional, Union
 
@@ -1290,23 +1291,11 @@ class TestTheExportedConfigurationMatchesTheEngine:
         assert result["field_scores"]["kid"] == pytest.approx(1.0)
         assert result["confusion_matrix"]["overall"]["tp"] == 1
 
-    def test_a_deferred_annotation_is_the_one_shape_the_schema_cannot_report(self):
-        """The limitation, pinned so it cannot widen or vanish unnoticed.
+    def test_a_deferred_annotation_exports_what_the_engine_scores_with(self):
+        """The export reads the comparator after the forward reference resolves.
 
-        The definition-time pass is what keeps `to_json_schema()` honest, and it
-        runs once, while the class is being built. A forward reference is not
-        resolved yet at that point, so the field's metadata is never amended and
-        the exported schema keeps the scalar default even though the engine scores
-        with ANLS*.
-
-        `dev` behaves identically for a deferred MAPPING annotation, so this is
-        the pre-existing cost of substituting at definition time rather than
-        something this change introduced; what changed is that all four
-        object-grade shapes now share it instead of three of them being wrong in
-        the resolved case too. Re-running the pass after `model_rebuild()` is the
-        fix, and it needs pydantic's private `_parent_namespace_depth` to be
-        compensated for the extra stack frame or local forward references stop
-        resolving at all. Tracked separately rather than smuggled in here.
+        The definition-time pass cannot amend such a field: its type is not
+        known while the class is being built.
         """
 
         class Doc(StructuredModel):
@@ -1319,7 +1308,7 @@ class TestTheExportedConfigurationMatchesTheEngine:
         engine = Doc._get_comparison_info("kid")
         prop = Doc.to_json_schema()["properties"]["kid"]
         assert type(engine.comparator).__name__ == "ANLSStarComparator"
-        assert prop["x-aws-stickler-comparator"] == "LevenshteinComparator"
+        assert prop["x-aws-stickler-comparator"] == "ANLSStarComparator"
 
 
 class TestTheFieldConfigurationIsLookedUpOnce:
@@ -1578,31 +1567,18 @@ class TestAModelAgainstSomethingElseIsAMismatch:
         ) == pytest.approx(1.0)
 
 
-class TestTheRuleIsNotYetEnforcedForStructuredModels:
-    """The documented gap, pinned so the docs cannot quietly become wrong.
+class TestTheRuleHoldsForStructuredModels:
+    """Two `StructuredModel`s of different classes are a false discovery too.
 
-    The rule is that two objects of different classes are a false discovery,
-    whatever their attributes say. It is stated in
-    `docs/docs/Advanced/classification-logic.md` under "Objects of different
-    classes", and this release enforces it for a plain `BaseModel` and for the
-    elements of a list of them.
-
-    It is NOT enforced for two `StructuredModel` classes: `CASE 3` requires only
-    that BOTH sides be a `StructuredModel` and then recurses field by field, so
-    the class gate is never consulted. That is the pre-existing behaviour on `dev`
-    rather than a deliberate exception, and closing it touches `CASE 3` and the
-    `List[StructuredModel]` Hungarian pairing, so it is its own change.
-
-    This test asserts the CURRENT behaviour, not the desired behaviour. When the
-    rule is extended it will fail, which is the point: the failure is the reminder
-    to update the two doc sections that describe the gap in the same commit.
+    See "Objects of different classes" in
+    `docs/docs/Advanced/classification-logic.md`.
     """
 
     class PetSM(StructuredModel):
         name: Optional[str] = ComparableField(default=None)
 
     class CatSM(PetSM):
-        """A SUBCLASS, which is the only way the gap is reachable on a declared field.
+        """A SUBCLASS, the only other class a declared field accepts.
 
         Pydantic refuses a sibling class outright -- `Optional[PetSM]` will not
         accept a `DogSM` at construction -- so a declared annotation can only reach
@@ -1620,45 +1596,103 @@ class TestTheRuleIsNotYetEnforcedForStructuredModels:
 
         return Doc
 
-    def test_the_plain_half_of_the_rule_is_enforced(self):
-        """The half this release delivers, stated beside the half it does not."""
+    @pytest.mark.parametrize("gt_first", [True, False], ids=["base", "subclass"])
+    def test_a_subclass_and_its_base_do_not_match(self, gt_first):
+        Doc = self._holder()
+        gt, pred = self.PetSM(name="rex"), self.CatSM(name="rex")
+        if not gt_first:
+            gt, pred = pred, gt
+        with pytest.warns(UserWarning, match="Different classes are scored"):
+            result = Doc(pet=gt).compare_with(
+                Doc(pet=pred),
+                include_confusion_matrix=True,
+                document_non_matches=True,
+                document_field_comparisons=True,
+            )
+        node = result["confusion_matrix"]["fields"]["pet"]
+        assert result["field_scores"]["pet"] == 0.0
+        assert node["overall"]["fd"] == node["aggregate"]["fd"] == 1
+        assert node["overall"]["tp"] == node["aggregate"]["tp"] == 0
+        # One row for the object, not one per field.
+        assert [
+            (r["field_path"], r["details"]["reason"]) for r in result["non_matches"]
+        ] == [("pet", "not comparable")]
+        assert [
+            (r["expected_key"], r["match"]) for r in result["field_comparisons"]
+        ] == [("pet", False)]
+        assert Doc(pet=gt).compare(Doc(pet=pred)) == 0.0
 
-        class PetPlain(BaseModel):
-            name: Optional[str] = None
+    @pytest.mark.parametrize("threshold", [0.0, 0.7])
+    def test_a_list_element_does_not_match_at_any_threshold(self, threshold):
+        class Dog(StructuredModel):
+            name: Optional[str] = ComparableField(default=None)
+            match_threshold = threshold
 
-        class CatPlain(PetPlain):
-            name: Optional[str] = None
+        class Puppy(Dog):
+            pass
+
+        class Kennel(StructuredModel):
+            dogs: List[Dog] = ComparableField()
+
+        gt = Kennel(dogs=[Dog(name="rex"), Dog(name="fido")])
+        pred = Kennel(dogs=[Dog(name="rex"), Puppy(name="fido")])
+        result = gt.compare_with(
+            pred,
+            include_confusion_matrix=True,
+            document_non_matches=True,
+            document_field_comparisons=True,
+        )
+        node = result["confusion_matrix"]["fields"]["dogs"]["overall"]
+        assert (node["tp"], node["fd"], node["fn"], node["fa"]) == (1, 1, 0, 0)
+        assert result["field_scores"]["dogs"] == gt.compare(pred) == 0.5
+        assert [(r["field_path"], r["reason"]) for r in result["non_matches"]] == [
+            ("dogs[1]", "not comparable")
+        ]
+        items = gt.compare_with(pred, evaluator_format=True)["fields"]["dogs"]["items"]
+        assert [item["overall"]["precision"] for item in items] == [1.0, 0.0]
+
+    @pytest.mark.parametrize("pred", [{"name": "rex"}, "rex", 3, None])
+    def test_a_non_list_against_a_model_list_has_no_items(self, pred):
+        """There are no pairs, so the evaluator format lists none."""
+
+        class Dog(StructuredModel):
+            name: str = ComparableField()
 
         class Doc(StructuredModel):
-            pet: Optional[PetPlain] = ComparableField(default=None)
+            value: Any = None
 
-        result = Doc(pet=PetPlain(name="rex")).compare_with(
-            Doc(pet=CatPlain(name="rex")), include_confusion_matrix=True
+        result = Doc(value=[Dog(name="rex")]).compare_with(
+            Doc(value=pred), evaluator_format=True
         )
-        assert result["field_scores"]["pet"] == pytest.approx(0.0)
-        assert result["confusion_matrix"]["overall"]["fd"] == 1
+        assert result["fields"]["value"]["items"] == []
 
-    def test_two_structured_model_classes_are_still_scored_field_by_field(self):
-        """Currently a true positive. The docs say so; this holds them to it.
+    def test_each_list_pair_is_held_to_its_own_class_threshold(self):
+        """The first element's class does not set the bar for the others."""
 
-        The same `Pet` / `Cat` pair that is `0.0` with `fd=1` when both are plain
-        models. Asserting `tp=1` here is deliberately asserting the WRONG answer,
-        because an undisclosed gap is worse than a disclosed one.
-        """
-        Doc = self._holder()
-        result = Doc(pet=self.PetSM(name="rex")).compare_with(
-            Doc(pet=self.CatSM(name="rex")), include_confusion_matrix=True
-        )
-        assert result["field_scores"]["pet"] == pytest.approx(1.0)
-        assert result["confusion_matrix"]["overall"]["tp"] == 1
-        assert result["confusion_matrix"]["overall"]["fd"] == 0
+        class Strict(StructuredModel):
+            name: str = ComparableField()
+            match_threshold = 0.9
+
+        class Loose(StructuredModel):
+            name: str = ComparableField()
+            match_threshold = 0.5
+
+        class Doc(StructuredModel):
+            items: List[Union[Strict, Loose]] = ComparableField()
+
+        gt = [Strict(name="abcd"), Loose(name="abcd")]
+        pred = [Strict(name="abcx"), Loose(name="abcx")]
+        for order in (slice(None), slice(None, None, -1)):
+            node = Doc(items=gt[order]).compare_with(
+                Doc(items=pred), include_confusion_matrix=True
+            )["confusion_matrix"]["fields"]["items"]["overall"]
+            assert (node["tp"], node["fd"]) == (1, 1)
 
     def test_a_sibling_class_cannot_even_be_constructed(self):
-        """Why the fixture above uses a subclass, measured rather than asserted.
+        """Why the fixture above uses a subclass.
 
-        This bounds the gap: on a field that names its model type, only subtyping
-        can produce a heterogeneous pair, because pydantic rejects anything else
-        before stickler sees it. The unbounded version needs `Any` or a union.
+        On a field that names its model type, only subtyping can produce a
+        heterogeneous pair. Anything wider needs `Any` or a union.
         """
 
         class DogSM(StructuredModel):
@@ -1668,29 +1702,6 @@ class TestTheRuleIsNotYetEnforcedForStructuredModels:
         with pytest.raises(Exception, match="PetSM"):
             Doc(pet=DogSM(name="rex"))
 
-    def test_both_doc_sections_disclose_the_gap(self):
-        """A gap the docs stop mentioning is a gap that reads as endorsed.
-
-        Wrap-aware: the pages are read with whitespace collapsed, so the sentence
-        is found whether or not a reflow moved it across a line break.
-        """
-        from pathlib import Path
-
-        root = Path(__file__).resolve().parents[2]
-        disclosure = "older behaviour rather than a deliberate exception"
-        pages = (
-            root / "docs" / "docs" / "Advanced" / "classification-logic.md",
-            root / "docs" / "docs" / "Guides" / "Comparators" / "README.md",
-        )
-        for page in pages:
-            assert page.exists(), page
-            text = " ".join(page.read_text().split())
-            assert disclosure in text, (
-                f"{page.name} no longer discloses that the different-class rule is "
-                f"unenforced for two StructuredModel classes, which the test above "
-                f"measures as still true. Remove both together or neither."
-            )
-
 
 class TestTheElementGateJudgesAPairNotAList:
     """An element's verdict must not depend on what ELSE the list holds.
@@ -1698,27 +1709,18 @@ class TestTheElementGateJudgesAPairNotAList:
     `_ClassGatedComparator` wraps the whole list's comparator as soon as one
     element anywhere in either list is a plain model. Wrapping is a property of
     the LIST; which pairs the wrapper then judges has to be a property of the
-    PAIR. Conflating the two applied both rules to every cell of the cost matrix,
-    and two kinds of pair were caught as collateral -- each one a pair with a
-    plain model on NEITHER side:
+    PAIR. Conflating the two zeroed dict elements that score 1.0 on their own.
 
-        f: Optional[List[Any]]                    dev    list-wide    now
-        [{'a':1},{'b':2},{'c':3}]                 1.0    1.0          1.0
-        [{'a':1},{'b':2},{'c':3}, Plain('p')]     1.0    0.0          0.75
-        ['x','y','z', Plain('p')]                 1.0    0.75         0.75
-        [NoteSM]        vs [Note2SM]              1.0    1.0          1.0
-        [Plain, NoteSM] vs [Plain, Note2SM]       1.0    0.0          0.5
-          same, comparator declared on `f`        1.0    0.5          1.0
+        f: Optional[List[Any]]
+        [{'a':1},{'b':2},{'c':3}]                 1.0
+        [{'a':1},{'b':2},{'c':3}, Plain('p')]     0.75
+        ['x','y','z', Plain('p')]                 0.75
+        [NoteA]        vs [NoteB]                 0.0
+        [Plain, NoteA] vs [Plain, NoteA]          0.5
+          same, comparator declared on `f`        1.0
 
-    The string row is the shape the refusal is FOR: one element out of four cannot
-    be scored, and the field loses a quarter. The dict row zeroed three elements
-    that score 1.0 on their own, in the same list, on `dev`, and here the moment
-    the plain model is removed. Both `[Plain, NoteSM]` rows enforced the
-    cross-class rule that #327 is deliberately holding open (bare: fd=2 under the
-    list-wide gate), so the answer depended on whether an unrelated plain model
-    shared the list. The bare row's 0.5 now is the refused `Plain` pair
-    (`[Plain]` vs `[Plain]` scores 0.0 bare), not that rule, which is why
-    `test_two_structured_model_classes_keep_the_declared_gap` uses `Declared`.
+    The bare `Plain` pair is refused: no annotation gave the field a comparator
+    that can score a model.
     """
 
     class Plain(BaseModel):
@@ -1785,50 +1787,26 @@ class TestTheElementGateJudgesAPairNotAList:
             self._score(self._bare(), (*self.DICTS, self.Plain(sku="p")))
         assert not [w for w in caught if "holds a mapping" in str(w.message)]
 
-    def test_two_structured_model_classes_keep_the_declared_gap(self):
-        """#327's answer must not arrive by accident, in only some lists.
-
-        Both rows hold the same `NoteA`/`NoteB` pair. If they ever disagree again,
-        the cross-class rule is being applied to `StructuredModel`s in one list
-        shape and not another, which is neither the shipped scope nor #327's.
-        """
+    def test_two_structured_model_classes_mismatch_whatever_else_the_list_holds(self):
         Declared = self._declared()
-        alone = Declared(f=[self.NoteA(sku="a")]).compare_with(
-            Declared(f=[self.NoteB(sku="a")])
-        )["field_scores"]["f"]
-        beside_a_plain_model = Declared(
-            f=[self.Plain(sku="p"), self.NoteA(sku="a")]
-        ).compare_with(Declared(f=[self.Plain(sku="p"), self.NoteB(sku="a")]))[
-            "field_scores"
-        ]["f"]
-        assert alone == pytest.approx(1.0)
-        assert beside_a_plain_model == pytest.approx(alone)
+        for beside in ([], [self.Plain(sku="p")], ["s"]):
+            result = Declared(f=[*beside, self.NoteA(sku="a")]).compare_with(
+                Declared(f=[*beside, self.NoteB(sku="a")]),
+                include_confusion_matrix=True,
+            )
+            node = result["confusion_matrix"]["fields"]["f"]["overall"]
+            assert (node["tp"], node["fd"]) == (len(beside), 1)
+            assert result["field_scores"]["f"] == len(beside) / (len(beside) + 1)
 
     def test_the_bare_row_loses_the_refused_plain_pair(self):
-        """Pins the bare `[Plain, NoteSM]` row of the table above (#338).
-
-        The row drifted from behaviour once because nothing asserted it. The bare
-        0.5 is the refused `Plain` pair: `[Plain]` alone scores 0.0, and the
-        cross-class `NoteA`/`NoteB` pair still scores as a match (tp=1).
-        """
-        Bare = self._bare()
-        assert self._score(Bare, (self.Plain(sku="p"),)) == pytest.approx(0.0)
-        result = Bare(f=[self.Plain(sku="p"), self.NoteA(sku="a")]).compare_with(
-            Bare(f=[self.Plain(sku="p"), self.NoteB(sku="a")]),
-            include_confusion_matrix=True,
-        )
-        node = result["confusion_matrix"]["fields"]["f"]["overall"]
-        assert result["field_scores"]["f"] == pytest.approx(0.5)
-        assert (node["tp"], node["fd"]) == (1, 1)
+        """Pins both `[Plain, NoteA]` rows of the table above (#338)."""
+        items = (self.Plain(sku="p"), self.NoteA(sku="a"))
+        assert self._score(self._bare(), items[:1]) == pytest.approx(0.0)
+        assert self._score(self._bare(), items) == pytest.approx(0.5)
+        assert self._score(self._declared(), items) == pytest.approx(1.0)
 
     def test_a_plain_model_against_a_structured_model_is_still_a_mismatch(self):
-        """The pair `and` would have waved through, which is why the rule reads `or`.
-
-        Narrowing the gate to pairs with a plain model on BOTH sides is the
-        tempting reading and it silently un-fixes a documented mismatch: CASE 5
-        cannot dispatch this pair, because CASE 3 needs both sides to be a
-        `StructuredModel`, so waving it through scores it as one object.
-        """
+        """A plain model and a `StructuredModel` are never one class."""
         Declared = self._declared()
         result = Declared(f=[self.Plain(sku="a")]).compare_with(
             Declared(f=[self.NoteA(sku="a")]), include_confusion_matrix=True
@@ -1836,6 +1814,100 @@ class TestTheElementGateJudgesAPairNotAList:
         node = result["confusion_matrix"]["fields"]["f"]["overall"]
         assert result["field_scores"]["f"] == pytest.approx(0.0)
         assert (node["tp"], node["fd"]) == (0, 1)
+
+
+class TestAListMixingPlainAndStructuredModels:
+    """Every order of the elements, on either side, scores the same (#351).
+
+    A `StructuredModel` pair scores as in a `List[StructuredModel]`, a plain
+    pair through the field's comparator, and any other pair is a mismatch.
+    """
+
+    class Plain(BaseModel):
+        sku: Optional[str] = None
+
+    class Note(StructuredModel):
+        sku: Optional[str] = ComparableField(default=None)
+
+    class Doc(StructuredModel):
+        f: Optional[List[Any]] = ComparableField(
+            default=None, comparator=ANLSStarComparator()
+        )
+
+    class AnyDoc(StructuredModel):
+        f: Any = ComparableField(default=None, comparator=ANLSStarComparator())
+
+    class Bare(StructuredModel):
+        f: Optional[List[Any]] = ComparableField(default=None)
+
+    @pytest.mark.parametrize(
+        "model, score, counts, aggregate",
+        [
+            ("Doc", 1.0, (3, 0), (3, 0)),
+            ("AnyDoc", 1.0, (3, 0), (3, 0)),
+            # Nothing gave the field a comparator that can score a plain model.
+            ("Bare", 2 / 3, (2, 1), (2, 0)),
+        ],
+    )
+    def test_every_order_gives_one_answer(self, model, score, counts, aggregate):
+        Doc = getattr(self, model)
+        items = [self.Plain(sku="rex"), self.Note(sku="a"), self.Note(sku="b")]
+        orders = [list(order) for order in itertools.permutations(items)]
+        for gt, pred in itertools.product(orders, orders):
+            result = Doc(f=gt).compare_with(Doc(f=pred), include_confusion_matrix=True)
+            node = result["confusion_matrix"]["fields"]["f"]
+            assert result["field_scores"]["f"] == pytest.approx(score)
+            assert Doc(f=gt).compare(Doc(f=pred)) == pytest.approx(score)
+            overall = node["overall"]
+            assert (overall["tp"], overall["fd"]) == counts
+            assert (node["aggregate"]["tp"], node["aggregate"]["fd"]) == aggregate
+
+    @pytest.mark.parametrize("model", ["Doc", "AnyDoc", "Bare"])
+    def test_a_plain_prediction_for_a_structured_one_is_a_mismatch(self, model):
+        Doc = getattr(self, model)
+        gt = Doc(f=[self.Note(sku="a"), self.Note(sku="b")])
+        pred = Doc(f=[self.Plain(sku="b"), self.Note(sku="a")])
+        result = gt.compare_with(
+            pred, include_confusion_matrix=True, document_non_matches=True
+        )
+        node = result["confusion_matrix"]["fields"]["f"]["overall"]
+        assert (node["tp"], node["fd"]) == (1, 1)
+        assert result["field_scores"]["f"] == gt.compare(pred) == 0.5
+        assert [r["reason"] for r in result["non_matches"]] == ["not comparable"]
+
+    @pytest.mark.parametrize("plain_first", [True, False])
+    def test_a_structured_pair_scores_as_in_its_own_list(self, plain_first):
+        def score(*beside, text):
+            items = [self.Note(sku=text), *beside]
+            return self.Doc(f=items[::-1] if plain_first else items)
+
+        alone = score(text="abcd").compare_with(score(text="abcx"))
+        assert alone["field_scores"]["f"] == 0.75
+        plain = self.Plain(sku="p")
+        mixed = score(plain, text="abcd").compare_with(
+            score(plain, text="abcx"), include_confusion_matrix=True
+        )
+        assert mixed["field_scores"]["f"] == (0.75 + 1.0) / 2
+        assert set(mixed["confusion_matrix"]["fields"]["f"]["fields"]) == {"sku"}
+
+    def test_a_nested_mixed_list_keeps_its_plain_pairs_in_aggregate(self):
+        Doc = self.Doc
+
+        class Top(StructuredModel):
+            rows: List[Doc] = ComparableField()
+
+        def top():
+            row = [self.Note(sku="a"), self.Plain(sku="b")]
+            return Top(rows=[Doc(f=list(row)), Doc(f=list(row))])
+
+        matrix = top().compare_with(top(), include_confusion_matrix=True)[
+            "confusion_matrix"
+        ]
+        assert matrix["aggregate"]["tp"] == 4
+
+    def test_compare_with_names_both_classes_for_a_plain_model(self):
+        with pytest.raises(TypeError, match=r"Note\.compare_with.*Plain"):
+            self.Note(sku="a").compare_with(self.Plain(sku="a"))
 
 
 class TestTheGateDoesNotWarnAboutDiscardedPairs:

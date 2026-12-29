@@ -60,18 +60,6 @@ class NullHelper:
         return None
 
     @staticmethod
-    def is_truly_null(val: Any) -> bool:
-        """Check if a value is truly null (None).
-
-        Args:
-            val: Value to check
-
-        Returns:
-            True if the value is None, False otherwise
-        """
-        return val is None
-
-    @staticmethod
     def is_nan(val: Any) -> bool:
         """Check if a value is a float NaN.
 

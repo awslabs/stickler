@@ -4,14 +4,23 @@ This module provides utilities for converting JSON field configurations to
 Pydantic Field instances with ComparableField functionality.
 """
 
-import sys
 from collections.abc import Mapping
-from typing import Any, Dict, List, Optional, Tuple, Type, get_args, get_origin
+from typing import (
+    Any,
+    Dict,
+    FrozenSet,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Type,
+    get_args,
+    get_origin,
+)
 
-from pydantic import Field
+from pydantic import Field, PydanticSchemaGenerationError, TypeAdapter, ValidationError
 
 from stickler.utils.deprecation import warn_once
-from stickler.utils.optional_annotation import is_union, unwrap_optional
 
 from .comparable_field import (
     ComparableField,
@@ -20,6 +29,7 @@ from .comparable_field import (
 )
 from .comparator_registry import create_comparator, normalize_comparator_config
 from .configuration_helper import ConfigurationHelper
+from .optional_annotation import is_union, unwrap_optional
 from .threshold_rule import (
     CONFIG,
     ComparatorSource,
@@ -27,10 +37,8 @@ from .threshold_rule import (
     _of_model,
     is_threshold_error,
     is_valid_threshold,
+    stacklevel_outside,
     threshold_error,
-)
-from .threshold_rule import (
-    STICKLER_DIR as _STICKLER_DIR,
 )
 from .type_resolver import resolve_type_string
 
@@ -62,6 +70,7 @@ ACCEPTED_FIELD_CONFIG_KEYS = frozenset(
         "threshold",
         "weight",
         "clip_under_threshold",
+        "required_match",
         "default",
         "required",
         "description",
@@ -85,15 +94,21 @@ ACCEPTED_FIELD_CONFIG_KEYS = frozenset(
 _UNKNOWN_KEY_STACKLEVEL = 7
 
 
-def _tuple_default(value: Any, annotation: Any) -> Any:
-    """A JSON list as the tuples ``annotation`` names, at every level.
+_TUPLE_OR_SET_TYPES = (tuple, Tuple, set, Set, frozenset, FrozenSet)
 
-    Descends lists and ``Optional[...]``, so a tuple inside ``List[...]`` or
-    ``Optional[List[...]]`` is rebuilt too. A multi-arm union is left alone:
-    ``Union[List[int], Tuple[int, int]]`` would otherwise turn a ``List[int]``
-    default into a tuple. A value with no tuple to rebuild is returned as the
-    same object.
-    """
+
+def _has_tuple_or_set(annotation: Any) -> bool:
+    """Whether ``annotation`` names a tuple or set anywhere in its type tree."""
+    origin = get_origin(annotation)
+    if annotation in _TUPLE_OR_SET_TYPES or origin in _TUPLE_OR_SET_TYPES:
+        return True
+    return any(
+        _has_tuple_or_set(arg) for arg in get_args(annotation) if arg is not Ellipsis
+    )
+
+
+def _tuple_default(value: Any, annotation: Any) -> Any:
+    """Fallback walker for tuple defaults that fail strict TypeAdapter validation."""
     if not isinstance(value, list):
         return value
     annotation, _ = unwrap_optional(annotation)
@@ -112,6 +127,61 @@ def _tuple_default(value: Any, annotation: Any) -> Any:
     elif len(args) != len(value):
         return tuple(value)
     return tuple(_tuple_default(item, arg) for item, arg in zip(value, args))
+
+
+def _contains_bytes(obj: Any) -> bool:
+    """Whether ``obj`` contains a ``bytes`` or ``bytearray`` at any depth."""
+    if isinstance(obj, (bytes, bytearray)):
+        return True
+    if isinstance(obj, dict):
+        return any(
+            _contains_bytes(k) or _contains_bytes(v) for k, v in obj.items()
+        )
+    if isinstance(obj, (list, tuple, set, frozenset)):
+        return any(_contains_bytes(item) for item in obj)
+    return False
+
+
+def _collapsed_mapping_keys(raw: Any, coerced: Any) -> bool:
+    """Whether coercion merged distinct keys in any nested mapping."""
+    if isinstance(raw, dict) and isinstance(coerced, dict):
+        if len(coerced) < len(raw):
+            return True
+        return any(
+            _collapsed_mapping_keys(rv, cv)
+            for rv, cv in zip(raw.values(), coerced.values())
+        )
+    if (
+        isinstance(raw, (list, tuple))
+        and isinstance(coerced, (list, tuple))
+        and len(raw) == len(coerced)
+    ):
+        return any(_collapsed_mapping_keys(ri, ci) for ri, ci in zip(raw, coerced))
+    return False
+
+
+def _coerce_default(value: Any, annotation: Any) -> Any:
+    """Validate a config default against its resolved field type when it names a tuple or set (#714).
+
+    JSON has no tuple or set, so container defaults arrive as lists and stay
+    that way because pydantic does not validate a field's default. Running
+    ``TypeAdapter(annotation).validate_python(value)`` rebuilds tuples and sets
+    at any nesting depth (``Tuple``, ``Set``, ``FrozenSet``, ``List``, ``Dict``,
+    ``Optional``, multi-arm ``Union``) while leaving all other annotations'
+    defaults untouched and falling back to ``_tuple_default`` on validation
+    failure, collapsed mapping keys, or newly introduced ``bytes`` values.
+    """
+    if value is None or value is ... or not _has_tuple_or_set(annotation):
+        return value
+    try:
+        coerced = TypeAdapter(annotation).validate_python(value)
+    except (ValidationError, PydanticSchemaGenerationError):
+        return _tuple_default(value, annotation)
+    if _collapsed_mapping_keys(value, coerced) or (
+        _contains_bytes(coerced) and not _contains_bytes(value)
+    ):
+        return _tuple_default(value, annotation)
+    return coerced
 
 
 def _infer_spec(
@@ -209,27 +279,6 @@ def _nested_infer_flag(
             f"'{field_name}', got: {declared!r}"
         )
     return declared
-
-
-def _stacklevel_outside_stickler(*, through_warn_once: bool = False) -> int:
-    """The ``stacklevel`` that attributes a warning to the first caller outside stickler.
-
-    A fixed count is right for one depth only. A nested model is built by
-    re-entering the factory, so each level of nesting adds frames, and a
-    constant tuned for the root attributed a warning two levels down to
-    library code. Python's default filter shows a message once per text and
-    line, so every model then shared one library line and one warning.
-
-    Call it from the function that calls ``warnings.warn``. Pass
-    ``through_warn_once`` when that call goes through ``warn_once``, which adds
-    its own frame.
-    """
-    frame = sys._getframe(1)
-    level = 1
-    while frame is not None and frame.f_code.co_filename.startswith(_STICKLER_DIR):
-        frame = frame.f_back
-        level += 1
-    return level + 1 if through_warn_once else level
 
 
 def _nested_model_comparator_threshold(
@@ -452,7 +501,6 @@ class FieldConverter:
         not the question's answer type.
         """
         from stickler.decisions.primitives import _decision_field, spec_from_question
-        from stickler.utils.optional_annotation import unwrap_optional
 
         question = field_config["decision"]
         if not isinstance(question, Mapping) or "type" not in question:
@@ -506,6 +554,8 @@ class FieldConverter:
         }
         if field_config.get("description"):
             kwargs["description"] = field_config["description"]
+        if "required_match" in field_config:
+            kwargs["required_match"] = field_config["required_match"]
         try:
             field = _decision_field(
                 spec,
@@ -743,12 +793,11 @@ class FieldConverter:
         # broken model.
         if default is None:
             field_type = Optional[field_type]
-        # JSON has no tuple, so a tuple default arrives as a list. pydantic
-        # does not validate a default, so it stayed a list and scored 0.0
-        # against the equal tuple the original model scored 1.0 (#636). A
-        # tuple inside a list default arrives the same way (#695).
-        else:
-            default = _tuple_default(default, field_type)
+        # JSON has no tuple or set, so container defaults arrive as lists.
+        # pydantic does not validate a default, so they stayed lists and scored
+        # 0.0 against the equal value the original model scored 1.0 (#636, #695, #714).
+        elif default is not ...:
+            default = _coerce_default(default, field_type)
 
         # Create ComparableField
         comparable_field = ComparableField(
@@ -757,6 +806,7 @@ class FieldConverter:
             weight=weight,
             default=default,
             clip_under_threshold=clip_under_threshold,
+            required_match=field_config.get("required_match", False),
             alias=alias,
             description=description,
             examples=examples,
@@ -850,10 +900,8 @@ class FieldConverter:
             field_type = NestedModelClass
         elif type_string == "list_structured_model":
             field_type = List[NestedModelClass]
-        elif type_string == "optional_structured_model":
+        else:  # optional_structured_model
             field_type = Optional[NestedModelClass]
-        else:
-            raise ValueError(f"Unknown structured model type: {type_string}")
 
         # Extract Pydantic field parameters
         default = field_config.get("default", ...)
@@ -962,7 +1010,7 @@ class FieldConverter:
                     else None,
                 ),
                 category=UserWarning,
-                stacklevel=_stacklevel_outside_stickler(through_warn_once=True),
+                stacklevel=stacklevel_outside(through_warn_once=True),
             )
 
         # Unused for scoring; ComparableField requires one. Carries an adopted
@@ -993,6 +1041,7 @@ class FieldConverter:
             weight=weight,
             default=default,
             clip_under_threshold=clip_under_threshold,
+            required_match=field_config.get("required_match", False),
             alias=alias,
             description=description,
             examples=examples,
@@ -1175,7 +1224,7 @@ class FieldConverter:
                 )
 
         # Validate boolean parameters
-        boolean_params = ["required", "clip_under_threshold"]
+        boolean_params = ["required", "clip_under_threshold", "required_match"]
         for param in boolean_params:
             if param in field_config:
                 value = field_config[param]
