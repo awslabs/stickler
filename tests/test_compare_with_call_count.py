@@ -2,6 +2,8 @@
 
 from unittest.mock import patch
 
+import pytest
+
 from stickler import ComparableField, StructuredModel
 from stickler.comparators.levenshtein import LevenshteinComparator
 
@@ -199,3 +201,60 @@ def test_list_field_comparisons_reasonable_calls():
         assert mock_compare.call_count >= 1, (
             f"Comparator called {mock_compare.call_count} times, should be >= 1"
         )
+
+
+def _nested(depth, inner_base=StructuredModel):
+    """A builder for a model holding one string ``depth`` levels down.
+
+    Every model but the outermost derives from ``inner_base``.
+    """
+
+    class Leaf(inner_base):
+        value: str = ComparableField(threshold=0.7)
+
+    model = Leaf
+    for level in range(1, depth + 1):
+
+        class Level(StructuredModel if level == depth else inner_base):
+            child: model
+
+        model = Level
+
+    def build(value):
+        data = {"value": value}
+        for _ in range(depth):
+            data = {"child": data}
+        return model(**data)
+
+    return build
+
+
+@pytest.mark.parametrize("depth", [2, 4, 8])
+@pytest.mark.parametrize("method", ["compare", "compare_with"])
+def test_nesting_depth_does_not_multiply_calls(depth, method):
+    """A leaf is scored twice however deep it is, not once per path to it."""
+    build = _nested(depth)
+
+    with patch.object(
+        LevenshteinComparator, "compare", wraps=LevenshteinComparator().compare
+    ) as mock_compare:
+        getattr(build("kitten"), method)(build("sitting"))
+
+    assert mock_compare.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "method, override",
+    [
+        ("compare_with", lambda self, other, **kwargs: {"overall_score": 0.9}),
+        ("compare_field_raw", lambda self, field_name, other_value: 0.9),
+        ("compare", lambda self, other: 0.9),
+    ],
+)
+def test_overridden_scoring_on_a_nested_model_is_still_called(method, override):
+    """A subclass that scores itself differently is asked, not bypassed."""
+    base = type("Custom", (StructuredModel,), {method: override})
+    build = _nested(2, base)
+    result = build("same").compare_with(build("same"))
+
+    assert result["field_scores"]["child"] == 0.9

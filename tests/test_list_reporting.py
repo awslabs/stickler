@@ -504,7 +504,7 @@ def test_accepted_structured_child_reports_share_field_threshold_tolerance():
     (row,) = result["field_comparisons"]
     assert row["match"] is True
     assert row["score"] == 0.7 - 1e-12
-    assert row["reason"] == f"within threshold tolerance ({row['score']:.12g} vs 0.7)"
+    assert row["reason"] == "within threshold tolerance (0.699999999999 vs 0.7)"
 
 
 def test_structured_child_custom_compare_with_override_is_preserved():

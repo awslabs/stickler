@@ -21,6 +21,12 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
 - `model_factory.py`, `field_converter.py`, `type_resolver.py` — building models
   from Stickler's compact JSON config.
 - `configuration_helper.py` — configuration helpers for comparison and ingestion.
+  An unset `clip_under_threshold` on a list of models is resolved when the
+  field is read (`model_list_clip`), not stored on the class. That covers a
+  forward reference once pydantic has resolved it, and `List[Union[A, B]]`,
+  `Sequence[A]`, `List[Optional[A]]` and `List[Annotated[A, ...]]`.
+  `explain()`, `to_json_schema()`, `to_stickler_config()` and the list scorer
+  all ask that function.
 - `json_schema_importer.py`, `json_schema_field_converter.py` — two-stage JSON
   Schema import. The maintained `json-schema-to-pydantic` library resolves
   standard schema types, references, combiners, and constraints;
@@ -28,7 +34,15 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   adapts nested models to `StructuredModel`. Evaluation annotations stay
   permissive so malformed predictions reach the comparator instead of raising
   during model construction. The converter retains the public compatibility
-  entry point and the inverse field-export helpers.
+  entry point and the inverse field-export helpers. A field type those helpers
+  cannot map is written as a string, with a `UserWarning` naming the model,
+  field and type when a string field rejects some of its values
+  (`string_accepts_every_value`).
+- `scoreable_number.py`: the validator that keeps a non-numeric string in a
+  numeric field of a schema- or config-built class, so `"N/A"` is scored rather
+  than rejected, and the serializer that dumps it as a string.
+  `FieldInfo.annotation` stays `float` or `int`, or `Optional` of one; the
+  serializer sits in `FieldInfo.metadata`.
 - `optional_annotation.py` — the single source for destructuring a type
   annotation: union arms in every spelling (`Optional[T]`, `Union[T, None]`,
   `T | None`) and `Annotated` unwrapping. Ask through it rather than rebuilding
@@ -60,15 +74,26 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   holds models is read from its first present element
   (`NullHelper.first_present`), not from `[0]` of the raw list (#386, #322). The rule is in
   `docs/docs/Advanced/classification-logic.md`, "`None` elements in a list".
-  A new pair-level warning must stay silent while `deferring_pair_warnings()` is true.
+  Two elements that can never match, such as models of different classes, are
+  named by `is_refused_pair` (`hungarian_helper.py`): the matcher scores them 0.0
+  and every reader counts one FD, whatever the threshold. A list holding plain
+  models beside `StructuredModel`s (`mixes_model_kinds`) goes to
+  `structured_list_comparator.py` in any element order.
+  A new pair-level warning must go through `warn_if_kept()`
+  (`stickler/utils/pair_warnings.py`), so the matcher emits it only for a pair it
+  keeps.
 - `field_comparison_collector.py` / `field_comparison_helper.py` — produce the
   `field_comparisons` rows (each carries a GT-side `expected_key` and a
-  prediction-side `actual_key`, which diverge for reordered list items).
+  prediction-side `actual_key`, which diverge for reordered list items). For
+  accepted `List[StructuredModel]` pairs on the standard `compare_with` path,
+  `field_comparison_helper.py` delegates to `FieldComparisonCollector` so raw
+  scores and nested lists or objects expand the same way as at top level.
 - `non_match_collector.py`, `null_helper.py`, `result_helper.py`,
-  `evaluator_format_helper.py` — result shaping. Without
-  `document_non_matches=True`, evaluator-format `non_matches` is `[]` (as in
-  1.0.0) although no records were collected, so it reads as "none found" until
-  1.1.0 omits the key.
+  `evaluator_format_helper.py` — result shaping. Evaluator-format output
+  carries `non_matches` only with `document_non_matches=True`, as the default
+  dict does, so a missing key means "not collected" and `[]` "none found".
+  An FD field record honors the dispatcher's `not_comparable` verdict in its
+  reason; only a compared pair gets a threshold-comparison reason.
 
 **Metrics**
 - `derived_metrics_calculator.py`, `aggregate_metrics_calculator.py`,

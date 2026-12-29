@@ -161,13 +161,10 @@ class BaseComparator(ABC):
         ``allow_partial_year`` partial credit of ``0.7`` to zero, so adopting
         defaults is not safe.
 
-        Recording it here is the only place that can. Each subclass resolves
-        its own default before calling ``super().__init__``, so by the time a
-        concrete number arrives, comparing it against the signature default
-        cannot tell ``DateComparator()`` from ``DateComparator(threshold=1.0)``
-        -- both hold ``1.0``. Passing ``None`` through preserves the
-        distinction, and it survives a subclass that forwards ``**kwargs``,
-        which signature inspection does not.
+        A subclass passes its ``threshold`` through unresolved and declares its
+        default as :attr:`DEFAULT_THRESHOLD`. Resolving it first would make
+        ``DateComparator()`` and ``DateComparator(threshold=1.0)`` look the same
+        here, since both would arrive as ``1.0``.
 
         Args:
             threshold: Similarity threshold (0.0-1.0), or None to use
@@ -179,6 +176,16 @@ class BaseComparator(ABC):
         if self.threshold_was_set:
             self.threshold_was_set = _caller_named_it(self, threshold)
         self.threshold = self.DEFAULT_THRESHOLD if threshold is None else threshold
+
+    def scores_as_one_value(self, value: Any) -> bool:
+        """Whether this comparator scores the list ``value`` as one value.
+
+        A list field pairs its elements and scores each pair. A comparator
+        whose own input is a list, such as a bounding box, returns True for a
+        list it reads whole, so the field passes the list on unsplit instead
+        of handing the comparator single numbers.
+        """
+        return False
 
     def compare(self, str1: Any, str2: Any) -> float:
         """Compare two values and return a similarity score.
@@ -241,8 +248,8 @@ class BaseComparator(ABC):
         based on the threshold. If the similarity meets the threshold, it returns
         (1, 0) indicating true positive. Otherwise, it returns (0, 1) indicating
         false positive. The test is ``ThresholdHelper.is_above_threshold``, the
-        one every classification gate listed in Meeting a Threshold uses, so a
-        score less than ``1e-10`` under the threshold meets it.
+        one every classification threshold uses, so a score less than ``1e-10``
+        under the threshold meets it.
 
         Args:
             str1: First value

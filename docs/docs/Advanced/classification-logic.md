@@ -10,11 +10,11 @@ Stickler classifies every field comparison into one of five confusion-matrix cat
 
 | Category | Abbr. | Definition |
 |----------|-------|------------|
-| True Positive | TP | GT and EST are both non-null and match above the threshold |
+| True Positive | TP | GT and EST are both non-null and the similarity meets the threshold ([Meeting a Threshold](../Getting-Started/thresholds-and-metrics.md#meeting-a-threshold)) |
 | False Alarm | FA | GT is null, EST is non-null |
 | True Negative | TN | GT and EST are both null |
 | False Negative | FN | GT is non-null, EST is null |
-| False Discovery | FD | GT and EST are both non-null but match below the threshold |
+| False Discovery | FD | GT and EST are both non-null and the similarity does not meet the threshold |
 
 False Alarm (FA) and False Discovery (FD) together make up the broader False Positive (FP) count:
 
@@ -42,18 +42,18 @@ This table is the single statement of how Stickler treats a list field. Other pa
 
 | Aspect | Rule |
 |---|---|
-| Pairing | A list field's elements are paired one-to-one by the [Hungarian algorithm](hungarian-matching.md), maximising total similarity, so their order does not matter: `["a", "b"]` vs `["b", "a"]` scores `1.0`. An element that is itself a list (`List[List[str]]`) is compared as one whole value, so order inside it does count. On the zero-config path (`stickler.evaluate()` on a plain pydantic class) that inner list, and a list held in an `Any` field, must match exactly, order included. `None` and `NaN` elements are removed first ([`None` elements in a list](#none-elements-in-a-list)); reports keep original indices. Pair similarity is the field's comparator, or `GT[i].compare(Pred[j])` for `List[StructuredModel]` (fields absent on both sides excluded). |
-| Bar | `List[StructuredModel]`: the element class's `match_threshold`; a runtime `match_threshold` does not change it. A field `threshold` there raises `ValueError` in Python, and JSON Schema ignores it. Primitive, dict and plain-model lists on a `StructuredModel` declared in Python: the field's `threshold`, else a threshold named on the comparator, else `0.5` when declared with `ComparableField()`, or the class `match_threshold` (`0.7` unless set) when declared without it (`tags: List[str]`). JSON Schema and the zero-config path have their own defaults ([JSON Schema](../Guides/Evaluation/README.md#extension-reference), [zero-config](../Getting-Started/thresholds-and-metrics.md#4-runtime-match-threshold)). A pair that [meets](../Getting-Started/thresholds-and-metrics.md#meeting-a-threshold) the bar is a TP. |
-| Counts (the list node's `overall`) | Paired element: TP if it meets the bar, else FD. Unpaired GT element: FN. Unpaired prediction: FA. An empty, `None` or all-`None` list is null: both null is one TN (score `1.0`); one side null gives one FN or FA per present element (score `0.0`). |
-| Recursion | Only TP pairs of `StructuredModel` items are descended into. FD, FN and FA items are atomic. `aggregate` holds the leaves of TP items only, so FD, FN and FA items are left out of it when any sibling was accepted. With no accepted item it falls back to the list node's own counts ([why](aggregate-metrics.md#aggregate-counts-objects-for-an-all-rejected-list)). |
-| Score | `sum(pair scores) / max(n_gt, n_pred)`, never clipped as a whole against a field threshold. For primitive, dict and plain-model lists the pair score is the element similarity, zeroed below the bar when `clip_under_threshold` is on. On a `StructuredModel` declared in Python it defaults to on for primitive lists and off for dict and plain-model lists. JSON Schema and the zero-config path have their own defaults ([JSON Schema](../Guides/Evaluation/README.md#extension-reference), [zero-config](../API-Reference/auto.md#inference)). For `List[StructuredModel]` the pair score is `GT[i].compare_with(Pred[j])["overall_score"]`, which applies each field's own threshold and can differ from the pairing similarity. Currently `clip_under_threshold` has no effect there, so an FD pair keeps its score: a known gap. [Worked example](hungarian-matching.md#step-4-list-score). |
-| Reports | `field_comparisons`: one row per element of a primitive, dict or plain-model list, whatever its classification (a dict or plain-model element is not expanded into its keys or fields); for `List[StructuredModel]`, one row per leaf of a TP item and one object row per FD, FN or FA item. `non_matches` has the same rows, but only the FD, FN and FA ones. A `field_comparisons` row's `match` is true when its own classification is TP or TN: a value or object row met its bar; a list row had every element paired as a TP, with no FD, FA or FN at the element level. Failures deeper down get their own rows. |
+| Pairing | A list field's elements are paired one-to-one by the [Hungarian algorithm](hungarian-matching.md), maximising total similarity, so their order does not matter: `["a", "b"]` vs `["b", "a"]` scores `1.0`. When pairings tie on total similarity, the one with more pairs meeting the bar wins, then the one where those pairs score more. Element order decides what is still tied, and every tie in a list inside a dict field or in an ANLS* score. An element that is itself a list (`List[List[str]]`) is compared as one whole value, so order inside it does count. On the zero-config path (`stickler.evaluate()` on a plain pydantic class) that inner list, and a list held in an `Any` field, must match exactly, order included. `None` and `NaN` elements are removed first ([`None` elements in a list](#none-elements-in-a-list)); reports keep original indices. Pair similarity is the field's comparator, or `GT[i].compare(Pred[j])` for `List[StructuredModel]` (fields absent on both sides excluded). A list the field's comparator reads as one value is not paired: under `BBoxIoUComparator`, a box `[x1, y1, x2, y2]` or `[[x1, y1], [x2, y2]]` in a field whose elements are scalars (`List[float]`, `Sequence[float]`) is scored whole, with one count and one report row, so it is one FN or FA against a null list (`None`, `[]`, all `None` or NaN) and one FD against a malformed value. A field whose elements are sequences (`List[List[float]]`, or a union or alias with a sequence arm) stays paired; a bare `list` or `List[Any]` is decided by the ground-truth value. A pair that a `required_match` field vetoes is never paired, and the assignment pairs as many allowed pairs as it can before it maximises similarity. |
+| Bar | `List[StructuredModel]`: the `match_threshold` of the ground-truth element's class, so each pair in a `List[Union[A, B]]` has its own; a runtime `match_threshold` does not change it. A field `threshold` there raises `ValueError` in Python, and JSON Schema ignores it. Primitive, dict and plain-model lists on a `StructuredModel` declared in Python: the field's `threshold`, else a threshold named on the comparator, else `0.5` when declared with `ComparableField()`, or the class `match_threshold` (`0.7` unless set) when declared without it (`tags: List[str]`). JSON Schema and the zero-config path have their own defaults ([JSON Schema](../Guides/Evaluation/README.md#extension-reference), [zero-config](../Getting-Started/thresholds-and-metrics.md#4-runtime-match-threshold)). A pair that [meets](../Getting-Started/thresholds-and-metrics.md#meeting-a-threshold) the bar is a TP. |
+| Counts (the list node's `overall`) | Paired element: TP if it meets the bar, else FD. Two elements of [different classes](#objects-of-different-classes) are an FD at any bar. Unpaired GT element: FN. Unpaired prediction: FA. A vetoed pair is never paired, so an element left with no allowed partner is unpaired: an FN or an FA, never an FD. An empty, `None` or all-`None` list is null: both null is one TN (score `1.0`); one side null gives one FN or FA per present element (score `0.0`). |
+| Recursion | Only TP pairs of `StructuredModel` items are descended into. In a [mixed list](#mixed-model-lists), any other TP pair is one leaf. FD, FN and FA items are atomic. `aggregate` holds the leaves of TP items only, so FD, FN and FA items are left out of it when any sibling was accepted. With no accepted item it falls back to the list node's own counts ([why](../Guides/Evaluation/understanding-results.md#aggregate-counts-objects-for-an-all-rejected-list)). |
+| Score | `sum(pair scores) / max(n_gt, n_pred)`, never clipped as a whole against a field threshold. For primitive, dict and plain-model lists the pair score is the element similarity, zeroed below the bar when `clip_under_threshold` is on. On a `StructuredModel` declared in Python it defaults to on for primitive lists and off for dict and plain-model lists. JSON Schema and the zero-config path have their own defaults ([JSON Schema](../Guides/Evaluation/README.md#extension-reference), [zero-config](../API-Reference/auto.md#inference)). For `List[StructuredModel]` the pair score is `GT[i].compare_with(Pred[j])["overall_score"]`, which applies each field's own threshold and can differ from the pairing similarity. With `clip_under_threshold` on, an FD pair contributes `0.0`; it defaults to off there, as on dict and plain-model lists, so an FD pair keeps its score unless the field sets it. That holds however the list of models is spelled, including `List[Union[A, B]]` and `Sequence[A]`. [Worked example](hungarian-matching.md#step-4-list-score). |
+| Reports | `field_comparisons`: one row per element of a primitive, dict or plain-model list, whatever its classification (a dict or plain-model element is not expanded into its keys or fields); for `List[StructuredModel]`, one row per leaf of a TP item and one object row per FD, FN or FA item. `non_matches` has the same rows, but only the FD, FN and FA ones. A `field_comparisons` row's `match` is true when its own classification is TP or TN: the value or object met its bar. Failures deeper down get their own rows. |
 
-**Known gaps.** Four behaviours are defects, not the contract: `clip_under_threshold` having no effect on `List[StructuredModel]`; inside a list item, a `field_comparisons` row reporting the clipped `score`, and a nested list or object getting one row; a `None` list being reported differently from `[]` in `field_comparisons` (one row for the whole field against a non-empty list, and one row against another `None`, where every other pair of null lists, such as `[]` vs `[]`, gets none); and inside a list item, the cases listed under **Nested lists** below counting differently than at top level.
+**Known gaps.** Three behaviours are defects, not the contract: `explain()` reporting an unset `clip_under_threshold` as `True` on a zero-config `List[BaseModel]` and on a `List[Any]` or `Sequence[Any]` that holds models, while the list scores with it off (the annotation cannot say what the list will hold); a `None` list emitting one TN row against another `None` in `field_comparisons`, where every other pair of null lists (such as `[]` vs `[]`) gets none; and, inside a list item, the cases listed under **List of models** below counting differently than at top level.
 
 #### `None` elements in a list {: #none-elements-in-a-list }
 
-A `None` element marks an absence, not an object or a value, so it is left out before matching. This holds for a list field of models (`List[Optional[Model]]`) or of primitives (`List[Optional[str]]`), at any depth, and for a float `NaN` element, which counts as `None`. An empty string element is still a value. A list inside a list (`List[List[str]]`) or a dict value is compared as one whole value, so its `None`s are part of that value.
+`None` and `NaN` list elements are dropped before matching. This holds for a list of models (`List[Optional[Model]]`) or of primitives (`List[Optional[str]]`) at any depth; an empty string element is still a value, and a list inside a list (`List[List[str]]`) or a dict value is compared as one whole value.
 
 | GT | EST | Result |
 |---|---|---|
@@ -63,7 +63,7 @@ A `None` element marks an absence, not an object or a value, so it is left out b
 | `[None]` | `[A]` | 1 FA, as `[] vs [A]` |
 | `[None]` | `[None]` | TN, as `[] vs []` |
 
-This follows the null rules above: an absent value against a present one is an FN or FA, and two absences are not evidence of a match. Counting a `None` as an element would credit two `None`s as a TP, and would count a missed row as an FD (or, in a list of models, a TP), so the miss would keep recall at `1.0`. Elements keep their original positions in reports: in `[A, None, C]`, `C` is reported as `[2]`.
+Counting a `None` as an element would credit two `None`s as a TP or turn a miss into an FD, keeping recall at `1.0`; reports keep original list positions (in `[A, None, C]`, `C` is reported as `[2]`).
 
 - **Positional lists are not supported either way.** Matching ignores order, so a `None` cannot mean "slot 3 is empty": `[None, A]` and `[A, None]` already compare as identical. Put the position in the data instead, for example a `page_number` field, and matching pairs elements by it.
 - **To score an absence, give it content.** If ground truth marks a row as unreadable and agreeing on that should earn credit, model it as a value, such as `Line(status="illegible")`. A `None` carries nothing to compare.
@@ -109,10 +109,10 @@ Nested objects are evaluated recursively, field by field, with `>=` as described
 
 | Condition | Classification |
 |-----------|---------------|
-| Both have the field, similarity >= threshold | TP |
-| Both have the field, similarity < threshold | FD |
-| Only GT has the field | FN |
-| Only EST has the field | FA |
+| Both non-null, similarity >= threshold | TP |
+| Both non-null, similarity < threshold | FD |
+| GT non-null, EST null | FN |
+| GT null, EST non-null | FA |
 
 #### Example
 
@@ -137,7 +137,7 @@ say. Identical field names and identical values do not make them a match:
 Pet(name="rex")  vs  Cat(name="rex")   ->  FD
 ```
 
-This is the one FD in the table above that is not a threshold decision. Every
+Unlike every other FD, this one is not a threshold decision. Every
 other row compares a similarity against a cutoff; this one is settled before any
 comparator runs, because the class is part of the value's identity rather than
 metadata about it. A `Cat` is not a `Pet` that happens to score well.
@@ -156,53 +156,51 @@ an `Optional[Cat]` field when the object is constructed. It applies where the
 annotation permitted more than one class (`Union[Cat, Dog]`, `Any`, `object`) or
 where a subclass arrived for its base, which `Optional[Pet]` accepts.
 
-!!! warning "Enforced for plain `BaseModel` objects, not yet for `StructuredModel`"
+The rule covers plain `pydantic.BaseModel` objects and `StructuredModel`s, in a
+field, in a list, and inside another object. The pair scores `0.0`, counts one
+FD at every threshold, and is reported as one object row with the reason
+`not comparable`, with no rows for its fields. Classes are compared by identity,
+so two classes built separately from one schema are different: build the class
+once and use it for both sides.
 
-    As of this release the rule is applied to plain `pydantic.BaseModel` objects
-    and to the elements of a list of them. Two **`StructuredModel`** objects of
-    different classes are still scored field by field and can report `TP`:
+In a list, a refused pair is still a pair: `[Pet]` against `[Cat]` is one FD, not
+an FN plus an FA, unless a `required_match` field vetoes it.
 
-    ```
-    Pet(name="rex") vs Cat(name="rex")     plain BaseModel    0.0   FD
-                                           StructuredModel    1.0   TP
-    ```
+The two objects you pass to `compare_with()` or `stickler.evaluate()` are always
+compared field by field, whatever their classes, except that a `StructuredModel`
+raises `TypeError` for a plain `BaseModel`.
 
-    That is the older behaviour rather than a deliberate exception, and closing it is
-    tracked in [#327](https://github.com/awslabs/stickler/issues/327). Until then, treat a heterogeneous `StructuredModel` pair as
-    unverified rather than as endorsed: annotate the field with a single model type
-    if you need the guarantee today.
+!!! warning "Not enforced for a nested plain model under `stickler.evaluate()`"
 
-    The same gap lets a pair in a list of models count a TP even when it scores
-    `0.0`. Pairing uses `compare()`, which skips the fields the prediction lacks,
-    so in a `List[Union[Search, Browse]]` field, `[Search(query="hotels")]`
-    against `[Browse(url="x.com")]` counts a TP, with `query` an FN under
-    `aggregate`, while the field scores `0.0`. A model paired with an element
-    that is not a model, such as a string, dict or list, is a TP the same way:
-    in an `Any`, `object` or `List[Any]` field, at top level or in a list
-    element, `[Inner(a="x", b=None)]` against `["a"]` counts a TP, with `a` an
-    FN and `b` a TN under `aggregate`. So does `[Inner(a="x", b=None)]`
-    against `[{"a": "x"}]`. A plain pydantic element is the exception: scoring
-    a model against one raises `TypeError`. These pairs, and one against a
-    model of another class such as `[Other(c="z")]`, count a TP also when the
-    list element's class overrides `compare_with()` to return a fixed score.
-    Such an element never scores its fields. So in a field read by value, such
-    as `Any` or `object` (see **Nested lists** below), where scoring two lists
-    would raise, the field counts one TP or FD from its comparator instead.
-    That covers `[Inner(a="x", b=None)]` against a list of plain pydantic
-    models, and a ground-truth list holding a value without `compare_with()`,
-    such as `[Inner(a="x", b=None), "b"]` against `["a", "b"]`. Where scoring
-    two models of one class would raise, such as two models whose fields hold
-    those lists, the field counts one TP or FD from the ground-truth model's
-    own `compare_with()`. That runs when the model's class also returns a
-    fixed score, and raises the same way when it recurses. A field that goes
-    to the dispatcher directly, such as `List[Any]`, raises on these pairs,
-    unless the list's first element's class does not declare it as a model
-    or a list, as with a subclass's field after its base. Then it counts
-    them the same way.
+    For a plain pydantic class, `stickler.evaluate()` compares both sides as one
+    generated class, so the original class of a nested object is gone before
+    anything is compared: a `Pet` field holding a `Cat` that has the same `name`
+    scores `1.0`. Declare the class as a `StructuredModel` if you need the rule.
 
-    Whether a refused object should still *pair* inside a list, or should instead
-    be counted as a missed ground truth plus an invented prediction, is the open
-    question in [#321](https://github.com/awslabs/stickler/issues/321).
+#### Lists that mix plain models and `StructuredModel`s {: #mixed-model-lists }
+
+Each pair is scored by what it holds, so the order of the elements does not
+matter:
+
+| Pair | Scored |
+|---|---|
+| Two `StructuredModel`s of one class | As in a `List[StructuredModel]`: against the class's `match_threshold`, with field detail |
+| Two plain models of one class | By the field's comparator, against the field's `threshold`, as one value |
+| Two values that are not models | By the field's comparator, against the field's `threshold` |
+| Any other pair | FD, `0.0` |
+
+!!! warning "A `StructuredModel` against a value that is not a model"
+
+    In a list with no plain model, a `StructuredModel` paired with a string, dict
+    or list counts a TP even when it scores `0.0`. Pairing uses `compare()`,
+    which skips the fields the prediction lacks, so in an `Any`, `object` or
+    `List[Any]` field, `[Inner(a="x", b=None)]` against `["a"]` counts a TP, with
+    `a` an FN and `b` a TN under `aggregate`. When the ground-truth list starts
+    with a `StructuredModel` and a value that is not one is matched, such as
+    `[Inner(a="x", b=None), "b"]` against `["a", "b"]`, the comparison raises. The
+    exception is a list element whose class overrides `compare_with()` to return a
+    fixed score: a field of it that is read by value (see **List of models** below)
+    then counts one TP or FD from its comparator.
 
 ## Derived Metrics
 
@@ -222,7 +220,7 @@ neither term. The mixed-matching example above scores recall `1.000` even though
 `0.667`. `HungarianMatcher.calculate_metrics` always uses that second formula.
 See [FD and recall](hungarian-matching.md#fd-and-recall).
 
-These are computed at every node of the result tree, from that node's own counts, and which counts those are depends on which node you read. `overall` classifies that node's direct children: for a list field, whether each pairing was genuine or spurious; at the root, its own fields, which means the two units can mix in a single count. `aggregate` gives leaf detail, and for a list of objects that means only the items that were comparable, since a list item below the element class's `match_threshold` is one FD and is not descended into; unmatched FN and FA items are left out too when a sibling was accepted ([Recursion](#list-contract)). A single nested `StructuredModel` field is not gated this way: its leaves are always reported. See [Which node answers which question](aggregate-metrics.md#which-node-answers-which-question).
+Counts exist at every node; see [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#which-node-answers-which-question).
 
 ## Edge Cases
 
@@ -230,14 +228,19 @@ These are computed at every node of the result tree, from that node's own counts
 
 **TN in object matching** -- A TN is absence of evidence, not evidence of a match. Fields absent on both sides are excluded from the weighted object similarity used by Hungarian matching. If every field is absent, the similarity is defined as `1.0`.
 
-**Threshold boundary** -- A similarity score exactly equal to the threshold counts as a match (TP). So does a score less than `1e-10` under it, at every gate listed in [Meeting a Threshold](../Getting-Started/thresholds-and-metrics.md#meeting-a-threshold), so a rounding error such as `0.7 + 0.1` (`0.7999999999999999`) against `0.8` does not turn a TP into an FD.
+**Threshold boundary** -- A similarity score exactly equal to the threshold counts as a match (TP). So does a score less than `1e-10` under it, at every classification threshold ([Meeting a Threshold](../Getting-Started/thresholds-and-metrics.md#meeting-a-threshold)), so a rounding error such as `0.7 + 0.1` (`0.7999999999999999`) against `0.8` does not turn a TP into an FD.
 
 **List order** -- The order of a list field's elements does not matter. The Hungarian algorithm finds the optimal pairing regardless of element position. A nested list element is compared as one whole value ([Pairing](#list-contract)).
 
-**Nested lists** -- For `List[StructuredModel]`, the Hungarian algorithm pairs objects at the list level, then each TP pair is evaluated recursively ([Recursion](#list-contract)): every field the ground-truth element's class declares is classified by the same dispatcher as a top-level field, so it follows the rules on this page. A field annotated as a model, a list, or an `Optional` model or union of models, such as `Optional[Inner]`, `List[str]`, `Optional[Union[A, B]]` or `Union[A, B, List[str]]`, goes to the dispatcher directly. Any other field, such as `Any`, `object`, `Union[A, B]`, `Sequence[str]` or `Optional[Annotated[Inner, Field(...)]]`, is read by its value first. If the classes in one list annotate a field differently, the first matched ground-truth element that declares it decides which, or, when the list's first element is not matched, each pair's own class does. These cases are counted differently from top level:
+**List of models** -- For `List[StructuredModel]`, the Hungarian algorithm pairs objects at the list level, then each TP pair is evaluated recursively ([Recursion](#list-contract)): every field the ground-truth element's class declares is classified by the same dispatcher as a top-level field, so it follows the rules on this page. A field annotated as a model, a list, or an `Optional` model or union of models, such as `Optional[Inner]`, `List[str]`, `Sequence[str]`, `Optional[Union[A, B]]` or `Union[A, B, List[str]]`, goes to the dispatcher directly. Any other field, such as `Any`, `object`, `Union[A, B]`, `Sequence[Any]` or `Optional[Annotated[Inner, Field(...)]]`, is read by its value first. If the classes in one list annotate a field differently, the first matched ground-truth element that declares it decides which, or, when the list's first element is not matched, each pair's own class does. These cases are counted differently from top level:
 
-- A field the predicted element's class does not declare (an extra field) is not counted, where at top level it adds an FA to the root `overall`.
-- In a field read by value, a model of another class than the ground truth's is one TP or FD, from the ground-truth model's `compare_with()` score against the field's threshold, and `aggregate` counts it the same way rather than per field. That score reads a field the prediction lacks as `None`, so `Search(query="hotels")` against `Browse(url="x.com")` scores `0.0` and is an FD. A ground-truth field left `None` matches the missing one, so `Inner(a="x", b=None)` against `Other(c="z")` scores `0.5`, from `b`, and is a TP at the default threshold of `0.5`. It scores only the ground truth's own fields, so `Pet(name="tom")` against its subclass `Cat(name="tom", lives=9)` scores `1.0` and is a TP, as the warning under [Objects of different classes](#objects-of-different-classes) says. A field that goes to the dispatcher directly counts such a pair as top level does.
+- A field the predicted element's class does not declare (an extra field) adds
+  an FA to root `overall.fa` and `overall.fp` (while `fields.<list>.overall.fa`
+  and `aggregate.fa` stay `0`) for every **paired** element, including an FD
+  element paired below `match_threshold` (for example, two extras on an FD
+  element give root `fd` 1, `fa` 2, `fp` 3, as on a single nested model). An
+  **unpaired** predicted element already adds one FA at the list level, so its
+  extra fields are not counted separately.
 - When a field holds models in some pairs and `None` or a primitive in others, `aggregate` keeps one shape. In a field read by value, every pair counts as one leaf, so the models' own fields are not broken out, and a model of another class has the same effect. In a field that goes to the dispatcher directly, such as `Optional[Inner]`, the models' fields are kept and the other pairs are left out. So `[Inner(a="x", b=None), Inner(a="y", b=None)]` against `[Inner(a="x", b=None), None]` gives `aggregate` 1 TP and 1 FN in an `Any` field and 1 TP and 1 TN in an `Optional[Inner]` one, where the same pairs at top level give 1 TP, 1 TN and 1 FN.
 - In a field read by value, an empty list is null, as the null-vs-empty rule above says, so in an `Any` field `None` against `[]` is a TN and `"x"` against `[]` an FN. The same field at top level, and `non_matches`, read `[]` as a value, giving an FA and an FD.
 

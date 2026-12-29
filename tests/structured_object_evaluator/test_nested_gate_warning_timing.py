@@ -17,18 +17,17 @@ from pydantic import BaseModel
 from stickler.algorithms.hungarian import HungarianMatcher
 from stickler.comparators import StructuredModelComparator
 from stickler.comparators.anls import ANLSStarComparator
-from stickler.structured_object_evaluator.models import hungarian_helper
 from stickler.structured_object_evaluator.models.comparable_field import (
     ComparableField,
 )
 from stickler.structured_object_evaluator.models.hungarian_helper import (
     HungarianHelper,
-    defer_pair_warnings,
-    deferring_pair_warnings,
 )
 from stickler.structured_object_evaluator.models.structured_model import (
     StructuredModel,
 )
+from stickler.utils import pair_warnings
+from stickler.utils.pair_warnings import hold_pair_warnings, warn_if_kept
 
 
 class Cat(BaseModel):
@@ -115,10 +114,10 @@ def _only_kept_pairs_cross_classes():
 
 
 @pytest.fixture(autouse=True)
-def _pair_warnings_are_not_deferred_around_each_test():
-    assert not deferring_pair_warnings()
+def _pair_warnings_are_not_held_around_each_test():
+    assert pair_warnings._HELD.get() is None
     yield
-    assert not deferring_pair_warnings()
+    assert pair_warnings._HELD.get() is None
 
 
 class TestADiscardedCellDoesNotWarn:
@@ -151,6 +150,39 @@ class TestADiscardedCellDoesNotWarn:
             warnings.simplefilter("always")
             result = deep().compare_with(deep())
         assert result["field_scores"]["rows"] == pytest.approx(1.0)
+        assert not _mismatch_warnings(caught)
+
+    def test_an_any_list_that_starts_with_a_scalar_does_not_either(self):
+        """The matcher's own scores are the result here; nothing scores again."""
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = Loose(rows=["s", *_rows()]).compare_with(
+                Loose(rows=["s", *_rows()])
+            )
+            assert result["overall_score"] == pytest.approx(1.0)
+            assert not _mismatch_warnings(caught)
+            # The field's one message is still there for the real mismatch.
+            Loose(rows=["s", Holder(pet=Cat(name="x"))]).compare_with(
+                Loose(rows=["s", Holder(pet=Dog(name="x"))])
+            )
+        assert len(_mismatch_warnings(caught)) == 1
+
+    @pytest.mark.parametrize("method", ["match", "calculate_metrics"])
+    def test_a_bare_matcher_does_not_either(self, method):
+        matcher = HungarianMatcher(StructuredModelComparator())
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            getattr(matcher, method)(_rows(), _rows())
+        assert not _mismatch_warnings(caught)
+
+    def test_a_pair_that_may_never_be_matched_does_not_either(self):
+        matcher = HungarianMatcher(
+            StructuredModelComparator(), is_pair_excluded=lambda a, b: True
+        )
+        gt, pred = [Holder(pet=Cat(name="a"))], [Holder(pet=Dog(name="a"))]
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            assert matcher.calculate_metrics(gt, pred)["matched_pairs"] == []
         assert not _mismatch_warnings(caught)
 
 
@@ -192,11 +224,19 @@ class TestASelectedMismatchStillWarns:
 
 
 class TestAPairNothingScoresAgainStillWarns:
-    """The flag is set only where the kept pairs are scored again.
+    """The matcher warns for the pairs it keeps, whoever calls it.
 
-    A bare matcher and an `Any` field's list return the cell scores as the
-    result, so silencing the matrix there would lose the only warning.
+    A bare matcher, an `Any` field's list and a direct `HungarianHelper` call
+    return the cell scores as the result, so nothing else would warn.
     """
+
+    @pytest.mark.parametrize("rows", [1, 2])
+    def test_a_direct_helper_call_warns_for_the_pair_it_keeps(self, rows):
+        gt, pred = _only_kept_pairs_cross_classes()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            HungarianHelper().get_complete_matching_info(gt[:rows], pred[:rows])
+        assert len(_mismatch_warnings(caught)) == 1
 
     def test_a_bare_matcher_warns_for_the_pair_it_keeps(self):
         gt, pred = _only_kept_pairs_cross_classes()
@@ -238,55 +278,42 @@ class TestAPairNothingScoresAgainStillWarns:
         assert len(_mapping_warnings(caught)) == 1
 
 
-class TestPairWarningDeferralIsScoped:
-    @staticmethod
-    def _helper(scorer):
-        helper = HungarianHelper()
-        helper.hungarian = HungarianMatcher(scorer)
-        return helper
-
-    def test_it_is_set_while_the_helper_scores_cells_and_cleared_after(self):
-        seen = []
-
-        def scorer(a, b):
-            seen.append(deferring_pair_warnings())
-            return 1.0 if a == b else 0.0
-
-        assert not deferring_pair_warnings()
-        self._helper(scorer).get_complete_matching_info(["a", "b"], ["a", "b"])
-        assert seen and all(seen)
-        assert not deferring_pair_warnings()
-
-    def test_a_bare_matcher_does_not_set_it(self):
-        seen = []
-
-        def scorer(a, b):
-            seen.append(deferring_pair_warnings())
-            return 1.0 if a == b else 0.0
-
-        HungarianMatcher(scorer).match(["a", "b"], ["a", "b"])
-        assert seen and not any(seen)
-
+class TestHoldingIsScoped:
     @pytest.mark.parametrize("error", [ValueError, KeyboardInterrupt])
-    def test_it_is_cleared_when_a_cell_raises(self, error):
+    def test_it_ends_when_a_cell_raises(self, error):
         def scorer(a, b):
             raise error("boom")
 
         with pytest.raises(error):
-            self._helper(scorer).get_complete_matching_info(["a", "b"], ["a", "b"])
-        assert not deferring_pair_warnings()
+            HungarianMatcher(scorer).match(["a", "b"], ["a", "b"])
+        assert pair_warnings._HELD.get() is None
 
-    def test_the_context_manager_restores_the_previous_value(self):
-        with defer_pair_warnings():
-            with defer_pair_warnings():
-                assert deferring_pair_warnings()
-            assert deferring_pair_warnings()
-        assert not deferring_pair_warnings()
+    def test_a_matcher_inside_a_matcher_leaves_the_decision_to_the_outer_one(self):
+        """The inner list's kept pair belongs to an outer cell that may be discarded."""
+        said = []
+
+        def inner(a, b):
+            warn_if_kept(lambda: said.append((a, b)))
+            return float(a == b)
+
+        def outer(a, b):
+            pairs = HungarianMatcher(inner).calculate_metrics(a, b)["matched_pairs"]
+            return pairs[0][2]
+
+        HungarianMatcher(outer, normalize_values=False).match(
+            [["a"], ["b"]], [["b"], ["a"]]
+        )
+        assert sorted(said) == [("a", "a"), ("b", "b")]
+
+    def test_a_warning_outside_any_matcher_is_given_at_once(self):
+        said = []
+        warn_if_kept(lambda: said.append(1))
+        assert said == [1]
 
     def test_an_interrupt_raised_by_the_set_itself_is_restored(self, monkeypatch):
         """A pending signal is raised when ``ContextVar.set`` returns, after the
         value has changed but before a token could be stored."""
-        real = hungarian_helper._DEFER_PAIR_WARNINGS
+        real = pair_warnings._HELD
 
         class InterruptedOnSet:
             get = staticmethod(real.get)
@@ -294,11 +321,11 @@ class TestPairWarningDeferralIsScoped:
             @staticmethod
             def set(value):
                 real.set(value)
-                if value:
+                if value is not None:
                     raise KeyboardInterrupt
 
-        monkeypatch.setattr(hungarian_helper, "_DEFER_PAIR_WARNINGS", InterruptedOnSet)
+        monkeypatch.setattr(pair_warnings, "_HELD", InterruptedOnSet)
         with pytest.raises(KeyboardInterrupt):
-            with defer_pair_warnings():
+            with hold_pair_warnings():
                 pass
-        assert not real.get()
+        assert real.get() is None

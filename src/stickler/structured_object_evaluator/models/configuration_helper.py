@@ -4,24 +4,33 @@ Owns annotation predicates, read-time get_comparison_info, from_json ingestion,
 and the object-pair comparison gate.
 """
 
+import collections.abc
 import inspect
 from collections.abc import Mapping as abc_Mapping
-from typing import TYPE_CHECKING, Any, Dict, List, get_args, get_origin
+from collections.abc import MutableSet
+from collections.abc import Set as abc_Set
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, get_args, get_origin
 
 from pydantic import BaseModel
 
 from stickler.comparators.anls import ANLSStarComparator
+from stickler.comparators.base import BaseComparator
+from stickler.comparators.exact import ExactComparator
 from stickler.comparators.levenshtein import LevenshteinComparator
 from stickler.utils.deprecation import warn_once
+from stickler.utils.pair_warnings import warn_if_kept
 
 from .comparable_field import _LEGACY_DEFAULT_THRESHOLD
-from .hungarian_helper import deferring_pair_warnings
+from .comparator_registry import get_global_registry
 from .optional_annotation import (
+    annotation_is_nullable,
     is_union,
     union_args,
     unwrap_annotated,
     unwrap_optional,
 )
+from .threshold_helper import model_identity
+from .threshold_rule import stacklevel_outside
 
 if TYPE_CHECKING:
     from stickler.structured_object_evaluator.models.comparison_info import (
@@ -40,6 +49,10 @@ from stickler.comparators.structured import StructuredModelComparator
 _COMPARATORS_THAT_CANNOT_SCORE_MAPPINGS = frozenset(
     {"LevenshteinComparator", "FuzzyComparator", "NormalizedComparator"}
 )
+
+#: Frames between ``warnings.warn`` and the gate: warn_once (1), the lambda (2),
+#: warn_if_kept (3), the rule (4), can_compare_object_pair (5).
+_PAIR_WARNING_STACKLEVEL = 5
 
 
 class ConfigurationHelper:
@@ -118,28 +131,22 @@ class ConfigurationHelper:
                                 )
 
                     # Handle List[StructuredModel] and Optional[List[StructuredModel]] annotations
-                    elif ConfigurationHelper._is_list_structured_model(annotation):
+                    elif structured_class := (
+                        ConfigurationHelper._extract_structured_class_from_list(
+                            annotation
+                        )
+                    ):
                         nested_data = data_copy[field_name]
                         if isinstance(nested_data, list):
-                            # Extract the StructuredModel class from the list type
-                            structured_class = (
-                                ConfigurationHelper._extract_structured_class_from_list(
-                                    annotation
+                            # Non-dict items are kept as-is
+                            data_copy[field_name] = [
+                                ConfigurationHelper._process_nested_structured_data(
+                                    structured_class, item
                                 )
-                            )
-                            if structured_class:
-                                # Process each item in the list
-                                processed_items = []
-                                for item_data in nested_data:
-                                    if isinstance(item_data, dict):
-                                        processed_item = ConfigurationHelper._process_nested_structured_data(
-                                            structured_class, item_data
-                                        )
-                                        processed_items.append(processed_item)
-                                    else:
-                                        # Non-dict items are kept as-is
-                                        processed_items.append(item_data)
-                                data_copy[field_name] = processed_items
+                                if isinstance(item, dict)
+                                else item
+                                for item in nested_data
+                            ]
 
         # Create the model instance
         instance = cls.model_validate(data_copy)
@@ -150,18 +157,13 @@ class ConfigurationHelper:
         return instance
 
     @staticmethod
-    def can_score_object(
-        model_cls, field_name: str, comparator, *, shape: str, warn: bool = True
-    ) -> bool:
+    def can_score_object(model_cls, field_name: str, comparator, *, shape: str) -> bool:
         """Whether ``comparator`` can score a whole object, warning once if not.
 
-        ``warn=False`` returns the same verdict silently. A list element is asked
-        this question once per cell of the Hungarian cost matrix, and the matcher
-        discards all but one cell per row, so warning while probing described an
-        outcome that did not happen -- and, because ``warn_once`` spends its one
-        message per field for the life of the process, spent it on a pair nothing
-        was decided from. ``_ClassGatedComparator`` probes silently and replays
-        the gate on the pairs the matcher actually selected.
+        A list element is asked this once per cell of the Hungarian cost matrix,
+        so the warning goes through ``warn_if_kept``: one from a cell the matcher
+        discards would describe an outcome that did not happen, and would spend
+        the field's one ``warn_once`` message.
 
         Half of :meth:`can_compare_object_pair`, which is what callers use; see
         there for why the halves are composed in one place.
@@ -215,8 +217,6 @@ class ConfigurationHelper:
         # disabled is refused. Option-aware mapping support is a separate change.
         if comparator.__class__.__name__ not in _COMPARATORS_THAT_CANNOT_SCORE_MAPPINGS:
             return True
-        if not warn:
-            return False
         if shape == "mapping":
             noun, plural, advice = (
                 "a mapping",
@@ -235,16 +235,19 @@ class ConfigurationHelper:
                 "ComparableField(comparator=ANLSStarComparator()) explicitly, or "
                 "make it a nested StructuredModel for per-field detail.",
             )
-        warn_once(
-            "dict-value-uncomparable"
-            if shape == "mapping"
-            else "model-value-uncomparable",
-            f"{getattr(model_cls, '__name__', model_cls)}.{field_name}",
-            f"Field '{field_name}' holds {noun}, but its comparator "
-            f"({comparator.__class__.__name__}) scores scalars, so the pair is "
-            f"counted as a false discovery even if the two {plural} are "
-            f"identical. {advice}",
-            category=UserWarning,
+        warn_if_kept(
+            lambda: warn_once(
+                "dict-value-uncomparable"
+                if shape == "mapping"
+                else "model-value-uncomparable",
+                f"{getattr(model_cls, '__name__', model_cls)}.{field_name}",
+                f"Field '{field_name}' holds {noun}, but its comparator "
+                f"({comparator.__class__.__name__}) scores scalars, so the pair is "
+                f"counted as a false discovery even if the two {plural} are "
+                f"identical. {advice}",
+                category=UserWarning,
+                stacklevel=_PAIR_WARNING_STACKLEVEL,
+            )
         )
         return False
 
@@ -271,6 +274,136 @@ class ConfigurationHelper:
         )
 
     @staticmethod
+    def is_list_of_structured_models(field_info) -> bool:
+        """Whether a field is a list of one ``StructuredModel`` class.
+
+        The list and its element may each be optional or ``Annotated``
+        (``List[Optional[A]]``, ``List[Annotated[A, ...]]``), in any nesting
+        order, as ``strip_annotation_wrappers`` reads them. Such a list takes
+        the object-grade clip default (off unless stated) but not the
+        comparator substitution: its items are paired by the element class's
+        own matcher and ``match_threshold`` (#415).
+
+        Other spellings (``List[Union[A, B]]``, ``Sequence[A]``)
+        are left out here. :meth:`model_list_clip` recognises them when the
+        clip is read, so ``explain()`` and the exporters agree with the score.
+        """
+        from .structured_model import StructuredModel
+
+        def is_model(arg) -> bool:
+            return inspect.isclass(arg) and issubclass(arg, StructuredModel)
+
+        strip = ConfigurationHelper.strip_annotation_wrappers
+        try:
+            annotation = strip(getattr(field_info, "annotation", None))
+            if get_origin(annotation) is not list:
+                return False
+            args = get_args(annotation)
+            return bool(args) and is_model(strip(args[0]))
+        except (TypeError, AttributeError):
+            return False
+
+    @staticmethod
+    def _annotation_is_model_list(annotation) -> bool:
+        """Whether ``annotation`` is a list of models, in any spelling.
+
+        ``List[A]`` and a list element wrapped in ``Optional`` or
+        ``Annotated``, plus the spellings :meth:`is_list_of_structured_models`
+        leaves out: ``List[Union[A, B]]`` (every non-``None`` arm a
+        ``StructuredModel``) and ``Sequence[A]``. ``List[Any]`` is not one: the
+        annotation cannot say whether it will hold models or primitives, and a
+        list of primitives keeps its default clip. A forward reference that has
+        not resolved yet is not one.
+        """
+        from .structured_model import StructuredModel
+
+        def is_model(arg) -> bool:
+            return inspect.isclass(arg) and issubclass(arg, StructuredModel)
+
+        strip = ConfigurationHelper.strip_annotation_wrappers
+        try:
+            annotation = strip(annotation)
+            origin = get_origin(annotation)
+            if origin is not list and origin is not collections.abc.Sequence:
+                return False
+            args = get_args(annotation)
+            if not args:
+                return False
+            element = strip(args[0])
+            if is_model(element):
+                return True
+            arms = union_args(element)
+            return bool(arms) and all(is_model(strip(arm)) for arm in arms)
+        except (TypeError, AttributeError):
+            return False
+
+    @staticmethod
+    def model_list_clip(field_info) -> Optional[bool]:
+        """The clip a list of models reports, or ``None`` when it is not one.
+
+        Off unless the field states ``clip_under_threshold``. Read from the
+        annotation as it is now, so a forward reference pydantic has resolved
+        is included, and so are the spellings the class-definition amendment
+        does not rewrite. ``StructuredListComparator`` and
+        ``get_comparison_info`` both ask here, and so do the exporters.
+        """
+        if field_info is None or not ConfigurationHelper._annotation_is_model_list(
+            getattr(field_info, "annotation", None)
+        ):
+            return None
+        extra = getattr(field_info, "json_schema_extra", None)
+        if callable(extra):
+            return ConfigurationHelper.object_grade_clip(extra)
+        return False
+
+    @staticmethod
+    def _model_list_clip_cached(cls, field_name: str, field_info) -> Optional[bool]:
+        """:meth:`model_list_clip`, memoised per (class, field).
+
+        ``get_comparison_info`` runs once per field per pairwise comparison, so
+        taking the annotation apart on every call, for every field, doubled its
+        cost. The cache lives in ``cls.__dict__`` like the one
+        ``_wants_object_grade_comparison`` keeps, and each entry remembers the
+        annotation and ``json_schema_extra`` it was computed from. Nothing is
+        stored until pydantic has completed the class, so a forward reference
+        that has not resolved yet is never remembered as \"not a list\".
+        """
+        if not cls.__dict__.get("__pydantic_complete__", False):
+            return ConfigurationHelper.model_list_clip(field_info)
+        cache = cls.__dict__.get("_stickler_model_list_clip_cache")
+        if cache is None:
+            cache = {}
+            setattr(cls, "_stickler_model_list_clip_cache", cache)
+        annotation = getattr(field_info, "annotation", None)
+        extra = getattr(field_info, "json_schema_extra", None)
+        remembered = cache.get(field_name)
+        if (
+            remembered is not None
+            and remembered[0] is annotation
+            and remembered[1] is extra
+        ):
+            return remembered[2]
+        answer = ConfigurationHelper.model_list_clip(field_info)
+        cache[field_name] = (annotation, extra, answer)
+        return answer
+
+    @staticmethod
+    def apply_model_list_clip(field_info, metadata: Dict[str, Any]) -> Dict[str, Any]:
+        """Replace an exported list-of-models clip with the value read now.
+
+        Metadata without the key is returned unchanged, so a bare annotation
+        still exports no clip.
+        """
+        if not isinstance(metadata, dict) or "clip_under_threshold" not in metadata:
+            return metadata
+        resolved = ConfigurationHelper.model_list_clip(field_info)
+        if resolved is None or metadata["clip_under_threshold"] is resolved:
+            return metadata
+        updated = dict(metadata)
+        updated["clip_under_threshold"] = resolved
+        return updated
+
+    @staticmethod
     def object_grade_clip(extra) -> bool:
         """The ``clip_under_threshold`` an object-grade field should carry.
 
@@ -290,6 +423,54 @@ class ConfigurationHelper:
         if getattr(extra, "_clip_explicit", False):
             return bool(getattr(extra, "_clip_under_threshold", True))
         return False
+
+    @staticmethod
+    def _read_time_inferred_comparator(
+        cls, field_name: str, field_info, comparator: BaseComparator, extra
+    ):
+        """The comparator, clip and explicit flag for an inferred comparator.
+
+        A LAST-RESORT copy of the substitutions
+        `StructuredModel._install_object_grade_comparators` makes at class
+        definition, which also rewrite the exported metadata and so are the ones
+        that matter: `to_json_schema()`, `explain()`, the HTML reports and the
+        engine then all read one answer. This runs for a field that path could
+        not reach -- one whose annotation was not yet resolvable when the class
+        was defined -- and must agree with it exactly, which is why the clip
+        comes from the shared `object_grade_clip`. Both read paths call it: the
+        `ComparableField` closure and a bare `x-comparison` dict (#432).
+
+        - An object-grade annotation gets ANLS*: `ComparableField()` resolves to
+          LevenshteinComparator before the annotation is visible, and
+          Levenshtein REJECTS a mapping.
+        - A tuple, set or frozenset, or a list of one, gets ExactComparator
+          (#659), clip left as it is: it is not an object-grade shape. Swapping
+          only here, without the export, was the first version of #659's fix,
+          and a model re-imported from that export scored 0.8333 as before. It
+          is then effectively explicit, as the install path marks it: an
+          inferred comparator never sees a tuple or set pair, which would
+          mismatch instead of being scored.
+
+        Callers check the field named no comparator: an explicit choice is never
+        overridden, so declaring Levenshtein on a dict warns once and scores 0.0
+        rather than raising, which would end a corpus run on document N.
+
+        ``extra`` is the ``ComparableField`` closure, which carries
+        ``_clip_explicit`` and ``_clip_under_threshold``; the ``x-comparison``
+        path passes None and uses only the comparator.
+        """
+        clip_under_threshold = getattr(extra, "_clip_under_threshold", True)
+        if ConfigurationHelper._wants_object_grade_comparison(
+            cls, field_name, field_info
+        ):
+            return (
+                ANLSStarComparator(),
+                ConfigurationHelper.object_grade_clip(extra),
+                False,
+            )
+        if ConfigurationHelper._is_exact_collection_field(field_info):
+            return ExactComparator(), clip_under_threshold, True
+        return comparator, clip_under_threshold, False
 
     @staticmethod
     def _wants_object_grade_comparison(cls, field_name: str, field_info) -> bool:
@@ -396,6 +577,14 @@ class ConfigurationHelper:
             return False
 
     @staticmethod
+    def is_tuple_annotation(annotation) -> bool:
+        """Whether an annotation is ``tuple`` or a parameterized tuple.
+
+        ``Optional[...]`` is not unwrapped.
+        """
+        return annotation is tuple or get_origin(annotation) is tuple
+
+    @staticmethod
     def is_plain_model_field_type(field_info) -> bool:
         """Whether a field's annotation is a plain model. See is_plain_model_annotation."""
         try:
@@ -424,12 +613,11 @@ class ConfigurationHelper:
 
     @staticmethod
     def values_are_same_model_class(
-        model_cls, field_name: str, gt_val, pred_val, *, warn: bool = True
+        model_cls, field_name: str, gt_val, pred_val
     ) -> bool:
         """Whether two pydantic models are the same class, warning once if not.
 
-        ``warn=False`` returns the same verdict silently; see
-        :meth:`can_score_object` for why a cost-matrix probe must not warn.
+        Warns as :meth:`can_score_object` does.
 
         Reached only through :meth:`can_compare_object_pair`, which is the single
         gate every reader consults; see there for why the two halves of the rule
@@ -447,10 +635,8 @@ class ConfigurationHelper:
         ``StructuredModel``. So the pair fell through to be scored as one
         object, and two different classes -- one not even the same KIND of model
         -- reported 1.0 and a true positive where ``dev`` reported a false
-        discovery. Two ``StructuredModel`` instances of the same class are
-        untouched: ``type(gt) is type(pred)`` is the next line. They reach here
-        only as list elements, since CASE 3 and the ``StructuredModel`` branch of
-        ``ComparisonHelper.compare_field_raw`` take the singular form first.
+        discovery. Two ``StructuredModel`` instances of different classes are
+        judged the same way.
 
         EXACT class, not ``isinstance``, so a subclass against its base is also
         a mismatch. A subclass carries fields the base does not, so the two do
@@ -469,8 +655,6 @@ class ConfigurationHelper:
             return True
         if type(gt_val) is type(pred_val):
             return True
-        if not warn:
-            return False
         # Keyed on `model_identity`, not `cls.__name__`. `warn_once` memoises on
         # (id, context) for the process lifetime, and every model built by
         # `create_model` or the JSON schema importer is named `DynamicModel`, so a
@@ -478,22 +662,25 @@ class ConfigurationHelper:
         # same collision `__init_subclass__` uses `model_identity` to avoid.
         from .threshold_helper import model_identity
 
-        warn_once(
-            "plain-model-class-mismatch",
-            f"{model_identity(getattr(model_cls, '__name__', str(model_cls)), getattr(model_cls, '__annotations__', {}))}"
-            f".{field_name}",
-            f"Field '{field_name}' compared a {type(gt_val).__name__} against a "
-            f"{type(pred_val).__name__}. Different classes are scored as a false "
-            "discovery (0.0), even where field names and values match. Annotate "
-            "the field with a single model type, or use a nested StructuredModel, "
-            "if you did not intend to permit both.",
-            category=UserWarning,
+        warn_if_kept(
+            lambda: warn_once(
+                "plain-model-class-mismatch",
+                f"{model_identity(getattr(model_cls, '__name__', str(model_cls)), getattr(model_cls, '__annotations__', {}))}"
+                f".{field_name}",
+                f"Field '{field_name}' compared a {type(gt_val).__name__} against a "
+                f"{type(pred_val).__name__}. Different classes are scored as a false "
+                "discovery (0.0), even where field names and values match. Annotate "
+                "the field with a single model type if you did not intend to permit "
+                "both.",
+                category=UserWarning,
+                stacklevel=_PAIR_WARNING_STACKLEVEL,
+            )
         )
         return False
 
     @staticmethod
     def can_compare_object_pair(
-        model_cls, field_name: str, comparator, gt_val, pred_val, *, warn: bool = True
+        model_cls, field_name: str, comparator, gt_val, pred_val
     ) -> bool:
         """The whole gate on scoring a pair of values as ONE object.
 
@@ -539,14 +726,9 @@ class ConfigurationHelper:
         a ``StructuredModel`` is scored by recursion instead and is not the
         comparator's problem. The ``Cat`` element is still refused, which is the
         declared treatment of a multi-arm union.
-
-        ``warn=False`` gives the same verdict silently; see
-        :meth:`can_score_object`. It is also silent, whatever ``warn`` says,
-        while :func:`deferring_pair_warnings` is true; see there (#336).
         """
-        warn = warn and not deferring_pair_warnings()
         if not ConfigurationHelper.values_are_same_model_class(
-            model_cls, field_name, gt_val, pred_val, warn=warn
+            model_cls, field_name, gt_val, pred_val
         ):
             return False
 
@@ -577,7 +759,7 @@ class ConfigurationHelper:
             # and StructuredModel list elements, are the comparator's own business.
             return True
         return ConfigurationHelper.can_score_object(
-            model_cls, field_name, comparator, shape=shape, warn=warn
+            model_cls, field_name, comparator, shape=shape
         )
 
     @staticmethod
@@ -651,6 +833,59 @@ class ConfigurationHelper:
             return False
 
     @staticmethod
+    def _names_exact_collection(annotation) -> bool:
+        """Whether an annotation, wrappers removed, is a tuple, set or frozenset."""
+        annotation = ConfigurationHelper.strip_annotation_wrappers(annotation)
+        # A bare builtin such as `tuple` is its own origin, where the typing
+        # spelling `Tuple` reports `tuple`; both name the same value. A
+        # subclass test, because a NamedTuple is its own origin. `AbstractSet`
+        # and `MutableSet` report their abc origin, and pydantic stores a set
+        # for both. Any other abstract set, such as a dict view or a user
+        # class, keeps its rule: its members need not be hashable, as in
+        # `_same_kind_of_collection`.
+        origin = get_origin(annotation) or annotation
+        if origin in (abc_Set, MutableSet):
+            return True
+        return isinstance(origin, type) and issubclass(origin, (tuple, set, frozenset))
+
+    @staticmethod
+    def _is_exact_collection_field(field_info) -> bool:
+        """Whether a field is a tuple, set or frozenset, or a list of one.
+
+        Each is one value, so with no comparator named it is scored by
+        `ExactComparator`: 1.0 when the two are equal, 0.0 otherwise. The
+        scalar fallback's LevenshteinComparator scored the edit distance
+        between two reprs, so `(1, 2)` against `(2, 1)` scored 0.67 (#659), and
+        a set's repr follows PYTHONHASHSEED (#391).
+
+        A tuple is not routed to `is_object_grade_annotation` on purpose.
+        ANLSStarComparator reads a tuple as one of several allowed answers, so
+        `(1, 2)` against `(2, 1)` scored 1.0, which is further from the truth.
+
+        Read by `StructuredModel._install_object_grade_comparators`, which
+        installs `ExactComparator` on the field at class-definition time so the
+        export names it too, by `get_comparison_info` as the last-resort copy of
+        that substitution, and by its fallback for a field with no
+        `ComparableField`.
+        """
+        try:
+            annotation = ConfigurationHelper.strip_annotation_wrappers(
+                field_info.annotation
+            )
+            if ConfigurationHelper._names_exact_collection(annotation):
+                return True
+            if get_origin(annotation) not in (list, List):
+                return False
+            args = get_args(annotation)
+            # `Optional[Tuple[...]]` and `Annotated[Tuple[...], ...]` are the
+            # same element with a wrapper, so the wrapper comes off first;
+            # without this they kept LevenshteinComparator and the one
+            # annotation scored two ways.
+            return bool(args) and ConfigurationHelper._names_exact_collection(args[0])
+        except Exception:
+            return False
+
+    @staticmethod
     def is_structured_field_type(field_info) -> bool:
         """Check if a field represents a structured type that needs special handling.
 
@@ -660,58 +895,69 @@ class ConfigurationHelper:
         Returns:
             True if the field is a List[StructuredModel] or StructuredModel type
         """
+        # An optional nested object counts in every spelling (#149): without it,
+        # one inside a list item is routed down the non-hierarchical path and
+        # loses its nested metric breakdown.
+        annotation = getattr(field_info, "annotation", None)
+        return (
+            ConfigurationHelper._is_structured_model_class(annotation)
+            or ConfigurationHelper._is_optional_structured_model(annotation)
+            or ConfigurationHelper._extract_structured_class_from_list(annotation)
+            is not None
+        )
+
+    @staticmethod
+    def _comparator_from_x_comparison(
+        cls, field_name: str, comparison_config: Dict[str, Any]
+    ) -> BaseComparator:
+        """Rebuild the comparator an ``x-comparison`` dict names.
+
+        Resolved through the global ``ComparatorRegistry``, the same lookup
+        ``model_from_json()`` and ``from_json_schema()`` use, so every
+        registered comparator comes back with its ``comparator_config``. A name
+        the registry does not know, or one it cannot build from config alone
+        (``LLMComparator`` needs a model), falls back to
+        ``LevenshteinComparator`` with a ``UserWarning`` naming the field:
+        that score is not the one the named comparator would give.
+        """
+        name = comparison_config.get("comparator_type", "LevenshteinComparator")
+        config = comparison_config.get("comparator_config") or {}
+        registry = get_global_registry()
+        # `model_identity`, not the bare name: every dynamic model is named
+        # `DynamicModel`, so keyed (or worded) on that only the first would warn.
+        where = f"{model_identity(cls.__name__, cls.__annotations__)}.{field_name}"
+        # Look the class up first, so a constructor's own KeyError is not
+        # reported as an unknown name. `get()`, not `is_registered()`: a
+        # built-in whose extra is installed but fails to import is still
+        # registered, and `get()` raises KeyError for it.
         try:
-            # Get the field annotation
-            annotation = field_info.annotation
-
-            # Import here to avoid circular import
-            from .structured_model import StructuredModel
-
-            # Handle List[SomeType] annotations
-            if get_origin(annotation) is list:
-                args = get_args(annotation)
-                if args:
-                    # Check if List element type is a StructuredModel subclass
-                    element_type = args[0]
-                    if inspect.isclass(element_type) and issubclass(
-                        element_type, StructuredModel
-                    ):
-                        return True
-
-            # Handle Optional[List[SomeType]] annotations, in every spelling.
-            elif is_union(annotation):
-                # Look for List[SomeType] in any arm.
-                for union_arg in union_args(annotation):
-                    if get_origin(union_arg) is list:
-                        list_args = get_args(union_arg)
-                        if list_args:
-                            element_type = list_args[0]
-                            if inspect.isclass(element_type) and issubclass(
-                                element_type, StructuredModel
-                            ):
-                                return True
-
-                # Handle Optional[StructuredModel] (Union[StructuredModel, NoneType]).
-                # Non-required nested object fields are annotated this way (#149); without
-                # this, optional nested objects inside list items are routed down the
-                # non-hierarchical path and lose their nested metric breakdown.
-                #
-                # The spelling does not matter: `Inner | None` reaches here too.
-                # It did not before, so a PEP 604-spelled optional nested object
-                # silently lost exactly the breakdown #149 restored.
-                if ConfigurationHelper._is_optional_structured_model(annotation):
-                    return True
-
-            # Handle direct StructuredModel annotations
-            elif inspect.isclass(annotation):
-                if issubclass(annotation, StructuredModel):
-                    return True
-
-        except (TypeError, AttributeError):
-            # If we can't determine the type, assume it's not structured
-            pass
-
-        return False
+            registry.get(name)
+        except KeyError:
+            reason = (
+                "is not a registered comparator (or its optional extra is not "
+                f"installed). Registered: {', '.join(registry.list_available())}"
+            )
+        else:
+            # Anything the build raises takes the warned fallback: a model
+            # download failing (ImportError), a non-mapping config
+            # (AttributeError), a bad option value (KeyError, ValueError).
+            try:
+                return registry.create_instance(name, config)
+            except Exception as error:
+                reason = (
+                    f"could not be built from comparator_config {config!r}: {error}"
+                )
+        warn_once(
+            "x-comparison-comparator-fallback",
+            f"{where}:{name}",
+            f"x-comparison on {where} names comparator {name!r}, which {reason}. "
+            f"Scoring the field with LevenshteinComparator instead, so its scores "
+            f"are not the ones {name!r} would give. Register the comparator, or "
+            f"declare it with ComparableField(comparator=...).",
+            category=UserWarning,
+            stacklevel=stacklevel_outside(through_warn_once=True),
+        )
+        return LevenshteinComparator()
 
     @staticmethod
     def get_comparison_info(cls, field_name: str) -> "ComparableFieldConfig":
@@ -726,13 +972,14 @@ class ConfigurationHelper:
         """
         field_info = cls.model_fields[field_name]
 
-        # NEW HYBRID APPROACH: Try function attribute access first (fixes custom comparators)
+        # The comparator instance lives as an attribute on the json_schema_extra
+        # function (set by ComparableField), not on FieldInfo, which cannot hold it.
         if hasattr(field_info, "json_schema_extra") and callable(
             field_info.json_schema_extra
         ):
             json_func = field_info.json_schema_extra
             if hasattr(json_func, "_comparator_instance"):
-                # Direct instance storage on function - this is the new, reliable approach
+                # Read the comparator instance directly off the function.
                 comparator = getattr(json_func, "_comparator_instance")
                 threshold = getattr(
                     json_func, "_threshold", _LEGACY_DEFAULT_THRESHOLD
@@ -740,41 +987,23 @@ class ConfigurationHelper:
                 weight = getattr(json_func, "_weight", 1.0)
                 clip_under_threshold = getattr(json_func, "_clip_under_threshold", True)
 
-                # A LAST-RESORT copy of the object-grade substitution, kept
-                # because a read-time answer is better than a wrong one.
-                #
-                # `StructuredModel._install_object_grade_comparators` performs
-                # this substitution at class-definition time for every field it
-                # can see, and that is the path that matters: the metadata it
-                # amends is the same object `json_schema_extra` writes as
-                # `x-comparison`, so `to_json_schema()`, `explain()`, the HTML
-                # reports and the engine all read one answer. Substituting only
-                # here made `to_json_schema()` report LevenshteinComparator with
-                # clipping ON for a field the engine scored with ANLS* and
-                # clipping off.
-                #
-                # It still runs for a field that path could not reach -- a field
-                # whose annotation was not yet resolvable when the class was
-                # defined -- and it must agree with it exactly, which is why the
-                # clip value comes from the shared `object_grade_clip` rather
-                # than being spelled again here.
-                #
-                # `ComparableField()` with no comparator resolves to
-                # LevenshteinComparator before the annotation is visible, and
-                # Levenshtein REJECTS a mapping. Substitute the structural
-                # comparator, but only when the caller named nothing: an
-                # explicit choice is never overridden, so declaring Levenshtein
-                # on a dict warns once and scores 0.0 rather than raising: raising
-                # would end a corpus run on document N after succeeding on N-1.
-                if not getattr(
-                    json_func, "_comparator_explicit", True
-                ) and ConfigurationHelper._wants_object_grade_comparison(
-                    cls, field_name, field_info
-                ):
-                    comparator = ANLSStarComparator()
-                    clip_under_threshold = ConfigurationHelper.object_grade_clip(
-                        json_func
+                explicit = getattr(json_func, "_comparator_explicit", True)
+                if not explicit:
+                    comparator, clip_under_threshold, explicit = (
+                        ConfigurationHelper._read_time_inferred_comparator(
+                            cls, field_name, field_info, comparator, json_func
+                        )
                     )
+
+                # A list of models the class-definition amendment did not
+                # rewrite: a forward reference that has since resolved, or a
+                # spelling it does not recognise. The score already reads this
+                # value; the report has to as well (#691).
+                resolved_clip = ConfigurationHelper._model_list_clip_cached(
+                    cls, field_name, field_info
+                )
+                if resolved_clip is not None:
+                    clip_under_threshold = resolved_clip
 
                 from .comparison_info import ComparableFieldConfig
 
@@ -783,10 +1012,7 @@ class ConfigurationHelper:
                     threshold=threshold,
                     weight=weight,
                     clip_under_threshold=clip_under_threshold,
-                    # Read exactly as the substitution above reads it.
-                    comparator_explicit=getattr(
-                        json_func, "_comparator_explicit", True
-                    ),
+                    comparator_explicit=explicit,
                 )
 
         # FALLBACK: Legacy JSON schema approach for backward compatibility
@@ -803,15 +1029,8 @@ class ConfigurationHelper:
                 comparison_config = field_info.json_schema_extra.get("x-comparison")
 
             if comparison_config:
-                # Reconstruct from type name and config
-                from .comparable_field import _reconstruct_comparator_from_type
-
-                comparator_type = comparison_config.get(
-                    "comparator_type", "LevenshteinComparator"
-                )
-                comparator_config_dict = comparison_config.get("comparator_config", {})
-                comparator = _reconstruct_comparator_from_type(
-                    comparator_type, comparator_config_dict
+                comparator = ConfigurationHelper._comparator_from_x_comparison(
+                    cls, field_name, comparison_config
                 )
 
                 # Extract all configuration parameters
@@ -820,6 +1039,25 @@ class ConfigurationHelper:
                 clip_under_threshold = comparison_config.get(
                     "clip_under_threshold", True
                 )
+                # Every x-comparison stickler writes records the bit, so a
+                # comparator it inferred does not come back as declared. A
+                # hand-written dict without it declared whatever it names.
+                comparator_explicit = comparison_config.get(
+                    "comparator_explicit", "comparator_type" in comparison_config
+                )
+                if not comparator_explicit:
+                    # The read-time comparator swap the callable path makes,
+                    # for a field the class-definition one could not reach (a
+                    # forward-referenced annotation). Only the comparator: the
+                    # dict does not record whether clip was declared, so its
+                    # clip_under_threshold is kept as written, and an
+                    # object-grade field may still clip where the original
+                    # does not.
+                    comparator, _, comparator_explicit = (
+                        ConfigurationHelper._read_time_inferred_comparator(
+                            cls, field_name, field_info, comparator, None
+                        )
+                    )
 
                 from .comparison_info import ComparableFieldConfig
 
@@ -828,7 +1066,7 @@ class ConfigurationHelper:
                     threshold=threshold,
                     weight=weight,
                     clip_under_threshold=clip_under_threshold,
-                    comparator_explicit="comparator_type" in comparison_config,
+                    comparator_explicit=comparator_explicit,
                 )
 
         # Check if this is a structured field type that needs special handling
@@ -840,6 +1078,12 @@ class ConfigurationHelper:
                 comparator=StructuredModelComparator(),
                 threshold=0.9,  # Higher threshold for structured object matching
                 weight=1.0,
+                # A bare `List[StructuredModel]` keeps partial credit, as one
+                # declared with `ComparableField()` does (#415). A single
+                # nested model keeps the default it had.
+                clip_under_threshold=not (
+                    ConfigurationHelper.is_list_of_structured_models(field_info)
+                ),
             )
 
         # A bare dict annotation declares no keys, so there is no per-key
@@ -878,8 +1122,28 @@ class ConfigurationHelper:
         default_threshold = getattr(cls, "match_threshold", 0.5)
         from .comparison_info import ComparableFieldConfig
 
+        # A tuple or set field with no `ComparableField`, or a list of one, has
+        # no metadata for the install path to amend, so it is decided here, on
+        # the same terms.
+        if ConfigurationHelper._is_exact_collection_field(field_info):
+            return ComparableFieldConfig(
+                comparator=ExactComparator(),
+                threshold=default_threshold,
+                weight=1.0,
+                comparator_explicit=True,
+            )
+
+        # A bare ``List[Optional[A]]`` or ``List[Annotated[A, ...]]`` is not a
+        # structured field to the branch above, so it lands here. Its unset
+        # clip is still off (#691).
+        resolved_clip = ConfigurationHelper._model_list_clip_cached(
+            cls, field_name, field_info
+        )
         return ComparableFieldConfig(
-            comparator=LevenshteinComparator(), threshold=default_threshold, weight=1.0
+            comparator=LevenshteinComparator(),
+            threshold=default_threshold,
+            weight=1.0,
+            clip_under_threshold=(True if resolved_clip is None else resolved_clip),
         )
 
     @staticmethod
@@ -918,8 +1182,8 @@ class ConfigurationHelper:
             # spelling including `StructuredModel | None`. The union must
             # actually include None to be an "optional", but any arm may carry
             # the model, so a wider union still resolves.
-            if is_union(annotation) and type(None) in get_args(annotation):
-                for arg in union_args(annotation):
+            if annotation_is_nullable(annotation):
+                for arg in union_args(unwrap_annotated(annotation)):
                     if inspect.isclass(arg) and issubclass(arg, StructuredModel):
                         return True
             return False
@@ -936,54 +1200,10 @@ class ConfigurationHelper:
         Returns:
             The StructuredModel class, or None if not found
         """
-        try:
-            from .structured_model import StructuredModel
-
-            for arg in union_args(annotation):
-                if inspect.isclass(arg) and issubclass(arg, StructuredModel):
-                    return arg
-            return None
-        except (TypeError, AttributeError):
-            return None
-
-    @staticmethod
-    def _is_list_structured_model(annotation) -> bool:
-        """Check if annotation is List[StructuredModel] or Optional[List[StructuredModel]].
-
-        Args:
-            annotation: Type annotation to check
-
-        Returns:
-            True if annotation is List[StructuredModel] or Optional[List[StructuredModel]]
-        """
-        try:
-            from .structured_model import StructuredModel
-
-            # Handle direct List[StructuredModel] annotations
-            if get_origin(annotation) is list:
-                args = get_args(annotation)
-                if (
-                    args
-                    and inspect.isclass(args[0])
-                    and issubclass(args[0], StructuredModel)
-                ):
-                    return True
-
-            # Handle Optional[List[StructuredModel]], in every spelling.
-            elif is_union(annotation):
-                for arg in union_args(annotation):
-                    if get_origin(arg) is list:
-                        list_args = get_args(arg)
-                        if (
-                            list_args
-                            and inspect.isclass(list_args[0])
-                            and issubclass(list_args[0], StructuredModel)
-                        ):
-                            return True
-
-            return False
-        except (TypeError, AttributeError):
-            return False
+        for arg in union_args(annotation):
+            if ConfigurationHelper._is_structured_model_class(arg):
+                return arg
+        return None
 
     @staticmethod
     def _extract_structured_class_from_list(annotation):
@@ -995,34 +1215,11 @@ class ConfigurationHelper:
         Returns:
             The StructuredModel class, or None if not found
         """
-        try:
-            from .structured_model import StructuredModel
-
-            # Handle direct List[StructuredModel]
-            if get_origin(annotation) is list:
-                args = get_args(annotation)
-                if (
-                    args
-                    and inspect.isclass(args[0])
-                    and issubclass(args[0], StructuredModel)
-                ):
-                    return args[0]
-
-            # Handle Optional[List[StructuredModel]], in every spelling.
-            elif is_union(annotation):
-                for arg in union_args(annotation):
-                    if get_origin(arg) is list:
-                        list_args = get_args(arg)
-                        if (
-                            list_args
-                            and inspect.isclass(list_args[0])
-                            and issubclass(list_args[0], StructuredModel)
-                        ):
-                            return list_args[0]
-
-            return None
-        except (TypeError, AttributeError):
-            return None
+        for arm in union_args(annotation) or (annotation,):
+            args = get_args(arm) if get_origin(arm) is list else ()
+            if args and ConfigurationHelper._is_structured_model_class(args[0]):
+                return args[0]
+        return None
 
     @staticmethod
     def _process_nested_structured_data(structured_class, nested_data):

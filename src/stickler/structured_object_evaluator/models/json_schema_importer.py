@@ -17,6 +17,7 @@ from typing import (
     List,
     Literal,
     Optional,
+    Set,
     Tuple,
     Type,
     Union,
@@ -42,7 +43,6 @@ from .field_converter import (
     _nested_model_comparator_threshold,
     _nested_model_keys_warning,
     _raise_comparator_threshold,
-    _stacklevel_outside_stickler,
 )
 from .model_factory import ModelFactory
 from .optional_annotation import is_union, unwrap_optional
@@ -51,6 +51,7 @@ from .threshold_rule import (
     as_threshold,
     is_valid_threshold,
     match_threshold_error,
+    stacklevel_outside,
     threshold_error,
 )
 
@@ -80,6 +81,10 @@ _JSON_DEFAULTS = {
 
 _PRESERVED_EXAMPLES_KEY = "x-aws-stickler-internal-examples"
 
+# Marks an object that stands in for a `prefixItems` array while the schema
+# library parses it. See `_tuple_as_object`.
+_TUPLE_KEY = "x-aws-stickler-internal-tuple"
+
 # The value every released `to_json_schema()` wrote for
 # `x-aws-stickler-threshold` on a `List[StructuredModel]` property. It could
 # write nothing else: a named threshold on that shape is refused at class
@@ -98,11 +103,13 @@ _EXPORTED_ARRAY_THRESHOLD_SENTINEL = 0.5
 # combination for an evaluation library.
 _KNOWN_FIELD_EXTENSIONS = frozenset(
     {
+        "x-aws-stickler-decision",
         "x-aws-stickler-comparator",
         "x-aws-stickler-comparator-config",
         "x-aws-stickler-threshold",
         "x-aws-stickler-weight",
         "x-aws-stickler-clip-under-threshold",
+        "x-aws-stickler-required-match",
         # Removed in #226. Accepted and ignored so schemas exported by older
         # versions still import.
         "x-aws-stickler-aggregate",
@@ -114,11 +121,13 @@ _KNOWN_FIELD_EXTENSIONS = frozenset(
 # `internal-examples` is ours, so offering either as a fix would be misleading.
 _DOCUMENTED_FIELD_EXTENSIONS = frozenset(
     {
+        "x-aws-stickler-decision",
         "x-aws-stickler-comparator",
         "x-aws-stickler-comparator-config",
         "x-aws-stickler-threshold",
         "x-aws-stickler-weight",
         "x-aws-stickler-clip-under-threshold",
+        "x-aws-stickler-required-match",
     }
 )
 
@@ -136,22 +145,33 @@ _KNOWN_MODEL_EXTENSIONS = frozenset(
 _EXTENSION_PREFIXES = ("x-aws-stickler-", "x-stickler-")
 
 
-def _is_object_schema(node: Any) -> bool:
-    """Whether this node generates a StructuredModel of its own.
+def _property_scope(node: Any) -> str:
+    """The keys a property reads: the field keys, which describe how its parent
+    scores it, and the model keys too when it generates a StructuredModel.
 
-    Such a node reads both key sets: the field keys describe how its parent
-    scores it, the model keys configure the class it generates. Checked
-    structurally rather than by `type` alone so the list form
-    (``["object", "null"]``) and a bare ``properties`` both count.
+    An object with no `properties` is a free-form `dict` field, so it generates
+    none. One that takes its shape from a `$ref` is left to the check that names
+    where the class is built.
     """
     if not isinstance(node, dict):
-        return False
+        return "field"
     if "properties" in node or "patternProperties" in node:
-        return True
+        return "field_or_model"
     declared = node.get("type")
-    if declared == "object":
-        return True
-    return isinstance(declared, list) and "object" in declared
+    types = declared if isinstance(declared, list) else [declared]
+    if "object" in types and not _builds_no_class(node):
+        return "field_or_model"
+    return "field"
+
+
+def _builds_no_class(node: Any) -> bool:
+    """Whether a schema generates no class that reads its model keys: it has no
+    `properties`, and no `$ref` that could supply them. An `anyOf` or `oneOf` only
+    chooses between arms, and each arm that has `properties` generates its own
+    class. An `allOf` merges its arms into a class that reads no keys."""
+    return isinstance(node, dict) and not any(
+        key in node for key in ("properties", "patternProperties", "$ref")
+    )
 
 
 def _closest_known_key(key: str, candidates: FrozenSet[str]) -> Optional[str]:
@@ -188,6 +208,17 @@ def _closest_known_key(key: str, candidates: FrozenSet[str]) -> Optional[str]:
         return known[suffix]
     matches = difflib.get_close_matches(suffix, sorted(known), n=1, cutoff=0.75)
     return known[matches[0]] if matches else None
+
+
+def _boolean_extension(extra: Dict[str, Any], key: str, field_path: str) -> bool:
+    """The value of the boolean extension ``key``, or a ``ValueError`` naming the field."""
+    value = extra[key]
+    if not isinstance(value, bool):
+        raise ValueError(
+            f"{key} must be a boolean for field '{field_path}', "
+            f"got: {type(value).__name__}"
+        )
+    return value
 
 
 def _reject_unknown_extensions(
@@ -265,6 +296,17 @@ def _reject_unknown_extensions(
             accepted = accepted | removed
             misplaced = ((beside_ref_object, _DOCUMENTED_FIELD_EXTENSIONS),)
             where = f"definition '{field_path}'"
+    elif scope == "value":
+        # An `items` or a combiner arm that generates no class of its own: there
+        # is nothing for the model keys to configure, and field keys go on the
+        # property.
+        accepted = frozenset()
+        suggestible = frozenset()
+        misplaced = (
+            ("field", _DOCUMENTED_FIELD_EXTENSIONS),
+            ("object with 'properties'", _KNOWN_MODEL_EXTENSIONS),
+        )
+        where = f"schema '{field_path}'"
     elif scope in ("value_definition", "alias_definition"):
         # A definition that generates no class (a scalar, an array, a combiner,
         # an alias `$ref`, a mapping) reads neither set. Accepting the model keys
@@ -280,6 +322,15 @@ def _reject_unknown_extensions(
             ("object definition with 'properties'", _KNOWN_MODEL_EXTENSIONS),
         )
         where = f"definition '{field_path}'"
+    elif scope == "tuple_element":
+        # A tuple is compared whole, so nothing configures one of its elements.
+        accepted = frozenset()
+        suggestible = frozenset()
+        misplaced = (
+            ("property that holds the tuple", _DOCUMENTED_FIELD_EXTENSIONS),
+            ("object of a property or an array's 'items'", _KNOWN_MODEL_EXTENSIONS),
+        )
+        where = f"tuple element '{field_path}'"
     elif scope == "field_or_model":
         # An object-typed property honours both sets, so there is no misplacement
         # to report and nothing to route elsewhere.
@@ -290,7 +341,7 @@ def _reject_unknown_extensions(
     else:
         accepted = _KNOWN_FIELD_EXTENSIONS
         suggestible = _DOCUMENTED_FIELD_EXTENSIONS
-        misplaced = (("object", _KNOWN_MODEL_EXTENSIONS),)
+        misplaced = (("object with 'properties'", _KNOWN_MODEL_EXTENSIONS),)
         where = f"field '{field_path}'"
     valid_here = ", ".join(sorted(suggestible)) or "none"
 
@@ -320,6 +371,53 @@ def _reject_unknown_extensions(
             "configuration to fall back while its correctly-spelled siblings "
             f"were honoured. Valid keys here: {valid_here}."
         )
+
+
+def _is_tuple_schema(node: Any) -> bool:
+    """Whether an array node is read as a fixed-length tuple.
+
+    It has ``prefixItems`` and no ``items`` schema. With one, further elements
+    are allowed, and it is read as a list of ``items``.
+    """
+    return (
+        isinstance(node, dict)
+        and isinstance(node.get("prefixItems"), list)
+        and node.get("items", False) is False
+    )
+
+
+def _check_tuple_schema(node: Dict[str, Any], path: str) -> None:
+    """Raise for a tuple node that does not give one schema per element.
+
+    A missing ``maxItems`` is read as the number of ``prefixItems``.
+    """
+    items = node["prefixItems"]
+    count = len(items)
+    if not items or not all(isinstance(item, dict) for item in items):
+        problem = "it needs one schema object per element"
+    elif node.get("maxItems", count) != count or node.get("minItems", 0) > count:
+        problem = f"'minItems' or 'maxItems' disagrees with its {count} elements"
+    else:
+        return
+    location = f" at '{path}'" if path else ""
+    raise ValueError(
+        f"The prefixItems array{location} cannot be read as a fixed-length "
+        f"tuple: {problem}."
+    )
+
+
+def _names_a_tuple(schema: Any, node: Any, seen: Tuple[int, ...] = ()) -> bool:
+    """Whether a node is a tuple, itself, through its `$ref`, or in an arm."""
+    end = _ref_end(schema, node["$ref"]) if "$ref" in node else node
+    if not isinstance(end, dict) or id(end) in seen:
+        return False
+    return _is_tuple_schema(end) or any(
+        _names_a_tuple(schema, arm, (*seen, id(end)))
+        for keyword in _COMBINERS
+        if isinstance(end.get(keyword), list)
+        for arm in end[keyword]
+        if isinstance(arm, dict)
+    )
 
 
 def _resolve_local_ref(
@@ -457,30 +555,6 @@ def _map_holders(pointer: Tuple[str, ...]) -> List[Optional[str]]:
     return holders
 
 
-def _is_property_pointer(pointer: Optional[Tuple[str, ...]]) -> bool:
-    """Whether a JSON pointer ends at a property: a schema under some node's
-    `properties`. Read from the root, so a property NAMED `properties` is a
-    name, not the keyword.
-
-    It decides whether model keys there warn or raise, so it errs toward a
-    property. A property in the walk's reading (`_map_holders`) is one. So is
-    a node that ends at a property where a key no schema has, such as
-    `components` or an `x-*` payload, holds a map whose members are schemas
-    named like keywords (`#/components/schemas/properties/properties/inner`,
-    a property of the schema named `properties`)."""
-    if not pointer:
-        return False
-    if _map_holders(pointer)[-2] == "properties":
-        return True
-    # What the next segment can be in each reading: a key of a schema
-    # ("schema"), a member of a map this reader does not know ("member"), an
-    # index ("index"), or a name under the keyword held.
-    readings = {"schema"}
-    for part in pointer[:-1]:
-        readings = _next_readings(readings, part)
-    return "properties" in readings
-
-
 def _walk_position(pointer: Tuple[str, ...]) -> Tuple[str, Optional[str], bool]:
     """Where the walk would meet the node at `pointer` if it entered every
     key: the path it would name, "property" or "items" when the node is one,
@@ -555,26 +629,6 @@ def _pointer_position(pointer: Tuple[str, ...]) -> str:
     for part in pointer:
         position = _position_after(position, part)
     return position
-
-
-def _next_readings(readings: set, part: str) -> set:
-    """What the segment after `part` can be, in each reading of `part`."""
-    following = set()
-    for expect in readings:
-        if expect == "member" or (
-            expect == "schema"
-            and part not in _NAMED_SCHEMA_KEYWORDS
-            and part not in _LISTED_SCHEMA_KEYWORDS
-            and part not in _SINGLE_SCHEMA_KEYWORDS
-        ):
-            following.update(("schema", "member"))
-        elif expect == "schema" and part in _NAMED_SCHEMA_KEYWORDS:
-            following.add(part)
-        elif expect == "schema" and part in _LISTED_SCHEMA_KEYWORDS:
-            following.add("index")
-        else:
-            following.add("schema")
-    return following
 
 
 _COMBINERS = frozenset({"allOf", "anyOf", "oneOf"})
@@ -684,7 +738,7 @@ class JsonSchemaImporter:
         except Exception as exc:
             raise ValueError(f"Invalid JSON Schema: {exc}") from exc
 
-        unread_warnings = self._validate_supported_shapes(schema)
+        self._validate_supported_shapes(schema)
         if (
             not properties
             and "properties" in self.schema
@@ -723,19 +777,11 @@ class JsonSchemaImporter:
                 )
             return {}
 
-        fields = self._convert_model_fields(
+        return self._convert_model_fields(
             source_model,
             field_path=self.field_path,
             building=set(),
         )
-        # Issued only once the import builds: one that fails anyway, such as a
-        # root `$ref` to a property typed `["object", "null"]`, would otherwise
-        # warn that a key "is ignored" with advice that cannot be followed. No
-        # fields fails the import at the caller.
-        if fields:
-            for message in unread_warnings:
-                warnings.warn(message, UserWarning)
-        return fields
 
     def _convert_model_fields(
         self,
@@ -768,6 +814,69 @@ class JsonSchemaImporter:
         finally:
             building.discard(source_model)
 
+    @staticmethod
+    def _decision_field(field_info: FieldInfo, field_path: str) -> Optional[Tuple[Type, Any]]:
+        """Rebuild a Choice, Score or Noul field from ``x-aws-stickler-decision``.
+
+        Its scoring is fixed (exact match at threshold 1.0) and its type is its
+        kind's answer type, so a comparator, threshold or ``type`` beside it that
+        says otherwise is rejected, not dropped.
+        """
+        extra = field_info.json_schema_extra
+        if not isinstance(extra, dict) or "x-aws-stickler-decision" not in extra:
+            return None
+        from stickler.decisions.primitives import _decision_field, spec_from_question
+
+        question = extra["x-aws-stickler-decision"]
+        if not isinstance(question, dict) or "type" not in question:
+            raise ValueError(
+                f"x-aws-stickler-decision on field '{field_path}' must be an object "
+                f"with a 'type' (choice, score or noul), got {question!r}"
+            )
+        comparator = extra.get("x-aws-stickler-comparator", "ExactComparator")
+        threshold = extra.get("x-aws-stickler-threshold", 1.0)
+        if comparator != "ExactComparator" or threshold != 1.0:
+            raise ValueError(
+                f"Field '{field_path}' is a {question['type']} decision field, which is "
+                "scored by exact match at threshold 1.0; remove its "
+                "x-aws-stickler-comparator and x-aws-stickler-threshold"
+            )
+        try:
+            spec = spec_from_question(question["type"], question.get("criteria"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid x-aws-stickler-decision on field '{field_path}': {exc}") from exc
+        python_type = {"choice": str, "score": int, "noul": bool}[spec.kind]
+        imported_type = unwrap_optional(field_info.annotation)[0]
+        if imported_type is not python_type:
+            json_type = {"choice": "string", "score": "integer", "noul": "boolean"}[spec.kind]
+            imported_name = (
+                imported_type.__name__
+                if isinstance(imported_type, type)
+                else str(imported_type).replace("typing.", "")
+            )
+            raise ValueError(
+                f"Field '{field_path}' is a {spec.kind} decision field, so its type must import as "
+                f"'{json_type}' or ['{json_type}', 'null'], but it imports as {imported_name}"
+            )
+        from .field_converter import _decision_default
+
+        default = None if field_info.is_required() else field_info.default
+        kwargs: Dict[str, Any] = {"default": _decision_default(spec, default, field_path)}
+        if field_info.description:
+            kwargs["description"] = field_info.description
+        required_key = "x-aws-stickler-required-match"
+        if required_key in extra:
+            kwargs["required_match"] = _boolean_extension(
+                extra, required_key, field_path
+            )
+        try:
+            field = _decision_field(
+                spec, extra.get("x-aws-stickler-weight", 1.0), kwargs, question.get("on_invalid", "raise")
+            )
+        except ValueError as exc:
+            raise ValueError(f"Invalid x-aws-stickler-decision on field '{field_path}': {exc}") from exc
+        return Optional[python_type], field
+
     def _convert_field(
         self,
         field_name: str,
@@ -776,6 +885,11 @@ class JsonSchemaImporter:
         field_path: str,
         building: set[Type[BaseModel]],
     ) -> Tuple[Type, Any]:
+        field_info = self._restore_tuple_field(field_info)
+        decision = self._decision_field(field_info, field_path)
+        if decision is not None:
+            return decision
+
         annotation, annotation_nullable = unwrap_optional(field_info.annotation)
         nullable = annotation_nullable or not field_info.is_required()
         origin = get_origin(annotation)
@@ -838,7 +952,7 @@ class JsonSchemaImporter:
                         else None,
                     ),
                     UserWarning,
-                    stacklevel=_stacklevel_outside_stickler(),
+                    stacklevel=stacklevel_outside(),
                 )
             adopted = not stated and comparator_threshold is not None
             if named is not None:
@@ -871,6 +985,7 @@ class JsonSchemaImporter:
                 threshold=extensions.get("threshold", None if adopted else 0.7),
                 weight=extensions.get("weight", 1.0),
                 clip_under_threshold=extensions.get("clip_under_threshold"),
+                required_match=extensions.get("required_match", False),
             )
             # The 0.7 is this path's default, not the author's (#334).
             _mark_unstated(comparison_field, threshold="threshold" not in extensions)
@@ -965,6 +1080,70 @@ class JsonSchemaImporter:
             Optional[evaluation_annotation] if nullable else evaluation_annotation
         )
         return final_type, comparison_field
+
+    @staticmethod
+    def _tuple_as_object(node: Dict[str, Any]) -> Dict[str, Any]:
+        """A `prefixItems` array as an object with one property per position.
+
+        The schema library has no tuple type, but it parses an object's
+        properties, with their `$ref`s and combiners, as it parses any other.
+        :meth:`_restore_tuples` turns the class it builds into the tuple.
+        """
+        names = [f"item_{index}" for index in range(len(node["prefixItems"]))]
+        array_keywords = {"prefixItems", "items", "minItems", "maxItems", "uniqueItems"}
+        return {
+            **{key: value for key, value in node.items() if key not in array_keywords},
+            "type": "object",
+            "properties": dict(zip(names, node["prefixItems"])),
+            "required": names,
+            _TUPLE_KEY: True,
+        }
+
+    @classmethod
+    def _restore_tuples(cls, annotation: Any, in_tuple: bool = False) -> Any:
+        """Replace every stand-in class in ``annotation`` with its tuple.
+
+        A tuple is compared whole, so an object inside one is read as ``dict``
+        rather than as a class whose settings nothing would use.
+        """
+        if cls._is_model(annotation):
+            extra = annotation.model_config.get("json_schema_extra")
+            if isinstance(extra, dict) and _TUPLE_KEY in extra:
+                return Tuple[
+                    tuple(
+                        cls._restore_tuples(field.annotation, in_tuple=True)
+                        for field in annotation.model_fields.values()
+                    )
+                ]
+            return dict if in_tuple else annotation
+        origin, args = get_origin(annotation), get_args(annotation)
+        if origin not in (list, set) and not is_union(annotation):
+            return annotation
+        restored = tuple(cls._restore_tuples(arg, in_tuple) for arg in args)
+        if all(new is old for new, old in zip(restored, args)):
+            return annotation
+        if origin is list:
+            return List[restored]
+        return Set[restored] if origin is set else Union[restored]
+
+    def _restore_tuple_field(self, field_info: FieldInfo) -> FieldInfo:
+        """``field_info`` with the tuples its schema names, or unchanged."""
+        annotation = self._restore_tuples(field_info.annotation)
+        if annotation is field_info.annotation:
+            return field_info
+        from .field_converter import _tuple_default
+
+        restored = copy(field_info)
+        restored.annotation = annotation
+        restored.default = _tuple_default(field_info.default, annotation)
+        if isinstance(field_info.json_schema_extra, dict):
+            stand_in = {"properties", "required", _TUPLE_KEY}
+            restored.json_schema_extra = {
+                key: value
+                for key, value in field_info.json_schema_extra.items()
+                if key not in stand_in
+            }
+        return restored
 
     @staticmethod
     def _auto_on_container_error(
@@ -1069,6 +1248,7 @@ class JsonSchemaImporter:
             field_definitions=fields,
             match_threshold=match_threshold,
             base_class=StructuredModel,
+            _scoreable_numbers=True,
         )
 
     def _comparison_from_extensions(
@@ -1166,7 +1346,7 @@ class JsonSchemaImporter:
                     spelling=SCHEMA,
                 ),
                 UserWarning,
-                stacklevel=_stacklevel_outside_stickler(),
+                stacklevel=stacklevel_outside(),
             )
             kept = {key: value for key, value in config.items() if key != "threshold"}
             if kept:
@@ -1321,6 +1501,7 @@ class JsonSchemaImporter:
             clip_under_threshold=(
                 inferred.clip_under_threshold if clip_inferred else clip
             ),
+            required_match=extensions.get("required_match", False),
         )
         _mark_unstated(field, threshold=threshold_defaulted, clip=clip_inferred)
         if inferred is not None and inferred.provenance:
@@ -1355,14 +1536,12 @@ class JsonSchemaImporter:
         source: FieldInfo,
         *,
         field_path: str = "",
-        comparator=None,
-        comparator_name: Optional[str] = None,
+        comparator,
         threshold: Optional[float],
         weight: float,
         clip_under_threshold: Optional[bool],
+        required_match: bool,
     ) -> FieldInfo:
-        if comparator is None:
-            comparator = create_comparator(comparator_name, {})
         default = ... if source.is_required() else source.default
         source_extra = source.json_schema_extra
         examples = source.examples
@@ -1396,6 +1575,7 @@ class JsonSchemaImporter:
             threshold=threshold,
             weight=weight,
             clip_under_threshold=clip_under_threshold,
+            required_match=required_match,
             default=default,
             json_schema_extra=source_extra,
         )
@@ -1478,7 +1658,10 @@ class JsonSchemaImporter:
                     if value == "null" and not scalar:
                         return {"type": "null"}
                     if value != "object":
-                        return {**deepcopy(non_metadata), "type": value}
+                        typed = {**deepcopy(non_metadata), "type": value}
+                        if value == "array" and _is_tuple_schema(typed):
+                            return cls._tuple_as_object(typed)
+                        return typed
                     # An arm `type` beside a `$ref` makes the parser merge the
                     # two into a new class. A property typed `"object"` builds
                     # the referenced class, so the arm keeps only the `$ref`.
@@ -1487,13 +1670,15 @@ class JsonSchemaImporter:
 
                 metadata["anyOf"] = [arm(value) for value in raw_type]
                 prepared = metadata
+            elif raw_type in ("array", None) and _is_tuple_schema(prepared):
+                prepared = cls._tuple_as_object(prepared)
 
             return prepared
 
         return prepare(schema)
 
     @classmethod
-    def _validate_supported_shapes(cls, schema: Dict[str, Any]) -> List[str]:
+    def _validate_supported_shapes(cls, schema: Dict[str, Any]) -> None:
         """Reject shapes the comparison model cannot represent faithfully.
 
         Also where extension keys are checked, because this walk sees every node
@@ -1531,11 +1716,9 @@ class JsonSchemaImporter:
         reads it: another property that `$ref`s the node does not. The rest of
         the entry around a target builds nothing, as an unused entry does.
 
-        Model keys no class reads raise, except on an object-typed property,
-        a position the docs call valid for them: beside its `$ref`, or reached
-        only through the root `$ref` or an `allOf` arm. There they are dropped,
-        as before, with a warning until 1.1.0. The warnings are returned, for
-        the caller to issue once the import builds.
+        Model keys no class reads raise, wherever they sit: on `items`, a
+        combiner arm, or an object-typed property, beside its `$ref` or
+        reached only through the root `$ref` or an `allOf` arm (#609).
         """
         # Nodes whose model keys some class reads, by identity: every position
         # except an `allOf` arm and the root's own `$ref` target. Over-counting
@@ -1558,10 +1741,6 @@ class JsonSchemaImporter:
         unbuilt: Dict[int, Tuple[Any, ...]] = {}
         inner: set = set()
         passed: List[int] = []
-        # Warnings for model keys no class reads, by node and key. Returned, and
-        # issued only once the import builds, so an import that raises here or
-        # later gives none.
-        deferred: Dict[Tuple[int, str], str] = {}
         # Definition entries a `$ref` reached, and later every body walked as
         # building nothing, by identity; and every set of definitions passed,
         # so the rest can be walked last.
@@ -1579,30 +1758,17 @@ class JsonSchemaImporter:
             return _ref_chain(schema, node, where, pointer)
 
         def unread(
-            node: Any,
             declared: List[str],
             subject: str,
             reason: str,
             advice: str,
-            warn: bool,
         ) -> None:
-            """Raise for model keys no class reads. On an object-typed
-            property, where the docs call them valid, record a warning instead,
-            until 1.1.0, and let the import go on: it builds what it builds
-            without the keys, and warns, or it still fails and does not warn."""
-            if not warn:
-                raise ValueError(
-                    f"Stickler extension '{declared[0]}' {subject} is not "
-                    f"read{reason}. {advice} Left in place it would be dropped "
-                    "silently."
-                )
-            for key in declared:
-                deferred.setdefault(
-                    (id(node), key),
-                    f"Stickler extension '{key}' {subject} is not read{reason}. "
-                    f"{advice} It is ignored, and this becomes a ValueError in "
-                    "1.1.0.",
-                )
+            """Raise for model keys no class reads."""
+            raise ValueError(
+                f"Stickler extension '{declared[0]}' {subject} is not "
+                f"read{reason}. {advice} Left in place it would be dropped "
+                "silently."
+            )
 
         def walk(
             node: Any,
@@ -1612,21 +1778,44 @@ class JsonSchemaImporter:
             reads: bool = True,
             position: str = "schema",
             shapes: bool = True,
+            in_tuple: bool = False,
         ) -> None:
             # `position` is what the node is, as `_position_after` reads it,
             # whatever scope the walk reads it with. With `shapes` False the
             # node's own shape (`patternProperties`, a keyword beside a
-            # combiner) is not checked, only its keys and contents.
+            # combiner) is not checked, only its keys and contents. `in_tuple`
+            # marks a tuple element and all it holds: the tuple is compared
+            # whole, so no key is read there.
             if isinstance(node, list):
                 item = "value" if position == "value" else "schema"
                 for index, value in enumerate(node):
-                    walk(value, f"{path}[{index}]", scope, built, reads, item)
+                    walk(
+                        value,
+                        f"{path}[{index}]",
+                        scope,
+                        built,
+                        reads,
+                        item,
+                        in_tuple=in_tuple,
+                    )
                 return
             if not isinstance(node, dict):
                 return
 
+            if in_tuple and scope is not None:
+                scope = "tuple_element"
             if scope is not None:
-                _reject_unknown_extensions(node, path or "(root)", scope=scope)
+                # The root always builds a class. An `allOf` arm (`reads` False)
+                # has a check of its own, after the walk.
+                classless = (
+                    scope == "model"
+                    and reads
+                    and position == "schema"
+                    and _builds_no_class(node)
+                )
+                _reject_unknown_extensions(
+                    node, path or "(root)", scope="value" if classless else scope
+                )
 
             ref = node.get("$ref")
             target, target_parts, entry, entry_body = resolve(ref)
@@ -1660,17 +1849,12 @@ class JsonSchemaImporter:
                     hops = list(chain(node, ""))
                     # Through an alias, the class is the end of the chain.
                     source = hops[-1][1] if len(hops) > 1 else f"'{ref}'"
-                    # `items` and a combiner arm are positions no doc names
-                    # for these keys, so they raise. An object-typed property
-                    # is one the docs call valid for them, so it warns.
                     found = (
-                        node,
                         declared,
                         f"beside the '$ref' at '{path}'",
                         f": the class is built from {source}, which reads only "
                         "its own keys",
                         "Put it there.",
-                        scope == "field_or_model",
                     )
                     if built:
                         unread(*found)
@@ -1688,10 +1872,15 @@ class JsonSchemaImporter:
                     f"StructuredModel fields{location}. Define explicit properties instead."
                 )
 
+            if shapes and _is_tuple_schema(node):
+                _check_tuple_schema(node, path)
+
             combiners = [keyword for keyword in _COMBINERS if keyword in node]
             if shapes and combiners:
                 allowed = set(_ANNOTATION_KEYWORDS)
                 allowed.update({"$defs", "definitions"})
+                # Written by `to_json_schema()` beside any type, `anyOf` too.
+                allowed.add("alias")
                 allowed.update(combiners)
                 allowed.update(
                     key
@@ -1731,15 +1920,29 @@ class JsonSchemaImporter:
                         walk(
                             child,
                             f"{path}.{name}" if path else name,
-                            "field_or_model" if _is_object_schema(child) else "field",
+                            _property_scope(child),
                             built,
                             position=_position_after(inside, name),
+                            in_tuple=in_tuple,
                         )
                     continue
                 if key == "allOf" and isinstance(value, list):
                     # The arms are merged into one `AllOfModel`, so no arm, and
                     # nothing an arm `$ref`s, has its model keys read here.
                     for index, arm in enumerate(value):
+                        # The arms are merged as objects, so the field would be
+                        # an object that rejects every array.
+                        if (
+                            (built or in_tuple)
+                            and isinstance(arm, dict)
+                            and _names_a_tuple(schema, arm)
+                        ):
+                            raise ValueError(
+                                f"Unsupported allOf for field '{path or '(root)'}': "
+                                f"arm {index} is a fixed-length tuple, which cannot "
+                                "be merged. Write the tuple, or a '$ref' to it, in "
+                                "place of the 'allOf'."
+                            )
                         if built:
                             merged.append(
                                 (
@@ -1757,6 +1960,7 @@ class JsonSchemaImporter:
                             built,
                             reads=False,
                             position=_position_after(inside, index),
+                            in_tuple=in_tuple,
                         )
                     continue
                 # Named in the path, so an error under `not` or `then` points
@@ -1774,12 +1978,21 @@ class JsonSchemaImporter:
                     # configure is the array itself, one level up. Only the element
                     # class's own settings are read.
                     child_scope, child_built = "model", built
+                elif key == "prefixItems" and _is_tuple_schema(node):
+                    child_scope = "tuple_element"
                 elif key in _COMBINERS or key in ("$defs", "definitions"):
                     # A `$defs` that is not a mapping is not a set of definitions;
                     # it is still walked, as before, rather than skipped.
                     child_path = path
                     child_scope, child_built = "model", built
-                walk(value, child_path, child_scope, child_built, position=inside)
+                walk(
+                    value,
+                    child_path,
+                    child_scope,
+                    child_built,
+                    position=inside,
+                    in_tuple=in_tuple or child_scope == "tuple_element",
+                )
 
         def own_keys(pointer: Tuple[str, ...], body: Any) -> None:
             """Check a property or `items` target under an `x-*` key, which the
@@ -1788,9 +2001,9 @@ class JsonSchemaImporter:
             if not under_x or not isinstance(body, dict):
                 return
             if kind == "property":
-                scope = "field_or_model" if _is_object_schema(body) else "field"
+                scope = _property_scope(body)
             elif kind == "items":
-                scope = "model"
+                scope = "value" if _builds_no_class(body) else "model"
             else:
                 return
             _reject_unknown_extensions(body, at, scope=scope)
@@ -1881,9 +2094,7 @@ class JsonSchemaImporter:
         # An object's model keys are read only where its class is built. An
         # `allOf` arm is merged into `AllOfModel`, and a root `$ref` builds the
         # root class from the root's own keys, so keys there are dropped unless
-        # another position builds the same object. See #340. An object-typed
-        # property is a position the docs call valid for these keys, so there
-        # it warns until 1.1.0.
+        # another position builds the same object. See #340 and #609.
         def check(
             node: Any,
             where: str,
@@ -1891,16 +2102,14 @@ class JsonSchemaImporter:
             reached: str,
             advice: str,
         ) -> None:
-            for hop, hop_where, hop_pointer in chain(node, where, pointer):
+            for hop, hop_where, _ in chain(node, where, pointer):
                 declared = sorted(key for key in hop if key in _KNOWN_MODEL_EXTENSIONS)
                 if declared and id(hop) not in read:
                     unread(
-                        hop,
                         declared,
                         f"on {hop_where}",
                         f" when it is reached through {reached}",
                         advice,
-                        _is_property_pointer(hop_pointer) and _is_object_schema(hop),
                     )
 
         for arm, arm_path, at in merged:
@@ -1923,8 +2132,6 @@ class JsonSchemaImporter:
                 "The root class reads the root's own keys: put it on the root, "
                 "beside the '$ref'.",
             )
-
-        return list(deferred.values())
 
     @staticmethod
     def _translate_import_error(message: str, schema: Dict[str, Any]) -> str:
@@ -2002,6 +2209,11 @@ class JsonSchemaImporter:
             args = get_args(annotation)
             element = cls._evaluation_annotation(args[0] if args else Any)
             return List[element]
+
+        if origin is tuple:
+            return Tuple[
+                tuple(cls._evaluation_annotation(arg) for arg in get_args(annotation))
+            ]
 
         if isinstance(annotation, type) and issubclass(annotation, Enum):
             return cls._evaluation_annotation(
@@ -2186,13 +2398,15 @@ class JsonSchemaImporter:
 
         clip_key = "x-aws-stickler-clip-under-threshold"
         if clip_key in extra:
-            value = extra[clip_key]
-            if not isinstance(value, bool):
-                raise ValueError(
-                    f"{clip_key} must be a boolean for field '{field_path}', "
-                    f"got: {type(value).__name__}"
-                )
-            extensions["clip_under_threshold"] = value
+            extensions["clip_under_threshold"] = _boolean_extension(
+                extra, clip_key, field_path
+            )
+
+        required_key = "x-aws-stickler-required-match"
+        if required_key in extra:
+            extensions["required_match"] = _boolean_extension(
+                extra, required_key, field_path
+            )
 
         # ``x-aws-stickler-aggregate`` was removed in #226. Accept and ignore
         # it here so schemas exported by older Stickler versions still import.

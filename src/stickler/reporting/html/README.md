@@ -8,6 +8,7 @@ The HTML reporting module generates comprehensive, interactive HTML reports from
 - **Field Analysis** - Per-field performance breakdown with color-coded charts
 - **Confusion Matrix** - Visual representation of classification results
 - **Non-Matches Analysis** - Detailed view of misclassified items
+- **Decision Metrics** - For Choice, Score and Noul fields (#469): a headline table, a reliability diagram and a risk-coverage plot per field
 - **Interactive Elements** - Expandable sections and detailed document views
 
 ## Quick Start
@@ -54,9 +55,10 @@ The `ReportConfig` class allows you to customize report generation:
 | `include_field_analysis` | bool | True | Include per-field performance breakdown |
 | `include_confusion_matrix` | bool | True | Include confusion matrix visualization |
 | `include_non_matches` | bool | True | Include detailed non-matches analysis |
+| `include_decision_metrics` | bool | True | Include the decision metrics section; rendered only when results carry `decision_metrics` |
 | `max_non_matches_displayed` | int | 1000 | Maximum number of non-matches to show |
 | `document_file_type` | str | "image" | Document display format: "image" or "pdf" |
-| `image_thumbnail_size` | int | 200 | Size of document image thumbnails (pixels) |
+| `image_thumbnail_size` | Optional[int] | None | Maximum width of document images (pixels); `None` lets them fill the column |
 | `color_thresholds` | Dict[str, float] | {"EXCELLENT": 0.8, "GOOD": 0.6, "FAIR": 0.4} | Performance score thresholds for color coding |
 
 ## Report Result
@@ -77,8 +79,10 @@ class ReportResult:
 
 The reporter accepts two types of evaluation results:
 
-1. **Individual Results**: Dictionary containing evaluation metrics for a single document
+1. **Individual Results**: an `EvalResult` from `stickler.evaluate()`, or a `compare_with()` dictionary, for a single document. An `EvalResult` loaded from JSON has no comparison to report, so the report fails and `errors` says why
 2. **Bulk Results**: `ProcessEvaluation` object containing aggregated metrics across multiple documents
+
+Pass `model_schema` (your `StructuredModel` class) to show each field's threshold beside its F1 score, with or without per-document results. The threshold is the similarity one value needs to count as a match, not a target for F1. For a `List[StructuredModel]` field it is the element class's `match_threshold`.
 
 ## Generated Report Sections
 
@@ -86,6 +90,7 @@ The reporter accepts two types of evaluation results:
 - **Field Analysis**: Performance breakdown by field with charts and tables
 - **Confusion Matrix**: Visual breakdown of true positives, false positives, etc.
 - **Non-Matches**: Detailed table of classification errors with context
+- **Decision Metrics**: Present only when `ProcessEvaluation.decision_metrics` exists; otherwise the page is byte-for-byte unchanged. Per field: coverage, accuracy, macro-F1 / F1 / QWK, AUROC, `ece_mass`, AURC; a reliability diagram from `ece_mass_bins`; a risk-coverage curve rebuilt from the per-decision `records`. Charts are inline SVG (no script, no CDN), with `<title>` tooltips. Field names and labels are user-controlled and pass through `html.escape`; numbers are cast to plain `float` before formatting.
 
 ## Advanced Usage
 
@@ -117,6 +122,8 @@ result = reporter.generate_report(
 ```
 
 **Image mode** displays documents as static thumbnails, while **PDF mode** provides an interactive viewer with page navigation controls using PDF.js.
+
+With `individual_results_jsonl_path`, documents appear beside the metrics when you select a document and choose **Show Documents**. Without it, there is no document to select, so the gallery shows every image, or a link to every PDF.
 
 ### Viewing Reports with PDF Support
 

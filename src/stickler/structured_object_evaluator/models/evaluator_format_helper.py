@@ -4,20 +4,17 @@ This module provides utilities for formatting comparison results for evaluator
 compatibility and calculating list item metrics.
 """
 
-from contextvars import ContextVar
 from typing import Any, Dict, List, Optional
 
-from .hungarian_helper import HungarianHelper
-from .metrics_helper import MetricsHelper
-from .null_helper import NullHelper
+from stickler.comparators.structured import StructuredModelComparator
 
-#: True while ``calculate_list_item_metrics`` scores list items through
-#: ``compare_with(evaluator_format=True)``. Those calls never request records, so
-#: without this a caller who passed ``document_non_matches=True`` would get the
-#: uncollected-placeholder warning for a call it did not make.
-in_list_item_metrics: ContextVar[bool] = ContextVar(
-    "stickler_in_list_item_metrics", default=False
+from .comparison_helper import is_model_list_pair, model_list_helper
+from .hungarian_helper import (
+    DEFAULT_MATCH_THRESHOLD,
+    is_refused_pair,
+    mixes_model_kinds,
 )
+from .metrics_helper import MetricsHelper
 
 
 class EvaluatorFormatHelper:
@@ -45,10 +42,9 @@ class EvaluatorFormatHelper:
                 missed value from a spurious one.
 
         Returns:
-            Dictionary in evaluator format with overall, fields,
-            confusion_matrix and non_matches. ``non_matches`` holds the records
-            when ``result`` carries them (``document_non_matches=True``), and
-            ``[]`` otherwise, as in 1.0.0
+            Dictionary in evaluator format with overall, fields and
+            confusion_matrix. ``non_matches`` is present only when ``result``
+            carries it (``document_non_matches=True``).
         """
         field_scores = result["field_scores"]
         overall_score = result["overall_score"]
@@ -116,6 +112,7 @@ class EvaluatorFormatHelper:
                     getattr(structured_model_instance, field_name),
                     getattr(other, field_name, []),
                     recall_with_fd,
+                    model_cls=type(structured_model_instance),
                 )
 
                 field_metrics[field_name] = {
@@ -131,7 +128,7 @@ class EvaluatorFormatHelper:
 
         # Flatten confusion matrix fields for evaluator compatibility
         # The evaluator expects direct access like cm["fields"]["name"]["tp"]
-        # but my hierarchical structure has cm["fields"]["name"]["overall"]["tp"]
+        # but this structure is hierarchical: cm["fields"]["name"]["overall"]["tp"]
         flattened_confusion_matrix = (
             EvaluatorFormatHelper._flatten_confusion_matrix_for_evaluator(
                 confusion_matrix
@@ -143,12 +140,11 @@ class EvaluatorFormatHelper:
             "fields": field_metrics,
             "confusion_matrix": flattened_confusion_matrix,
         }
-        # Records when they were collected; otherwise `[]`, as 1.0.0 always
-        # wrote. That `[]` cannot tell "not collected" from "none found", so the
-        # printers read it as "No non-matches found" (#413). 1.0.1 keeps it for
-        # 1.0.0 callers and warns (`StructuredModel.compare_with`); 1.1.0 omits
-        # the key instead, as the default compare_with() dict does.
-        formatted["non_matches"] = result.get("non_matches", [])
+        # Only when collected, as in the default compare_with() dict. A `[]`
+        # placeholder cannot tell "not collected" from "none found", so the
+        # printers read it as "No non-matches found" (#413, #608).
+        if "non_matches" in result:
+            formatted["non_matches"] = result["non_matches"]
         return formatted
 
     @staticmethod
@@ -239,11 +235,24 @@ class EvaluatorFormatHelper:
         return flattened_cm
 
     @staticmethod
+    def _refused_item(recall_with_fd: bool) -> Dict[str, Any]:
+        """Item metrics for two items that cannot match: one FD, scoring 0.0."""
+        counts = {"tp": 0, "fa": 0, "fd": 1, "fp": 1, "tn": 0, "fn": 0}
+        return {
+            "overall": EvaluatorFormatHelper._metrics_from_counts(
+                counts, 0.0, recall_with_fd
+            ),
+            "fields": {},
+            "confusion_matrix": {},
+        }
+
+    @staticmethod
     def calculate_list_item_metrics(
         field_name: str,
         gt_list: List[Any],
         pred_list: List[Any],
         recall_with_fd: bool = False,
+        model_cls: Any = None,
     ) -> List[Dict[str, Any]]:
         """Calculate metrics for individual items in a list field.
 
@@ -252,11 +261,20 @@ class EvaluatorFormatHelper:
             gt_list: Ground truth list
             pred_list: Prediction list
             recall_with_fd: Whether to include FD in recall denominator
+            model_cls: The model that owns the field, whose comparator scores
+                the plain models of a mixed list
 
         Returns:
-            List of metrics dictionaries for each matched item pair
+            List of metrics dictionaries for each matched item pair, one of
+            whose items is a StructuredModel. Two of different classes give
+            one FD, with no fields.
         """
         items_metrics = []
+
+        # An `Any` field can hold a list on one side and something else on the
+        # other. There are no item pairs to report then.
+        if not isinstance(gt_list, list) or not isinstance(pred_list, list):
+            return items_metrics
 
         if not gt_list or not pred_list:
             return items_metrics
@@ -265,34 +283,45 @@ class EvaluatorFormatHelper:
         # Import here to avoid circular import
         from .structured_model import StructuredModel
 
-        if isinstance(NullHelper.first_present(gt_list, pred_list), StructuredModel):
-            # Use HungarianHelper for Hungarian matching operations
-            hungarian_helper = HungarianHelper()
-
-            # Use HungarianHelper to get optimal assignments - OPTIMIZED: Single call gets all info
-            hungarian_info = hungarian_helper.get_complete_matching_info(
-                gt_list, pred_list
-            )
+        # A value in place of the prediction list is a mismatched field.
+        if isinstance(pred_list, list) and is_model_list_pair(gt_list, pred_list):
+            # Use HungarianHelper to get optimal assignments: a single call returns matched pairs and scores
+            comparator, threshold = StructuredModelComparator(), DEFAULT_MATCH_THRESHOLD
+            if model_cls is not None:
+                info = model_cls._get_comparison_info(field_name)
+                comparator, threshold = info.comparator, info.threshold
+            mixed = mixes_model_kinds(gt_list, pred_list)
+            hungarian_info = model_list_helper(
+                gt_list,
+                pred_list,
+                comparator,
+                threshold=threshold,
+                model_cls=model_cls,
+                field_name=field_name,
+            ).get_complete_matching_info(gt_list, pred_list)
             assignments = hungarian_info["assignments"]
 
             # Create metrics for each matched pair. Through `compare_with`, so
-            # an item class's own override still runs; the flag keeps these
-            # internal calls from warning about records nobody asked for.
-            token = in_list_item_metrics.set(True)
-            try:
-                for gt_idx, pred_idx in assignments:
-                    if gt_idx < len(gt_list) and pred_idx < len(pred_list):
-                        gt_item = gt_list[gt_idx]
-                        pred_item = pred_list[pred_idx]
+            # an item class's own override still runs.
+            for gt_idx, pred_idx in assignments:
+                if gt_idx < len(gt_list) and pred_idx < len(pred_list):
+                    gt_item = gt_list[gt_idx]
+                    pred_item = pred_list[pred_idx]
 
-                        # Compare the items with evaluator format
-                        item_comparison = gt_item.compare_with(
-                            pred_item,
-                            evaluator_format=True,
-                            recall_with_fd=recall_with_fd,
+                    if is_refused_pair(gt_item, pred_item, mixed=mixed):
+                        items_metrics.append(
+                            EvaluatorFormatHelper._refused_item(recall_with_fd)
                         )
-                        items_metrics.append(item_comparison)
-            finally:
-                in_list_item_metrics.reset(token)
+                        continue
+                    if mixed and not isinstance(gt_item, StructuredModel):
+                        continue
+
+                    # Compare the items with evaluator format
+                    item_comparison = gt_item.compare_with(
+                        pred_item,
+                        evaluator_format=True,
+                        recall_with_fd=recall_with_fd,
+                    )
+                    items_metrics.append(item_comparison)
 
         return items_metrics

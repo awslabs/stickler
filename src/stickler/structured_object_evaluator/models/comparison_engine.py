@@ -5,7 +5,10 @@ comparison process for StructuredModel instances, coordinating between the
 dispatcher, collectors, and calculators.
 """
 
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Union
+
+from pydantic import BaseModel
 
 from stickler.structured_object_evaluator.models.bbox import MAPCalculator
 from stickler.utils.deprecation import warn_once
@@ -13,6 +16,7 @@ from stickler.utils.deprecation import warn_once
 from .aggregate_metrics_calculator import AggregateMetricsCalculator
 from .derived_metrics_calculator import DerivedMetricsCalculator
 from .reporting_context import ReportingContext
+from .score_change_notice import ScoreChange
 
 if TYPE_CHECKING:
     from .confidence import ConfidenceMetric
@@ -28,6 +32,23 @@ _COMPARE_WITH_WARN_STACKLEVEL = 3
 #: ComparisonEngine.compare_with (2), StructuredModel.compare_with (3),
 #: caller (4).
 _COMPARE_WITH_WARN_ONCE_STACKLEVEL = 4
+
+_ACTIVE_LIST_MATCHES: ContextVar[
+    Optional[Dict[tuple[int, int], tuple[list, list, list[tuple[Any, Any]]]]]
+] = ContextVar("stickler_active_list_matches", default=None)
+
+
+def _record_active_list_matches(
+    gt_list: list, pred_list: list, matched_items: list[tuple[Any, Any]]
+) -> None:
+    """Record accepted list pairings for the active comparison traversal."""
+    active_matches = _ACTIVE_LIST_MATCHES.get()
+    if active_matches is not None:
+        active_matches[(id(gt_list), id(pred_list))] = (
+            gt_list,
+            pred_list,
+            matched_items,
+        )
 
 
 class ComparisonEngine:
@@ -63,6 +84,11 @@ class ComparisonEngine:
         self._non_match_collector = None
         self._field_comparison_collector = None
 
+        # Whether the 1.3.0 rule for absent fields would move this object's
+        # compare_with() score, and its compare() score. See score_change_notice.
+        self.score_moves = False
+        self.raw_moves = False
+
     @property
     def dispatcher(self):
         """Lazy initialization of ComparisonDispatcher."""
@@ -88,7 +114,11 @@ class ComparisonEngine:
         return self._field_comparison_collector
 
     def compare_recursive(
-        self, other: "StructuredModel", *, _report_context: Optional[ReportingContext] = None
+        self,
+        other: "StructuredModel",
+        *,
+        _report_context: Optional[ReportingContext] = None,
+        _nested_scores: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
         """The core recursive comparison function.
         
@@ -105,6 +135,8 @@ class ComparisonEngine:
         
         Args:
             other: Another instance of the same model to compare with
+            _nested_scores: Filled with the ``compare_with()`` score of each
+                nested-model field, for ``compare_structured_field`` to reuse.
             
         Returns:
             Dictionary with hierarchical comparison results:
@@ -136,6 +168,33 @@ class ComparisonEngine:
             >>> result = engine.compare_recursive(pred_model)
             >>> print(result["overall"]["similarity_score"])
         """
+        from .structured_model import StructuredModel
+
+        if isinstance(other, BaseModel) and not isinstance(other, StructuredModel):
+            raise TypeError(
+                f"{type(self.model).__name__}.compare_with() needs another "
+                f"StructuredModel, got a plain pydantic {type(other).__name__}"
+            )
+        if _ACTIVE_LIST_MATCHES.get() is not None:
+            return self._compare_recursive(
+                other, _report_context=_report_context, _nested_scores=_nested_scores
+            )
+        token = _ACTIVE_LIST_MATCHES.set({})
+        try:
+            return self._compare_recursive(
+                other, _report_context=_report_context, _nested_scores=_nested_scores
+            )
+        finally:
+            _ACTIVE_LIST_MATCHES.reset(token)
+
+    def _compare_recursive(
+        self,
+        other: "StructuredModel",
+        *,
+        _report_context: Optional[ReportingContext] = None,
+        _nested_scores: Optional[Dict[str, float]] = None,
+    ) -> Dict[str, Any]:
+        """Execute single-traversal recursive comparison with active list matches scoped."""
         result = {
             "overall": {
                 "tp": 0,
@@ -161,6 +220,9 @@ class ComparisonEngine:
         # Score percolation variables
         total_score = 0.0
         total_weight = 0.0
+        scored_fields = 0
+        unasked_fields = 0
+        change = ScoreChange()
 
         for field_name in self.model.__class__.model_fields:
             if field_name == "extra_fields":
@@ -172,6 +234,18 @@ class ComparisonEngine:
             # Enhanced dispatch returns both metrics AND scores
             field_result = dispatcher.dispatch_field_comparison(field_name, gt_val, pred_val)
 
+            # A decision question with no gold answer was not asked for this
+            # document: it adds no counts and carries no weight.
+            if gt_val is None and self._is_decision_field(field_name):
+                unasked_fields += 1
+                for counts in (field_result, field_result.get("overall"), field_result.get("aggregate")):
+                    if isinstance(counts, dict):
+                        for metric in ("tp", "fa", "fd", "fp", "tn", "fn"):
+                            if metric in counts:
+                                counts[metric] = 0
+                result["fields"][field_name] = field_result
+                continue
+
             result["fields"][field_name] = field_result
 
             # Simple aggregation to overall metrics
@@ -179,12 +253,18 @@ class ComparisonEngine:
 
             # Score percolation - aggregate scores upward
             if "similarity_score" in field_result and "weight" in field_result:
+                scored_fields += 1
                 weight = field_result["weight"]
                 threshold_applied_score = field_result["threshold_applied_score"]
                 total_score += threshold_applied_score * weight
                 total_weight += weight
+                change.add(field_result, threshold_applied_score, weight)
 
-        # CRITICAL FIX: Handle hallucinated fields (extra fields) as False Alarms
+        if _nested_scores is not None:
+            _nested_scores.update(dispatcher.field_comparator.nested_scores)
+        self._note_score_change(change, dispatcher, result["fields"])
+
+        # Handle hallucinated fields (extra fields) as False Alarms
         extra_fields_fa = self._count_extra_fields_as_false_alarms(other)
         result["overall"]["fa"] += extra_fields_fa
         result["overall"]["fp"] += extra_fields_fa
@@ -192,8 +272,23 @@ class ComparisonEngine:
         # Calculate overall similarity score from percolated scores
         if total_weight > 0:
             result["overall"]["similarity_score"] = total_score / total_weight
+        elif not scored_fields and (unasked_fields or not result["fields"]):
+            # Only unasked decisions, or no fields: nothing disagreed, as
+            # compare() also says.
+            result["overall"]["similarity_score"] = 1.0
 
         return result
+
+    def _note_score_change(
+        self, change: ScoreChange, dispatcher: Any, fields: Dict[str, Any]
+    ) -> None:
+        """Set ``score_moves`` and ``raw_moves`` from the finished traversal."""
+        moving_fields, raw_moving_fields = dispatcher.moving_fields()
+        self.raw_moves = any(fields[name]["weight"] > 0 for name in raw_moving_fields)
+        self.score_moves = change.moves() or any(
+            fields[name]["weight"] > 0 and fields[name]["threshold_applied_score"] > 0
+            for name in moving_fields
+        )
 
     def compare_with(
         self,
@@ -236,12 +331,13 @@ class ComparisonEngine:
                 element class's `match_threshold` is a single FD and is not
                 descended into. A single nested `StructuredModel` field is not
                 gated: its leaves are always reported. See
-                https://awslabs.github.io/stickler/Advanced/aggregate-metrics/
+                https://awslabs.github.io/stickler/Guides/Evaluation/understanding-results/#overall-vs-aggregate
             document_non_matches: Whether to document non-matches for analysis
             evaluator_format: Whether to format results for the evaluator. The
                 result is rebuilt from a fixed key set (``overall``, ``fields``,
-                ``confusion_matrix``, ``non_matches``), so every other key listed
-                under Returns is absent, even when its flag is set.
+                ``confusion_matrix`` and, only with
+                ``document_non_matches=True``, ``non_matches``), so every other
+                key listed under Returns is absent, even when its flag is set.
             recall_with_fd: If True, include FD in recall denominator (TP/(TP+FN+FD))
                             If False, use traditional recall (TP/(TP+FN))
             add_derived_metrics: Whether to add derived metrics to confusion matrix
@@ -304,6 +400,9 @@ class ComparisonEngine:
         # Extract scoring information from recursive result
         field_scores = {}
         for field_name, field_result in recursive_result["fields"].items():
+            # An unasked decision field (gold None) has no score to report.
+            if getattr(self.model, field_name, None) is None and self._is_decision_field(field_name):
+                continue
             if isinstance(field_result, dict):
                 # Use threshold_applied_score when available, which respects clip_under_threshold setting
                 if "threshold_applied_score" in field_result:
@@ -315,6 +414,7 @@ class ComparisonEngine:
         # Extract overall metrics
         overall_result = recursive_result["overall"]
         overall_score = overall_result.get("similarity_score", 0.0)
+        self.unclipped_score = self._unclipped_score(recursive_result)
 
         # Build basic result structure
         result = {
@@ -346,7 +446,7 @@ class ComparisonEngine:
         # Add optional field comparison documentation
         if document_field_comparisons:
             # Use FieldComparisonCollector for comprehensive field-level comparisons
-            field_comparisons = self.field_comparison_collector.collect_field_comparisons(
+            field_comparisons = self._collect_field_comparisons(
                 recursive_result, other, report_context
             )
             result["field_comparisons"] = field_comparisons
@@ -359,17 +459,13 @@ class ComparisonEngine:
 
             from .confidence import ConfidenceCalculator
 
-            # Auto-enable field_comparisons when the caller asked for
-            # confidence. Previously forgetting document_field_comparisons=True
-            # raised `ValueError: No field comparisons found` from deep inside
-            # the calculator. The calculator is a lower-level API and still
-            # raises, but at the compare_with level we know the user wants
-            # confidence and can wire the data through themselves.
+            # add_confidence_metrics implies field_comparisons: compute it here if the
+            # caller didn't already request it via document_field_comparisons. The
+            # lower-level ConfidenceCalculator still raises ValueError on its own if
+            # field_comparisons is missing; that guard is deliberate, not duplicated here.
             if "field_comparisons" not in result:
-                field_comparisons = (
-                    self.field_comparison_collector.collect_field_comparisons(
-                        recursive_result, other, report_context
-                    )
+                field_comparisons = self._collect_field_comparisons(
+                    recursive_result, other, report_context
                 )
                 result["field_comparisons"] = field_comparisons
 
@@ -409,7 +505,7 @@ class ComparisonEngine:
                 "The 'auroc_confidence_metric' result key is deprecated; "
                 "use "
                 "result['confidence_metrics']['overall']['auroc']['value'] "
-                "instead. The legacy key will be removed in 0.5.0.",
+                "instead. The legacy key will be removed in a future release.",
                 stacklevel=_COMPARE_WITH_WARN_ONCE_STACKLEVEL,
             )
 
@@ -421,10 +517,8 @@ class ComparisonEngine:
 
             # Auto-enable field_comparisons (mirrors add_confidence_metrics).
             if "field_comparisons" not in result:
-                field_comparisons = (
-                    self.field_comparison_collector.collect_field_comparisons(
-                        recursive_result, other, report_context
-                    )
+                field_comparisons = self._collect_field_comparisons(
+                    recursive_result, other, report_context
                 )
                 result["field_comparisons"] = field_comparisons
 
@@ -513,6 +607,27 @@ class ComparisonEngine:
 
         return result
 
+    def _unclipped_score(self, recursive_result: Dict[str, Any]) -> float:
+        """``overall_score`` with no field clipped.
+
+        The same weighted mean, over each field's ``raw_similarity_score``. Not
+        :meth:`StructuredModel.compare`, which leaves out a field absent on both
+        sides and so can fall below ``overall_score``.
+        """
+        total_score = total_weight = 0.0
+        for field_name, field_result in recursive_result["fields"].items():
+            if getattr(self.model, field_name) is None and self._is_decision_field(
+                field_name
+            ):
+                continue
+            if "similarity_score" in field_result and "weight" in field_result:
+                weight = field_result["weight"]
+                total_score += field_result["raw_similarity_score"] * weight
+                total_weight += weight
+        if total_weight > 0:
+            return total_score / total_weight
+        return recursive_result["overall"]["similarity_score"]
+
     def _aggregate_to_overall(self, field_result: dict, overall: dict) -> None:
         """Simple aggregation to overall metrics.
         
@@ -526,6 +641,38 @@ class ComparisonEngine:
                     overall[metric] += field_result[metric]
                 elif "overall" in field_result and metric in field_result["overall"]:
                     overall[metric] += field_result["overall"][metric]
+
+    def _collect_field_comparisons(self, recursive_result, other, report_context):
+        """field_comparisons rows, without rows for unasked decision questions.
+
+        A decision field whose gold is None was not asked, so it has no
+        comparison to report, and the confidence metrics must not pair it.
+        """
+        rows = self.field_comparison_collector.collect_field_comparisons(
+            recursive_result, other, report_context
+        )
+        from stickler.decisions.primitives import decision_paths, has_decision_fields
+
+        if not has_decision_fields(self.model.__class__):
+            return rows
+        import re
+
+        paths = decision_paths(self.model.__class__)
+        return [
+            row
+            for row in rows
+            if not (
+                isinstance(row, dict)
+                and row.get("expected_value") is None
+                and re.sub(r"\[\d+\]", "[]", str(row.get("expected_key") or row.get("actual_key") or "")) in paths
+            )
+        ]
+
+    def _is_decision_field(self, field_name: str) -> bool:
+        """Whether a field is a Choice, Score or Noul decision field."""
+        info = self.model.__class__.model_fields.get(field_name)
+        extra = getattr(info, "json_schema_extra", None)
+        return getattr(extra, "_decision_spec", None) is not None
 
     def _count_extra_fields_as_false_alarms(self, other: "StructuredModel") -> int:
         """Count hallucinated fields (extra fields) in the prediction as False Alarms.
@@ -544,8 +691,11 @@ class ComparisonEngine:
             fa_count += len(other.__pydantic_extra__)
 
         # Also recursively check nested StructuredModel objects for extra fields
+        from .comparison_helper import is_model_list_pair
         from .structured_model import StructuredModel
-        
+
+        active_matches = _ACTIVE_LIST_MATCHES.get()
+
         for field_name in self.model.__class__.model_fields:
             if field_name == "extra_fields":
                 continue
@@ -566,40 +716,23 @@ class ComparisonEngine:
                 and gt_val
                 and pred_val
             ):
-                # Check if list contains StructuredModel instances
-                if gt_val and isinstance(gt_val[0], StructuredModel) and isinstance(gt_val[0].__class__, StructuredModel):
-                    # Import HungarianHelper for matching
-                    from .hungarian_helper import HungarianHelper
-                    
-                    # For lists, we need to match them up properly using Hungarian matching
-                    hungarian_helper = HungarianHelper()
-                    hungarian_info = hungarian_helper.get_complete_matching_info(
-                        gt_val, pred_val
+                # Pairs are recorded only for a list compared as models.
+                if is_model_list_pair(gt_val, pred_val):
+                    entry = (
+                        active_matches.get((id(gt_val), id(pred_val)))
+                        if active_matches is not None
+                        else None
                     )
-                    matched_pairs = hungarian_info["matched_pairs"]
-
-                    # Count extra fields in matched pairs
-                    for gt_idx, pred_idx, similarity in matched_pairs:
-                        if gt_idx < len(gt_val) and pred_idx < len(pred_val):
-                            gt_item = gt_val[gt_idx]
-                            pred_item = pred_val[pred_idx]
-                            nested_engine = ComparisonEngine(gt_item)
-                            fa_count += nested_engine._count_extra_fields_as_false_alarms(pred_item)
-
-                    # For unmatched prediction items, count their extra fields too
-                    matched_pred_indices = {pred_idx for _, pred_idx, _ in matched_pairs}
-                    for pred_idx, pred_item in enumerate(pred_val):
-                        if pred_idx not in matched_pred_indices:
-                            # Check if it's a StructuredModel
-                            if hasattr(pred_item, '__class__') and hasattr(pred_item.__class__, 'model_fields'):
-                                # For unmatched items, we need a dummy GT to compare against
-                                if gt_val:  # Use first GT item as template
-                                    dummy_gt = gt_val[0]
-                                    nested_engine = ComparisonEngine(dummy_gt)
-                                    fa_count += nested_engine._count_extra_fields_as_false_alarms(pred_item)
-                                else:
-                                    # If no GT items, count all extra fields in this pred item
-                                    if hasattr(pred_item, "__pydantic_extra__"):
-                                        fa_count += len(pred_item.__pydantic_extra__)
+                    if entry is not None:
+                        matched_items = entry[2]
+                        # Count extra fields on matched pairs only
+                        for gt_item, pred_item in matched_items:
+                            if isinstance(gt_item, StructuredModel) and isinstance(
+                                pred_item, StructuredModel
+                            ):
+                                nested_engine = ComparisonEngine(gt_item)
+                                fa_count += nested_engine._count_extra_fields_as_false_alarms(
+                                    pred_item
+                                )
 
         return fa_count

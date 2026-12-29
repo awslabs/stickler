@@ -183,7 +183,7 @@ def test_an_empty_list_in_an_open_sub_field_is_null(
         pytest.param(b"", "", _expect(fn=1), id="empty-bytes-vs-empty-str"),
         pytest.param(set(), {}, _expect(fn=1), id="empty-set-vs-empty-dict"),
         pytest.param("  ", "  ", _expect(tp=1), id="whitespace-vs-itself"),
-        pytest.param((), (), _expect(fd=1), id="empty-tuple-vs-itself"),
+        pytest.param((), (), _expect(tp=1), id="empty-tuple-vs-itself"),
     ],
 )
 @pytest.mark.parametrize(
@@ -409,10 +409,9 @@ class SequenceModelHolder(StructuredModel):
 def test_a_sequence_sub_field_counts_per_element_as_at_top_level(
     holder, element, gt, pred, overall, aggregate, fields
 ):
-    # `Sequence[...]` is not routed as a list, so its pairs are read by value,
-    # and two lists go to the dispatcher. It counts one per element and keeps
-    # a list of models' fields, as at top level. Before, both rows counted one
-    # TP with no fields.
+    # `Sequence[...]` is routed as a list, so its pairs go to the dispatcher.
+    # It counts one per element and keeps a list of models' fields, as at top
+    # level. Before, both rows counted one TP with no fields.
     node = _value_node(_in_list(gt, pred, holder=holder, element=element))
     assert _counts(node) == overall
     assert _counts(node, "aggregate") == aggregate
@@ -425,6 +424,79 @@ def test_a_sequence_sub_field_counts_per_element_as_at_top_level(
     assert _counts(top) == overall
     assert _counts(top, "aggregate") == aggregate
     assert _field_names(top) == fields
+
+
+class OptionalSequenceFloatElement(StructuredModel):
+    key: str = ComparableField(threshold=1.0)
+    value: Optional[Sequence[float]] = ComparableField()
+    match_threshold = 0.4
+
+
+class OptionalSequenceFloatHolder(StructuredModel):
+    items: List[OptionalSequenceFloatElement] = ComparableField()
+
+
+class OptionalSequenceStrElement(StructuredModel):
+    key: str = ComparableField(threshold=1.0)
+    value: Optional[Sequence[str]] = ComparableField()
+    match_threshold = 0.4
+
+
+class OptionalSequenceStrHolder(StructuredModel):
+    items: List[OptionalSequenceStrElement] = ComparableField()
+
+
+@pytest.mark.parametrize(
+    "holder, element, gt, pred",
+    [
+        pytest.param(
+            OptionalSequenceFloatHolder,
+            OptionalSequenceFloatElement,
+            None,
+            [],
+            id="float-none-empty",
+        ),
+        pytest.param(
+            OptionalSequenceFloatHolder,
+            OptionalSequenceFloatElement,
+            [],
+            None,
+            id="float-empty-none",
+        ),
+        pytest.param(
+            OptionalSequenceFloatHolder,
+            OptionalSequenceFloatElement,
+            None,
+            [float("nan")] * 4,
+            id="float-none-all-nan",
+        ),
+        pytest.param(
+            OptionalSequenceStrHolder,
+            OptionalSequenceStrElement,
+            None,
+            [],
+            id="str-none-empty",
+        ),
+        pytest.param(
+            OptionalSequenceStrHolder,
+            OptionalSequenceStrElement,
+            [],
+            None,
+            id="str-empty-none",
+        ),
+    ],
+)
+def test_two_null_sequences_in_a_list_element_score_as_a_match(
+    holder, element, gt, pred
+):
+    # The sub-field takes the list null rule, so the pair scores `1.0` in the
+    # element and at top level, as `List[X]` does. Before, it counted a TN but
+    # scored `0.0`, so the element and `compare()` scored `0.5`.
+    result = _in_list(gt, pred, holder=holder, element=element)
+    assert _counts(_value_node(result)) == _expect(tn=1)
+    assert result["overall_score"] == 1.0
+
+    assert element(key="k", value=gt).compare(element(key="k", value=pred)) == 1.0
 
 
 class AnnotatedModelElement(StructuredModel):
@@ -488,14 +560,13 @@ class Cat(Pet):
 
 
 @pytest.mark.parametrize(
-    "holder, element, gt, pred, expected",
+    "holder, element, gt, pred",
     [
         pytest.param(
             ModelHolder,
             ModelElement,
             Inner(a="x", b="y"),
             Other(c="z"),
-            _expect(fd=1),
             id="other-class",
         ),
         pytest.param(
@@ -503,17 +574,14 @@ class Cat(Pet):
             ObjectElement,
             Inner(a="x", b="y"),
             Other(c="z"),
-            _expect(fd=1),
             id="object-other-class",
         ),
-        # compare_with() reads `b`, which `Other` lacks, as None, so the unset
-        # `b` matches: 0.5, a TP at the default threshold of 0.5.
+        # `b` is unset and `Other` lacks it, which is no reason to match.
         pytest.param(
             Holder,
             Element,
             Inner(a="x"),
             Other(c="z"),
-            _expect(tp=1),
             id="other-class-default-threshold",
         ),
         pytest.param(
@@ -521,7 +589,6 @@ class Cat(Pet):
             UnionElement,
             Search(query="hotels"),
             Browse(url="x.com"),
-            _expect(fd=1),
             id="union-other-class",
         ),
         pytest.param(
@@ -529,30 +596,23 @@ class Cat(Pet):
             ModelElement,
             Cat(name="tom", lives=9),
             Pet(name="tom"),
-            _expect(fd=1),
             id="base-for-subclass",
         ),
-        # compare_with() scores the GT's own fields, and a Pet has only `name`.
-        # The exact-class rule does not cover StructuredModel yet (#327).
         pytest.param(
             ModelHolder,
             ModelElement,
             Pet(name="tom"),
             Cat(name="tom", lives=9),
-            _expect(tp=1),
             id="subclass-for-base",
         ),
     ],
 )
-def test_a_model_of_another_class_in_a_sub_field_is_scored_by_compare_with(
-    holder, element, gt, pred, expected
+def test_a_model_of_another_class_in_a_sub_field_is_a_false_discovery(
+    holder, element, gt, pred
 ):
-    # compare_with() reads a field the prediction lacks as missing. compare(),
-    # which the dispatcher uses, skips it, and would score `Inner(a, b)` vs
-    # `Other(c)` 1.0, a TP (#327). No nested fields are kept for such a pair.
     node = _value_node(_in_list(gt, pred, holder=holder, element=element))
-    assert _counts(node) == expected
-    assert _counts(node, "aggregate") == expected
+    assert _counts(node) == _expect(fd=1)
+    assert _counts(node, "aggregate") == _expect(fd=1)
     assert not node.get("fields")
 
 
@@ -587,14 +647,13 @@ class ListArmAnyHolder(StructuredModel):
 
 
 @pytest.mark.parametrize(
-    "holder, element, gt, pred, aggregate",
+    "holder, element, gt, pred",
     [
         pytest.param(
             OptionalUnionHolder,
             OptionalUnionElement,
             Search(query="hotels"),
             Browse(url="x.com"),
-            _expect(fn=1),
             id="optional-union",
         ),
         pytest.param(
@@ -602,7 +661,6 @@ class ListArmAnyHolder(StructuredModel):
             ListArmUnionElement,
             Search(query="hotels"),
             Browse(url="x.com"),
-            _expect(fn=1),
             id="union-with-list-arm",
         ),
         pytest.param(
@@ -610,20 +668,16 @@ class ListArmAnyHolder(StructuredModel):
             ListArmAnyElement,
             Inner(a="x", b="y"),
             Other(c="z"),
-            _expect(fn=2),
             id="any-with-list-arm",
         ),
     ],
 )
 def test_another_class_in_a_nested_or_list_sub_field_counts_as_top_level(
-    holder, element, gt, pred, aggregate
+    holder, element, gt, pred
 ):
-    # A field routed as a nested model, or annotated as a list, sends every
-    # pair to the dispatcher, so the pair is a TP and its leaves report the
-    # fields the prediction lacks, as at top level (#327).
     node = _value_node(_in_list(gt, pred, holder=holder, element=element))
-    assert _counts(node) == _expect(tp=1)
-    assert _counts(node, "aggregate") == aggregate
+    assert _counts(node) == _expect(fd=1)
+    assert _counts(node, "aggregate") == _expect(fd=1)
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -631,8 +685,8 @@ def test_another_class_in_a_nested_or_list_sub_field_counts_as_top_level(
             element(key="k", value=pred), include_confusion_matrix=True
         )
     top = alone["confusion_matrix"]["fields"]["value"]
-    assert _counts(top) == _expect(tp=1)
-    assert _counts(top, "aggregate") == aggregate
+    assert _counts(top) == _expect(fd=1)
+    assert _counts(top, "aggregate") == _expect(fd=1)
 
 
 def _pairs_in_list(gts, preds, holder=Holder, element=Element):
@@ -801,11 +855,12 @@ def _false_alarms(node):
         yield from _false_alarms(child)
 
 
-def test_an_extra_field_on_a_predicted_element_is_not_counted():
+def test_an_extra_field_on_a_predicted_element_is_counted():
     # An extra field is one the prediction carries but its class does not
     # declare. At top level it adds an FA to the root `overall`. In a list
-    # element nothing counts it. A field the ground truth's class declares
-    # and the prediction's lacks is counted, as an FN (see the union tests).
+    # element it adds an FA to root `overall` (#439). A field the ground truth's
+    # class declares and the prediction's lacks is counted, as an FN (see the
+    # union tests).
     gt = ExtraElement(key="k", value="p")
     pred = ExtraElement(key="k", value="p", color="red")
 
@@ -816,8 +871,8 @@ def test_an_extra_field_on_a_predicted_element_is_not_counted():
         ExtraHolder(items=[pred]), include_confusion_matrix=True
     )
     assert listed["overall_score"] == alone["overall_score"] == 1.0
-    assert _counts(listed["confusion_matrix"]) == _expect(tp=1)
-    assert set(_false_alarms(listed["confusion_matrix"])) == {0}
+    assert _counts(listed["confusion_matrix"]) == _expect(tp=1, fa=1)
+    assert set(_false_alarms(listed["confusion_matrix"])) == {0, 1}
 
 
 class Pets(StructuredModel):
@@ -862,31 +917,27 @@ def test_a_list_of_a_model_union_does_not_raise():
     }
 
 
-def test_a_list_with_the_base_class_first_counts_the_subclass_fields():
+def test_a_list_of_a_base_class_counts_a_base_for_its_subclass_as_a_mismatch():
     result = Pets(pets=[Pet(name="rex"), Cat(name="tom", lives=9)]).compare_with(
         Pets(pets=[Pet(name="rex"), Pet(name="tom")]), include_confusion_matrix=True
     )
 
-    assert result["overall_score"] == 0.75
-    # The Cat pair is read on its own fields, so the missing `lives` counts.
-    assert _list_fields(result, "pets") == {
-        "name": _expect(tp=2),
-        "lives": _expect(fn=1),
-    }
+    # A Pet for a Cat is a mismatch, so only the Pet pair is descended into.
+    assert result["overall_score"] == 0.5
+    assert _counts(result["confusion_matrix"]["fields"]["pets"]) == _expect(tp=1, fd=1)
+    assert _list_fields(result, "pets") == {"name": _expect(tp=1)}
 
 
-def test_a_model_union_pair_of_other_classes_pairs_as_a_tp():
-    # The pairing verdict comes from compare(), which skips the fields the
-    # prediction lacks, so the pair is a TP while the field scores 0.0 (#327).
+def test_a_model_union_pair_of_other_classes_is_a_false_discovery():
     result = Actions(actions=[Search(query="hotels")]).compare_with(
         Actions(actions=[Browse(url="x.com")]), include_confusion_matrix=True
     )
 
     node = result["confusion_matrix"]["fields"]["actions"]
     assert result["overall_score"] == 0.0
-    assert _counts(node) == _expect(tp=1)
-    assert _counts(node, "aggregate") == _expect(fn=1)
-    assert _list_fields(result, "actions") == {"query": _expect(fn=1)}
+    assert _counts(node) == _expect(fd=1)
+    assert _counts(node, "aggregate") == _expect(fd=1)
+    assert _list_fields(result, "actions") == {}
 
 
 class AStr(StructuredModel):
@@ -983,26 +1034,51 @@ class ListAnyHolder(StructuredModel):
 
 @pytest.mark.parametrize("at_top_level", [True, False], ids=["top-level", "sub-field"])
 @pytest.mark.parametrize(
-    "field, holder, element, pred",
+    "field, holder, element, pred, overall, aggregate",
     [
+        # A string lacks `a` and `b`, which read as missing. Pairing uses
+        # compare(), which skips them, so the pair is a TP (#685).
         pytest.param(
-            ListAnyField, ListAnyHolder, ListAnyElement, ["a"], id="list-of-any-str"
+            ListAnyField,
+            ListAnyHolder,
+            ListAnyElement,
+            ["a"],
+            _expect(tp=1),
+            _expect(fn=1, tn=1),
+            id="list-of-any-str",
         ),
-        pytest.param(AnyField, Holder, Element, [Other(c="z")], id="any-other-class"),
+        pytest.param(
+            AnyField,
+            Holder,
+            Element,
+            [Other(c="z")],
+            _expect(fd=1),
+            _expect(fd=1),
+            id="any-other-class",
+        ),
         pytest.param(
             ObjectField,
             ObjectHolder,
             ObjectElement,
             [Other(c="z")],
+            _expect(fd=1),
+            _expect(fd=1),
             id="object-other-class",
+        ),
+        pytest.param(
+            AnyField,
+            Holder,
+            Element,
+            [Point(x=1)],
+            _expect(fd=1),
+            _expect(fd=1),
+            id="any-plain-pydantic",
         ),
     ],
 )
 def test_a_list_of_models_against_a_list_lacking_their_fields_does_not_raise(
-    field, holder, element, pred, at_top_level
+    field, holder, element, pred, overall, aggregate, at_top_level
 ):
-    # The prediction lacks `a` and `b`, which read as missing. Pairing uses
-    # compare(), which skips them, so the pair is a TP (#327).
     gt = [Inner(a="x")]
     if at_top_level:
         result = field(value=gt).compare_with(
@@ -1012,8 +1088,8 @@ def test_a_list_of_models_against_a_list_lacking_their_fields_does_not_raise(
     else:
         node = _value_node(_in_list(gt, pred, holder=holder, element=element))
 
-    assert _counts(node) == _expect(tp=1)
-    assert _counts(node, "aggregate") == _expect(fn=1, tn=1)
+    assert _counts(node) == overall
+    assert _counts(node, "aggregate") == aggregate
 
 
 def _at_top_level(gt, pred):
@@ -1174,7 +1250,6 @@ def test_a_dict_against_a_model_in_a_sub_field_list_does_not_raise():
         pytest.param([1], id="int"),
         pytest.param([["a"]], id="list"),
         pytest.param([{"a": "x"}], id="dict"),
-        pytest.param([Other(c="z")], id="other-class"),
     ],
 )
 def test_a_fixed_score_element_counts_a_list_of_models_as_without_it(
@@ -1211,8 +1286,8 @@ def _assert_one_comparator_fd(result):
 @pytest.mark.parametrize("holder, element", FIXED_SCORE)
 @pytest.mark.parametrize(
     "value",
-    ["b", 1, {"a": "x"}, ["a"], Point(x=1)],
-    ids=["str", "int", "dict", "list", "pydantic"],
+    ["b", 1, {"a": "x"}, ["a"]],
+    ids=["str", "int", "dict", "list"],
 )
 def test_a_fixed_score_element_counts_a_ground_truth_list_it_cannot_score_as_before(
     holder, element, value
@@ -1227,19 +1302,30 @@ def test_a_fixed_score_element_counts_a_ground_truth_list_it_cannot_score_as_bef
 
 @pytest.mark.parametrize("holder, element", FIXED_SCORE)
 @pytest.mark.parametrize(
-    "pred",
-    [[Point(x=1)], [Point(x=1), Point(x=2)]],
-    ids=["one", "two"],
+    "gt, pred, expected",
+    [
+        pytest.param([Inner(a="x")], [Point(x=1)], _expect(fd=1), id="prediction"),
+        pytest.param(
+            [Inner(a="x"), Point(x=1)], ["a", "b"], _expect(fd=2), id="ground-truth"
+        ),
+        pytest.param(
+            [Inner(a="x")],
+            [Point(x=1), Point(x=2)],
+            _expect(fd=1, fa=1),
+            id="one-against-two",
+        ),
+    ],
 )
-def test_a_fixed_score_element_counts_a_list_of_models_against_plain_pydantic_as_before(
-    holder, element, pred
+def test_a_fixed_score_element_counts_a_plain_pydantic_mismatch_per_element(
+    holder, element, gt, pred, expected
 ):
-    # Inner.compare_with() raises TypeError on a plain pydantic model, as at
-    # top level. This element's compare_with() never scores the field, so the
-    # pair counts as it did before #400: one FD from the field's comparator.
-    _assert_one_comparator_fd(
-        _in_list([Inner(a="x")], pred, holder=holder, element=element)
-    )
+    # The dispatcher scores these lists, so the element's compare_with(), which
+    # never scores the field, changes nothing.
+    result = _in_list(gt, pred, holder=holder, element=element)
+    node = _value_node(result)
+    assert result["overall_score"] == 1.0
+    assert _counts(node) == expected
+    assert _counts(node, "aggregate") == expected
 
 
 class FixedScoreLeaf(StructuredModel):
@@ -1292,15 +1378,9 @@ class FixedScoreLeafOptionalHolder(StructuredModel):
     items: List[FixedScoreLeafOptionalElement] = ComparableField()
 
 
-# Two models of one class whose own fields the dispatcher raises on: the
-# first raises TypeError (a plain pydantic prediction), the second
-# AttributeError (a GT value without compare_with()).
+# Two models of one class whose own fields the dispatcher raises on:
+# AttributeError, from a GT value without compare_with().
 UNSCORABLE_LEAVES = [
-    pytest.param(
-        FixedScoreLeaf(d=[Inner(a="x")]),
-        FixedScoreLeaf(d=[Point(x=1)]),
-        id="plain-pydantic",
-    ),
     pytest.param(
         FixedScoreLeaf(d=[Inner(a="x"), "b"]),
         FixedScoreLeaf(d=[Inner(a="x"), "b"]),
@@ -1342,12 +1422,6 @@ def test_a_fixed_score_element_counts_a_fixed_score_model_it_cannot_score_as_bef
 @pytest.mark.parametrize(
     "gt, pred, error",
     [
-        pytest.param(
-            FixedScoreLeaf(d=[Inner(a="x")]),
-            FixedScoreLeaf(d=[Point(x=1)]),
-            TypeError,
-            id="plain-pydantic",
-        ),
         pytest.param(
             FixedScoreLeaf(d=[Inner(a="x"), "b"]),
             FixedScoreLeaf(d=[Inner(a="x"), "b"]),
@@ -1443,11 +1517,9 @@ TAGGED = [
 ]
 
 # Two lists the dispatcher raises on, as in UNSCORABLE_LEAVES: a GT value
-# without compare_with() (AttributeError), and a plain pydantic prediction
-# (TypeError).
+# without compare_with().
 UNSCORABLE_LISTS = [
     pytest.param([Inner(a="x"), "b"], ["a", "b"], AttributeError, id="no-compare-with"),
-    pytest.param([Inner(a="x")], [Point(x=1)], TypeError, id="plain-pydantic"),
 ]
 
 
@@ -1740,7 +1812,7 @@ def test_a_fixed_score_element_sub_field_warns_as_without_it(
 @pytest.mark.parametrize(
     "gt, pred, expected",
     [
-        pytest.param(("a", "b"), ("a", "b"), NonMatchType.FALSE_DISCOVERY, id="tuple"),
+        pytest.param(("a", "b"), ("a", "c"), NonMatchType.FALSE_DISCOVERY, id="tuple"),
         pytest.param("  ", "x", NonMatchType.FALSE_DISCOVERY, id="whitespace"),
         pytest.param("  ", None, NonMatchType.FALSE_NEGATIVE, id="whitespace-vs-none"),
     ],

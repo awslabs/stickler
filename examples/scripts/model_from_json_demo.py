@@ -9,6 +9,7 @@ capabilities including nested models and custom comparators.
 
 import json
 
+import stickler
 from stickler import StructuredModel
 
 
@@ -55,12 +56,12 @@ def demo_basic_model_creation():
     )  # Slight differences
 
     # Compare them
-    result = person1.compare_with(person2)
+    result = stickler.evaluate(person1, person2)
 
     print(f"Person 1: {person1}")
     print(f"Person 2: {person2}")
-    print(f"Comparison Score: {result['overall_score']:.3f}")
-    print(f"Field Scores: {result['field_scores']}")
+    print(f"Comparison Score: {result.overall_score:.3f}")
+    print(f"Field Scores: {result.field_scores}")
     print()
 
 
@@ -162,7 +163,7 @@ def demo_nested_structured_models():
     )
 
     # Compare companies
-    result = company1.compare_with(company2)
+    result = stickler.evaluate(company1, company2)
 
     print(f"Company 1: {company1.name}")
     print(f"  CEO: {company1.ceo.name} (${company1.ceo.salary:,.0f})")
@@ -173,17 +174,16 @@ def demo_nested_structured_models():
     print(f"  Employees: {len(company2.employees)}")
 
     print("\nComparison Results:")
-    print(f"  Overall Score: {result['overall_score']:.3f}")
+    print(f"  Overall Score: {result.overall_score:.3f}")
     print("  Field Scores:")
-    for field, score in result["field_scores"].items():
+    for field, score in result.field_scores.items():
         print(f"    {field}: {score:.3f}")
 
     # Show detailed nested comparison
-    if "nested_scores" in result:
-        print("  Nested Scores:")
-        for field, nested in result["nested_scores"].items():
-            if isinstance(nested, dict) and "overall_score" in nested:
-                print(f"    {field}: {nested['overall_score']:.3f}")
+    print("  Nested Field Scores:")
+    for path, field in result.fields.items():
+        if path.startswith("ceo."):
+            print(f"    {path}: {field.threshold_applied_score:.3f}")
     print()
 
 
@@ -198,7 +198,6 @@ def demo_custom_comparators():
             "name": {
                 "type": "str",
                 "comparator": "LevenshteinComparator",
-                "comparator_config": {"case_sensitive": False},
                 "threshold": 0.8,
                 "weight": 1.0,
             },
@@ -211,7 +210,7 @@ def demo_custom_comparators():
             "price": {
                 "type": "float",
                 "comparator": "NumericComparator",
-                "comparator_config": {"tolerance": 0.05},  # 5% tolerance
+                "comparator_config": {"relative_tolerance": 0.05},  # 5% tolerance
                 "threshold": 0.9,
                 "weight": 1.5,
             },
@@ -245,13 +244,13 @@ def demo_custom_comparators():
     product2 = Product(
         name="Wireless Bluetooth Headphone",  # Slight name difference
         sku="WBH-001",  # Same SKU
-        price=104.99,  # 5% price difference
+        price=104.98,  # 5% price difference
         description="Premium wireless headphones featuring noise cancellation technology",  # Different description
         tags=["electronics", "audio", "wireless"],  # Missing "bluetooth" tag
     )
 
     # Compare products
-    result = product1.compare_with(product2)
+    result = stickler.evaluate(product1, product2)
 
     print(f"Product 1: {product1.name}")
     print(f"  SKU: {product1.sku}, Price: ${product1.price}")
@@ -262,9 +261,9 @@ def demo_custom_comparators():
     print(f"  Tags: {product2.tags}")
 
     print("\nComparison Results:")
-    print(f"  Overall Score: {result['overall_score']:.3f}")
+    print(f"  Overall Score: {result.overall_score:.3f}")
     print("  Field Scores:")
-    for field, score in result["field_scores"].items():
+    for field, score in result.field_scores.items():
         print(f"    {field}: {score:.3f}")
     print()
 
@@ -379,7 +378,7 @@ def demo_json_file_loading():
         )
 
         # Compare invoices
-        result = invoice1.compare_with(invoice2)
+        result = stickler.evaluate(invoice1, invoice2)
 
         print(f"Loaded model configuration from: {config_file}")
         print(f"Model: {Invoice.__name__}")
@@ -394,9 +393,9 @@ def demo_json_file_loading():
         print(f"  Items: {len(invoice2.line_items)}")
 
         print("\nComparison Results:")
-        print(f"  Overall Score: {result['overall_score']:.3f}")
+        print(f"  Overall Score: {result.overall_score:.3f}")
         print("  Field Scores:")
-        for field, score in result["field_scores"].items():
+        for field, score in result.field_scores.items():
             print(f"    {field}: {score:.3f}")
 
     finally:

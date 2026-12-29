@@ -17,6 +17,10 @@ from abc import ABC, abstractmethod
 from typing import Any, Dict, Optional
 
 
+class DocumentRejected(ValueError):
+    """Raised by ``start_document`` to keep a document out of every metric."""
+
+
 class PostComparisonAccumulator(ABC):
     """Interface for accumulating post-comparison metrics across documents.
 
@@ -36,6 +40,19 @@ class PostComparisonAccumulator(ABC):
     def reset(self) -> None:
         """Clear all accumulated state."""
         ...
+
+    def start_document(self, doc_id: Any) -> None:
+        """Called with the document's id just before ``accumulate``.
+
+        A no-op by default. Override it when the metrics depend on which
+        document a result came from, for example to resample by document.
+        Raise ``DocumentRejected`` to reject the document: it is recorded as
+        this accumulator's error and counted nowhere else. Any other exception
+        is recorded as this accumulator's error and skips its ``accumulate``
+        for the document, which the other metrics still count. A document can
+        be dropped after this call (another hook rejected it, or counting
+        failed), so record the document in ``accumulate``, not here.
+        """
 
     @abstractmethod
     def accumulate(

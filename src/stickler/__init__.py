@@ -6,12 +6,11 @@ with configurable comparison strategies and detailed evaluation metrics.
 """
 
 import importlib as _il
-import importlib.util as _ilu
-import sys as _sys
 
 # Zero-config evaluation of vanilla pydantic models (no StructuredModel
 # subclass or schema required). See stickler/auto/README.md.
 from .auto import EvalResult, EvalSpec, eval_for, evaluate
+from .comparators.angle import AngleComparator
 from .comparators.anls import ANLSStarComparator
 
 # Always-available comparators (core deps)
@@ -24,9 +23,18 @@ from .comparators.levenshtein import LevenshteinComparator
 from .comparators.normalized import NormalizedComparator
 from .comparators.numeric import NumericComparator
 from .comparators.phone import PhoneComparator
+from .comparators.point_distance import PointDistanceComparator
 from .comparators.semantic import SemanticComparator
 from .comparators.structured import StructuredModelComparator
+from .results import (
+    Counts,
+    DocumentSummary,
+    FieldComparison,
+    FieldMetrics,
+    FieldResult,
+)
 from .structured_object_evaluator import (
+    BulkStructuredModelEvaluator,
     ComparableField,
     NonMatchField,
     NonMatchType,
@@ -36,6 +44,8 @@ from .structured_object_evaluator import (
     compare_json,
     compare_structured_models,
 )
+from .utils.dependencies import _dependency_available
+from .utils.process_evaluation import ProcessEvaluation
 
 # Optional comparators are PROBED, not imported.
 #
@@ -48,27 +58,6 @@ from .structured_object_evaluator import (
 # `find_spec` answers "is the dependency installed?" without executing the
 # module, so `__all__` stays accurate while the import is deferred to first
 # attribute access via `__getattr__` below.
-
-def _dependency_available(name: str) -> bool:
-    """Whether an optional dependency can be imported, without importing it.
-
-    Checks ``sys.modules`` before the filesystem so a test that injects a mock
-    (see tests/common/comparators/conftest.py) is treated as available, which
-    ``importlib.util.find_spec`` alone would not do.
-    """
-    module = _sys.modules.get(name, False)
-    if module is not None and module is not False:
-        # Present in sys.modules, including a test-injected mock.
-        return True
-    if module is None:
-        # Explicitly blocked (sys.modules[name] = None), which is how tests
-        # simulate a missing dependency.
-        return False
-    try:
-        return _ilu.find_spec(name) is not None
-    except (ImportError, ValueError):
-        return False
-
 
 # `_HAS_LLM`/`LLM_AVAILABLE` mean "strands-agents is installed", which is what
 # gates both __getattr__ below and __all__, and what
@@ -139,7 +128,7 @@ def __dir__() -> list:
     """Include lazily-available comparators in `dir(stickler)`."""
     return sorted(set(globals()) | set(__all__))
 
-__version__ = "1.0.2"
+__version__ = "1.1.0"
 __all__ = [
     # Models and evaluation
     "StructuredModel",
@@ -155,13 +144,23 @@ __all__ = [
     "eval_for",
     "EvalResult",
     "EvalSpec",
+    "Counts",
+    "FieldResult",
+    "FieldComparison",
+    # Bulk evaluation
+    "BulkStructuredModelEvaluator",
+    "ProcessEvaluation",
+    "FieldMetrics",
+    "DocumentSummary",
     # Comparators (always available)
     "BaseComparator",
     "ANLSStarComparator",
+    "AngleComparator",
     "ExactComparator",
     "PhoneComparator",
     "DateComparator",
     "BBoxIoUComparator",
+    "PointDistanceComparator",
     "FuzzyComparator",
     "LevenshteinComparator",
     "NormalizedComparator",

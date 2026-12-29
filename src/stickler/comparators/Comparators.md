@@ -5,6 +5,8 @@ The comparator system provides a flexible framework for measuring similarity bet
 
 `BaseComparator.compare()` is a template method: it applies the shared `None` policy (see Best Practices below) and then delegates to `_compare()`. Comparators implement `_compare()` and never receive `None`.
 
+Subclasses set `DEFAULT_THRESHOLD` on the class, accept `threshold: Optional[float] = None` in `__init__`, and pass `threshold` unchanged to `super().__init__(threshold=threshold)` so `ComparableField` can distinguish a caller-supplied threshold from the class default.
+
 ## Available Comparators
 
 ### 1. Basic Comparators
@@ -42,6 +44,14 @@ comparator = NumericComparator()
 - Reads decimal digits in other scripts in string values (`١٢٥٠` equals `1250`)
 - Ideal for financial data or measurement comparisons
 
+#### Angle Comparator
+```python
+comparator = AngleComparator(max_angular_difference=5, angle_unit="degrees")
+```
+- Compares angles by the shortest difference around the circle (`359` vs `1` is 2)
+- Binary: 1.0 within `max_angular_difference`, 0.0 beyond it
+- Invalid unit or a tolerance outside `[0, half turn)` raises `ValueError`
+
 #### Date Comparator
 ```python
 comparator = DateComparator()
@@ -66,9 +76,9 @@ comparator = LevenshteinComparator(normalize=True, threshold=0.7)
 ```python
 comparator = FuzzyComparator(method="ratio", normalize=True, threshold=0.7)
 ```
-- Advanced string matching using thefuzz library
+- Advanced string matching using the RapidFuzz library
 - Multiple matching methods:
-  - `ratio`: Standard Levenshtein distance ratio
+  - `ratio`: Indel similarity (insertions and deletions only)
   - `partial_ratio`: Partial string matching
   - `token_sort_ratio`: Token-based matching with sorting
   - `token_set_ratio`: Token-based matching with set operations
@@ -98,22 +108,19 @@ comparator = SemanticComparator(
 - Default: Titan embedding model
 - Cosine similarity between embeddings
 - Support for custom embedding functions
-- Requires BedrockClient or custom embedding function
+- Requires boto3 (the `semantic` extra) and Bedrock access, or a custom embedding function
 
 #### LLM Comparator
 ```python
 comparator = LLMComparator(
-    prompt=prompt_template,
-    model_id=model_id,
-    temp=0.5,
-    threshold=0.5
+    model="us.amazon.nova-lite-v1:0",
+    eval_guidelines="Consider street abbreviations equivalent",
 )
 ```
 - Uses LLM to determine semantic equivalence
-- Customizable prompt templates
-- Configurable temperature
+- `model` is required: a Bedrock model ID or a strands `Model` instance
+- `eval_guidelines` adds domain rules to the prompt
 - Binary output: 1.0 only when the normalized reply is exactly `true`; any other reply scores 0.0 (with a `UserWarning` unless it is exactly `false`)
-- Note: Implementation in progress
 
 ### 4. Structured Data Comparators
 
@@ -139,6 +146,23 @@ comparator = BBoxIoUComparator(threshold=0.5)
 - For end-to-end mean Average Precision (mAP) scoring over fields, see the
   Bounding Box mAP Metrics documentation rather than using this comparator directly
 
+#### Point Distance Comparator
+```python
+comparator = PointDistanceComparator(max_distance=10.0, threshold=0.5)
+```
+- Scores two 2D `[x, y]` or 3D `[x, y, z]` points as
+  `max(0.0, 1.0 - distance / max_distance)` by Euclidean distance
+- `max_distance` is required and must be a finite number greater than 0
+- Accepts lists, tuples and 1D NumPy arrays of `numbers.Real` coordinates
+- Wrong length, mismatched dimensions, and non-numeric (including `Decimal`)
+  or non-finite coordinates score 0.0
+- Annotate a single point field as a `Tuple` or `List[float]` (or bare `list`):
+  `PointDistanceComparator` implements `scores_as_one_value`, so a list-typed
+  single point is scored whole rather than coordinate by coordinate
+- Both round-trip through `to_json_schema()` and `to_stickler_config()`, except
+  a variable-length `Tuple[float, ...]`, which `to_json_schema()` writes as a
+  string
+
 ## Best Practices
 
 1. **Choosing the Right Comparator**
@@ -148,7 +172,9 @@ comparator = BBoxIoUComparator(threshold=0.5)
    - Use semantic comparators (BERT/Semantic) for meaning-based comparison
    - Use LevenshteinComparator for simple edit distance-based matching
    - Use NumericComparator for number comparisons
+   - Use AngleComparator for headings and other angles that wrap around
    - Use BBoxIoUComparator for bounding-box / spatial localization comparisons
+   - Use PointDistanceComparator for 2D or 3D positions
 
 2. **Threshold Selection**
    - Higher thresholds (>0.9) for strict matching
@@ -177,7 +203,7 @@ comparator = BBoxIoUComparator(threshold=0.5)
 from stickler.comparators import ExactComparator
 
 comparator = ExactComparator(case_sensitive=False)
-score = comparator.compare("Hello, world!", "hello world")  # Returns 1.0
+score = comparator.compare("Hello, world!", "hello, world!")  # Returns 1.0
 ```
 
 ### Fuzzy Matching
@@ -204,5 +230,5 @@ score = comparator.compare(
 from stickler.comparators import LevenshteinComparator
 
 comparator = LevenshteinComparator(threshold=0.8)
-tp, fp = comparator.binary_compare("color", "colour")  # Returns (1, 0) if score >= 0.8
+tp, fp = comparator.binary_compare("color", "colour")  # Returns (1, 0) if the score meets 0.8
 ```

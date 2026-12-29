@@ -4,14 +4,17 @@ This module provides the StructuredModel class for defining structured data mode
 with comparison configuration and evaluation capabilities.
 """
 
-import warnings
+import collections.abc
+from enum import Enum
 from typing import (
     Annotated,
     Any,
+    Callable,
     ClassVar,
     Dict,
     ForwardRef,
     Iterable,
+    Iterator,
     List,
     Literal,
     Optional,
@@ -21,22 +24,36 @@ from typing import (
     get_origin,
 )
 
+import typing_extensions
 from pydantic import BaseModel, BeforeValidator, Field
 from pydantic.json_schema import GenerateJsonSchema
 
+from stickler.algorithms.hungarian import ScoreOutOfRangeError
 from stickler.comparators.anls import ANLSStarComparator
 from stickler.comparators.base import BaseComparator
+from stickler.comparators.exact import ExactComparator
 from stickler.utils.canonical import jsonable_mapping
 from stickler.utils.deprecation import warn_once
 
 from .comparable_field import ComparableField, _named_comparator_threshold
 from .comparison_helper import ComparisonHelper, _maybe_absent
 from .configuration_helper import ConfigurationHelper
-from .evaluator_format_helper import EvaluatorFormatHelper, in_list_item_metrics
-from .metrics_helper import MetricsHelper
+from .evaluator_format_helper import EvaluatorFormatHelper
 from .null_helper import NullHelper
-from .optional_annotation import union_args, unwrap_annotated, unwrap_optional
+from .optional_annotation import (
+    annotation_is_nullable,
+    union_args,
+    unwrap_aliases_and_annotated,
+    unwrap_annotated,
+    unwrap_optional,
+)
 from .rich_value_helper import RichValueHelper
+from .score_change_notice import (
+    enter_comparison,
+    leave_comparison,
+    warn_score_change,
+)
+from .threshold_helper import ThresholdHelper
 from .threshold_helper import model_identity as _model_identity
 from .threshold_helper import warn_if_threshold_is_zero as _warn_if_threshold_is_zero
 from .threshold_rule import (
@@ -52,6 +69,13 @@ from .threshold_rule import (
     stacklevel_outside,
     threshold_error,
 )
+
+
+def _is_decision_field_info(field_info: Any) -> bool:
+    """Whether a FieldInfo is a Choice, Score or Noul decision field."""
+    extra = getattr(field_info, "json_schema_extra", None)
+    return getattr(extra, "_decision_spec", None) is not None
+
 
 # Name of the internal field every StructuredModel carries to hold unmatched
 # input keys. It is not part of a model's data contract and must not appear in
@@ -191,7 +215,7 @@ def _annotation_is_list(annotation: Any) -> bool:
     non-list records no TN when both sides are empty, so it silently drops
     classification evidence rather than failing loudly.
 
-    Three traps make that easy to get wrong, and all three are handled here:
+    Four traps make that easy to get wrong, and all four are handled here:
 
     - ``get_origin`` returns ``list`` only for a *parameterized* spelling, so
       bare ``list`` needs an identity test alongside it. Without one, ``list``
@@ -209,6 +233,9 @@ def _annotation_is_list(annotation: Any) -> bool:
       ``Field(description=...)`` produces, and what ``Annotated[List[str], ...]
       | None`` normalises to -- read as non-list. Arms are unwrapped through
       :func:`optional_annotation.unwrap_annotated` before being tested.
+    - ``Sequence[float]`` reports ``collections.abc.Sequence`` as its origin,
+      so it read as non-list and ``None`` against ``[]`` was an FA, while the
+      same box under ``List[float]`` was a TN.
 
     Union members are recursed with the same rules rather than a bare ``is
     list``, so a bare and a parameterized member inside one union answer alike.
@@ -230,10 +257,81 @@ def _annotation_is_list(annotation: Any) -> bool:
     if get_origin(annotation) is list:
         return True
 
+    # `Sequence[float]` holds the lists `List[float]` holds, so it takes the
+    # same list null rule. Bare `Sequence` and `Sequence[Any]` also admit a
+    # string, so they are left out, as `Any` is. On Python 3.10
+    # `typing_extensions.Any` is a distinct object, so both spellings are tested.
+    sequence_args = get_args(annotation)
+    if (
+        get_origin(annotation) is collections.abc.Sequence
+        and sequence_args
+        and sequence_args[0] not in (Any, typing_extensions.Any)
+    ):
+        return True
+
     # Any union arm being a list is enough, in every spelling. `union_args`
     # is the package's single source for a union's non-None arms and returns
     # `()` for a non-union, so this also bottoms out the recursion.
     return any(_annotation_is_list(arg) for arg in union_args(annotation))
+
+
+def _arms(annotation: Any) -> tuple:
+    """The types ``annotation`` allows apart from ``None``, unwrapped."""
+    annotation = unwrap_annotated(_unalias(annotation))
+    return tuple(
+        unwrap_annotated(_unalias(arm))
+        for arm in union_args(annotation) or (annotation,)
+    )
+
+
+def _held_by(annotation: Any, *origins: type) -> Any:
+    """The type a list holds, or a mapping's value type; ``None`` for anything else."""
+    args = get_args(annotation)
+    return args[-1] if args and get_origin(annotation) in origins else None
+
+
+def _is_model(annotation: Any) -> bool:
+    return isinstance(annotation, type) and issubclass(annotation, StructuredModel)
+
+
+def _unreached_models(annotation: Any) -> Iterator[tuple]:
+    """The models ``annotation`` holds where objects are not paired one to one.
+
+    Yields ``(model, where it sits, what happens to its required_match)``.
+    Objects are paired only as the elements of the field's own list. A direct
+    nested model is left out, as ``_collect_required_match_fields`` refuses it,
+    and so are a tuple and a set, whose values match only when they are equal.
+    """
+    arms = _arms(annotation)
+    for arm in arms:
+        if _is_model(arm):
+            if len(arms) > 1:
+                yield arm, "as one arm of a Union", "is ignored there"
+        elif (held := _held_by(arm, list, collections.abc.Sequence)) is not None:
+            elements = _arms(held)
+            for element in elements:
+                if not _is_model(element):
+                    yield from _models_compared_whole(element, "in a nested list")
+                elif not all(map(_is_model, elements)):
+                    yield (
+                        element,
+                        "in a list that can also hold values that are not objects",
+                        "applies only when the first ground truth element that is "
+                        "not None is an object",
+                    )
+        else:
+            yield from _models_compared_whole(arm, "")
+
+
+def _models_compared_whole(annotation: Any, where: str) -> Iterator[tuple]:
+    """The models inside a mapping or an inner list, which is compared as one value."""
+    for arm in _arms(annotation):
+        if _is_model(arm):
+            yield arm, where, "is ignored there"
+        elif (held := _held_by(arm, list, collections.abc.Sequence)) is not None:
+            yield from _models_compared_whole(held, where)
+        elif (held := _held_by(arm, dict, collections.abc.Mapping)) is not None:
+            yield from _models_compared_whole(held, "as a Dict value")
 
 
 def _is_unresolved(annotation: Any) -> bool:
@@ -260,13 +358,7 @@ def _unalias(annotation: Any) -> Any:
     answers False although the field is scored as the list it names. An alias
     whose value names a class not defined yet is left as it is.
     """
-    for _ in range(10):
-        if type(annotation).__name__ != "TypeAliasType":
-            break
-        try:
-            annotation = annotation.__value__
-        except NameError:
-            return annotation
+    annotation = unwrap_aliases_and_annotated(annotation)
     arms = get_args(annotation) if union_args(annotation) else ()
     if arms and any(type(arm).__name__ == "TypeAliasType" for arm in arms):
         return Union[tuple(_unalias(arm) for arm in arms)]
@@ -434,6 +526,21 @@ def _element_match_threshold(annotation: Any) -> Optional[float]:
     return None
 
 
+def _required_annotation(annotation: Any) -> Any:
+    """Peel Optional and Annotated in either order for required fields."""
+    while True:
+        inner = unwrap_optional(unwrap_annotated(annotation))[0]
+        if inner is annotation:
+            return annotation
+        annotation = inner
+
+
+def _is_label(annotation: Any) -> bool:
+    return get_origin(annotation) is Literal or (
+        isinstance(annotation, type) and issubclass(annotation, Enum)
+    )
+
+
 def _amend_clip_default(field_info: Any, extra: Any, clip: bool) -> None:
     """Write ``clip`` onto an object-grade field, on a COPY of the metadata.
 
@@ -478,8 +585,8 @@ class StructuredModel(BaseModel):
     Extends Pydantic's ``BaseModel`` so that two instances can be compared
     field by field, with a configurable comparator, threshold and weight for
     each field (see ``ComparableField``). The comparison logic lives in
-    dedicated helper modules that this class delegates to; see
-    ``docs/structured_model_REFACTORING.md`` for the component map.
+    dedicated helper modules that this class delegates to; see the Comparison
+    Engine Architecture page of the docs for the component map.
 
     Example:
         >>> from stickler import (
@@ -516,6 +623,167 @@ class StructuredModel(BaseModel):
     # Default match threshold - can be overridden in subclasses
     match_threshold: ClassVar[float] = 0.7
 
+    # read per cell of a Hungarian cost matrix, so both are resolved once per class
+    _required_match_fields: ClassVar[tuple] = ()
+    # (field name, comparator, threshold) for each of `_required_match_fields`
+    _required_match_checks: ClassVar[tuple] = ()
+
+    @classmethod
+    def _collect_required_match_fields(cls) -> None:
+        """Record the fields that can veto a pair during list matching.
+
+        Refused here, when the class is defined, because a required field is
+        scored by its comparator against a threshold, which has no meaning for
+        a list or an object whose score is an aggregate.
+        """
+        required = []
+        for field_name, field_info in cls.model_fields.items():
+            extra = getattr(field_info, "json_schema_extra", None)
+            if not getattr(extra, "_required_match", False):
+                continue
+            annotation = _required_annotation(field_info.annotation)
+            if annotation not in (str, int, float, bool) and not _is_label(annotation):
+                raise ValueError(
+                    f"Field '{field_name}' sets required_match=True but is "
+                    f"annotated {field_info.annotation}. Only str, int, float, bool, "
+                    "Enum and Literal fields (including Optional forms) may be required."
+                )
+            required.append(field_name)
+        cls._required_match_fields = tuple(required)
+        infos = [(name, cls._get_comparison_info(name)) for name in required]
+        cls._required_match_checks = tuple(
+            (name, info.comparator, info.threshold) for name, info in infos
+        )
+
+        # a nested object is not paired, so its required fields would never
+        # veto anything; refuse it instead of ignoring it silently
+        for field_name, field_info in cls.model_fields.items():
+            annotation = field_info.annotation
+            while True:
+                inner = unwrap_optional(unwrap_annotated(annotation))[0]
+                if inner is annotation:
+                    break
+                annotation = inner
+            if (
+                isinstance(annotation, type)
+                and issubclass(annotation, StructuredModel)
+                and annotation._required_match_fields
+            ):
+                raise ValueError(
+                    f"Field '{field_name}' is a nested {annotation.__name__}, "
+                    f"which sets required_match on "
+                    f"{list(annotation._required_match_fields)}. A nested object "
+                    f"is not paired, so the veto would never apply. Move the "
+                    f"required field up to this class, or make the field a "
+                    f"List[{annotation.__name__}]."
+                )
+
+        cls._warn_unreached_required_match()
+
+    @classmethod
+    def _warn_unreached_required_match(cls) -> None:
+        """Warn for a field holding objects whose ``required_match`` is ignored.
+
+        A warning, where a direct nested model raises, because these shapes are
+        accepted and a class that uses one has to keep loading.
+        """
+        for field_name, field_info in cls.model_fields.items():
+            for model, where, effect in _unreached_models(field_info.annotation):
+                if not model._required_match_fields:
+                    continue
+                identity = _model_identity(cls.__name__, cls.model_fields)
+                warn_once(
+                    "required-match-unreached",
+                    f"{cls.__module__}.{identity}.{field_name}.{model.__name__}.{where}",
+                    f"Field '{field_name}' of {identity} holds {model.__name__} "
+                    f"{where}. {model.__name__} sets required_match on "
+                    f"{list(model._required_match_fields)}, which {effect}. Use "
+                    f"a List[{model.__name__}] field to apply it.",
+                    category=UserWarning,
+                    # As in `warn_if_threshold_is_zero`: the class machinery
+                    # sits at varying depths, so no level reaches the user's
+                    # `class` line. The message names the field instead.
+                    stacklevel=1,
+                )
+
+    @classmethod
+    def model_rebuild(
+        cls,
+        *,
+        force: bool = False,
+        raise_errors: bool = True,
+        _parent_namespace_depth: int = 2,
+        _types_namespace: Any = None,
+    ) -> Optional[bool]:
+        """Rebuild the model, then check its required fields again.
+
+        A nested class defined further down (``pos: "Pos"``, or any annotation
+        under ``from __future__ import annotations``) is still a string when the
+        class is defined, so the nested refusal can only see it here. pydantic
+        also calls this on first instantiation. The depth gains one frame so
+        pydantic still reads names from the caller, not from this override.
+        """
+        rebuilt = super().model_rebuild(
+            force=force,
+            raise_errors=raise_errors,
+            _parent_namespace_depth=(
+                _parent_namespace_depth + 1 if _parent_namespace_depth > 0 else 0
+            ),
+            _types_namespace=_types_namespace,
+        )
+        if rebuilt:
+            cls._collect_required_match_fields()
+        return rebuilt
+
+    def _fails_required_match(self, other: Any) -> bool:
+        """Whether a required field of either object is not matched by the other.
+
+        ``self`` is the ground truth. Both classes' required fields are read, so
+        the same fields are checked whichever class is ground truth. Every field is scored ground truth first, as the field
+        itself is scored, because a comparator such as
+        ``NumericComparator(relative_tolerance=...)`` is not symmetric.
+        """
+        if self._fails_required_fields_of(self.__class__, other):
+            return True
+        return (
+            isinstance(other, StructuredModel)
+            and other.__class__ is not self.__class__
+            and self._fails_required_fields_of(other.__class__, other)
+        )
+
+    def _fails_required_fields_of(self, owner_class: type, other: Any) -> bool:
+        """Whether a field ``owner_class`` requires fails, with ``self`` as ground truth.
+
+        A value null on one side fails and null on both passes. Otherwise the
+        field fails when the owner class's comparator, given the ground truth
+        value first, scores it under the owner class's resolved threshold, by
+        the same test every other classification gate uses.
+
+        Raises:
+            ScoreOutOfRangeError: If the failing score is not from 0.0 to 1.0. A
+                vetoed pair is not scored, so the matcher's own check never sees
+                it, and a broken comparator would look like a real mismatch.
+        """
+        for field_name, comparator, threshold in owner_class._required_match_checks:
+            mine = getattr(self, field_name, None)
+            theirs = getattr(other, field_name, None)
+            mine_is_null = NullHelper.is_effectively_null_for_primitives(mine)
+            theirs_is_null = NullHelper.is_effectively_null_for_primitives(theirs)
+            if mine_is_null or theirs_is_null:
+                if mine_is_null != theirs_is_null:
+                    return True
+                continue
+            score = comparator.compare(mine, theirs)
+            if not ThresholdHelper.is_above_threshold(score, threshold):
+                if not score >= -1e-6:
+                    raise ScoreOutOfRangeError(
+                        f"{type(comparator).__name__} on {owner_class.__name__}."
+                        f"{field_name} returned {score}. A comparator's score must "
+                        f"be a finite number between 0.0 and 1.0."
+                    )
+                return True
+        return False
+
     @classmethod
     def _install_object_grade_comparators(cls) -> None:
         """Give object-grade fields a comparator that can score a whole object.
@@ -523,6 +791,11 @@ class StructuredModel(BaseModel):
         Four annotations are scored as one object rather than as a scalar: a
         mapping, a plain pydantic ``BaseModel``, and a list of either. See
         ``ConfigurationHelper.is_object_grade_annotation``.
+
+        A fifth annotation is substituted here with a different comparator: a
+        tuple, set or frozenset, or a list of one, which gets
+        ``ExactComparator`` (#659, #391). See the comment at the branch below
+        for why it is not object-grade.
 
         ``ComparableField`` resolves its comparator default before the field's
         annotation exists, so it cannot know a field is one of those and installs
@@ -545,25 +818,27 @@ class StructuredModel(BaseModel):
         which suppressed the substitution and made the round-tripped model raise
         on a field the original scored fine.
 
-        This covered ONLY the singular mapping until #319. The other three
-        shapes were substituted at read time alone, so the exported schema
-        disagreed with the engine for every one of them -- on a plain-model field
-        that divergence was introduced by #319 itself, and on ``List[Dict[...]]``
-        it was inherited. All four now take one path.
+        All four object-grade shapes (a mapping, a plain ``BaseModel``, and a
+        list of either) take this one path (#319) when the annotation has
+        resolved by class definition. A field whose annotation resolves only
+        later, such as a forward reference completed by ``model_rebuild()``,
+        misses it and is substituted at read time by
+        ``ConfigurationHelper.get_comparison_info`` instead.
 
         Nothing the caller stated is overridden: an explicit ``comparator`` or an
         explicit ``clip_under_threshold`` is left exactly as written.
         """
-        # Resolve annotations before testing them. Under `from __future__ import
-        # annotations` (PEP 563) or with a quoted annotation, `__annotations__`
-        # holds the STRING "Dict[str, Any]", which is not a mapping annotation,
-        # so every field was skipped and the substitution silently did nothing --
-        # reintroducing the exact schema/engine divergence this method exists to
-        # prevent, in any module that uses PEP 563.
-        # `model_fields` rather than `__annotations__`: its annotations are
-        # already resolved, so a module using `from __future__ import annotations`
-        # (PEP 563) is handled without special-casing the string form, and its
-        # `FieldInfo` is the object every reader consults.
+        # `model_fields`, not `__annotations__`: under `from __future__ import
+        # annotations` (PEP 563) or a quoted annotation, `__annotations__` holds
+        # the unresolved string "Dict[str, Any]", which the mapping check below
+        # would silently skip, reintroducing the schema/engine divergence this
+        # method exists to prevent. `model_fields`'s annotations are already
+        # resolved, and its `FieldInfo` is the object every reader consults.
+        #
+        # A forward reference (`List["Item"]`) is not visible here. Its clip
+        # default is resolved when the field is read
+        # (`ConfigurationHelper.model_list_clip`), once pydantic has completed
+        # the annotation (#691).
         for field_name, field_info in cls.model_fields.items():
             if field_name == _EXTRA_FIELDS_KEY:
                 continue
@@ -572,13 +847,47 @@ class StructuredModel(BaseModel):
             # built, and caching a False computed from an annotation that has not
             # resolved yet would outlive the annotation becoming readable.
             #
-            # This is the widening #316 deferred to here. It gated the comparator
-            # substitution to the singular mapping and admitted `List[Dict[...]]`
-            # for the clip amendment only, on the grounds that installing the
-            # comparator at definition time changes what `to_json_schema()` exports
-            # for that shape -- which is exactly the reader alignment this branch is
-            # for. All four object-grade shapes now take the one path.
-            if not ConfigurationHelper.is_object_grade_annotation(field_info):
+            # Substituting at definition time, not read time, keeps
+            # `to_json_schema()` in agreement with the engine (#319). The four
+            # object-grade shapes get ANLS* below; `List[StructuredModel]`
+            # takes only the clip default, and a tuple, set or frozenset, or a
+            # list of one, gets ExactComparator.
+            if ConfigurationHelper.is_list_of_structured_models(field_info):
+                # `List[StructuredModel]` takes the object-grade clip default
+                # but keeps its own matcher, so only the clip is amended. Written
+                # here so `to_json_schema()` exports the clip the engine uses and
+                # a round trip does not turn clipping on (#415).
+                extra = getattr(field_info, "json_schema_extra", None)
+                if callable(extra):
+                    clip = ConfigurationHelper.object_grade_clip(extra)
+                    if clip != getattr(extra, "_clip_under_threshold", True):
+                        _amend_clip_default(field_info, extra, clip)
+                continue
+
+            # A tuple, set or frozenset, or a list of one, gets ExactComparator
+            # (#659, #391). It is deliberately NOT object-grade: ANLS* reads a tuple as
+            # one of several allowed answers, so `(1, 2)` against `(2, 1)` scored
+            # 1.0. It fell to the type-blind LevenshteinComparator, which scores
+            # each element by the edit distance between two reprs and gave the
+            # swapped pair 0.67. A tuple is one positional value, so it is scored
+            # whole. Substituting HERE, not at read time, is what makes the export
+            # name it and the round trip keep it: the first version of this fix
+            # swapped in `get_comparison_info` alone, and a re-imported model
+            # installed Levenshtein explicitly and scored 0.8333 as before.
+            object_grade = ConfigurationHelper.is_object_grade_annotation(field_info)
+            # A shared Enum class name can make different labels pass the
+            # default edit-distance threshold. Use the same exact default
+            # as auto inference, including in the exported schema.
+            required_label = getattr(
+                field_info.json_schema_extra, "_required_match", False
+            ) and _is_label(_required_annotation(field_info.annotation))
+            if required_label:
+                comparator = ExactComparator()
+            elif object_grade:
+                comparator = ANLSStarComparator()
+            elif ConfigurationHelper._is_exact_collection_field(field_info):
+                comparator = ExactComparator()
+            else:
                 continue
 
             field_default = field_info
@@ -595,13 +904,31 @@ class StructuredModel(BaseModel):
             # clipping on and zeroed exactly the partial credit ANLS* produces.
             # An object is a container: a partly-correct one keeps its score,
             # the same policy nested objects and lists use.
-            clip = ConfigurationHelper.object_grade_clip(extra)
+            #
+            # Only for the object-grade shapes. A list of tuples is not one of
+            # them, and its clip default stays what every other list has: on
+            # `dev`, `List[int]`, `List[str]` and `List[List[int]]` all clip, and
+            # only the four object-grade shapes do not. This change swaps the
+            # comparator of `List[Tuple[...]]` and nothing else about the field.
+            clip = (
+                ConfigurationHelper.object_grade_clip(extra)
+                if object_grade
+                else getattr(extra, "_clip_under_threshold", True)
+            )
 
             if getattr(extra, "_comparator_explicit", True):
-                # Only the clip default is ours to set. Written here rather than
-                # below because the substitution sets it too, and doing both
-                # replaced `json_schema_extra` twice with the same answer.
-                if clip != getattr(extra, "_clip_under_threshold", True):
+                # Only the clip default is ours to set, and only on an
+                # object-grade field. Written here rather than below because the
+                # substitution sets it too, and doing both replaced
+                # `json_schema_extra` twice with the same answer.
+                #
+                # For a list of tuples the comparator is the caller's alone: that
+                # annotation is not object-grade, so the clip default that goes
+                # with object-grade is not applied to it, and an explicit
+                # `LevenshteinComparator()` on it is left exactly as written.
+                if object_grade and clip != getattr(
+                    extra, "_clip_under_threshold", True
+                ):
                     _amend_clip_default(field_default, extra, clip)
                 continue
 
@@ -616,7 +943,6 @@ class StructuredModel(BaseModel):
             #
             # left M1.v -- a plain string field -- scored by ANLS* with clipping
             # off, order-dependently on which class was defined first.
-            comparator = ANLSStarComparator()
             metadata = getattr(extra, "_comparison_metadata", None)
             new_metadata = dict(metadata) if isinstance(metadata, dict) else None
 
@@ -636,11 +962,17 @@ class StructuredModel(BaseModel):
             substituted._comparator_explicit = True
             substituted._clip_under_threshold = clip
 
+            if required_label and not getattr(extra, "_threshold_explicit", False):
+                substituted._threshold = 1.0
+                if new_metadata is not None:
+                    new_metadata["threshold"] = 1.0
+
             if new_metadata is not None:
                 new_metadata["comparator_type"] = comparator.__class__.__name__
                 new_metadata["comparator_name"] = comparator.name
                 new_metadata["comparator_config"] = comparator.config or {}
                 new_metadata["clip_under_threshold"] = clip
+                new_metadata["comparator_explicit"] = True
                 substituted._comparison_metadata = new_metadata
 
             field_default.json_schema_extra = substituted
@@ -667,6 +999,26 @@ class StructuredModel(BaseModel):
         super().__pydantic_init_subclass__(**kwargs)
         cls._check_field_thresholds()
         cls._install_object_grade_comparators()
+        cls._collect_required_match_fields()
+        cls._require_optional_decision_fields()
+
+    @classmethod
+    def _require_optional_decision_fields(cls) -> None:
+        """Reject a Choice, Score or Noul field that cannot hold None.
+
+        None means the question was not asked (gold) or not answered
+        (prediction), so a non-Optional decision field fails on real data.
+        """
+        for name, info in cls.model_fields.items():
+            if not _is_decision_field_info(info):
+                continue
+            annotation = unwrap_annotated(info.annotation)
+            if type(None) not in getattr(annotation, "__args__", ()) and annotation is not Any:
+                raise TypeError(
+                    f"Decision field {cls.__name__}.{name} must be Optional "
+                    f"(e.g. Optional[str]): None means the question was not "
+                    f"asked or not answered."
+                )
 
     def __init_subclass__(cls, **kwargs):
         """Validate field configurations when a StructuredModel subclass is defined."""
@@ -1086,6 +1438,35 @@ class StructuredModel(BaseModel):
     )
 
     @classmethod
+    def _from_rich_json(
+        cls,
+        json_data: Dict[str, Any],
+        build: Callable[[Dict[str, Any]], "StructuredModel"],
+    ) -> "StructuredModel":
+        """``build`` the instance from unwrapped values, and attach their metadata."""
+        # A System One answer on a decision field becomes a rich value: the
+        # predicted answer plus its probability. The answer object itself
+        # stays in __stickler_raw_json__ for the decision metrics.
+        from stickler.decisions.normalize import answers_to_rich_values
+
+        rich_data = answers_to_rich_values(cls, json_data)
+        # Only process rich values on the top-level call
+        processed_data, confidences, extras = RichValueHelper.process_rich_values(
+            rich_data
+        )
+        instance = build(processed_data)
+        if confidences:
+            object.__setattr__(
+                instance, "__stickler_field_confidences__", confidences
+            )
+        if extras:
+            object.__setattr__(instance, "__stickler_field_extras__", extras)
+        # Unconditional so map/reduce aggregation works when confidence
+        # scores are added later; matches the Rich Value Pattern doc.
+        object.__setattr__(instance, "__stickler_raw_json__", json_data)
+        return instance
+
+    @classmethod
     def from_json(
         cls,
         json_data: Dict[str, Any],
@@ -1104,7 +1485,8 @@ class StructuredModel(BaseModel):
             process_rich_values: Whether to unwrap rich values on this call.
                 Set to False for recursive calls where the parent already handled it.
             process_confidence: Deprecated alias for ``process_rich_values``;
-                emits a DeprecationWarning. Will be removed in 0.5.0.
+                emits a DeprecationWarning. Will be removed in a future
+                release.
 
         Returns:
             StructuredModel instance created from the JSON data
@@ -1129,7 +1511,7 @@ class StructuredModel(BaseModel):
                 "",
                 "StructuredModel.from_json(process_confidence=...) is "
                 "deprecated; use process_rich_values=... instead. Support "
-                "for the legacy kwarg will be removed in 0.5.0.",
+                "for the legacy kwarg will be removed in a future release.",
             )
             if process_rich_values is None:
                 process_rich_values = process_confidence
@@ -1138,20 +1520,9 @@ class StructuredModel(BaseModel):
             process_rich_values = True
 
         if process_rich_values:
-            # Only process rich values on the top-level call
-            processed_data, confidences, extras = RichValueHelper.process_rich_values(
-                json_data
+            instance = cls._from_rich_json(
+                json_data, lambda data: ConfigurationHelper.from_json(cls, data)
             )
-            instance = ConfigurationHelper.from_json(cls, processed_data)
-            if confidences:
-                object.__setattr__(
-                    instance, "__stickler_field_confidences__", confidences
-                )
-            if extras:
-                object.__setattr__(instance, "__stickler_field_extras__", extras)
-            # Unconditional so map/reduce aggregation works when confidence
-            # scores are added later; matches the Rich Value Pattern doc.
-            object.__setattr__(instance, "__stickler_raw_json__", json_data)
         else:
             # Skip rich value processing for recursive calls
             instance = ConfigurationHelper.from_json(cls, json_data)
@@ -1192,7 +1563,8 @@ class StructuredModel(BaseModel):
                        "comparator_config": {"threshold": 0.9},  # Optional; a threshold the field adopts must be a number from 0.0 to 1.0, else ValueError
                        "threshold": 0.8,  # Optional; default: a threshold named on the comparator (comparator_config or a custom constructor), else 0.5
                        "weight": 2.0,     # Optional, default 1.0
-                       "clip_under_threshold": true,  # Optional, default true
+                       "clip_under_threshold": true,  # Optional, default true (false for a dict field or a list of dicts)
+                       "required_match": true,  # Optional, default false
                        "required": true,  # Optional, default false
                        "default": "value", # Optional
                        "description": "Field description",  # Optional
@@ -1267,7 +1639,10 @@ class StructuredModel(BaseModel):
           any other value raises ValueError naming the model and the field.
         - x-aws-stickler-weight: Field importance in overall scoring (>0.0, default: 1.0)
         - x-aws-stickler-clip-under-threshold: Clip scores below threshold to 0.0
-          (bool, default: true; false on a free-form object or an array of them)
+          (bool, default: true; false on a free-form object, an array of them,
+          or an array of models)
+        - x-aws-stickler-required-match: ``ComparableField(required_match=True)``
+          for this property, with the same field rules (bool, default: false)
 
         An object with properties is scored field by field, so a comparator on
         it, and any comparator-config key but threshold, has no effect and emits
@@ -1449,7 +1824,7 @@ class StructuredModel(BaseModel):
         from .json_schema_field_converter import JsonSchemaFieldConverter
         from .model_factory import ModelFactory
 
-        # Subtask 4.2: Validate JSON Schema
+        # Validate against the JSON Schema spec before reading any field from it
         try:
             validate_json_schema(schema)
         except Exception as e:
@@ -1463,7 +1838,7 @@ class StructuredModel(BaseModel):
         ):
             raise ValueError("JSON Schema must contain 'properties'")
 
-        # Subtask 4.3: Extract model-level configuration
+        # Model-level metadata lives in x-aws-stickler-* extension keys
         model_name = schema.get("x-aws-stickler-model-name", "DynamicModel")
         match_threshold = schema.get("x-aws-stickler-match-threshold", 0.7)
 
@@ -1497,6 +1872,7 @@ class StructuredModel(BaseModel):
             field_definitions=field_definitions,
             match_threshold=match_threshold,
             base_class=cls,
+            _scoreable_numbers=True,
         )
 
     @classmethod
@@ -1559,27 +1935,6 @@ class StructuredModel(BaseModel):
         field_type = field_info.annotation
         return _annotation_is_list(field_type)
 
-    def _handle_list_field_dispatch(
-        self, gt_val: Any, pred_val: Any, weight: float
-    ) -> dict:
-        """Handle list field comparison using match statements.
-
-        DEPRECATED: This method now delegates to ComparisonDispatcher.
-        Kept for backward compatibility with any external callers.
-
-        Args:
-            gt_val: Ground truth list value
-            pred_val: Predicted list value
-            weight: Field weight for scoring
-
-        Returns:
-            Comparison result dictionary
-        """
-        from .comparison_dispatcher import ComparisonDispatcher
-
-        dispatcher = ComparisonDispatcher(self)
-        return dispatcher.handle_list_field_dispatch(gt_val, pred_val, weight)
-
     def _compare_unordered_lists(
         self,
         gt_list: List[Any],
@@ -1602,8 +1957,9 @@ class StructuredModel(BaseModel):
 
         Returns:
             Dictionary with confusion matrix metrics including:
-            - tp: True positives (matches >= threshold)
-            - fd: False discoveries (matches < threshold)
+            - tp: True positives (matches that meet the threshold,
+              per ``ThresholdHelper.is_above_threshold``)
+            - fd: False discoveries (matches that do not meet it)
             - fa: False alarms (unmatched prediction items)
             - fn: False negatives (unmatched ground truth items)
             - fp: Total false positives (fd + fa)
@@ -1646,9 +2002,9 @@ class StructuredModel(BaseModel):
             ):
                 return 0.0
 
-        # If both values are StructuredModel instances, use recursive compare_with
-        if isinstance(my_value, StructuredModel) and isinstance(
-            other_value, StructuredModel
+        # If both values are of one StructuredModel class, use recursive compare_with
+        if isinstance(my_value, StructuredModel) and type(my_value) is type(
+            other_value
         ):
             # Use compare_with for rich comparison, but extract the raw score
             comparison_result = my_value.compare_with(
@@ -1716,51 +2072,35 @@ class StructuredModel(BaseModel):
         calculator = DerivedMetricsCalculator()
         return calculator.add_derived_metrics_to_result(result, recall_with_fd)
 
-    def _has_basic_metrics(self, metrics_dict: dict) -> bool:
-        """Check if a dictionary has basic confusion matrix metrics.
-
-        Args:
-            metrics_dict: Dictionary to check
-
-        Returns:
-            True if it has the basic metrics (tp, fp, fn, etc.)
-        """
-        basic_metrics = ["tp", "fp", "fn", "tn", "fa", "fd"]
-        return all(metric in metrics_dict for metric in basic_metrics)
-
-    def _collect_enhanced_non_matches(
-        self, recursive_result: dict, other: "StructuredModel"
-    ) -> List[Dict[str, Any]]:
-        """Collect enhanced non-matches with object-level granularity.
-
-        This method delegates to NonMatchCollector for the actual implementation.
-
-        Args:
-            recursive_result: Result from compare_recursive containing field comparison details
-            other: The predicted StructuredModel instance
-
-        Returns:
-            List of non-match dictionaries with enhanced object-level information
-        """
-        from .non_match_collector import NonMatchCollector
-
-        collector = NonMatchCollector(self)
-        return collector.collect_enhanced_non_matches(recursive_result, other)
-
     def compare(self, other: "StructuredModel") -> float:
         """Compare this model with another and return a scalar similarity score.
 
         Returns the weighted average of the raw field scores, without applying
         field thresholds, and leaves out fields that are absent on both sides.
         ``compare_with()["overall_score"]`` instead weights the
-        threshold-clipped ``field_scores`` over every field, so the two can
-        differ. This score is the one used for comparators and list matching.
+        ``field_scores`` over every field, and those apply each field's
+        ``clip_under_threshold`` (off by default for a mapping, a plain
+        pydantic model or a list of either), so the two can differ. This
+        score is the one used for comparators and list matching.
 
         Args:
             other: Another instance of the same model to compare with
 
         Returns:
             Similarity score between 0.0 and 1.0
+        """
+        return self._compare_with_nested_scores(other, {})
+
+    def _compare_with_nested_scores(
+        self, other: "StructuredModel", nested_scores: Dict[str, float]
+    ) -> float:
+        """Score as :meth:`compare`, reusing nested models already compared.
+
+        Args:
+            other: Another instance of the same model to compare with
+            nested_scores: What ``compare_field_raw`` would return for each
+                nested-model field a traversal has already scored. Other fields
+                are compared here.
         """
         # Calculate the overall weighted score directly instead of using compare_with.
 
@@ -1789,13 +2129,23 @@ class StructuredModel(BaseModel):
                     if is_absent(self_value) and is_absent(other_value):
                         continue
 
+                # A decision question with no gold answer was not asked, so it
+                # carries no weight even if the other side answered it.
+                if self_value is None and _is_decision_field_info(
+                    self.__class__.model_fields[field_name]
+                ):
+                    continue
+
                 # Get field configuration
                 info = self.__class__._get_comparison_info(field_name)
                 # Use weight from ComparableField object
                 weight = info.weight
 
                 # Compare field values WITHOUT applying thresholds
-                field_score = self.compare_field_raw(field_name, other_value)
+                if field_name in nested_scores:
+                    field_score = nested_scores[field_name]
+                else:
+                    field_score = self.compare_field_raw(field_name, other_value)
 
                 # Update total score
                 compared_fields += 1
@@ -1855,16 +2205,13 @@ class StructuredModel(BaseModel):
                 always reported on `aggregate`, and its `overall` verdict comes
                 from the field's own `threshold`, not from `match_threshold`.
                 See
-                https://awslabs.github.io/stickler/Advanced/aggregate-metrics/
+                https://awslabs.github.io/stickler/Guides/Evaluation/understanding-results/#overall-vs-aggregate
             document_non_matches: Whether to document non-matches for analysis
             evaluator_format: Whether to format results for the evaluator. The
                 result is rebuilt from a fixed key set (``overall``, ``fields``,
-                ``confusion_matrix``, ``non_matches``), so every other key listed
-                under Returns is absent, even when its flag is set.
-                Without ``document_non_matches=True`` its ``non_matches`` is
-                ``[]`` because no records were collected, not because none were
-                found, and a ``DeprecationWarning`` is emitted once per
-                process: from 1.1.0 the key is omitted in that case.
+                ``confusion_matrix`` and, only with
+                ``document_non_matches=True``, ``non_matches``), so every other
+                key listed under Returns is absent, even when its flag is set.
             recall_with_fd: If True, include FD in recall denominator (TP/(TP+FN+FD))
                             If False, use traditional recall (TP/(TP+FN))
             add_derived_metrics: Whether to add derived metrics to confusion matrix
@@ -1902,53 +2249,27 @@ class StructuredModel(BaseModel):
         """
         from .comparison_engine import ComparisonEngine
 
-        if (
-            evaluator_format
-            and not document_non_matches
-            and not in_list_item_metrics.get()
-        ):
-            # Once per process, like the other result-key deprecations: a bulk
-            # loop makes this call per document and the advice does not change.
-            warn_once(
-                "evaluator-format-uncollected-non-matches",
-                "",
-                "compare_with(evaluator_format=True) without "
-                "document_non_matches=True returns 'non_matches' as []: the "
-                "records were not collected, so it does not mean every field "
-                "matched. Pass document_non_matches=True to collect them. From "
-                "1.1.0 the 'non_matches' key is omitted unless "
-                "document_non_matches=True.",
-            )
-
         engine = ComparisonEngine(self)
-        return engine.compare_with(
-            other,
-            include_confusion_matrix=include_confusion_matrix,
-            document_non_matches=document_non_matches,
-            evaluator_format=evaluator_format,
-            recall_with_fd=recall_with_fd,
-            add_derived_metrics=add_derived_metrics,
-            document_field_comparisons=document_field_comparisons,
-            add_confidence_metrics=add_confidence_metrics,
-            confidence_metrics=confidence_metrics,
-            add_bbox_metrics=add_bbox_metrics,
-            bbox_iou_thresholds=bbox_iou_thresholds,
-        )
-
-    def _convert_score_to_binary_metrics(
-        self, score: float, threshold: float = 0.5
-    ) -> Dict[str, float]:
-        """Convert similarity score to binary classification metrics using MetricsHelper.
-
-        Args:
-            score: Similarity score [0-1]
-            threshold: Threshold for considering a match
-
-        Returns:
-            Dictionary with TP, FP, FN, TN counts converted to metrics
-        """
-        metrics_helper = MetricsHelper()
-        return metrics_helper.convert_score_to_binary_metrics(score, threshold)
+        token = enter_comparison()
+        try:
+            result = engine.compare_with(
+                other,
+                include_confusion_matrix=include_confusion_matrix,
+                document_non_matches=document_non_matches,
+                evaluator_format=evaluator_format,
+                recall_with_fd=recall_with_fd,
+                add_derived_metrics=add_derived_metrics,
+                document_field_comparisons=document_field_comparisons,
+                add_confidence_metrics=add_confidence_metrics,
+                confidence_metrics=confidence_metrics,
+                add_bbox_metrics=add_bbox_metrics,
+                bbox_iou_thresholds=bbox_iou_thresholds,
+            )
+        finally:
+            leave_comparison(token)
+        if token is not None and engine.score_moves:
+            warn_score_change()
+        return result
 
     def _format_for_evaluator(
         self,
@@ -1971,28 +2292,6 @@ class StructuredModel(BaseModel):
         """
         return EvaluatorFormatHelper.format_for_evaluator(
             self, result, other, recall_with_fd, recursive_result
-        )
-
-    def _calculate_list_item_metrics(
-        self,
-        field_name: str,
-        gt_list: List[Any],
-        pred_list: List[Any],
-        recall_with_fd: bool = False,
-    ) -> List[Dict[str, Any]]:
-        """Calculate metrics for individual items in a list field.
-
-        Args:
-            field_name: Name of the list field
-            gt_list: Ground truth list
-            pred_list: Prediction list
-            recall_with_fd: Whether to include FD in recall denominator
-
-        Returns:
-            List of metrics dictionaries for each matched item pair
-        """
-        return EvaluatorFormatHelper.calculate_list_item_metrics(
-            field_name, gt_list, pred_list, recall_with_fd
         )
 
     @classmethod
@@ -2061,6 +2360,12 @@ class StructuredModel(BaseModel):
         Returns:
             JSON Schema dict with x-aws-stickler-* extensions
 
+        Raises:
+            ValueError: For a field that is a union with a model arm, or a
+                StructuredModel inside a nested list, which
+                to_stickler_config() has no type for, so both exports refuse
+                it. The message names the model and the field.
+
         Example:
             >>> class Product(StructuredModel):
             ...     name: str = ComparableField(threshold=0.8, weight=2.0)
@@ -2073,6 +2378,8 @@ class StructuredModel(BaseModel):
             PYTHON_TYPE_TO_JSON_TYPE,
             JsonSchemaFieldConverter,
             add_exportable_default,
+            string_accepts_every_value,
+            warn_unmapped_export,
         )
 
         # schema/field_path unused for export operations - only needed for import
@@ -2111,18 +2418,20 @@ class StructuredModel(BaseModel):
             field_type = ConfigurationHelper.strip_annotation_wrappers(field_type)
 
             # A union with a model arm, or a StructuredModel inside a nested
-            # list: written as 1.0.0 wrote it, with a warning, until 1.1.0.
-            if cls._warn_legacy_export(
+            # list, has no type to export as.
+            cls._refuse_untyped_export(
                 field_info.annotation,
                 f"to_json_schema() field '{cls.__name__}.{field_name}'",
-            ):
-                property_schema = cls._legacy_json_schema_property(
-                    converter, field_info
-                )
+            )
             # Check if nested StructuredModel - recursively export to maintain full configuration
-            elif cls._is_structured_model_type(field_type):
+            if cls._is_structured_model_type(field_type):
                 property_schema = field_type.to_json_schema()
-                metadata = converter._extract_field_metadata(field_info)
+                if (
+                    annotation_is_nullable(field_info.annotation)
+                    and field_info.is_required()
+                ):
+                    property_schema["type"] = ["object", "null"]
+                metadata = cls._export_metadata(field_name)
                 metadata.pop("comparator", None)
                 extensions = converter._build_comparison_extensions(
                     metadata, output_format="json_schema"
@@ -2146,7 +2455,10 @@ class StructuredModel(BaseModel):
                 # PYTHON_TYPE_TO_JSON_TYPE, so it fell through to "string".
                 # Annotated is stripped for the same reason, so
                 # `List[Annotated[Card, "m"]]` reaches the recursive branch.
-                _, element_is_nullable = cls._unwrap_optional(unwrap_annotated(args[0]))
+                # Any union with a None arm, not only `Optional[T]`:
+                # `List[Union[str, Literal["b"], None]]` wrote string items
+                # without null, and the rebuilt model rejected its None items.
+                element_is_nullable = annotation_is_nullable(args[0])
                 element_type = ConfigurationHelper.strip_annotation_wrappers(args[0])
 
                 if cls._is_structured_model_type(element_type):
@@ -2161,7 +2473,7 @@ class StructuredModel(BaseModel):
                     # Without the factory's `[]`, `default_factory=list`
                     # imported back as None (#360).
                     add_exportable_default(property_schema, field_info)
-                    metadata = converter._extract_field_metadata(field_info)
+                    metadata = cls._export_metadata(field_name)
                     metadata.pop("comparator", None)
                     # Drop the threshold for the same reason as the comparator:
                     # neither is read for a list of models. Hungarian matching
@@ -2196,36 +2508,78 @@ class StructuredModel(BaseModel):
                             else json_element_type
                         },
                     }
-                    # As above. A literal default is still not exported here.
+                    # As above.
                     add_exportable_default(property_schema, field_info)
-                    metadata = cls._list_export_metadata(
-                        converter, field_name, field_info, args[0]
-                    )
                     extensions = converter._build_comparison_extensions(
-                        metadata, output_format="json_schema"
+                        cls._export_metadata(field_name), output_format="json_schema"
                     )
                     property_schema.update(extensions)
-                    # The element type above is "string" for a list of lists or
-                    # of plain models, which re-imported as List[str] and
-                    # rejected the original data (#349). Write the structure
-                    # instead, after refusing what neither export can write.
+                    # The element type above is "string" for a list of lists, of
+                    # plain models, tuples or unions, which re-imported as List[str]
+                    # and rejected the original data (#349). Write the structure
+                    # instead, after refusing what both exports refuse.
                     cls._refuse_scalar_export(field_type)
-                    if get_origin(element_type) is list or (
-                        ConfigurationHelper.is_plain_model_annotation(element_type)
+                    if (
+                        get_origin(element_type) is list
+                        or ConfigurationHelper.is_plain_model_annotation(element_type)
+                        or cls._json_tuple_items(element_type) is not None
+                        or cls._json_union_schema(element_type) is not None
                     ):
                         property_schema["items"] = cls._json_type_schema(args[0])
+                        # The innermost element of a nested list can still be a
+                        # string that rejects some of its values.
+                        leaf = element_type
+                        while get_origin(leaf) is list and get_args(leaf):
+                            leaf = ConfigurationHelper.strip_annotation_wrappers(
+                                get_args(leaf)[0]
+                            )
+                        if not cls._has_json_type(leaf):
+                            warn_unmapped_export(
+                                leaf,
+                                f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                                "string items",
+                                effect="which re-import as strings and reject "
+                                "elements the original accepts",
+                            )
+                    # The same rule as a scalar field (#636): string items
+                    # that reject some element values warn.
+                    elif (
+                        json_element_type == "string"
+                        and element_type is not str
+                        and not string_accepts_every_value(element_type)
+                    ):
+                        warn_unmapped_export(
+                            element_type,
+                            f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                            "string items",
+                            effect="which re-import as strings and reject "
+                            "elements the original accepts",
+                        )
             else:
                 # Primitive type - use converter for consistent formatting.
                 # field_type is already unwrapped above, so pass whether the
-                # original annotation was Optional so nullability round-trips.
-                _, field_is_nullable = cls._unwrap_optional(field_info.annotation)
+                # original annotation accepts None so nullability round-trips.
+                # Any union with a None arm counts: reading only `Optional[T]`
+                # wrote a required `Union[str, Literal["b"], None]` as
+                # `{"type": "string"}`, and the rebuilt model rejected None.
                 property_schema = converter.field_to_property(
-                    field_type, field_info, is_nullable=field_is_nullable
+                    field_type,
+                    field_info,
+                    is_nullable=annotation_is_nullable(field_info.annotation),
+                    where=f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                    metadata=cls._export_metadata(field_name),
                 )
 
             schema["properties"][field_name] = property_schema
 
             # Add to required if field is required (Pydantic uses is_required())
+            if (
+                get_origin(field_type) is list
+                and isinstance(property_schema, dict)
+                and annotation_is_nullable(field_info.annotation)
+                and field_info.is_required()
+            ):
+                property_schema["type"] = ["array", "null"]
             if field_info.is_required():
                 schema["required"].append(field_name)
 
@@ -2251,23 +2605,18 @@ class StructuredModel(BaseModel):
         )
 
     @classmethod
-    def _list_export_metadata(
-        cls, converter, field_name: str, field_info, element_type
-    ) -> Dict[str, Any]:
-        """Comparison metadata to export for a list of scalars or mappings.
+    def _export_metadata(cls, field_name: str) -> Dict[str, Any]:
+        """The comparison settings an export writes for a field.
 
-        A list of mappings exports what the engine resolves, so each importer
-        rebuilds the field the engine scores. The raw attributes differ from it
-        for a field declared without ``ComparableField`` (none, so importers
-        applied their own defaults) and for a declared field whose annotation
-        resolved after class definition (Levenshtein, which the engine replaces
-        with ANLS* when it reads the field). Scalar lists keep the importer
-        defaults (#348).
+        They are the ones the engine scores the field with, so the importer
+        rebuilds that field. The attributes stored on the ``FieldInfo`` can
+        differ: a bare annotation stores none, and a field whose annotation
+        resolved after class definition stores the comparator and clip chosen
+        before its type was known.
         """
-        if not cls._is_mapping_element(element_type):
-            return converter._extract_field_metadata(field_info)
         resolved = ConfigurationHelper.get_comparison_info(cls, field_name)
         return {
+            "required_match": field_name in cls._required_match_fields,
             "comparator": resolved.comparator,
             "threshold": resolved.threshold,
             "weight": resolved.weight,
@@ -2351,8 +2700,8 @@ class StructuredModel(BaseModel):
         """Raise for a StructuredModel reaching a scalar exporter.
 
         See :meth:`_model_export_shape`. A union with a model arm and a
-        StructuredModel inside a nested list are not refused in 1.0.1: they
-        warn and export as 1.0.0 did (:meth:`_warn_legacy_export`).
+        StructuredModel inside a nested list are refused by
+        :meth:`_refuse_untyped_export`, which names the field.
         """
         if StructuredModel._model_export_shape(field_type) == "scalar":
             raise ValueError(
@@ -2362,23 +2711,17 @@ class StructuredModel(BaseModel):
             )
 
     @staticmethod
-    def _warn_legacy_export(field_type: Type, where: str, stacklevel: int = 3) -> bool:
-        """Warn and return True for a shape 1.0.1 still exports as 1.0.0 did.
+    def _refuse_untyped_export(field_type: Type, where: str) -> None:
+        """Raise ``ValueError`` for a shape the exporters have no type for.
 
         A union with a model arm, or a StructuredModel inside a nested list,
-        has no type in ``to_stickler_config()``. 1.0.0 wrote both as a string
-        (or a list of strings), which re-imports as a different field (#349).
-        1.0.1 ships no breaking change, so it keeps that output and warns;
-        1.1.0 raises ``ValueError``.
-
-        ``warnings.warn``, not ``warn_once``: an export runs once per call, so
-        ordinary dedup by message is enough, as for the importer's warnings.
-        The default ``stacklevel`` reaches the caller of ``to_json_schema()``
-        or ``to_stickler_config()``.
+        has no type in ``to_stickler_config()``. Written as a string (or a list
+        of strings), it re-imports as a different field (#349), so both
+        exporters refuse it. ``where`` names the export and the field.
         """
         shape = StructuredModel._model_export_shape(field_type)
         if shape not in ("union", "nested_list"):
-            return False
+            return
         what, fix = {
             "union": (
                 "a union with a model arm",
@@ -2390,108 +2733,11 @@ class StructuredModel(BaseModel):
                 "each holding a list of models)",
             ),
         }[shape]
-        warnings.warn(
+        raise ValueError(
             f"{where} cannot export {field_type!r}: to_stickler_config() has no "
-            f"type for {what}. It is written as 1.0.0 wrote it, typed as a "
-            f"string, so the re-imported model does not load or score this "
-            f"field as the original does. {fix}, or leave it out of the "
-            f"exported model. This becomes a ValueError in 1.1.0.",
-            UserWarning,
-            stacklevel=stacklevel,
+            f"type for {what}, and to_json_schema() refuses it too so both "
+            f"exports agree. {fix}, or leave it out of the exported model."
         )
-        return True
-
-    @staticmethod
-    def _legacy_json_schema_property(converter, field_info) -> Dict[str, Any]:
-        """What 1.0.0's ``to_json_schema()`` wrote for a field
-        :meth:`_warn_legacy_export` accepts.
-
-        1.0.0 unwrapped ``Optional`` once and nothing else, so these shapes
-        reached either its list branch, an array of ``"string"`` items with the
-        field's comparison extensions, or its scalar branch, a ``"string"``
-        property with the extensions, description, alias and examples. A
-        default is written only where every export branch writes one now: a
-        safe factory on a list (#360), which 1.0.0 could not declare.
-        """
-        from .json_schema_field_converter import (
-            PYTHON_TYPE_TO_JSON_TYPE,
-            add_exportable_default,
-        )
-
-        field_type, field_is_nullable = unwrap_optional(field_info.annotation)
-        extensions = converter._build_comparison_extensions(
-            converter._extract_field_metadata(field_info), output_format="json_schema"
-        )
-        if get_origin(field_type) is list and get_args(field_type):
-            element_type, element_is_nullable = unwrap_optional(get_args(field_type)[0])
-            json_type = PYTHON_TYPE_TO_JSON_TYPE.get(element_type, "string")
-            property_schema = {
-                "type": "array",
-                "items": {
-                    "type": [json_type, "null"] if element_is_nullable else json_type
-                },
-            }
-            add_exportable_default(property_schema, field_info)
-            property_schema.update(extensions)
-            return property_schema
-        json_type = PYTHON_TYPE_TO_JSON_TYPE.get(field_type, "string")
-        property_schema = {
-            "type": [json_type, "null"] if field_is_nullable else json_type
-        }
-        property_schema.update(extensions)
-        for key in ("description", "alias", "examples"):
-            if getattr(field_info, key):
-                property_schema[key] = getattr(field_info, key)
-        return property_schema
-
-    @staticmethod
-    def _legacy_stickler_field_config(converter, field_info) -> Dict[str, Any]:
-        """What 1.0.0's ``to_stickler_config()`` wrote for a field
-        :meth:`_warn_legacy_export` accepts.
-
-        ``"str"`` for a field, ``List[<element name>]`` for a list (``List[List]``,
-        ``List[Union]``, ``List[Annotated]``), with the field's comparison
-        settings, ``required``, a literal ``default`` as 1.0.0 wrote it, and the
-        description, alias and examples. A factory default, which 1.0.0 could not
-        declare, is written by the rule every other field uses (#360).
-        ``List[A | B]`` raised ``AttributeError`` in 1.0.0; it is written
-        ``List[Union]``, as ``List[Union[A, B]]`` is.
-        """
-        from pydantic.fields import PydanticUndefined
-
-        from .json_schema_field_converter import (
-            PYTHON_TYPE_TO_STICKLER_TYPE,
-            add_exportable_default,
-        )
-
-        field_type, _ = unwrap_optional(field_info.annotation)
-        if get_origin(field_type) is list and get_args(field_type):
-            element_type, _ = unwrap_optional(get_args(field_type)[0])
-            element_name = getattr(element_type, "__name__", None) or (
-                "Union" if union_args(element_type) else str(element_type)
-            )
-            stickler_type = f"List[{element_name}]"
-        else:
-            stickler_type = PYTHON_TYPE_TO_STICKLER_TYPE.get(field_type, "str")
-        field_config = {"type": stickler_type}
-        field_config.update(
-            converter._build_comparison_extensions(
-                converter._extract_field_metadata(field_info),
-                output_format="stickler_config",
-            )
-        )
-        field_config["required"] = field_info.is_required()
-        if not field_info.is_required():
-            if field_info.default is not PydanticUndefined:
-                field_config["default"] = field_info.default
-            else:
-                add_exportable_default(
-                    field_config, field_info, include_literal=True, stickler_config=True
-                )
-        for key in ("description", "alias", "examples"):
-            if getattr(field_info, key):
-                field_config[key] = getattr(field_info, key)
-        return field_config
 
     @staticmethod
     def _json_type_schema(element_type: Type) -> Dict[str, Any]:
@@ -2506,8 +2752,8 @@ class StructuredModel(BaseModel):
         """
         from .json_schema_field_converter import PYTHON_TYPE_TO_JSON_TYPE
 
-        inner, nullable = unwrap_optional(unwrap_annotated(element_type))
-        inner = unwrap_annotated(inner)
+        nullable = annotation_is_nullable(element_type)
+        inner = ConfigurationHelper.strip_annotation_wrappers(element_type)
         if get_origin(inner) is list and get_args(inner):
             schema = {
                 "type": "array",
@@ -2517,11 +2763,121 @@ class StructuredModel(BaseModel):
             inner
         ) or ConfigurationHelper.is_plain_model_annotation(inner):
             schema = {"type": "object"}
+        elif (items := StructuredModel._json_tuple_items(inner)) is not None:
+            # As pydantic writes a tuple. No `"items": false`: the drafts before
+            # 2020-12 do not know `prefixItems`, and read it as an empty array.
+            schema = {
+                "type": "array",
+                "prefixItems": items,
+                "minItems": len(items),
+                "maxItems": len(items),
+            }
+        elif (union := StructuredModel._json_union_schema(inner)) is not None:
+            schema = union
+            nullable = nullable or annotation_is_nullable(inner)
         else:
             schema = {"type": PYTHON_TYPE_TO_JSON_TYPE.get(inner, "string")}
-        if nullable:
-            schema["type"] = [schema["type"], "null"]
-        return schema
+            nullable = nullable or annotation_is_nullable(inner)
+        return StructuredModel._json_nullable(schema) if nullable else schema
+
+    @staticmethod
+    def _json_nullable(schema: Dict[str, Any]) -> Dict[str, Any]:
+        """``schema`` with ``null`` added to the types it accepts."""
+        if "anyOf" in schema:
+            return {**schema, "anyOf": [*schema["anyOf"], {"type": "null"}]}
+        types = schema["type"]
+        types = types if isinstance(types, list) else [types]
+        return {**schema, "type": [*types, "null"]}
+
+    @staticmethod
+    def _json_union_schema(annotation: Type) -> Optional[Dict[str, Any]]:
+        """The schema of a union, without its ``None`` arm, or None.
+
+        None when the string fallback already accepts every value, and when an
+        arm has no schema that round-trips: a type JSON Schema has no name for,
+        a list that holds a model, whose own settings would be lost, or a
+        tuple. A union field with no declared comparator scores a tuple value
+        with ``ExactComparator``, and the rebuilt field, whose comparator is
+        declared, would not.
+        """
+        from .json_schema_field_converter import string_accepts_every_value
+
+        if not union_args(annotation) or string_accepts_every_value(annotation):
+            return None
+        schemas = []
+        for arm in union_args(annotation):
+            arm = unwrap_annotated(arm)
+            leaf = arm
+            while get_origin(leaf) is list and get_args(leaf):
+                leaf = ConfigurationHelper.strip_annotation_wrappers(get_args(leaf)[0])
+            if (
+                ConfigurationHelper.is_plain_model_annotation(leaf)
+                or ConfigurationHelper.is_tuple_annotation(leaf)
+                or not StructuredModel._has_json_type(leaf)
+            ):
+                return None
+            schema = StructuredModel._json_type_schema(arm)
+            if schema not in schemas:
+                schemas.append(schema)
+        if all(isinstance(schema["type"], str) for schema in schemas) and all(
+            len(schema) == 1 and schema["type"] != "object" for schema in schemas
+        ):
+            types = [schema["type"] for schema in schemas]
+            return {"type": types if len(types) > 1 else types[0]}
+        return {"anyOf": schemas}
+
+    @staticmethod
+    def _json_tuple_items(annotation: Type) -> Optional[List[Dict[str, Any]]]:
+        """The ``prefixItems`` of a fixed-length tuple, else None.
+
+        None too when an element has no JSON type: written as a string, it
+        would make the whole tuple reject the original's values. A tuple of
+        any length (``Tuple[int, ...]``) is None because JSON Schema has only
+        the array for it, which re-imports as a list and scores as one, element
+        by element rather than as one value. A model in a tuple is a free-form
+        object: the tuple is compared whole, so the model's own comparison
+        settings are not read.
+        """
+        args = get_args(annotation)
+        if (
+            not ConfigurationHelper.is_tuple_annotation(annotation)
+            or not args
+            or Ellipsis in args
+        ):
+            return None
+        items = []
+        for arg in args:
+            element = ConfigurationHelper.strip_annotation_wrappers(arg)
+            if isinstance(element, type) and issubclass(element, StructuredModel):
+                nullable = annotation_is_nullable(arg)
+                items.append({"type": ["object", "null"] if nullable else "object"})
+            elif StructuredModel._has_json_type(element):
+                items.append(StructuredModel._json_type_schema(arg))
+            else:
+                return None
+        return items
+
+    @staticmethod
+    def _has_json_type(element: Type) -> bool:
+        """Whether :meth:`_json_type_schema` writes a type that accepts every
+        value of ``element``, an annotation with its wrappers stripped."""
+        from .json_schema_field_converter import (
+            PYTHON_TYPE_TO_JSON_TYPE,
+            string_accepts_every_value,
+        )
+
+        while get_origin(element) is list and get_args(element):
+            element = ConfigurationHelper.strip_annotation_wrappers(
+                get_args(element)[0]
+            )
+        return (
+            element in PYTHON_TYPE_TO_JSON_TYPE
+            or ConfigurationHelper.is_mapping_annotation(element)
+            or ConfigurationHelper.is_plain_model_annotation(element)
+            or StructuredModel._json_tuple_items(element) is not None
+            or StructuredModel._json_union_schema(element) is not None
+            or string_accepts_every_value(element)
+        )
 
     @staticmethod
     def _scalar_union_config_type(
@@ -2529,8 +2885,8 @@ class StructuredModel(BaseModel):
     ) -> Optional[str]:
         """Name a union of built-in scalars for the existing config resolver.
 
-        Keep unsupported unions on their legacy export path rather than
-        silently replacing an unrepresentable arm with a string. `nullable`
+        Leave other unions to the generic fallback rather than silently
+        replacing an unrepresentable arm with a string. `nullable`
         carries an `Optional` the caller already stripped, such as the outer
         one in `Optional[Annotated[Union[int, str], ...]]`.
         """
@@ -2544,7 +2900,7 @@ class StructuredModel(BaseModel):
                 return None
             names.append(arm.__name__)
         name = f"Union[{', '.join(names)}]"
-        if nullable or type(None) in get_args(annotation):
+        if nullable or annotation_is_nullable(annotation):
             name = f"Optional[{name}]"
         return name
 
@@ -2559,6 +2915,12 @@ class StructuredModel(BaseModel):
         Returns:
             Stickler config dict with model_name and fields
 
+        Raises:
+            ValueError: For a field that is a union with a model arm, or a
+                StructuredModel inside a nested list, which
+                to_stickler_config() has no type for, so both exports refuse
+                it. The message names the model and the field.
+
         Example:
             >>> class Product(StructuredModel):
             ...     name: str = ComparableField(threshold=0.8, weight=2.0)
@@ -2570,7 +2932,10 @@ class StructuredModel(BaseModel):
         from .json_schema_field_converter import (
             JsonSchemaFieldConverter,
             add_exportable_default,
+            needs_optional_config_type,
+            warn_unmapped_export,
         )
+        from .type_resolver import resolve_type_string
 
         # schema/field_path unused for export operations - only needed for import
         converter = JsonSchemaFieldConverter(schema={}, field_path="")
@@ -2600,24 +2965,29 @@ class StructuredModel(BaseModel):
             # to_json_schema().
             field_type = ConfigurationHelper.strip_annotation_wrappers(field_type)
 
-            # As in to_json_schema(): written as 1.0.0 wrote it until 1.1.0.
-            if cls._warn_legacy_export(
+            # As in to_json_schema().
+            cls._refuse_untyped_export(
                 field_info.annotation,
                 f"to_stickler_config() field '{cls.__name__}.{field_name}'",
-            ):
-                field_config = cls._legacy_stickler_field_config(converter, field_info)
+            )
             # Check if nested StructuredModel - use "structured_model" type
-            elif cls._is_structured_model_type(field_type):
+            if cls._is_structured_model_type(field_type):
                 nested_config = field_type.to_stickler_config()
                 field_config = {
-                    "type": "structured_model",
+                    "type": (
+                        "optional_structured_model"
+                        if annotation_is_nullable(field_info.annotation)
+                        else "structured_model"
+                    ),
                     "fields": nested_config["fields"],
                 }
+                if field_info.is_required():
+                    field_config["required"] = True
                 if nested_config.get("model_name"):
                     field_config["model_name"] = nested_config["model_name"]
                 if nested_config.get("match_threshold") is not None:
                     field_config["match_threshold"] = nested_config["match_threshold"]
-                metadata = converter._extract_field_metadata(field_info)
+                metadata = cls._export_metadata(field_name)
                 metadata.pop("comparator", None)
                 extensions = converter._build_comparison_extensions(
                     metadata, output_format="stickler_config"
@@ -2639,7 +3009,7 @@ class StructuredModel(BaseModel):
                 # `element_type.__name__`, which a union does not have. Annotated
                 # is stripped too, so `List[Annotated[Card, "m"]]` is a list of
                 # models.
-                _, element_is_nullable = cls._unwrap_optional(unwrap_annotated(args[0]))
+                element_is_nullable = annotation_is_nullable(args[0])
                 element_type = ConfigurationHelper.strip_annotation_wrappers(args[0])
 
                 if cls._is_structured_model_type(element_type):
@@ -2658,6 +3028,17 @@ class StructuredModel(BaseModel):
                     # model_from_json() reads a missing one as False, so a
                     # required List[Model] rebuilt as optional.
                     field_config["required"] = field_info.is_required()
+                    if (
+                        annotation_is_nullable(field_info.annotation)
+                        and field_info.is_required()
+                    ):
+                        warn_unmapped_export(
+                            field_info.annotation,
+                            f"to_stickler_config() field "
+                            f"'{cls.__name__}.{field_name}'",
+                            '"list_structured_model"',
+                            effect="which rejects None when rebuilt",
+                        )
                     # A literal `[]` is written, as field_to_stickler_config
                     # writes one: omitted, model_from_json() reads the missing
                     # default as None and widens the field to Optional, so a
@@ -2671,7 +3052,7 @@ class StructuredModel(BaseModel):
                         include_literal=isinstance(literal, list) and not literal,
                         stickler_config=True,
                     )
-                    metadata = converter._extract_field_metadata(field_info)
+                    metadata = cls._export_metadata(field_name)
                     metadata.pop("comparator", None)
                     extensions = converter._build_comparison_extensions(
                         metadata, output_format="stickler_config"
@@ -2689,7 +3070,10 @@ class StructuredModel(BaseModel):
                     # sees only the element.
                     cls._refuse_scalar_export(field_type)
                     field_config = converter.field_to_stickler_config(
-                        element_type, field_info
+                        element_type,
+                        field_info,
+                        where=None,
+                        metadata=cls._export_metadata(field_name),
                     )
                     if ConfigurationHelper.is_mapping_annotation(element_type):
                         # Every mapping element is written `Dict`, the spelling
@@ -2702,18 +3086,15 @@ class StructuredModel(BaseModel):
                             if element_is_nullable
                             else "List[Dict]"
                         )
-                        metadata = cls._list_export_metadata(
-                            converter, field_name, field_info, element_type
+                    elif ConfigurationHelper.is_tuple_annotation(element_type):
+                        # Named as the singular field is, so the rebuilt list
+                        # keeps the element's length and types.
+                        tuple_type = field_config["type"]
+                        field_config["type"] = (
+                            f"List[Optional[{tuple_type}]]"
+                            if element_is_nullable
+                            else f"List[{tuple_type}]"
                         )
-                        # Replace the raw attributes the converter wrote, so a
-                        # substituted comparator does not keep the old config.
-                        # Updating in place keeps a surviving config's key order.
-                        extensions = converter._build_comparison_extensions(
-                            metadata, output_format="stickler_config"
-                        )
-                        if "comparator_config" not in extensions:
-                            field_config.pop("comparator_config", None)
-                        field_config.update(extensions)
                     elif union_type := cls._scalar_union_config_type(
                         element_type, nullable=element_is_nullable
                     ):
@@ -2729,8 +3110,8 @@ class StructuredModel(BaseModel):
                             if ConfigurationHelper.is_plain_model_annotation(
                                 element_type
                             )
-                            # `A | B` has no __name__; write `Union`, as the
-                            # legacy export does for `List[Union[A, B]]`.
+                            # `A | B` has no __name__; write `Union`, as
+                            # `List[Union[A, B]]` is written.
                             else getattr(element_type, "__name__", None)
                             or (
                                 "Union"
@@ -2738,11 +3119,33 @@ class StructuredModel(BaseModel):
                                 else str(element_type)
                             )
                         )
-                        field_config["type"] = f"List[{element_name}]"
+                        field_config["type"] = (
+                            f"List[Optional[{element_name}]]"
+                            if element_is_nullable and element_name != "Union"
+                            else f"List[{element_name}]"
+                        )
+                    if needs_optional_config_type(field_info):
+                        field_config["type"] = f"Optional[{field_config['type']}]"
+                    # An element written by its class name, such as
+                    # `List[Decimal]`, is a type model_from_json() cannot read
+                    # (#636).
+                    try:
+                        resolve_type_string(field_config["type"])
+                    except ValueError:
+                        warn_unmapped_export(
+                            element_type,
+                            f"to_stickler_config() field "
+                            f"'{cls.__name__}.{field_name}'",
+                            f'"{field_config["type"]}"',
+                            effect="which model_from_json() cannot read",
+                        )
             else:
                 # Primitive type - use converter for consistent formatting
                 field_config = converter.field_to_stickler_config(
-                    field_type, field_info
+                    field_type,
+                    field_info,
+                    where=f"to_stickler_config() field '{cls.__name__}.{field_name}'",
+                    metadata=cls._export_metadata(field_name),
                 )
 
             config["fields"][field_name] = field_config

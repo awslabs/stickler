@@ -1,6 +1,6 @@
 """Guards that `import stickler` stays light.
 
-The comparison engine needs only pydantic, rapidfuzz, munkres, numpy,
+The comparison engine needs only pydantic, rapidfuzz, numpy,
 jsonschema, and python-dateutil. Everything heavier (pandas, scipy, jinja2,
 scikit-learn, and the ML stack behind the optional comparators) belongs to a
 peripheral module or the development environment and must not appear on the
@@ -28,13 +28,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # mapped to the extra that owns them.
 FORBIDDEN_ON_CORE_PATH = {
     "pandas": "docsplit / reporting",
-    "scipy": "semantic / development metric oracle",
+    "scipy": "development metric oracle",
     "sklearn": "development metric oracle",
     "jinja2": "llm",
     "torch": "bert",
     "transformers": "bert",
     "strands": "llm",
     "boto3": "semantic",
+    "mlflow": "mlflow",
 }
 
 

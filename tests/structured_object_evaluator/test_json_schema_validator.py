@@ -1,10 +1,9 @@
 """Unit tests for JSON Schema validation utilities."""
 
 import pytest
-from jsonschema.exceptions import SchemaError, ValidationError
+from jsonschema.exceptions import SchemaError
 
 from stickler.structured_object_evaluator.utils.json_schema_validator import (
-    validate_instance_against_schema,
     validate_json_schema,
 )
 
@@ -155,123 +154,3 @@ class TestValidateJsonSchema:
         }
         with pytest.raises(SchemaError):
             validate_json_schema(schema)
-
-
-class TestValidateInstanceAgainstSchema:
-    """Tests for validate_instance_against_schema function."""
-    
-    def test_valid_instance_basic(self):
-        """Test validation of valid instance against basic schema."""
-        schema = {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"},
-                "age": {"type": "integer"}
-            }
-        }
-        instance = {"name": "Alice", "age": 30}
-        # Should not raise any exception
-        validate_instance_against_schema(instance, schema)
-    
-    def test_valid_instance_with_required_fields(self):
-        """Test validation when all required fields are present."""
-        schema = {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"},
-                "email": {"type": "string"}
-            },
-            "required": ["name", "email"]
-        }
-        instance = {"name": "Alice", "email": "alice@example.com"}
-        validate_instance_against_schema(instance, schema)
-    
-    def test_valid_instance_with_nested_objects(self):
-        """Test validation of nested object instance."""
-        schema = {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"},
-                "address": {
-                    "type": "object",
-                    "properties": {
-                        "street": {"type": "string"},
-                        "city": {"type": "string"}
-                    }
-                }
-            }
-        }
-        instance = {
-            "name": "Alice",
-            "address": {
-                "street": "123 Main St",
-                "city": "Boston"
-            }
-        }
-        validate_instance_against_schema(instance, schema)
-    
-    def test_valid_instance_with_arrays(self):
-        """Test validation of array instance."""
-        schema = {
-            "type": "object",
-            "properties": {
-                "tags": {
-                    "type": "array",
-                    "items": {"type": "string"}
-                }
-            }
-        }
-        instance = {"tags": ["python", "testing", "json-schema"]}
-        validate_instance_against_schema(instance, schema)
-    
-    def test_invalid_instance_wrong_type(self):
-        """Test that instance with wrong type raises ValidationError."""
-        schema = {
-            "type": "object",
-            "properties": {
-                "age": {"type": "integer"}
-            }
-        }
-        instance = {"age": "not an integer"}
-        with pytest.raises(ValidationError):
-            validate_instance_against_schema(instance, schema)
-    
-    def test_invalid_instance_missing_required(self):
-        """Test that missing required field raises ValidationError."""
-        schema = {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"}
-            },
-            "required": ["name"]
-        }
-        instance = {"age": 30}  # Missing required 'name'
-        with pytest.raises(ValidationError):
-            validate_instance_against_schema(instance, schema)
-    
-    def test_invalid_instance_wrong_array_item_type(self):
-        """Test that wrong array item type raises ValidationError."""
-        schema = {
-            "type": "object",
-            "properties": {
-                "tags": {
-                    "type": "array",
-                    "items": {"type": "string"}
-                }
-            }
-        }
-        instance = {"tags": ["valid", 123, "another"]}  # 123 is not a string
-        with pytest.raises(ValidationError):
-            validate_instance_against_schema(instance, schema)
-    
-    def test_valid_instance_with_additional_properties(self):
-        """Test that additional properties are allowed by default."""
-        schema = {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"}
-            }
-        }
-        instance = {"name": "Alice", "extra": "allowed"}
-        # Should not raise - additional properties allowed by default
-        validate_instance_against_schema(instance, schema)

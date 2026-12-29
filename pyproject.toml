@@ -1,6 +1,6 @@
 [project]
 name = "stickler-eval"
-version = "1.0.2"
+version = "1.1.0"
 description = "Structured object comparison and evaluation library"
 authors = [
     {name = "Spencer Romo", email = "sromo@amazon.com"},
@@ -34,7 +34,6 @@ dependencies = [
     "pydantic>=2.11.0,<3.0.0",
     "json-schema-to-pydantic>=0.4.11,<0.5.0",
     "rapidfuzz>=3.4.0,<4.0.0",
-    "munkres>=1.1.4",
     "numpy>=1.26.0,<3.0.0",
     "jsonschema>=4.17.3,<5.0.0",
     "python-dateutil>=2.8.2,<3.0.0",
@@ -58,9 +57,13 @@ dev = [
     # tests. Not imported anywhere in src/.
     "psutil>=5.9.6,<7.0.0",
     # The suite exercises every optional module; scipy and scikit-learn also
-    # serve as development metric oracles for tests/test_statistics.py.
+    # serve as development metric oracles for tests/test_statistics.py and
+    # tests/common/comparators/test_semantic.py.
     "jinja2>=3.1.6,<3.2.0",
     "pandas>=2.1.1,<3.0.0",
+    # Kept in sync with the test group: contract tests for
+    # integrations/mlflow.
+    "mlflow>=3.4,<4.0.0",
     "scipy>=1.12.0,<2.0.0",
     "scikit-learn>=1.7.2,<2.0.0",
     "ruff>=0.14.10",
@@ -94,9 +97,9 @@ bert = [
     "bert-score>=0.3.0",
 ]
 semantic = [
+    # Titan embeddings via Bedrock. The cosine itself is numpy, a core
+    # dependency (#605).
     "boto3>=1.28.0",
-    # SemanticComparator's cosine similarity uses scipy.spatial.
-    "scipy>=1.12.0,<2.0.0",
 ]
 # Confidence calibration is part of the core dependency set, so this extra is
 # empty. Kept as a no-op so `pip install "stickler-eval[confidence]"` keeps
@@ -109,6 +112,17 @@ docsplit = [
 # HTML reporting: ProcessEvaluation renders markdown tables from DataFrames.
 reporting = [
     "pandas>=2.1.1,<3.0.0",
+]
+mlflow = [
+    # SticklerScorer subclasses mlflow.genai.scorers.Scorer and returns a
+    # list[Feedback]; both are MLflow 3.x APIs. Full mlflow, not
+    # mlflow-skinny: skinny ships neither sqlalchemy nor alembic, so it
+    # cannot run mlflow.genai.evaluate on MLflow's default sqlite
+    # tracking URI, and the guide example crashes for a new user.
+    # Floor measured against full mlflow: 3.3.2 crashes inside the
+    # evaluate harness, 3.4.0 is the first release where the contract
+    # tests and the guide example both pass.
+    "mlflow>=3.4,<4.0.0",
 ]
 # Everything except `bert`, whose ML stack (torch, transformers) is large
 # enough that pulling it in unasked is a surprise. Written as self-referential
@@ -157,8 +171,13 @@ test = [
     "psutil>=5.9.6,<7.0.0",
     # Used by examples/notebooks/Review_Efficiency_Exploration.ipynb.
     "matplotlib>=3.8.0",
+    # Contract tests for integrations/mlflow; without it CI always skips
+    # them. Full mlflow, matching the [mlflow] extra, so CI tests what
+    # the extra installs.
+    "mlflow>=3.4,<4.0.0",
     # The suite exercises every optional module; scipy and scikit-learn also
-    # serve as development metric oracles for tests/test_statistics.py.
+    # serve as development metric oracles for tests/test_statistics.py and
+    # tests/common/comparators/test_semantic.py.
     "jinja2>=3.1.6,<3.2.0",
     "pandas>=2.1.1,<3.0.0",
     "scipy>=1.12.0,<2.0.0",

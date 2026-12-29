@@ -118,6 +118,19 @@ class TestSectionGenerator:
         assert '<div class="metric-value">1</div>' in result
         assert 'None' not in result
 
+    def test_executive_summary_card_does_not_score_a_bool_metric(self):
+        """A True card is not a coloured 1.000: bool is an int subclass (#467)."""
+        from stickler.reporting.html.utils import ColorUtils
+
+        generator = SectionGenerator({'overall': {'cm_f1': True}}, self.mock_viz_engine)
+        config = ReportConfig()
+
+        result = generator.generate_executive_summary(config)
+
+        excellent = ColorUtils.get_performance_color(1, config.color_thresholds)
+        assert '>True</div>' in result
+        assert f'color: {excellent};">True' not in result
+
     def test_executive_summary_escapes_the_document_count(self):
         """A document_count assigned after construction is not validated, so it is escaped."""
         results = ProcessEvaluation(document_count=3, metrics={})
@@ -152,7 +165,7 @@ class TestSectionGenerator:
         assert '<table>Table</table>' in result
         
         mock_extract_field_metrics.assert_called_once_with(self.mock_results)
-        self.mock_viz_engine.generate_field_performance_chart.assert_called_once_with(mock_field_metrics, config)
+        self.mock_viz_engine.generate_field_performance_chart.assert_called_once_with(mock_field_metrics, config, {})
         self.mock_viz_engine.generate_field_performance_table.assert_called_once_with(mock_field_metrics, config)
     
     @patch('stickler.reporting.html.utils.data_extractors.DataExtractor.extract_field_metrics')
@@ -250,6 +263,68 @@ class TestSectionGenerator:
         
         mock_extract_non_matches.assert_called_once_with(self.mock_results)
     
+    @staticmethod
+    def _value_cells(result):
+        """The Ground Truth and Prediction cells of each non-matches row."""
+        body = result.split('<tbody>', 1)[1].split('</tbody>', 1)[0]
+        rows = []
+        for row in body.split('<tr>')[1:]:
+            cells = [cell.split('</td>', 1)[0] for cell in row.split('<td>')[1:]]
+            rows.append((cells[3], cells[4]))
+        return rows
+
+    @patch('stickler.reporting.html.utils.data_extractors.DataExtractor.extract_non_matches')
+    def test_generate_non_matches_missing_and_non_finite_values_are_empty(
+        self, mock_extract_non_matches
+    ):
+        """None, NaN, infinity and a missing key render as empty cells, as in
+        the per-document view (#578)."""
+        mock_extract_non_matches.return_value = [
+            {'doc_id': 'd1', 'field_path': 'a', 'non_match_type': 'FN',
+             'ground_truth_value': 'x', 'prediction_value': None},
+            {'doc_id': 'd2', 'field_path': 'b', 'non_match_type': 'FD',
+             'ground_truth_value': float('nan'), 'prediction_value': float('inf')},
+            {'doc_id': 'd3', 'field_path': 'c', 'non_match_type': 'FA',
+             'ground_truth_value': np.float64('-inf'), 'prediction_value': 2.5},
+            {'doc_id': 'd4', 'field_path': 'd', 'non_match_type': 'FN'},
+        ]
+
+        result = self.section_generator.generate_non_matches(ReportConfig())
+
+        assert self._value_cells(result) == [
+            ('x', ''),
+            ('', ''),
+            ('', '2.5'),
+            ('', ''),
+        ]
+        assert 'None' not in result
+        assert 'nan' not in result
+        assert 'inf' not in result
+
+    @patch('stickler.reporting.html.utils.data_extractors.DataExtractor.extract_non_matches')
+    def test_generate_non_matches_keeps_falsy_values_and_truncation(
+        self, mock_extract_non_matches
+    ):
+        """Only missing and non-finite values are blanked: 0, False and an
+        empty string keep their text, and long values are still cut at 100
+        characters before escaping."""
+        mock_extract_non_matches.return_value = [
+            {'doc_id': 'd1', 'field_path': 'a', 'non_match_type': 'FD',
+             'ground_truth_value': 0, 'prediction_value': False},
+            {'doc_id': 'd2', 'field_path': 'b', 'non_match_type': 'FD',
+             'ground_truth_value': 0.0, 'prediction_value': ''},
+            {'doc_id': 'd3', 'field_path': 'c', 'non_match_type': 'FD',
+             'ground_truth_value': 'a' * 150, 'prediction_value': '<' * 150},
+        ]
+
+        result = self.section_generator.generate_non_matches(ReportConfig())
+
+        assert self._value_cells(result) == [
+            ('0', 'False'),
+            ('0.0', ''),
+            ('a' * 100, '&lt;' * 100),
+        ]
+
     @patch('stickler.reporting.html.utils.data_extractors.DataExtractor.extract_non_matches')
     def test_generate_non_matches_no_data(self, mock_extract_non_matches):
         """Records were collected and there were none: that is a success."""
@@ -449,7 +524,8 @@ class TestSectionGenerator:
 
     def test_document_gallery_coerces_numpy_key_and_path_in_both_modes(self):
         """The gallery accepts the DataFrame-shaped key and Path value from #454."""
-        document_files = {np.int64(1001): Path('assets/scan.png')}
+        path = Path('assets/scan.png')
+        document_files = {np.int64(1001): path}
 
         image_result = SectionGenerator.generate_document_gallery(
             document_files, ReportConfig(document_file_type='image')
@@ -458,9 +534,9 @@ class TestSectionGenerator:
             document_files, ReportConfig(document_file_type='pdf')
         )
 
-        assert '<img src="assets/scan.png" alt="1001">' in image_result
+        assert f'<img src="{path}" alt="1001">' in image_result
         assert 'data-doc-id="1001"' in pdf_result
-        assert 'data-pdf-path="assets/scan.png"' in pdf_result
+        assert f'data-pdf-path="{path}"' in pdf_result
 
     def test_document_gallery_preserves_entries_with_colliding_string_keys(self):
         """Conversion preserves both ordered input entries when their keys collide."""

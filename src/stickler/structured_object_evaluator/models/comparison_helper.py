@@ -4,18 +4,32 @@ This module provides utilities for comparing fields, lists, and nested structure
 within StructuredModel instances.
 """
 
+import collections.abc
 import datetime
 import decimal
 import enum
+import typing
 import uuid
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, get_args, get_origin
 
 from pydantic import BaseModel
 
 from stickler.comparators.base import BaseComparator
+from stickler.comparators.exact import ExactComparator
 
-from .hungarian_helper import HungarianHelper
+from .hungarian_helper import (
+    HungarianHelper,
+    is_plain_model,
+    is_refused_pair,
+    mixes_model_kinds,
+)
 from .null_helper import NullHelper
+from .optional_annotation import (
+    is_union,
+    union_args,
+    unwrap_annotated,
+    unwrap_optional,
+)
 from .threshold_helper import ThresholdHelper
 
 
@@ -23,63 +37,15 @@ class _ClassGatedComparator(BaseComparator):
     """Applies the object-pair gate to a list element, else delegates.
 
     List elements reach a comparator through the Hungarian cost matrix, which
-    sees values and knows nothing about the field. Wrapping the comparator is
-    what makes a list element obey the same rules as the singular form: both
-    then read the same configured comparator, with the same gate in front of it.
-    Without this, `Single(pet=Cat('rex'))` against `Dog('rev')` scored 0.0 while
-    `Listed(pets=[Cat('rex')])` against `[Dog('rex')]` scored 1.0 -- the parity
-    #319 exists to establish, broken in the opposite direction. See #321 for
-    whether a refused element should pair at all.
+    sees values, not the field, so without this wrapper a list element skips
+    the gate that a singular field value goes through (#319). Installed when
+    at least one element of EITHER list is a model; `_judges` below then
+    judges only a pair the gate has a rule for. Any other pair, such as dict
+    against dict, is delegated untouched. See #327 for whether a refused
+    element should pair at all.
 
-    The gate itself is `ConfigurationHelper.can_compare_object_pair`, the same
-    call `ComparisonDispatcher` CASE 4/CASE 5 and both `compare_field_raw`
-    readers make, so an element and a singular value are judged by one rule.
-
-    Installed when at least one element of EITHER list is a plain model, so the
-    ordinary primitive-list path keeps its cost-matrix hot loop unwrapped. The
-    LIST is what qualifies for wrapping; which PAIRS are then judged is
-    `_judges`, and it is a pair with a plain model on at least one side. A pair
-    with a plain model on neither -- dict against dict, `StructuredModel` against
-    `StructuredModel` -- is delegated untouched.
-
-    That narrowing is the whole correctness of this wrapper, and it was wrong in
-    both directions before. Judging every pair because the list qualified made an
-    element's verdict depend on what ELSE the list happened to hold:
-
-        f: Optional[List[Any]]                          dev    list-wide gate
-        [{'a':1},{'b':2},{'c':3}]                       1.0    1.0
-        [{'a':1},{'b':2},{'c':3}, Plain('p')]           1.0    0.0   <- fd on all four
-        [NoteSM]      vs [Note2SM]                      1.0    1.0
-        [Plain, NoteSM] vs [Plain, Note2SM]             1.0    0.0
-          same, with a comparator declared on `f`       1.0    0.5
-
-    The dict row zeroed three elements that score 1.0 on their own, in the same
-    list, on `dev`, and here the moment the plain model is removed -- and it drew
-    a "holds a mapping" warning on a field whose annotation says nothing about
-    mappings. The two `[Plain, NoteSM]` rows are worse than wrong-looking: both
-    enforce the cross-class rule that #327 is explicitly holding open (the bare
-    row's 0.0 is fd=2, the refused `Plain` pair plus `NoteSM`/`Note2SM`; with
-    `[Plain, NoteSM]` on both sides it scores 0.5), so a user got the #327 answer
-    or the documented one according to whether an unrelated plain model shared
-    the list. Both rules now apply to exactly the population the wrapper was
-    installed for. The declared row now scores 1.0; the bare row scores 0.5,
-    because the bare annotation still refuses the `Plain` pair on its own
-    (`[Plain]` vs `[Plain]` scores 0.0), not because of the cross-class rule.
-
-    A dict element does not reach the gate -- neither because
-    `_holds_a_plain_model` does not look for one, which was the old and only
-    conditionally true reason, nor by accident: `_is_plain_model` is asked of both
-    sides here.
-
-    WARNING TIMING. The matcher asks this comparator for every cell of the cost
-    matrix and keeps one per row, so warning from inside `_compare` announced an
-    outcome that never happened -- an identical `[Plain('aaa'), Note('bbb')]` pair
-    scored 1.0 with `tp=2` and still warned that a `Plain` had been compared
-    against a `Note`, from the cross cell the matcher discarded. Worse, `warn_once`
-    spends one message per field for the life of the process, so that probe cell
-    silenced the genuine wrong-class prediction later in the same corpus. Probing
-    is therefore silent, and `warn_for_selected` replays the gate on the pairs the
-    matcher actually chose.
+    The matcher holds the gate's warnings back and emits those of the pairs it
+    keeps; see `stickler.utils.pair_warnings`.
     """
 
     def __init__(self, inner: BaseComparator, model_cls=None, field_name: str = ""):
@@ -91,74 +57,116 @@ class _ClassGatedComparator(BaseComparator):
     def _judges(self, gt_val: Any, pred_val: Any) -> bool:
         """Whether this pair is the wrapper's business at all.
 
-        EITHER side, not both. `and` is the tempting reading and it is wrong: it
-        waves through a plain model against a `StructuredModel`, which is a
-        documented mismatch that `dev` also reports, and which CASE 5 cannot
-        dispatch because CASE 3 needs both sides to be a `StructuredModel`.
-
-        `or` is already enough to exclude both defects this predicate exists for,
-        because each is a pair with NEITHER side plain: dict against dict, and
-        `StructuredModel` against `StructuredModel`.
+        Two models, whose classes must agree, or a plain model on EITHER side,
+        which the field's comparator must be able to score.
         """
-        return _is_plain_model(gt_val) or _is_plain_model(pred_val)
+        return (
+            is_plain_model(gt_val)
+            or is_plain_model(pred_val)
+            or (isinstance(gt_val, BaseModel) and isinstance(pred_val, BaseModel))
+        )
 
-    def _refuses(self, gt_val: Any, pred_val: Any, *, warn: bool) -> bool:
+    def _refuses(self, gt_val: Any, pred_val: Any) -> bool:
         from .configuration_helper import ConfigurationHelper
 
         return not ConfigurationHelper.can_compare_object_pair(
-            self._model_cls, self._field_name, self._inner, gt_val, pred_val, warn=warn
+            self._model_cls, self._field_name, self._inner, gt_val, pred_val
         )
 
     def _compare(self, str1: Any, str2: Any) -> float:
-        if self._judges(str1, str2) and self._refuses(str1, str2, warn=False):
+        if self._judges(str1, str2) and self._refuses(str1, str2):
             return 0.0
         return self._inner.compare(str1, str2)
 
-    def warn_for_selected(
-        self, gt_list: List[Any], pred_list: List[Any], matched_pairs: List[Any]
-    ) -> None:
-        """Emit the gate's warnings for the pairs the matcher selected.
 
-        Replays the gate rather than recording verdicts during probing: the
-        verdict is a pure function of the pair, so a replay cannot disagree with
-        what scoring did, while a cache keyed on `id()` can be wrong the moment a
-        list holds two equal-but-distinct objects.
-        """
-        for gt_idx, pred_idx, *_ in matched_pairs:
-            if not (0 <= gt_idx < len(gt_list) and 0 <= pred_idx < len(pred_list)):
-                continue
-            gt_val, pred_val = gt_list[gt_idx], pred_list[pred_idx]
-            if self._judges(gt_val, pred_val):
-                self._refuses(gt_val, pred_val, warn=True)
+class _CollectionElementComparator(BaseComparator):
+    """Scores tuple/set list elements as one value under an inferred comparator (#717).
 
-
-def _is_plain_model(value: Any) -> bool:
-    """Whether a value is a pydantic model that is NOT a `StructuredModel`.
-
-    The distinction the whole element gate turns on. A `StructuredModel` also
-    passes `isinstance(v, BaseModel)`, and it is scored by recursion rather than
-    by the field's comparator, so it is not what this gate is about.
+    Reuses ``_same_kind_of_collection`` and ``_ONE_VALUE`` from
+    :func:`scalar_pair_comparator`, so tuples and sets inside ``List[Any]``
+    obey the same value rule as standalone fields (#688).
     """
-    from pydantic import BaseModel
 
+    def __init__(self, inner: BaseComparator):
+        super().__init__(getattr(inner, "threshold", 0.5))
+        self._inner = inner
+
+    def _compare(self, str1: Any, str2: Any) -> float:
+        if isinstance(str1, _COLLECTIONS) or isinstance(str2, _COLLECTIONS):
+            if _same_kind_of_collection(str1, str2):
+                return _ONE_VALUE.compare(str1, str2)
+            return 0.0
+        return self._inner.compare(str1, str2)
+
+
+def _holds_a_collection(items: List[Any]) -> bool:
+    """Whether any element is a tuple, set, or frozenset."""
+    return any(isinstance(item, _COLLECTIONS) for item in items)
+
+
+def _is_comparator_inferred(model_cls: Any, field_name: str) -> bool:
+    """Whether the field's comparator was inferred rather than declared."""
+    if model_cls is None or not field_name:
+        return False
+    from .configuration_helper import ConfigurationHelper
+
+    return not ConfigurationHelper.get_comparison_info(
+        model_cls, field_name
+    ).comparator_explicit
+
+
+def _element_comparator(
+    gt_list: List[Any],
+    pred_list: List[Any],
+    comparator: BaseComparator,
+    model_cls: Any,
+    field_name: str,
+) -> BaseComparator:
+    """The field's comparator, with the rules for models and collections around it."""
+    if any(issubclass(t, BaseModel) for t in {*map(type, gt_list), *map(type, pred_list)}):
+        comparator = _ClassGatedComparator(
+            comparator, model_cls=model_cls, field_name=field_name
+        )
+    if (
+        _holds_a_collection(gt_list) or _holds_a_collection(pred_list)
+    ) and _is_comparator_inferred(model_cls, field_name):
+        comparator = _CollectionElementComparator(comparator)
+    return comparator
+
+
+def model_list_helper(
+    gt_list: List[Any],
+    pred_list: List[Any],
+    comparator: BaseComparator,
+    *,
+    threshold: float,
+    model_cls: Any = None,
+    field_name: str = "",
+) -> HungarianHelper:
+    """The matcher for a list of models held in ``field_name``.
+
+    ``comparator`` and ``threshold`` are the field's own. They are read only
+    when the lists hold plain models beside ``StructuredModel`` ones.
+    """
+    if not mixes_model_kinds(gt_list, pred_list):
+        return HungarianHelper(model_cls, field_name)
+    elements = _element_comparator(
+        gt_list, pred_list, comparator, model_cls, field_name
+    )
+    return HungarianHelper(model_cls, field_name, elements, threshold)
+
+
+def is_model_list_pair(gt_list: List[Any], pred_list: List[Any]) -> bool:
+    """Whether two lists are compared as lists of models.
+
+    They are when the first present element is a ``StructuredModel`` (#386), or
+    when they hold plain models beside ``StructuredModel`` ones, in any order.
+    """
     from .structured_model import StructuredModel
 
-    return isinstance(value, BaseModel) and not isinstance(value, StructuredModel)
-
-
-def _holds_a_plain_model(items: List[Any]) -> bool:
-    """Whether any element is a plain pydantic model.
-
-    Scans the whole list rather than the first element: a heterogeneous list is
-    exactly the case that needs the gate, and keying on `items[0]` would miss
-    `[Cat(...), "text"]`.
-
-    Decides only whether the list is WRAPPED. Which pairs the wrapper then judges
-    is `_ClassGatedComparator._judges`, and the two must not be conflated: reading
-    this predicate as the gate's population is what made a dict element's score
-    depend on whether a plain model shared its list.
-    """
-    return any(_is_plain_model(item) for item in items)
+    return isinstance(
+        NullHelper.first_present(gt_list, pred_list), StructuredModel
+    ) or mixes_model_kinds(gt_list, pred_list)
 
 
 def _match_non_structured_lists(
@@ -168,7 +176,7 @@ def _match_non_structured_lists(
     *,
     model_cls=None,
     field_name: str = "",
-    warn_selected: bool = False,
+    threshold: Optional[float] = None,
 ) -> List[tuple]:
     """Use the same raw-value matcher and class gate for scoring and direct reports."""
     from stickler.algorithms.hungarian import HungarianMatcher
@@ -177,17 +185,13 @@ def _match_non_structured_lists(
     pred_indices = NullHelper.present_indices(pred_list)
     gt_list = [gt_list[i] for i in gt_indices]
     pred_list = [pred_list[i] for i in pred_indices]
-    element_comparator = comparator
-    if _holds_a_plain_model(gt_list) or _holds_a_plain_model(pred_list):
-        element_comparator = _ClassGatedComparator(
-            comparator, model_cls=model_cls, field_name=field_name
-        )
     matcher = HungarianMatcher(
-        element_comparator, match_threshold=0.0, normalize_values=False
+        _element_comparator(gt_list, pred_list, comparator, model_cls, field_name),
+        match_threshold=0.0,
+        normalize_values=False,
     )
+    matcher._tie_break_threshold = threshold
     pairs = matcher.calculate_metrics(gt_list, pred_list)["matched_pairs"]
-    if warn_selected and isinstance(element_comparator, _ClassGatedComparator):
-        element_comparator.warn_for_selected(gt_list, pred_list, pairs)
     return [(gt_indices[i], pred_indices[j], score) for i, j, score in pairs]
 
 
@@ -227,28 +231,115 @@ _SCALAR_TYPES = (
     uuid.UUID,
 )
 _NUMBERS = (int, float, decimal.Decimal)
-# Values with their own branch in both readers; never decided here.
+# A list, dict or model on either side mismatches in scalar-pair comparison.
 _STRUCTURED = (list, dict, BaseModel)
-# Not decided here yet: tuples and sets keep their pre-#383 behaviour in each
-# reader until collection comparison has its own contract (#391).
+# Scores a tuple or set pair under an inferred comparator (#391).
+_ONE_VALUE = ExactComparator()
 _COLLECTIONS = (tuple, set, frozenset)
 
+# PEP 695 `type X = ...` aliases exist from Python 3.12.
+_TypeAliasType = getattr(typing, "TypeAliasType", None)
 
-def scalar_pair_reaches_comparator(
-    gt_val: Any, pred_val: Any, *, comparator_explicit: bool
+
+def list_pair_is_one_value(
+    model_cls: Any, field_name: str, comparator: Any, gt_val: Any, pred_val: Any
 ) -> bool:
-    """Whether a field's comparator scores this pair, rather than it mismatching.
+    """Whether a list field's pair is one value for its comparator, not a collection.
 
-    The one rule for a pair of non-structured values, read by both
+    ``[x1, y1, x2, y2]`` under ``BBoxIoUComparator`` is one box, not four
+    numbers (#635). The comparator declares that per value through
+    ``scores_as_one_value``; a comparator without the method never does.
+
+    The prediction's shape must not decide it, or a prediction shaped like
+    ``[[x1, y1], [x2, y2]]`` would collapse a list of boxes into one decision
+    and drop the other ground-truth boxes from recall. So the annotation
+    decides when it names the element type: scalar elements (``List[float]``,
+    ``Sequence[int]``) make the field one value, whichever side parses, so a
+    malformed side is one FD; sequence elements (``List[List[float]]``) keep it
+    a collection. Only an annotation that does not say (bare ``list``,
+    ``List[Any]``) is decided by the ground truth, or by the prediction when
+    the ground truth is absent. A side may be ``None`` or a list with no present
+    element (``[]``, ``[None]``, #386), so one box against nothing is one FN or FA.
+
+    Read by both score readers and both list collectors, so ``compare()``,
+    ``compare_with()``, ``non_matches`` and ``field_comparisons`` agree (#233).
+    """
+    if not all(v is None or isinstance(v, list) for v in (gt_val, pred_val)):
+        return False
+    scores_as_one_value = getattr(comparator, "scores_as_one_value", None)
+    if not callable(scores_as_one_value):
+        return False
+    present = [
+        v for v in (gt_val, pred_val) if not NullHelper.is_effectively_null_for_lists(v)
+    ]
+    reads_whole = [scores_as_one_value(v) for v in present]
+    if not any(reads_whole):
+        return False
+    field_info = model_cls.model_fields.get(field_name)
+    elements_are_scalar = (
+        _list_elements_are_scalar(field_info.annotation) if field_info else None
+    )
+    if elements_are_scalar is None:
+        return reads_whole[0]
+    return elements_are_scalar
+
+
+def _list_elements_are_scalar(annotation: Any) -> Optional[bool]:
+    """True for scalar elements, False for sequence elements, None if unnamed."""
+    annotation, _ = unwrap_optional(unwrap_annotated(annotation))
+    annotation = unwrap_annotated(annotation)
+    args = get_args(annotation)
+    if get_origin(annotation) not in (list, collections.abc.Sequence) or not args:
+        return None
+    return _element_is_scalar(args[0])
+
+
+def _element_is_scalar(element: Any) -> Optional[bool]:
+    """True for a scalar type, False for a sequence type, None if it does not say.
+
+    Any union arm that is a sequence makes the element a sequence, so
+    ``List[Union[List[float], str]]`` stays a list of boxes. An element that is
+    not a type, such as a ``TypeVar``, does not say, so the value decides.
+    """
+    element = unwrap_annotated(element)
+    if element is Any:
+        return None
+    if is_union(element):
+        answers = {_element_is_scalar(arm) for arm in union_args(element)}
+        if False in answers:
+            return False
+        return None if None in answers else True
+    # NewType and PEP 695 aliases name the type they stand for.
+    if hasattr(element, "__supertype__"):
+        return _element_is_scalar(element.__supertype__)
+    if _TypeAliasType is not None and isinstance(element, _TypeAliasType):
+        return _element_is_scalar(element.__value__)
+    origin = get_origin(element) or element
+    if not isinstance(origin, type):
+        return None
+    return not (
+        issubclass(origin, collections.abc.Sequence)
+        and not issubclass(origin, (str, bytes))
+    )
+
+
+def scalar_pair_comparator(
+    comparator: BaseComparator, gt_val: Any, pred_val: Any, *, comparator_explicit: bool
+) -> Optional[BaseComparator]:
+    """The comparator that scores a pair of non-structured values, or None.
+
+    None means the pair mismatches. The one rule for such a pair, read by both
     ``ComparisonDispatcher`` (``compare_with``) and
     :meth:`ComparisonHelper.compare_field_raw` (``compare`` and the Hungarian
     cost matrix). Spelling it in each let the two disagree, the contradiction
     #233 rules out.
 
-    A comparator the field **declared** is always called: the caller chose it
-    for this field's values, and it decides what it can score, as it already
-    does for a dict or a plain model. That covers ``bytes``, a custom class,
-    or a ``date`` against its ISO string under ``DateComparator``.
+    A comparator the field **declared** is called for non-structured pairs: the
+    caller chose it for this field's values, and it decides what it can score.
+    A list, dict or model on either side mismatches here, even under a declared
+    comparator. Structured pairs are handled by their own rules. Declared
+    comparators cover pairs such as ``bytes``, a custom class, or a ``date``
+    against its ISO string under ``DateComparator``.
 
     A comparator that was **inferred** sees only values it can be trusted
     with, since it was never chosen for them. An arbitrary object would reach
@@ -265,29 +356,51 @@ def scalar_pair_reaches_comparator(
       different such classes, or a member against a bare value, are a
       mismatch.
 
+    Two tuples, or two sets, are one value each and go to ``ExactComparator``
+    instead (#391), as a tuple or set annotation already infers. The value
+    decides here, so an ``Any`` or ``Sequence[int]`` field holding them scores
+    the same as a ``Tuple`` or ``Set`` field.
+
     Before #383 the dispatcher accepted only the first bullet, and a declared
     comparator for anything else was never called.
     """
     if isinstance(gt_val, _STRUCTURED) or isinstance(pred_val, _STRUCTURED):
-        return False
+        return None
     if comparator_explicit:
-        return True
+        return comparator
+    if _same_kind_of_collection(gt_val, pred_val):
+        return _ONE_VALUE
     if isinstance(gt_val, enum.Enum) or isinstance(pred_val, enum.Enum):
-        return (
+        related = (
             isinstance(gt_val, enum.Enum)
             and isinstance(pred_val, enum.Enum)
             and _related(gt_val, pred_val)
         )
+        return comparator if related else None
     if isinstance(gt_val, (str, int, float)) and isinstance(
         pred_val, (str, int, float)
     ):
-        return True
+        return comparator
     if isinstance(gt_val, _NUMBERS) and isinstance(pred_val, _NUMBERS):
-        return True
-    return (
+        return comparator
+    if (
         isinstance(gt_val, _SCALAR_TYPES)
         and isinstance(pred_val, _SCALAR_TYPES)
         and _related(gt_val, pred_val)
+    ):
+        return comparator
+    return None
+
+
+def _same_kind_of_collection(a: Any, b: Any) -> bool:
+    """Both tuples, or both sets; a tuple against a set or list is neither.
+
+    A set means ``set`` or ``frozenset``: a dict view is an abstract set too,
+    but its members need not be hashable, so it keeps its rule from before.
+    """
+    sets = (set, frozenset)
+    return (isinstance(a, tuple) and isinstance(b, tuple)) or (
+        isinstance(a, sets) and isinstance(b, sets)
     )
 
 
@@ -329,8 +442,9 @@ class ComparisonHelper:
 
         Returns:
             Dictionary with confusion matrix metrics including:
-            - tp: True positives (matches >= threshold)
-            - fd: False discoveries (matches < threshold)
+            - tp: True positives (matches that meet the threshold,
+              per ``ThresholdHelper.is_above_threshold``)
+            - fd: False discoveries (matches that do not meet it)
             - fa: False alarms (unmatched prediction items)
             - fn: False negatives (unmatched ground truth items)
             - fp: Total false positives (fd + fa)
@@ -351,29 +465,45 @@ class ComparisonHelper:
         gt_list = NullHelper.present(gt_list)
         pred_list = NullHelper.present(pred_list)
 
-        # Use HungarianHelper for Hungarian matching operations
-        hungarian_helper = HungarianHelper()
         from .structured_model import StructuredModel
 
         # Use the appropriate comparator based on item types
         # Import here to avoid circular import
-        if (gt_list or pred_list) and all(
-            isinstance(item, StructuredModel) for item in gt_list[:1] + pred_list[:1]
+        mixed = mixes_model_kinds(gt_list, pred_list)
+        if mixed or (
+            (gt_list or pred_list)
+            and all(
+                isinstance(item, StructuredModel)
+                for item in gt_list[:1] + pred_list[:1]
+            )
         ):
             # For StructuredModel lists, we need to use individual comparison scoring for consistency
-            # Use HungarianHelper to get optimal pairings - OPTIMIZED: Single call gets all info
-            hungarian_info = hungarian_helper.get_complete_matching_info(
-                gt_list, pred_list
-            )
+            # Use HungarianHelper to get optimal pairings: a single call returns matched pairs and scores
+            hungarian_info = model_list_helper(
+                gt_list,
+                pred_list,
+                comparator,
+                threshold=threshold,
+                model_cls=model_cls,
+                field_name=field_name,
+            ).get_complete_matching_info(gt_list, pred_list)
             matched_pairs = hungarian_info["matched_pairs"]
 
-            # CRITICAL FIX: Replace raw scores with threshold-applied scores from individual comparison
+            # Replace raw scores with threshold-applied scores from individual comparison
             # This ensures consistency between individual and list comparison results
             threshold_corrected_pairs = []
             for gt_idx, pred_idx, raw_score in matched_pairs:
                 if gt_idx < len(gt_list) and pred_idx < len(pred_list):
                     gt_item = gt_list[gt_idx]
                     pred_item = pred_list[pred_idx]
+
+                    # Settled by the matcher: a refused pair, at 0.0, or two
+                    # elements that are not `StructuredModel`s.
+                    if is_refused_pair(gt_item, pred_item, mixed=mixed) or (
+                        mixed and not isinstance(gt_item, StructuredModel)
+                    ):
+                        threshold_corrected_pairs.append((gt_idx, pred_idx, raw_score))
+                        continue
 
                     # Use individual comparison with threshold application (same as .compare_with())
                     individual_result = gt_item.compare_with(pred_item)
@@ -394,7 +524,7 @@ class ComparisonHelper:
             )
         else:
             # Use the provided comparator for other types
-            # CRITICAL FIX: Use match_threshold=0.0 to capture ALL matches, not just those above threshold
+            # Use match_threshold=0.0 to capture ALL matches, not just those above threshold
             # This allows us to keep track of partial matches for scoring.
             #
             # `0.0` is a capture-all sentinel: only `matched_pairs` is read
@@ -421,7 +551,8 @@ class ComparisonHelper:
 
             matched_pairs = _match_non_structured_lists(
                 gt_list, pred_list, comparator,
-                model_cls=model_cls, field_name=field_name, warn_selected=True,
+                model_cls=model_cls, field_name=field_name,
+                threshold=threshold,
             )
 
         result = ComparisonHelper.unordered_list_metrics(
@@ -468,8 +599,9 @@ class ComparisonHelper:
 
         Returns:
                 Dictionary with confusion matrix metrics including:
-                - tp: True positives (matches >= threshold)
-                - fd: False discoveries (matches < threshold)
+                - tp: True positives (matches that meet the threshold,
+                  per ``ThresholdHelper.is_above_threshold``)
+                - fd: False discoveries (matches that do not meet it)
                 - fa: False alarms (unmatched prediction items)
                 - fn: False negatives (unmatched ground truth items)
                 - fp: Total false positives (fd + fa)
@@ -478,8 +610,8 @@ class ComparisonHelper:
                   element clipped, so ``sum(pair scores) / max(len)``. Only
                   ``raw_similarity_score`` reads it; no score or count does.
         """
-        tp = 0  # True positives (score >= threshold)
-        fd = 0  # False discoveries (score < threshold, including 0)
+        tp = 0  # True positives (score meets the threshold)
+        fd = 0  # False discoveries (score does not meet it, including 0)
 
         verdicts = [
             ThresholdHelper.is_above_threshold(score, classification_threshold)
@@ -506,7 +638,7 @@ class ComparisonHelper:
         # Total false positives include both false discoveries and false alarms
         fp = fd + fa
 
-        # CRITICAL FIX: Use threshold-applied scores for consistency with individual comparison
+        # Use threshold-applied scores for consistency with individual comparison
         # This ensures list comparison matches the same scoring logic as individual comparison
         if not matched_pairs:
             # Two empty lists agree perfectly: there is nothing to find and
@@ -643,6 +775,15 @@ class ComparisonHelper:
             if self_is_null or other_is_null:
                 return 1.0 if self_is_null and other_is_null else 0.0
 
+        if list_pair_is_one_value(
+            structured_model_instance.__class__,
+            field_name,
+            comparator,
+            self_value,
+            other_value,
+        ):
+            return comparator.compare(self_value, other_value)
+
         # Handle lists with special processing
         if isinstance(self_value, list) and isinstance(other_value, list):
             threshold = 0.0  # Use zero threshold for raw comparisons
@@ -659,8 +800,8 @@ class ComparisonHelper:
         # Handle nested StructuredModel objects
         from .structured_model import StructuredModel
 
-        if isinstance(self_value, StructuredModel) and isinstance(
-            other_value, StructuredModel
+        if isinstance(self_value, StructuredModel) and type(self_value) is type(
+            other_value
         ):
             return self_value.compare(other_value)
 
@@ -696,18 +837,18 @@ class ComparisonHelper:
         if isinstance(self_value, BaseModel) and isinstance(other_value, BaseModel):
             return comparator.compare(self_value, other_value)
 
-        # Tuples and sets keep their pre-#383 behaviour here (#391).
-        if isinstance(self_value, _COLLECTIONS) or isinstance(
-            other_value, _COLLECTIONS
-        ):
-            return comparator.compare(self_value, other_value)
-
         # Every other pair goes through the dispatcher's own rule, so a pair
         # `compare_with` calls a mismatch scores 0.0 here too (#233, #383).
-        if not scalar_pair_reaches_comparator(
-            self_value, other_value, comparator_explicit=info.comparator_explicit
-        ):
+        # That includes a tuple or set against a list, dict, or model under a
+        # declared comparator, which this reader used to score on its own (#719).
+        pair_comparator = scalar_pair_comparator(
+            comparator,
+            self_value,
+            other_value,
+            comparator_explicit=info.comparator_explicit,
+        )
+        if pair_comparator is None:
             return 0.0
 
         # Use the comparator to calculate raw similarity (no threshold)
-        return comparator.compare(self_value, other_value)
+        return pair_comparator.compare(self_value, other_value)

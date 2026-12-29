@@ -9,7 +9,7 @@ datetime, nested models, lists), weight hints, and provenance.
 import datetime
 import decimal
 import enum
-from typing import List, Optional
+from typing import List, Optional, Union
 
 import pytest
 from pydantic import BaseModel
@@ -72,6 +72,20 @@ def test_tolerant_float_within_tolerance_matches():
     assert result.field_scores["amount"] == pytest.approx(1.0)
 
 
+def test_decimal_dumped_in_scientific_notation_is_read_as_its_value():
+    # model_dump(mode="json") writes Decimal("0.00000050") as "5.0E-7".
+    class Wallet(BaseModel):
+        balance: decimal.Decimal
+
+    small = Wallet(balance=decimal.Decimal("0.00000050"))
+    assert stickler.evaluate(small, small).overall_score == pytest.approx(1.0)
+    normalized = Wallet(balance=decimal.Decimal("1500.00").normalize())
+    plain = Wallet(balance=decimal.Decimal("1500.00"))
+    assert stickler.evaluate(normalized, plain).overall_score == pytest.approx(1.0)
+    digits = Wallet(balance=decimal.Decimal("1.53"))
+    assert stickler.evaluate(normalized, digits).overall_score == pytest.approx(0.0)
+
+
 def test_date_matches_exactly_not_levenshtein():
     gt = _invoice(when=datetime.date(2020, 1, 1))
     pred = _invoice(when=datetime.date(2020, 1, 1))
@@ -123,6 +137,11 @@ def test_auto_path_handles_models_regardless_of_json_schema_path():
 
 def test_unwrap_optional():
     assert unwrap_optional(Optional[str]) == (str, True)
+    assert unwrap_optional(Union[str, None]) == (str, True)
+    assert unwrap_optional(str | None) == (str, True)
+    assert unwrap_optional(Union[str, int, None]) == (Union[str, int, None], True)
+    assert unwrap_optional(str | int | None) == (str | int | None, True)
+    assert unwrap_optional(str | int) == (str | int, False)
     assert unwrap_optional(str) == (str, False)
 
 

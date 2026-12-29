@@ -3,6 +3,7 @@
 from typing import Any, Optional
 
 import evaluate
+import numpy as np
 
 from stickler.comparators.base import BaseComparator
 from stickler.utils import strip_punctuation_space
@@ -74,8 +75,8 @@ class BERTComparator(BaseComparator):
                 predictions=[str1_clean], references=[str2_clean], lang="en"
             )
 
-            # Return f1 score
-            return result["f1"][0]
+            # Float32 rounding can push identical strings just above one.
+            return float(np.clip(result["f1"][0], 0.0, 1.0))
         except Exception as e:
             # Fallback to direct comparison
             print(f"BERT comparison error: {str(e)}")

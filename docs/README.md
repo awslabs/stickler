@@ -38,6 +38,7 @@ The site will be available at `http://127.0.0.1:8000`. Changes to Markdown files
 - Navigation is auto-generated from directory structure via the awesome-nav plugin
 - Use `README.md` files for section index pages
 - API documentation is generated from Python docstrings in `src/stickler/`
+- User-facing pages describe current behaviour: no issue or PR numbers, and no release history (history goes in `CHANGELOG.md`). Describe an open limit in words (e.g., "inside list elements, a nested field's `mean_score` is the first matched pair's score") and drop version numbers from pending removal warnings. `docs/docs/Getting-Started/Contributing/` is contributor documentation and is exempt.
 
 ### Testing
 
@@ -60,7 +61,7 @@ uv run --frozen pytest tests/test_docs_build.py
 
 The checker fails on logged MkDocs warnings and errors, including awesome-nav
 failures, orphan pages, missing pages/images/anchors, broken API references, and
-unrecognized or absolute links. It tolerates each of the six existing griffe
+unrecognized or absolute links. It tolerates each of the five existing griffe
 annotation warnings once per build, identified by logger, file and message in
 `check_links.py`. Line numbers may change; duplicate or changed warnings and all
 errors fail. All warnings remain visible, and no autorefs warning is exempt. Python
@@ -70,7 +71,8 @@ The read-only `docs-check.yml` workflow
 runs for documentation, source, dependency, or checker-workflow changes and never
 deploys the site. Its `uv run --only-group docs` installs the docs group without
 installing the project; the regular test workflow runs
-the checker's tests.
+the checker's tests, and `tests/test_repo_markdown_links.py` checks relative links in
+Markdown outside `docs/docs`.
 
 ## Deployment
 

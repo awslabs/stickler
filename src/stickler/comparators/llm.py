@@ -19,16 +19,22 @@ Example:
         >>>
         >>> class Address(StructuredModel):
         ...     street: str = ComparableField(
-        ...         comparator=LLMComparator(eval_guidelines="Consider street abbreviations"),
+        ...         comparator=LLMComparator(
+        ...             model="us.amazon.nova-lite-v1:0",
+        ...             eval_guidelines="Consider street abbreviations",
+        ...         ),
         ...         threshold=0.8
         ...     )
 """
 
 import html
+import logging
 import warnings
 from typing import TYPE_CHECKING, Any, Dict, Optional, Union
 
-from stickler.comparators.base import BaseComparator
+from pydantic import BaseModel, Field
+
+from stickler.comparators.base import BaseComparator, _is_missing
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from jinja2 import Template
@@ -37,6 +43,7 @@ try:
     from botocore.exceptions import NoCredentialsError
     from strands import Agent
     from strands.models import Model
+    from strands.types.exceptions import ModelThrottledException
 
     STRANDS_AVAILABLE = True
 except ImportError:
@@ -52,6 +59,18 @@ except ImportError:
     class NoCredentialsError(Exception):
         pass
 
+    class ModelThrottledException(Exception):
+        pass
+
+
+logger = logging.getLogger(__name__)
+
+#: Appended to the prompt only for the plain-text fallback; the structured call
+#: answers through ``_LLMVerdict`` instead.
+_TEXT_REPLY_INSTRUCTION = (
+    "If the values are equivalent, return 'true'. If not, return 'false'. "
+    "Only return one word: 'true' or 'false'."
+)
 
 #: Quote, backtick and markdown-emphasis characters stripped from both ends of
 #: a reply, along with whitespace, before it is read as a verdict.
@@ -60,6 +79,12 @@ _VERDICT_WRAPPERS = "\"'`*_“”‘’"
 _VERDICT_TRAILING_PUNCTUATION = ".,;:!?"
 #: Longest reply shown in the unparseable-verdict warning.
 _REPLY_PREVIEW_CHARS = 80
+
+
+class _LLMVerdict(BaseModel):
+    """Your verdict on whether the two values are equivalent."""
+
+    match: bool = Field(description="True if the two values are equivalent.")
 
 
 def _parse_verdict(response: str) -> Optional[bool]:
@@ -124,7 +149,7 @@ class LLMComparator(BaseComparator):
         Args:
             model: The LLM model to use for comparisons. Can be a model identifier
                 string (e.g., "us.anthropic.claude-3-haiku-20240307-v1:0") or a
-                strands Model instance. Defaults to Claude 3 Haiku.
+                strands Model instance. Required.
             eval_guidelines: Optional custom guidelines to include in the comparison
                 prompt. These guidelines help the LLM understand domain-specific
                 comparison rules (e.g., "Consider abbreviations equivalent").
@@ -134,10 +159,6 @@ class LLMComparator(BaseComparator):
             ValueError: If the model parameter is not provided.
 
         Example:
-            >>> # Basic initialization
-            >>> comparator = LLMComparator()
-
-            >>> # With custom model and guidelines
             >>> comparator = LLMComparator(
             ...     model="us.amazon.nova-lite-v1:0",
             ...     eval_guidelines="Consider street abbreviations equivalent"
@@ -173,7 +194,7 @@ class LLMComparator(BaseComparator):
         Returns:
             str: System prompt instructing the LLM to perform binary comparisons.
         """
-        return "You are a helpful assistant that compares two values and determines if they are equivalent. Only return one word: 'true' or 'false'."
+        return "You are a helpful assistant that compares two values and determines if they are equivalent."
 
     def _default_prompt_template(self) -> "Template":
         """Generate the default Jinja2 template for comparison prompts.
@@ -208,27 +229,58 @@ class LLMComparator(BaseComparator):
             {{ eval_guidelines }}
             </guidelines>
             {% endif %}
-
-            If the values are equivalent, return 'true'. If not, return 'false'. Only return one word: 'true' or 'false'.
             """
 
         template = Template(prompt_template)
         return template
 
     def _invoke_agent(self, prompt: str) -> str:
-        """Invoke the LLM agent with a formatted prompt.
+        """Ask the LLM for a verdict on a formatted prompt.
+
+        Asks for a structured verdict (``_LLMVerdict``) first and returns it as
+        ``"true"`` or ``"false"``, so a chatty reply cannot be misread. If the
+        structured call fails for any reason but missing credentials or
+        throttling (for example, a model without tool use), asks again for a
+        one-word text reply, which the caller reads strictly (#506).
+
+        Each attempt starts from an empty agent history, so a request carries
+        only this prompt and never an earlier comparison or failed attempt.
 
         Args:
             prompt: The formatted prompt string to send to the LLM.
 
         Returns:
-            str: The text response from the LLM.
+            str: ``"true"`` or ``"false"`` from a structured verdict, otherwise
+                the reply's text blocks, joined. Other blocks, such as the
+                ``reasoningContent`` a reasoning model sends first, are skipped.
 
         Raises:
-            Exception: If the agent call fails or response format is unexpected.
+            NoCredentialsError: If AWS credentials are not found.
+            ModelThrottledException: If the model is throttled.
+            ValueError: If the text reply has no text block.
+            Exception: If the plain-text call fails.
         """
-        result = self.agent(prompt)
-        return result.message["content"][0]["text"]
+        self.agent.messages.clear()
+        try:
+            result = self.agent(prompt, structured_output_model=_LLMVerdict)
+        except (NoCredentialsError, ModelThrottledException):
+            raise
+        except Exception as e:
+            logger.debug(
+                "LLMComparator: structured verdict failed (%s), asking for text",
+                type(e).__name__,
+            )
+            self.agent.messages.clear()
+            result = self.agent(f"{prompt}\n{_TEXT_REPLY_INSTRUCTION}")
+        else:
+            verdict = getattr(result, "structured_output", None)
+            if isinstance(verdict, _LLMVerdict):
+                return "true" if verdict.match else "false"
+        content = result.message["content"]
+        texts = [block["text"] for block in content if "text" in block]
+        if not texts:
+            raise ValueError("LLM reply has no text content block")
+        return "".join(texts)
 
     def _compare(self, value1: Any, value2: Any) -> float:
         """Compare two values using LLM-based semantic analysis.
@@ -256,31 +308,42 @@ class LLMComparator(BaseComparator):
             Cost consideration: Each call incurs API costs and latency.
 
         Example:
-            >>> comparator = LLMComparator()
+            >>> comparator = LLMComparator(model="us.amazon.nova-lite-v1:0")
             >>> comparator.compare("St. John's Street", "Saint John's St")
             1.0
             >>> comparator.compare("apple", "orange")
             0.0
         """
-        # Format the prompt with your values
-        formatted_prompt = self.prompt_template.render(
+        try:
+            response = self._invoke_agent(self._render_prompt(value1, value2))
+        except NoCredentialsError:
+            print("Error: AWS credentials not found.")
+            raise
+        except Exception as e:
+            print(f"Error during LLM call: {e}")
+            raise
+
+        # _score_reply (1) -> _compare (2) -> BaseComparator.compare (3) ->
+        # compare()'s caller (4). That is user code only for a direct
+        # compare(); via __call__, binary_compare or compare_with it lands
+        # inside stickler.
+        return self._score_reply(response, stacklevel=4)
+
+    def _render_prompt(self, value1: Any, value2: Any) -> str:
+        """Format the comparison prompt for two values."""
+        return self.prompt_template.render(
             value1=html.escape(str(value1)),
             value2=html.escape(str(value2)),
             eval_guidelines=self.eval_guidelines,
         )
 
-        try:
-            # Get LLM response
-            response = self._invoke_agent(formatted_prompt)
+    def _score_reply(self, response: str, stacklevel: int) -> float:
+        """Score a model reply: 1.0 for ``true``, otherwise 0.0.
 
-        except NoCredentialsError:
-            print("Error: AWS credentials not found.")
-            raise
-
-        except Exception as e:
-            print(f"Error during LLM call: {e}")
-            raise
-
+        A reply that is neither ``true`` nor ``false`` also emits a
+        ``UserWarning``. ``stacklevel`` goes straight to ``warnings.warn``, so
+        each caller can attribute the warning to its own caller.
+        """
         verdict = _parse_verdict(response)
         if verdict is None:
             preview = response
@@ -290,11 +353,7 @@ class LLMComparator(BaseComparator):
                 f"LLMComparator could not read the model's reply as 'true' or "
                 f"'false', so it scored 0.0. Reply: {preview!r}",
                 UserWarning,
-                # _compare (1) -> BaseComparator.compare (2) -> compare()'s
-                # caller (3). That is user code only for a direct compare();
-                # via __call__, binary_compare, get_comparison_details or
-                # compare_with it lands inside stickler.
-                stacklevel=3,
+                stacklevel=stacklevel,
             )
             return 0.0
         return 1.0 if verdict else 0.0
@@ -307,14 +366,21 @@ class LLMComparator(BaseComparator):
         final comparison result. Useful for debugging, auditing, and understanding
         how the LLM made its decision.
 
+        The model is called once, and ``comparison_result`` scores that same
+        reply, as :meth:`compare` would. If either value is ``None`` or NaN, the
+        model is not called: the result follows the ``None`` policy of
+        :meth:`compare`, and ``prompt`` and ``llm_response`` are ``None``.
+
         Args:
             value1: First value to compare. Can be any type that converts to string.
             value2: Second value to compare. Can be any type that converts to string.
 
         Returns:
             Dict[str, Any]: Dictionary containing comparison details:
-                - 'prompt' (str): The formatted prompt sent to the LLM
-                - 'llm_response' (str): Raw response from the LLM
+                - 'prompt' (str or None): The formatted prompt sent to the LLM
+                - 'llm_response' (str or None): The verdict as ``'true'`` or
+                  ``'false'``, or the raw text reply when structured output
+                  was unavailable
                 - 'model_id' (Union[Model, str]): The model used (string ID or Model instance)
                 - 'comparison_result' (float): Final similarity score (0.0 or 1.0)
 
@@ -323,7 +389,10 @@ class LLMComparator(BaseComparator):
                 - 'comparison_result' (bool): False to indicate failure
 
         Example:
-            >>> comparator = LLMComparator(eval_guidelines="Consider abbreviations")
+            >>> comparator = LLMComparator(
+            ...     model="us.amazon.nova-lite-v1:0",
+            ...     eval_guidelines="Consider abbreviations",
+            ... )
             >>> details = comparator.get_comparison_details("St. John", "Saint John")
             >>> print(details['llm_response'])
             'true'
@@ -332,19 +401,26 @@ class LLMComparator(BaseComparator):
             >>> print('guidelines' in details['prompt'])
             True
         """
-        formatted_prompt = self.prompt_template.render(
-            value1=html.escape(str(value1)),
-            value2=html.escape(str(value2)),
-            eval_guidelines=self.eval_guidelines,
-        )
+        if _is_missing(value1) or _is_missing(value2):
+            # Scored by the shared None policy, exactly as compare() would,
+            # so the model is not asked.
+            return {
+                "prompt": None,
+                "llm_response": None,
+                "model_id": self.model,
+                "comparison_result": self.compare(value1, value2),
+            }
 
+        formatted_prompt = self._render_prompt(value1, value2)
         try:
             response = self._invoke_agent(formatted_prompt)
             return {
                 "prompt": formatted_prompt,
                 "llm_response": response,
                 "model_id": self.model,
-                "comparison_result": self.compare(value1, value2),
+                # Scores the reply shown above, without a second call (#589).
+                # _score_reply (1) -> get_comparison_details (2) -> caller (3).
+                "comparison_result": self._score_reply(response, stacklevel=3),
             }
         except Exception as e:
             return {"error": str(e), "comparison_result": False}

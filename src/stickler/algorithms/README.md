@@ -1,15 +1,23 @@
 # `stickler.algorithms`: optimal assignment between two lists
 
-One module, one public class. `HungarianMatcher` pairs the items of two lists so
+One public class. `HungarianMatcher` pairs the items of two lists so
 that the total similarity is as high as it can be, which is what lets a list
 field be scored without caring about order. Its internal callers are on
 the traditional evaluation path.
 
 **ANLS Star does not go through this class.** `trees/list_tree.py` calls
-`Munkres` itself in `ANLSList._hungarian` and turns the assignment into averaged
+the solver itself in `ANLSList._hungarian` and turns the assignment into averaged
 NLS scores rather than into the counts below, so nothing here reaches it. That
 is another face of [#135](https://github.com/awslabs/stickler/issues/135), the
 two parallel evaluation paths.
+
+**Both paths share one solver**, `solve_assignment()` in `assignment.py`: pure
+Python, no state between calls, so it is safe in threads and picks the same
+pairing on every install. The tests check it against SciPy. It returns the
+lowest total cost and knows nothing about thresholds. `_ranking_matrix()` in
+`hungarian.py` breaks ties before the solve, by a bonus too small to outrank a
+real difference in similarity. `ANLSList` favors exact matches the same way and
+breaks no other tie, so there element order can still decide.
 
 ```python
 from stickler.algorithms import HungarianMatcher
@@ -26,6 +34,9 @@ matcher.calculate_metrics(["apple", "banana"], ["banana", "aple"])
 | `match(list1, list2)` | `(matched_indices, similarity_matrix)` | you want the assignment and the raw scores, and you will classify them yourself |
 | `calculate_metrics(list1, list2)` | nine keys, described below | you want the assignment already classified against `match_threshold` |
 
+A pair that `is_pair_excluded` excludes is not scored: the comparator is not
+called for it, and `similarity_matrix` holds `0.0` there.
+
 `__call__` and `binary_compare` are legacy wrappers that return only
 `(tp, fp)`.
 
@@ -33,8 +44,8 @@ matcher.calculate_metrics(["apple", "banana"], ["banana", "aple"])
 
 The assignment decides what is paired. `match_threshold` then splits the paired
 items into two groups. It never puts a pair back into the unpaired counts. With
-`m` and `n` as the two list lengths and `k` as the pair count, which is always
-`min(m, n)`:
+`m` and `n` as the two list lengths and `k` as the pair count, which is
+`min(m, n)` unless `is_pair_excluded` vetoes pairs:
 
 | Key | Meaning | Closed form |
 |---|---|---|
@@ -44,8 +55,10 @@ items into two groups. It never puts a pair back into the unpaired counts. With
 | `fa` | prediction item with no partner, a false alarm | `n` minus `k` |
 | `fp` | the rollup, `fd` plus `fa` | `n` minus `tp` |
 
-The four leaf counts cover `max(m, n)` items once each, so nothing is counted
-twice and nothing is dropped. Only one of `fn` and `fa` can be non zero.
+The four leaf counts cover `m + n - k` items once each, so nothing is counted
+twice and nothing is dropped. Without exclusions `k` is `min(m, n)` and only one
+of `fn` and `fa` can be non zero. With exclusions both can be: a 1 x 1 input
+whose pair is vetoed gives `fn` 1 and `fa` 1.
 `tp + fp == n` and `tp + fn + fd == m`, which is why `precision` and `recall`
 have a denominator in closed form and the method needs no special case per
 input shape.
@@ -72,9 +85,9 @@ purpose and reads only `matched_pairs`. Nothing should read `tp` from a
 matcher built with `0.0`.
 
 **The threshold test is `ThresholdHelper.is_above_threshold`**, the one every
-classification gate listed in
-[Meeting a Threshold](https://awslabs.github.io/stickler/Getting-Started/thresholds-and-metrics/#meeting-a-threshold)
-uses. It accepts a score up to `1e-10` under the threshold, so a float rounding
+classification threshold uses (see
+[Meeting a Threshold](https://awslabs.github.io/stickler/Getting-Started/thresholds-and-metrics/#meeting-a-threshold)).
+It accepts a score up to `1e-10` under the threshold, so a float rounding
 error does not turn a TP into an FD
 ([#417](https://github.com/awslabs/stickler/issues/417)).
 
@@ -96,6 +109,12 @@ counts.
 Because these callers do not read the counts, a change to how `calculate_metrics`
 classifies cannot move an evaluator score. It is a public API in its own right
 though, so a change there is still breaking for a direct caller.
+
+## Warnings about a pair
+
+`match()` and `calculate_metrics()` hold back what the comparator warns about
+each pair through `warn_if_kept()` and emit it only for the pairs they keep.
+Every caller gets this, whether or not it scores the kept pairs again.
 
 ## Design notes
 

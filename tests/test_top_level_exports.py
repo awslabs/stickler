@@ -13,6 +13,7 @@ import stickler
 
 # Mapping of public name -> canonical source module
 ALWAYS_AVAILABLE_EXPORTS = {
+    "AngleComparator": "stickler.comparators.angle",
     "BaseComparator": "stickler.comparators.base",
     "BBoxIoUComparator": "stickler.comparators.bbox",
     "DateComparator": "stickler.comparators.date",
@@ -22,6 +23,7 @@ ALWAYS_AVAILABLE_EXPORTS = {
     "NormalizedComparator": "stickler.comparators.normalized",
     "NumericComparator": "stickler.comparators.numeric",
     "PhoneComparator": "stickler.comparators.phone",
+    "PointDistanceComparator": "stickler.comparators.point_distance",
     "SemanticComparator": "stickler.comparators.semantic",
     "StructuredModelComparator": "stickler.comparators.structured",
 }
@@ -35,6 +37,7 @@ MODEL_AND_EVALUATION_EXPORTS = {
     "anls_score": "stickler.structured_object_evaluator",
     "compare_json": "stickler.structured_object_evaluator",
     "aggregate_from_comparisons": "stickler.structured_object_evaluator",
+    "ProcessEvaluation": "stickler.utils.process_evaluation",
 }
 
 

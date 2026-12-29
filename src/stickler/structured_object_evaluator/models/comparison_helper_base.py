@@ -1,19 +1,22 @@
 """Base class for comparison helpers in StructuredModel comparisons."""
 
 import inspect
-import math
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
 from stickler.comparators.base import BaseComparator
 
 from .comparison_helper import ComparisonHelper, _match_non_structured_lists
-from .hungarian_helper import HungarianHelper
+from .hungarian_helper import (
+    DEFAULT_MATCH_THRESHOLD,
+    HungarianHelper,
+    is_refused_pair,
+    mixes_model_kinds,
+)
 from .null_helper import NullHelper
 from .reporting_context import ReportingContext
 from .threshold_helper import ThresholdHelper
 
-DEFAULT_MATCH_THRESHOLD = 0.7
 
 class ComparisonHelperBase(ABC):
     """Base class for collecting and formatting comparison data in StructuredModel comparisons."""
@@ -39,11 +42,6 @@ class ComparisonHelperBase(ABC):
             )
         }
 
-    @abstractmethod
-    def create_entry(self, *args, **kwargs) -> Dict[str, Any]:
-        """Create an entry for the specific helper type. Must be implemented by subclasses."""
-        pass
-
     def get_match_threshold(self, obj_list: List[Any]) -> float:
         """Get the match threshold from the model class or return default.
         
@@ -62,6 +60,7 @@ class ComparisonHelperBase(ABC):
     def get_optimal_assignments(
         self, gt_list: List[Any], pred_list: List[Any],
         comparator: Optional[BaseComparator] = None,
+        match_threshold: Optional[float] = None,
     ) -> tuple:
         """Get optimal assignments and matched pairs with scores.
         
@@ -69,6 +68,7 @@ class ComparisonHelperBase(ABC):
             gt_list: Ground truth list
             pred_list: Prediction list
             comparator: Field comparator for non-structured list elements.
+            match_threshold: Field threshold, used to break assignment ties.
             
         Returns:
             Tuple of (assignments, matched_pairs_with_scores)
@@ -83,10 +83,9 @@ class ComparisonHelperBase(ABC):
                 )
                 matched_pairs_with_scores = hungarian_info["matched_pairs"]
             else:
-                # Direct helper calls use the scoring matcher, but do not emit
-                # selected-pair warnings a second time.
+                # Direct helper calls use the scoring matcher.
                 matched_pairs_with_scores = _match_non_structured_lists(
-                    gt_list, pred_list, comparator
+                    gt_list, pred_list, comparator, threshold=match_threshold
                 )
             assignments = [(i, j) for i, j, _ in matched_pairs_with_scores]
             
@@ -103,15 +102,7 @@ class ComparisonHelperBase(ABC):
         Returns:
             Descriptive reason string
         """
-        if is_match:
-            if score < threshold:
-                return f"within threshold tolerance ({score:.12g} vs {threshold})"
-            elif math.isclose(score,1.0):
-                return "exact match"
-            else:
-                return f"above threshold ({score:.3f} >= {threshold})"
-        else:
-            return f"below threshold ({score:.3f} < {threshold})"
+        return ThresholdHelper.match_reason(is_match, score, threshold)
 
     def serialize_object(self, obj: Any) -> Any:
         """Serialize an object, handling StructuredModel serialization.
@@ -135,6 +126,7 @@ class ComparisonHelperBase(ABC):
         match_threshold: float,
         verdicts: Optional[List[bool]] = None,
         pair_results: Optional[Dict[tuple, ReportingContext]] = None,
+        pair_thresholds: Optional[List[Optional[float]]] = None,
     ) -> List[Dict[str, Any]]:
         """Process matched pairs and create entries.
         
@@ -146,6 +138,9 @@ class ComparisonHelperBase(ABC):
             match_threshold: Threshold for determining matches
             verdicts: Optional decisions from scoring, including its tolerance
             pair_results: Optional already-scored child results for structured lists
+            pair_thresholds: Optional threshold of each pair, in place of
+                ``match_threshold``. None marks a pair that was refused rather
+                than compared.
             
         Returns:
             List of entries for matched pairs
@@ -159,19 +154,29 @@ class ComparisonHelperBase(ABC):
                 gt_item = gt_list[gt_idx]
                 pred_item = pred_list[pred_idx]
                 
-                # Determine if this is a match
-                is_match = (
-                    bool(verdicts[pair_index])
-                    if verdicts is not None
-                    else bool(
-                        ThresholdHelper.is_above_threshold(
-                            similarity_score, match_threshold
+                threshold = (
+                    match_threshold
+                    if pair_thresholds is None
+                    else pair_thresholds[pair_index]
+                )
+                if threshold is None:
+                    is_match, reason = False, "not comparable"
+                else:
+                    # Determine if this is a match
+                    is_match = (
+                        bool(verdicts[pair_index])
+                        if verdicts is not None
+                        else bool(
+                            ThresholdHelper.is_above_threshold(
+                                similarity_score, threshold
+                            )
                         )
                     )
-                )
-                
-                # Create reason
-                reason = self.generate_comparison_reason(is_match, similarity_score, match_threshold)
+
+                    # Create reason
+                    reason = self.generate_comparison_reason(
+                        is_match, similarity_score, threshold
+                    )
                 
                 # Extract entries from structured model objects
                 pair_result = (
@@ -197,6 +202,49 @@ class ComparisonHelperBase(ABC):
                 
         return entries
 
+    def _unmatched_entries(
+        self,
+        field_name: str,
+        items: List[Any],
+        side: str,
+        matched: set,
+    ) -> List[Dict[str, Any]]:
+        """Entries for the items of one side that no assignment matched.
+
+        Args:
+            field_name: Name of the list field
+            items: The ground truth list (side "gt") or prediction list (side "pred")
+            side: "gt" for False Negatives, "pred" for False Alarms
+            matched: Indices of ``items`` that an assignment already used
+
+        Returns:
+            List of entries, one set per present, unmatched item
+        """
+        is_gt = side == "gt"
+        reason = (
+            "false negative (unmatched ground truth)"
+            if is_gt
+            else "false alarm (unmatched prediction)"
+        )
+        entries = []
+        for idx, item in enumerate(items):
+            # A None element is absent, so it is never an FN or FA (#386).
+            if idx in matched or NullHelper.is_absent_element(item):
+                continue
+            entries.extend(
+                self._extract_entries_from_objects(
+                    field_name=field_name,
+                    gt_object=item if is_gt else None,
+                    pred_object=None if is_gt else item,
+                    gt_index=idx if is_gt else None,
+                    pred_index=None if is_gt else idx,
+                    is_match=False,
+                    similarity_score=0.0,
+                    reason=reason,
+                )
+            )
+        return entries
+
     def process_unmatched_gt_items(
         self, 
         field_name: str, 
@@ -213,27 +261,8 @@ class ComparisonHelperBase(ABC):
         Returns:
             List of entries for unmatched GT items
         """
-        entries = []
         matched_gt_indices = set(idx for idx, _ in assignments)
-        
-        for gt_idx, gt_item in enumerate(gt_list):
-            # A None element is absent, so it is never an FN (#386).
-            if gt_idx not in matched_gt_indices and not NullHelper.is_absent_element(
-                gt_item
-            ):
-                extracted_entries = self._extract_entries_from_objects(
-                    field_name=field_name,
-                    gt_object=gt_item,
-                    pred_object=None,
-                    gt_index=gt_idx,
-                    pred_index=None,
-                    is_match=False,
-                    similarity_score=0.0, 
-                    reason="false negative (unmatched ground truth)",
-                )
-                entries.extend(extracted_entries)
-                
-        return entries
+        return self._unmatched_entries(field_name, gt_list, "gt", matched_gt_indices)
 
     def process_unmatched_pred_items(
         self, 
@@ -251,27 +280,10 @@ class ComparisonHelperBase(ABC):
         Returns:
             List of entries for unmatched prediction items
         """
-        entries = []
         matched_pred_indices = set(idx for _, idx in assignments)
-        
-        for pred_idx, pred_item in enumerate(pred_list):
-            # A None element is absent, so it is never an FA (#386).
-            if pred_idx not in matched_pred_indices and not (
-                NullHelper.is_absent_element(pred_item)
-            ):
-                extracted_entries = self._extract_entries_from_objects(
-                    field_name=field_name,
-                    gt_object=None,
-                    pred_object=pred_item,
-                    gt_index=None,
-                    pred_index=pred_idx,
-                    is_match=False,  
-                    similarity_score=0.0,   
-                    reason="false alarm (unmatched prediction)",
-                )
-                entries.extend(extracted_entries)
-                
-        return entries
+        return self._unmatched_entries(
+            field_name, pred_list, "pred", matched_pred_indices
+        )
 
     def process_null_cases(
         self, 
@@ -289,52 +301,19 @@ class ComparisonHelperBase(ABC):
         Returns:
             List of entries for null cases
         """
-        entries = []
-
         # A list of only None elements is empty (#386). Enumerating the
         # original lists keeps each present element's original index.
         gt_present = NullHelper.present(gt_list)
         pred_present = NullHelper.present(pred_list)
 
-        # Check if both lists are empty
-        if not gt_present and not pred_present:
-            return entries
-
-        # Handle gt null case (FA items when GT is empty)
+        # The null case is the unmatched case with no assignments.
         if not gt_present and pred_present:
-            for pred_idx, pred_item in enumerate(pred_list):
-                if NullHelper.is_absent_element(pred_item):
-                    continue
-                extracted_entries = self._extract_entries_from_objects(
-                    field_name=field_name,
-                    gt_object=None,
-                    pred_object=pred_item,
-                    gt_index=None,
-                    pred_index=pred_idx,
-                    is_match=False,  
-                    similarity_score=0.0,    
-                    reason="false alarm (unmatched prediction)",
-                )
-                entries.extend(extracted_entries)
-
-        # Handle pred null case (FN items when prediction is empty)
-        elif gt_present and not pred_present:
-            for gt_idx, gt_item in enumerate(gt_list):
-                if NullHelper.is_absent_element(gt_item):
-                    continue
-                extracted_entries = self._extract_entries_from_objects(
-                    field_name=field_name,
-                    gt_object=gt_item,
-                    pred_object=None,
-                    gt_index=gt_idx,
-                    pred_index=None,
-                    is_match=False,  
-                    similarity_score=0.0, 
-                    reason="false negative (unmatched ground truth)",
-                )
-                entries.extend(extracted_entries)
-
-        return entries
+            # GT is empty: every present prediction item is a False Alarm.
+            return self._unmatched_entries(field_name, pred_list, "pred", set())
+        if gt_present and not pred_present:
+            # Prediction is empty: every present GT item is a False Negative.
+            return self._unmatched_entries(field_name, gt_list, "gt", set())
+        return []
 
     @abstractmethod
     def _extract_entries_from_objects(
@@ -415,6 +394,7 @@ class ComparisonHelperBase(ABC):
             assignments = [(i, j) for i, j, _ in matched_pairs_with_scores]
             match_threshold = matching["threshold"]
             verdicts = matching["verdicts"]
+            pair_thresholds = matching.get("pair_thresholds")
         else:
             # Direct helper callers still compute their own assignments.
             if isinstance(NullHelper.first_present(gt_list), StructuredModel):
@@ -424,17 +404,31 @@ class ComparisonHelperBase(ABC):
                         "threshold; field comparator/threshold overrides are not supported"
                     )
                 match_threshold = None
-            assignments, matched_pairs_with_scores = self.get_optimal_assignments(
-                gt_list, pred_list, **self._supported_options(
-                    self.get_optimal_assignments, comparator=comparator,
-                )
-            )
+            # Resolve the fallback before matching. A direct collector that
+            # passes only a comparator otherwise hands the matcher None, so a
+            # tie is still broken by position and the pairs are classified
+            # against the default afterwards.
             if match_threshold is None:
                 match_threshold = self.get_match_threshold(
                     NullHelper.present(gt_list) or NullHelper.present(pred_list)
                 )
+            assignments, matched_pairs_with_scores = self.get_optimal_assignments(
+                gt_list, pred_list, **self._supported_options(
+                    self.get_optimal_assignments, comparator=comparator,
+                    match_threshold=match_threshold,
+                )
+            )
             verdicts = None
-            if comparator is not None:
+            pair_thresholds = None
+            if comparator is None:
+                mixed = mixes_model_kinds(gt_list, pred_list)
+                pair_thresholds = [
+                    None
+                    if is_refused_pair(gt_list[i], pred_list[j], mixed=mixed)
+                    else getattr(type(gt_list[i]), "match_threshold", match_threshold)
+                    for i, j in assignments
+                ]
+            else:
                 # A direct collector or legacy override has no side context.
                 # Reuse the primitive scorer's classification (and tolerance).
                 decisions = {}
@@ -448,6 +442,7 @@ class ComparisonHelperBase(ABC):
             field_name, gt_list, pred_list, matched_pairs_with_scores,
             match_threshold, **self._supported_options(
                 self.process_matched_pairs, verdicts=verdicts,
+                pair_thresholds=pair_thresholds,
                 pair_results=(
                     matching.get("pair_results") if matching is not None else None
                 ),

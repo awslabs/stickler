@@ -8,7 +8,11 @@ from typing import Any, Dict, Optional
 
 from pydantic import BaseModel
 
-from .comparison_helper import scalar_pair_reaches_comparator
+from .comparison_helper import (
+    is_model_list_pair,
+    list_pair_is_one_value,
+    scalar_pair_comparator,
+)
 from .configuration_helper import ConfigurationHelper
 from .null_helper import NullHelper
 from .reporting_context import ReportingContext
@@ -77,6 +81,22 @@ class ComparisonDispatcher:
             )
         return self._structured_list_comparator
 
+    def moving_fields(self) -> tuple[list[str], list[str]]:
+        """Fields whose score the 1.3.0 rule for absent fields would move.
+
+        First those that move this object's ``compare_with()`` score, then those
+        that move its ``compare()`` score. See ``score_change_notice``.
+        """
+        moving: list[str] = []
+        raw_moving: list[str] = []
+        if self._field_comparator is not None:
+            moving += self._field_comparator.moving_fields
+            raw_moving += self._field_comparator.raw_moving_fields
+        if self._structured_list_comparator is not None:
+            moving += self._structured_list_comparator.moving_fields
+            raw_moving += self._structured_list_comparator.raw_moving_fields
+        return moving, raw_moving
+
     def dispatch_field_comparison(
         self, field_name: str, gt_val: Any, pred_val: Any
     ) -> Dict[str, Any]:
@@ -137,6 +157,20 @@ class ComparisonDispatcher:
             pred_val, field_name
         )
 
+        # A list the comparator reads as one value, such as a box, is one
+        # decision: one TP or FD, and one FN or FA against an absent side,
+        # as a tuple-typed box already is (#635).
+        if list_pair_is_one_value(
+            self.model.__class__, field_name, info.comparator, gt_val, pred_val
+        ):
+            if NullHelper.is_effectively_null_for_lists(gt_val):
+                return ResultHelper.create_false_alarm_result(weight)
+            if NullHelper.is_effectively_null_for_lists(pred_val):
+                return ResultHelper.create_false_negative_result(weight)
+            return self.field_comparator.compare_primitive_with_scores(
+                gt_val, pred_val, field_name
+            )
+
         # ============================================================================
         # STEP 3: Handle list field null cases (early exit)
         # ============================================================================
@@ -191,25 +225,28 @@ class ComparisonDispatcher:
         # of the ground truth and prediction values. This is the core dispatch logic.
 
         # CASE 1: A pair of non-structured values, for the field's comparator.
-        # `scalar_pair_reaches_comparator` is the rule, shared with
+        # `scalar_pair_comparator` is the rule, shared with
         # compare_field_raw so compare() and compare_with() agree: a declared
         # comparator is always called, and an inferred one sees str/int/float,
-        # numbers incl. Decimal, and related date/time/UUID/Enum values. Before
-        # #383 only str/int/float got here; everything else fell through to
-        # CASE 6 and scored 0.0 without the comparator being called.
-        if scalar_pair_reaches_comparator(
-            gt_val, pred_val, comparator_explicit=info.comparator_explicit
-        ):
+        # numbers incl. Decimal, and related date/time/UUID/Enum values, or
+        # gives way to ExactComparator for two tuples or two sets (#391).
+        # Before #383 only str/int/float got here; everything else fell
+        # through to CASE 6 and scored 0.0 without the comparator being called.
+        pair_comparator = scalar_pair_comparator(
+            info.comparator,
+            gt_val,
+            pred_val,
+            comparator_explicit=info.comparator_explicit,
+        )
+        if pair_comparator is not None:
             return self.field_comparator.compare_primitive_with_scores(
-                gt_val, pred_val, field_name
+                gt_val, pred_val, field_name, comparator=pair_comparator
             )
 
         # CASE 2: Both are lists (non-empty, null/empty cases already handled in STEP 3)
         # Determine if this is a structured list or primitive list by inspecting elements
         elif isinstance(gt_val, list) and isinstance(pred_val, list):
-            # Check if this is a List[StructuredModel] by inspecting the first
-            # element that is not None (#386).
-            if isinstance(NullHelper.first_present(gt_val, pred_val), StructuredModel):
+            if is_model_list_pair(gt_val, pred_val):
                 # Delegate to StructuredListComparator for List[StructuredModel]
                 return self.structured_list_comparator.compare_struct_list_with_scores(
                     gt_val, pred_val, field_name
@@ -222,16 +259,15 @@ class ComparisonDispatcher:
                     )
                 )
 
-        # CASE 3: Nested StructuredModel fields
+        # CASE 3: Two nested StructuredModels of one class
         # Delegate to FieldComparator for nested object comparison
-        elif isinstance(gt_val, StructuredModel) and isinstance(
-            pred_val, StructuredModel
-        ):
+        elif isinstance(gt_val, StructuredModel) and type(gt_val) is type(pred_val):
             return self.field_comparator.compare_structured_field(
                 gt_val, pred_val, field_name, threshold
             )
 
-        # CASE 4/5: Dicts and plain BaseModels are scored as whole objects.
+        # CASE 4/5: Dicts and plain BaseModels are scored as whole objects. Two
+        # StructuredModels of different classes also land here, and are refused.
         # The shared gate checks shape and comparator support (#297, #319).
         # Pass values unchanged: the comparator decides coercion (#135).
         # Reuse the resolved comparator without another configuration lookup.
@@ -257,6 +293,9 @@ class ComparisonDispatcher:
         """One false discovery, scoring 0.0: the pair cannot be compared.
 
         Object-pair refusals and mismatched types share this result shape.
+        ``not_comparable`` marks it, so a reader of the field result does not
+        take the 0.0 for a compared score, which a threshold of 0.0 would
+        accept as a match (#509).
         """
         return {
             "overall": {"tp": 0, "fa": 0, "fd": 1, "fp": 1, "tn": 0, "fn": 0},
@@ -265,6 +304,7 @@ class ComparisonDispatcher:
             "similarity_score": 0.0,
             "threshold_applied_score": 0.0,
             "weight": weight,
+            "not_comparable": True,
         }
 
     def handle_list_field_dispatch(
@@ -303,22 +343,21 @@ class ComparisonDispatcher:
             case (True, False):
                 # CASE 2: GT=None/empty, Pred=populated list → False Alarm
                 # The prediction has data that shouldn't be there
-                # Use ResultHelper for list-specific handling with counts
                 # Only present elements count: a None element is absent (#386).
-                pred_list = (
-                    NullHelper.present(pred_val) if isinstance(pred_val, list) else []
+                # A value that is not a list counts once.
+                count = (
+                    len(NullHelper.present(pred_val))
+                    if isinstance(pred_val, list)
+                    else 1
                 )
-                gt_len = 0
-                pred_len = len(pred_list) if pred_list else 1
-                return ResultHelper.create_empty_list_result(gt_len, pred_len, weight)
+                return ResultHelper.create_false_alarm_result(weight, count)
             case (False, True):
                 # CASE 3: GT=populated list, Pred=None/empty → False Negative
                 # The prediction is missing data that should be there
-                # Use ResultHelper for list-specific handling with counts
-                gt_list = NullHelper.present(gt_val) if isinstance(gt_val, list) else []
-                gt_len = len(gt_list) if gt_list else 1
-                pred_len = 0
-                return ResultHelper.create_empty_list_result(gt_len, pred_len, weight)
+                count = (
+                    len(NullHelper.present(gt_val)) if isinstance(gt_val, list) else 1
+                )
+                return ResultHelper.create_false_negative_result(weight, count)
             case _:
                 # CASE 4: Both non-null and non-empty
                 # Return None to signal that we should continue to type-based dispatch

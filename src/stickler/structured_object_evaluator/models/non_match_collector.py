@@ -6,9 +6,11 @@ and documentation of non-matching fields during structured object comparison.
 
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+from .comparison_helper import list_pair_is_one_value
 from .non_match_field import NonMatchType
 from .non_matches_helper import NonMatchesHelper
 from .reporting_context import ReportingContext
+from .threshold_helper import ThresholdHelper
 
 if TYPE_CHECKING:
     from .structured_model import StructuredModel
@@ -61,33 +63,31 @@ class NonMatchCollector:
             
             # Import here to avoid circular dependency
             from .structured_model import StructuredModel
-            # Handle null list cases
+            # A list read as one value, such as a box, is one row from the
+            # value branch below, also against an absent side (#635).
+            scored_as_one_value = list_pair_is_one_value(
+                self.model.__class__,
+                field_name,
+                self.model._get_comparison_info(field_name).comparator,
+                gt_val,
+                pred_val,
+            )
+            # One side is an empty or missing list: the helper writes FA entries
+            # for the prediction's items or FN entries for the ground truth's.
             if (
-                (gt_val is None or (isinstance(gt_val, list) and len(gt_val) == 0))
-                and isinstance(pred_val, list)
-                and len(pred_val) > 0
+                not scored_as_one_value
+                and all(v is None or isinstance(v, list) for v in (gt_val, pred_val))
+                and bool(gt_val) != bool(pred_val)
             ):
-                # GT empty, pred has items → use helper for FA entries
-                null_non_matches = self.helper.process_null_cases(
-                    field_name, gt_val, pred_val
+                all_non_matches.extend(
+                    self.helper.process_null_cases(field_name, gt_val, pred_val)
                 )
-                all_non_matches.extend(null_non_matches)
 
             elif (
-                isinstance(gt_val, list)
-                and len(gt_val) > 0
-                and (
-                    pred_val is None
-                    or (isinstance(pred_val, list) and len(pred_val) == 0)
-                )
+                not scored_as_one_value
+                and isinstance(gt_val, list)
+                and isinstance(pred_val, list)
             ):
-                # GT has items, pred empty → use helper for FN entries
-                null_non_matches = self.helper.process_null_cases(
-                    field_name, gt_val, pred_val
-                )
-                all_non_matches.extend(null_non_matches)
-
-            elif isinstance(gt_val, list) and isinstance(pred_val, list):
                 matching_kwargs = self.helper.resolve_list_matching(
                     self.model, field_name, gt_val,
                     report_context.lists.get(field_name) if report_context else None,
@@ -114,6 +114,7 @@ class NonMatchCollector:
                     isinstance(gt_val, StructuredModel)
                     and isinstance(pred_val, StructuredModel)
                     and "fields" in field_result
+                    and not field_result.get("not_comparable")
                 ):
                     # Recursively collect non-matches from nested objects
                     nested_collector = NonMatchCollector(gt_val)
@@ -157,10 +158,12 @@ class NonMatchCollector:
                         "similarity_score": similarity,
                         "details": {"reason": "below threshold"},
                     }
-                    if similarity is not None:
+                    if field_result.get("not_comparable", False):
+                        entry["details"]["reason"] = "not comparable"
+                    elif similarity is not None:
                         info = self.model._get_comparison_info(field_name)
-                        entry["details"]["reason"] = (
-                            f"below threshold ({similarity:.3f} < {info.threshold})"
+                        entry["details"]["reason"] = ThresholdHelper.match_reason(
+                            False, similarity, info.threshold
                         )
                     all_non_matches.append(entry)
 
