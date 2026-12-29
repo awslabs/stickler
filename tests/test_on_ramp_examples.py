@@ -15,6 +15,7 @@ PAGES = [
     ("index.md", 0),
     ("Getting-Started/README.md", 0),
     ("Getting-Started/ultra-quick-start.md", 1),
+    ("Guides/Evaluation/understanding-results.md", 0),
 ]
 
 
