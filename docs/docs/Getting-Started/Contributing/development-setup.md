@@ -72,6 +72,8 @@ uv run pytest tests/ -v --tb=short
 pytest tests/ -v --tb=short
 
 # Check a quick example
+uv run python examples/scripts/quick_start.py
+# or, if using pip + venv:
 python examples/scripts/quick_start.py
 ```
 
@@ -138,7 +140,7 @@ stickler/
 
 ### Running Tests
 
-> **Tip:** If you set up with pip + venv (Option B), drop the `uv run` prefix and run tools directly (e.g., `pytest tests/`).
+> **Tip:** Commands below use `uv run` for the uv setup (Option A). If you set up with pip + venv (Option B), drop the `uv run` prefix and run tools directly (e.g., `pytest tests/`).
 
 ```bash
 # Run all tests
@@ -215,10 +217,12 @@ make clean
 
 ```bash
 # Quick start example
-python examples/scripts/quick_start.py
+uv run python examples/scripts/quick_start.py
 
 # JSON schema example
-python examples/scripts/json_schema_demo.py
+uv run python examples/scripts/json_schema_demo.py
+
+# With pip + venv, run the scripts directly with python instead.
 ```
 
 ## Troubleshooting
