@@ -134,6 +134,10 @@ class StructuredListComparator:
                 (gt_indices[i], pred_indices[j]): child
                 for (i, j), child in matching["pair_results"].items()
             }
+            matching["vetoed_pairs"] = {
+                (gt_indices[i], pred_indices[j]): name
+                for (i, j), name in vetoed_pairs.items()
+            }
             self.report_context.lists[field_name] = matching
 
         # Get field-level details for nested structure (but DON'T aggregate to list level)

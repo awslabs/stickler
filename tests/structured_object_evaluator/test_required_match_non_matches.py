@@ -1,6 +1,6 @@
 """Tests naming failing required_match fields in non_matches and HTML reports (#883)."""
 
-from typing import List, Union
+from typing import List, Optional, Union
 
 from stickler import (
     BaseComparator,
@@ -114,6 +114,25 @@ def test_later_required_comparator_is_not_called_after_first_veto():
     }
     assert by_key[("items[1]", "false_negative")]["required_match_failed"] == ["kind"]
     assert by_key[("items[1]", "false_alarm")]["required_match_failed"] == ["kind"]
+
+
+def test_leading_none_remaps_vetoed_pair_indices():
+    class SceneOpt(StructuredModel):
+        items: List[Optional[_MultiReq]] = ComparableField()
+
+    gt = SceneOpt(
+        items=[None, _MultiReq(cls="a", lane="1"), _MultiReq(cls="b", lane="1")]
+    )
+    pred = SceneOpt(
+        items=[_MultiReq(cls="a", lane="2"), _MultiReq(cls="a", lane="2")]
+    )
+
+    res = gt.compare_with(pred, document_non_matches=True)
+    by_key = {
+        (nm["field_path"], nm["non_match_type"].value): nm for nm in res["non_matches"]
+    }
+    assert by_key[("items[1]", "false_negative")]["required_match_failed"] == ["lane"]
+    assert by_key[("items[2]", "false_negative")]["required_match_failed"] == ["cls"]
 
 
 def test_surplus_duplicate_does_not_report_required_match_failed():
