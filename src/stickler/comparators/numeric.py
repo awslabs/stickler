@@ -69,6 +69,12 @@ _TAMPER_PROOF_DASH = "\uff0d"
 _FALL_MARKS = "\u25bc\u25bd"
 _OPEN_PARENS = "(\u207d\u208d\ufe59\uff08"
 _CLOSE_PARENS = ")\u207e\u208e\ufe5a\uff09"
+# A value with exactly one pair of parentheses: the text before, in and after it.
+_NOT_PARENS = "[^" + re.escape(_OPEN_PARENS + _CLOSE_PARENS) + "]*"
+_ONE_PAIR_OF_PARENS = re.compile(
+    f"({_NOT_PARENS})([{re.escape(_OPEN_PARENS)}]{_NOT_PARENS}"
+    f"[{re.escape(_CLOSE_PARENS)}])({_NOT_PARENS})"
+)
 # Numerals that are not decimal digits, such as "½", "²", "Ⅻ" and "万". One that
 # touches a number makes the number part of a larger numeral. Categories No and
 # Nl are stable; the CJK numeral ideographs are category Lo and are listed, as
@@ -114,6 +120,19 @@ _CURRENCY_SYMBOLS = frozenset(
         "د.م. ر.إ. ر.س. ر.ع. ر.ق. ر.ي. ریال فرانک\u202fCFA ل.س. ل.ل. ރ. नेरू රු. "
         "සිෆ්එ ብር"
     ).split(" ")
+)
+# Any of those symbols at the start of a word, with the dots of an abbreviation:
+# "Rs.", "KR.", "S/.", "Bs.S". Those dots are not decimal points.
+_CURRENCY_ABBREVIATION = re.compile(
+    r"(?<![^\W\d_])(?:"
+    + "|".join(
+        re.escape(stem)
+        for stem in sorted(
+            {symbol.rstrip(".") for symbol in _CURRENCY_SYMBOLS}, key=len, reverse=True
+        )
+    )
+    + r")\.?",
+    re.IGNORECASE,
 )
 # No-break spaces join the parts of one currency symbol, as in "F\u202fCFA".
 _NO_BREAK_SPACES = "\u00a0\u2007\u202f"
@@ -245,9 +264,25 @@ def _is_currency_word(text: str) -> bool:
     if text in _CURRENCY_CODES:
         return True
     if text.isascii():
-        return text in _CURRENCY_SYMBOLS and not text.isalpha()
-    return text in _CURRENCY_SYMBOLS or (
-        len(text) > 1 and text + "." in _CURRENCY_SYMBOLS
+        return not text.isalpha() and bool(
+            text in _CURRENCY_SYMBOLS or _CURRENCY_ABBREVIATION.fullmatch(text)
+        )
+    return (
+        text in _CURRENCY_SYMBOLS
+        or (len(text) > 1 and text + "." in _CURRENCY_SYMBOLS)
+        or (text.endswith(".") and bool(_CURRENCY_ABBREVIATION.fullmatch(text)))
+    )
+
+
+def _drop_currency_dots(text: str) -> str:
+    """Drop a currency symbol and its dot before all the ASCII digits or after them.
+    Between digits its dot may be the decimal point, as in "5 kr. 50"."""
+    digits = [index for index, char in enumerate(text) if _is_ascii_digit(char)]
+    if not digits or "." not in text:
+        return text
+    return _CURRENCY_ABBREVIATION.sub(
+        lambda symbol: symbol[0] if digits[0] < symbol.start() < digits[-1] else "",
+        text,
     )
 
 
@@ -475,6 +510,32 @@ def _ascii_reading_is_negative(text: str) -> bool:
     return _sign(before) == -1
 
 
+def _is_negative_beside_currency(text: str) -> bool:
+    """For a value read by the ASCII path, whether it is an accounting negative
+    with its currency outside the parentheses: "$(1,250.00)", "(1,250.00) USD".
+
+    The parentheses hold one number as ``_wrapped_in_parentheses`` reads it, and
+    nothing but a currency stands on either side of them. A label ("Total (12)")
+    or a note ("1,250.00 (USD)") keeps the old reading. A typed space may join a
+    currency code to the parentheses, as it may in "−AED 1250". A symbol of ASCII
+    letters only, such as "RM" or "kr", is not taken for a currency here."""
+    match = _ONE_PAIR_OF_PARENS.fullmatch(text)
+    if not match:
+        return False
+    before, wrapped, after = match.groups()
+    words = [word for word in (before.strip(), after.strip()) if word]
+    number = _NUMBER.search(wrapped)
+    if not words or not number:
+        return False
+    start, end = number.span()
+    # A leading decimal point belongs to the number: "$(.75)" is -0.75.
+    if wrapped[start - 1] == ".":
+        start -= 1
+    return all(_is_currency_beside_number(word, "") for word in words) and bool(
+        _wrapped_in_parentheses(wrapped, start, end)
+    )
+
+
 class NumericComparator(BaseComparator):
     """Comparator for numeric values with configurable tolerance.
 
@@ -502,6 +563,11 @@ class NumericComparator(BaseComparator):
       (``"−1250"``), as do fullwidth accounting parentheses;
     - spaces and format characters around accounting parentheses are ignored,
       and a negative inside them is not negated twice (``"(-1250)"``).
+
+    Accounting parentheses mark a negative with the currency inside or outside
+    them: ``"($1,250.00)"``, ``"$(1,250.00)"`` and ``"(1,250.00) USD"`` read
+    -1250.00. Parentheses beside any other word are a note: ``"Total (12)"``
+    reads 12.
 
     A ``float``, ``int`` or ``Decimal`` field rejects ``"١٬٢٥٠٫٥٠"`` before the
     comparator runs; declare the field ``str``.
@@ -632,6 +698,7 @@ class NumericComparator(BaseComparator):
                 if not any(map(_is_ascii_digit, value)):
                     return _read_other_script_number(value)
             marked_negative = _ascii_reading_is_negative(value)
+        marked_negative = marked_negative or _is_negative_beside_currency(value)
 
         # Check for accounting notation: (123) means -123
         value = value.strip()
@@ -641,7 +708,7 @@ class NumericComparator(BaseComparator):
             is_negative = True
 
         # Remove common currency symbols and other non-numeric characters
-        value = re.sub(r"[^0-9.-]", "", value)
+        value = re.sub(r"[^0-9.-]", "", _drop_currency_dots(value))
         # A sign is applied once: "(-1250)" and "−-1250" are negative, not
         # negated twice.
         if value.startswith("-"):

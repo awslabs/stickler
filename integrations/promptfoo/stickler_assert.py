@@ -45,42 +45,41 @@ def _schema(node):
     return result
 
 
-def _resolve(schema, root):
-    """Follow local pointers and unambiguous wrappers to a value schema."""
-    seen = set()
-    while isinstance(schema, dict) and "properties" not in schema:
-        ref = schema.get("$ref", "")
-        if ref.startswith("#/"):
-            if ref in seen:
-                raise ValueError(f"Circular schema reference: {ref}")
-            seen.add(ref)
-            schema = root
-            for token in ref[2:].split("/"):
-                part = token.replace("~1", "/").replace("~0", "~")
-                schema = schema[int(part)] if isinstance(schema, list) else schema[part]
-            continue
-        choices = [
-            branch
-            for group in COMBINERS
-            for branch in schema.get(group, [])
-            if isinstance(branch, dict) and branch.get("type") != "null"
-        ]
-        if len(choices) != 1:
-            break
-        schema = choices[0]
-    return schema if isinstance(schema, dict) else {}
+def _branches(schema, root, seen=()):
+    """Follow local pointers and combiners to every possible value schema."""
+    if not isinstance(schema, dict):
+        return []
+    ref = schema.get("$ref", "")
+    if "properties" not in schema and ref.startswith("#/"):
+        if ref in seen:
+            raise ValueError(f"Circular schema reference: {ref}")
+        target = root
+        for token in ref[2:].split("/"):
+            part = token.replace("~1", "/").replace("~0", "~")
+            target = target[int(part)] if isinstance(target, list) else target[part]
+        return _branches(target, root, (*seen, ref))
+    nested = [
+        found
+        for group in COMBINERS
+        for branch in schema.get(group, [])
+        for found in _branches(branch, root, seen)
+    ]
+    return [schema, *nested]
 
 
 def _values(value, schema, root=None):
     if root is None:
         root = schema
-    schema = _resolve(schema, root)
-
-    if isinstance(value, list) and isinstance(schema.get("items"), dict):
-        return [_values(item, schema["items"], root) for item in value]
-    if isinstance(value, dict) and "properties" in schema:
-        fields = schema["properties"]
-        return {_key(k): _values(v, fields.get(k, {}), root) for k, v in value.items()}
+    branches = _branches(schema, root)
+    if isinstance(value, list):
+        items = [b["items"] for b in branches if isinstance(b.get("items"), dict)]
+        return [_values(item, {"anyOf": items}, root) for item in value]
+    fields = [b["properties"] for b in branches if "properties" in b]
+    if isinstance(value, dict) and fields:
+        return {
+            _key(k): _values(v, {"anyOf": [f[k] for f in fields if k in f]}, root)
+            for k, v in value.items()
+        }
     return value
 
 

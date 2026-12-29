@@ -600,7 +600,7 @@ def _dataframe_report(tmp_path, doc_ids):
         results, str(out), individual_results_jsonl_path=str(jsonl)
     )
     assert report.success, report.errors
-    return reporter, jsonl, out.read_text()
+    return reporter, jsonl, out.read_text(encoding="utf-8")
 
 
 def test_an_integer_doc_id_is_embedded_as_the_string_the_page_selects(tmp_path):

@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, PrivateAttr, model_validator
 
 from stickler.results import (
     Counts,
@@ -33,6 +33,10 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
     schema_version: Literal[1] = 1
     """Version of this shape. Changes only when a field is removed or changes
     meaning."""
+    stickler_version: Optional[str] = None
+    """The stickler release that scored every document. ``None`` when that is not known:
+    documents scored by different releases, any added from a saved ``compare_with()``
+    result, or a result saved without a release. Loading keeps the saved value."""
     document_count: Optional[int] = None
     """Documents counted. Leaves out documents that raised (see ``errors``) and
     repeats an accumulator rejected."""
@@ -63,7 +67,8 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
     """Seconds since the evaluator was created or reset."""
     non_matches: Optional[List[Dict[str, Any]]] = None
     """The failure records of every document, each with its ``doc_id``. ``None`` when
-    ``document_non_matches`` is off."""
+    ``document_non_matches`` is off, or after ``load_state()`` or ``merge_state()``
+    brought in documents, whose rows the state does not carry."""
     confidence_metrics: Optional[Dict[str, Any]] = None
     """``accumulator_metrics["confidence_metrics"]``."""
     decision_metrics: Optional[Dict[str, Any]] = None
@@ -74,6 +79,10 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
     accumulator_errors: Optional[Dict[str, int]] = None
     """How many documents each accumulator failed on. ``None`` when none failed. Those
     documents still count everywhere else."""
+
+    # True when `non_matches` is empty because a comparison result carried no
+    # records, so the reports do not read `[]` as "every field matched" (#425).
+    _non_matches_uncollected: bool = PrivateAttr(False)
 
     @model_validator(mode="after")
     def _type_the_dicts(self) -> "ProcessEvaluation":

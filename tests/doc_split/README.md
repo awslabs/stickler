@@ -7,7 +7,7 @@ Tests for `src/stickler/doc_split/` — document packet splitting metrics.
 Tests `DocSplitClassificationMetrics` (classical metrics) across:
 
 - Perfect match, paper edge cases (Table 3/5, Appendix A of arXiv:2602.15958)
-- Input format variations (flat, nested, mixed, auto-generated IDs)
+- Input format variations (flat, nested, mixed, auto-generated IDs, page indices in a NumPy array or pandas Series)
 - Edge cases (empty inputs, single-page, non-sequential indices)
 - Markdown report generation
 - Realistic lending packet scenarios

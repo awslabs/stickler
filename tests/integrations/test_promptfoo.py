@@ -310,6 +310,43 @@ def test_wrapped_customer_values(form, required, key):
     assert get_assert(expected, context)["namedScores"] == {"customer": 1}
 
 
+@pytest.mark.parametrize("key", ["_id", "a.b", "id"])
+@pytest.mark.parametrize("required", [False, True])
+@pytest.mark.parametrize("as_list", [False, True], ids=["value", "list"])
+@pytest.mark.parametrize("form", ["anyOf", "oneOf", "object-or-string", "allOf"])
+def test_wrong_value_fails_when_a_combiner_has_several_branches(
+    form, as_list, required, key
+):
+    def model(*names):
+        node = {"type": "object", "properties": {n: {"type": "string"} for n in names}}
+        return {**node, "required": list(names)} if required else node
+
+    person, company = {"$ref": "#/$defs/Person"}, {"$ref": "#/$defs/Company"}
+    field = {
+        "anyOf": {"anyOf": [person, company]},
+        "oneOf": {"oneOf": [person, company]},
+        "object-or-string": {"anyOf": [person, {"type": "string"}]},
+        "allOf": {"allOf": [person, {"description": "Who placed the order"}]},
+    }[form]
+    if as_list:
+        field = {"type": "array", "items": field}
+    schema = {
+        "type": "object",
+        "$defs": {"Person": model(key, "name"), "Company": model(key, "vat")},
+        "properties": {"customer": field},
+    }
+
+    def data(value):
+        customer = {key: value, "name": "Acme"}
+        return {"customer": [customer] if as_list else customer}
+
+    expected = data("C-1001")
+    context = {"config": {"schema": schema}, "vars": {"expected": expected}}
+    wrong = get_assert(data("WRONG"), context)["namedScores"]["customer"]
+    assert get_assert(expected, context)["namedScores"] == {"customer": 1}
+    assert wrong < 1, wrong
+
+
 def test_promptfoo_optional_customer_id(tmp_path):
     schema = {
         "type": "object",

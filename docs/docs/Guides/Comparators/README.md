@@ -202,7 +202,7 @@ class Contact(StructuredModel):
 
 ### NumericComparator
 
-Extracts numeric values from strings or numbers and compares them with configurable tolerance. Handles currency symbols, commas, and accounting notation (e.g., `(123)` for negative values). A value that is exactly a number in scientific notation, such as `"1.5E+3"` or a `Decimal` that `str()` writes that way, reads as that number when its exponent has at most five digits. Returns 1.0 if the difference is at most the tolerance, 0.0 otherwise.
+Extracts numeric values from strings or numbers and compares them with configurable tolerance. Handles currency symbols, commas, and accounting notation (e.g., `(123)`, `$(123)` or `(123) USD` for negative values). The dot of a currency abbreviation is not a decimal point: `"Rs. 1,250.00"` reads 1250.00. A value that is exactly a number in scientific notation, such as `"1.5E+3"` or a `Decimal` that `str()` writes that way, reads as that number when its exponent has at most five digits. Returns 1.0 if the difference is at most the tolerance, 0.0 otherwise.
 
 String values may use decimal digits in other scripts: `"١٬٢٥٠٫٥٠"` reads 1250.50, as `"1,250.50"` does. A value whose digits are all outside ASCII reads as no number unless it holds one unambiguous number. A value that also has ASCII digits reads its ASCII number and ignores its other-script digits (`"1,250.00 (١٬٢٥٠٫٠٠)"` reads 1250.00), but a number whose digits switch script, such as `"١٢٥٠.50"`, reads as no number unless it is the same amount written twice. A minus sign such as U+2212 marks a negative when it opens the value or follows a currency symbol (`"−1250"`, `"$−1250"`), as do accounting parentheses that are fullwidth or have spaces around them (`"（1250）"`, `" (1250) "`); `"(-1250)"` reads -1250. A compact form such as `"١٫٣ ألف"` reads the number shown (1.3), as `"1.3K"` does; one with a CJK numeral (`"１２万円"`) reads as no number. A `number` or `integer` field built by `from_json_schema()`, or a `float` or `int` field built by `model_from_json()`, keeps a string it cannot read as written, so `"١٬٢٥٠٫٥٠"` reaches the comparator ([details](../../Advanced/dynamic-models.md#a-string-a-numeric-field-cannot-read)). On a class you write yourself, declare the field `str`: a `float`, `int` or `Decimal` field there rejects `"١٬٢٥٠٫٥٠"` before the comparator runs.
 
@@ -448,7 +448,7 @@ The default model is `distilbert-base-uncased`, loaded globally via the `evaluat
 
 ### LLMComparator
 
-Uses a Large Language Model (via AWS Bedrock and the `strands-agents` library) to perform intelligent semantic comparisons. The LLM receives both values and optional evaluation guidelines, then returns a binary equivalence judgment: 1.0 only when the normalized reply is exactly `true`, otherwise 0.0 (with a `UserWarning` when the reply is neither `true` nor `false`). See [LLM-as-a-Judge](llm-as-a-judge.md#llmcomparator) for the exact rule. This is the most flexible comparator but also the most expensive.
+Uses a Large Language Model (via AWS Bedrock and the `strands-agents` library) to perform intelligent semantic comparisons. The LLM receives both values and optional evaluation guidelines, then returns a binary equivalence judgment as a structured `true`/`false` verdict: 1.0 for `true`, otherwise 0.0. On a model without structured output, it scores 1.0 only when the normalized text reply is exactly `true` (with a `UserWarning` when the reply is neither `true` nor `false`). See [LLM-as-a-Judge](llm-as-a-judge.md#llmcomparator) for the exact rule. This is the most flexible comparator but also the most expensive.
 
 **When to use:** Complex comparisons that require reasoning, domain-specific logic, or understanding of abbreviations and conventions. See [Semantic and LLM Comparators](llm-as-a-judge.md) for a detailed guide.
 
@@ -615,45 +615,7 @@ numbers.
 
 ## Default Comparators by Type
 
-These are the defaults on the **JSON Schema path** — what `from_json_schema` picks for a property
-carrying no `x-aws-stickler-comparator`. Each property is parsed to a strict Python annotation, the
-comparator is chosen from that annotation, and the annotation is then widened back to the JSON value
-type so an invalid extraction scores `0.0` instead of raising. So `format`, `enum` and `const`
-participate in the choice — while field names never do — even though the field on the built class
-ends up a plain `str`. Read the result back with `to_json_schema()`, not from `model_fields`.
-
-| JSON Schema Type | Default Comparator | Default Threshold | Rationale |
-|---|---|---|---|
-| `string` | LevenshteinComparator | 0.5 | Handles typos and minor variations |
-| `number` | NumericComparator | 0.5 | Exact match unless a tolerance is set |
-| `integer` | NumericComparator | 0.5 | Exact match unless a tolerance is set |
-| `boolean` | ExactComparator | 0.5 | Must be exactly true or false (Exact returns only 0.0 or 1.0, so the threshold is immaterial) |
-| `string` + `"format": "date"` or `"date-time"` | DateComparator | 1.0 | Parses as `date`/`datetime`, so the field compares across formats |
-| `string` + `"enum"` or a single-value `const` | ExactComparator | 1.0 | Parses as an `Enum`/`Literal`, so only a listed value is valid |
-| `array` (primitives) | Based on item type | Based on item type | Inherits from element type |
-| `array` (objects) | Hungarian matching | 0.5, pairing elements at 0.7 | Optimal pairing of list elements |
-| `object` | Recursive comparison | 0.7 | Field-by-field nested comparison |
-
-`NumericComparator` defaults to a tolerance of 0, so a plain `{"type": "number"}` scores `100` vs
-`100.01` as 0.0. Set a tolerance to accept small differences; this scores the same pair 1.0:
-
-```json
-{"type": "number", "x-aws-stickler-comparator-config": {"absolute_tolerance": 0.01}}
-```
-
-A `format` the schema library does not map to a distinct type (`"email"`, `"hostname"`, `"duration"`)
-parses as `str`, so the field keeps LevenshteinComparator at 0.5. To check any of this on your own
-schema:
-
-```python
-StructuredModel.from_json_schema(schema).to_json_schema()["properties"]
-```
-
-The two paths do not share these defaults. Inference — `stickler.evaluate`, `eval_for`,
-`from_pydantic` — reads field *names* as well as types and picks different thresholds; see
-[Choosing a Configuration Path](../../Getting-Started/choosing-a-configuration-path.md). And a bare
-`ComparableField()` is a third case again: with no `comparator=`, it is LevenshteinComparator at 0.5
-for a scalar annotation; tuples and sets are below.
+Schema-path default comparators and thresholds live in [Dynamic Model Creation](../../Advanced/dynamic-models.md#default-comparators-and-thresholds). For hand-authored `ComparableField()` defaults on tuples and sets, see below.
 
 ### Tuples and sets
 
@@ -676,14 +638,14 @@ the partial credit its strings would get as separate `str` fields: `("Acme Corp"
 `"comparator": "auto"` in a Stickler config picks the same `ExactComparator`. A field typed `Any` or
 `Sequence[int]` that names no comparator compares two tuples, or two sets, the same way, on a nested
 model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
-scores 0.0. A tuple or set inside a `List[Any]` (or any list field without a declared comparator)
-uses `ExactComparator` as well, and a tuple scores 0.0 against a set or a string element.
+scores 0.0. A tuple or set against a list scores 0.0 from `compare()` and `compare_with()` alike,
+even with a comparator named. Inside a `List[Any]`, a tuple or set uses `ExactComparator` if no
+comparator is declared; a tuple scores 0.0 against a set or a string element.
 
 Nested `BaseModel` fields and dicts default to ANLS\*; nested `StructuredModel` fields are scored field by field. A plain model in a field annotated `Any`, `object`, `List[Any]`, or a union with any member besides the model and `None` (such as `Union[LineItem, str]`), scores `0.0` (`fd=1`) and warns. Annotate the field `LineItem` or `Optional[LineItem]`, or declare `ANLSStarComparator`. See [Classification Logic](../../Advanced/classification-logic.md).
 
-!!! warning "Two `StructuredModel` classes are not covered yet"
-
-    Two `StructuredModel` instances of different classes are still scored field by field (`1.0`, `tp=1`) rather than rejected as `fd=1`. This is a current gap rather than a deliberate exception ([#327](https://github.com/awslabs/stickler/issues/327)); annotate the field with a single model type if you need the guarantee today, unless a subclass can arrive.
+Two models of different classes are a false discovery (`0.0`, `fd=1`) whatever their values, for plain models
+and `StructuredModel`s alike. See [Objects of different classes](../../Advanced/classification-logic.md#objects-of-different-classes).
 
 ---
 

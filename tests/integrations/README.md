@@ -67,3 +67,13 @@ against the real evaluator on every case.
 `test_promptfoo.py` exercises the standalone assertion and runs the guide
 with the echo provider when the `promptfoo` executable is on PATH.
 The `promptfoo` CI job installs Promptfoo 0.123.1 for the CLI checks.
+
+## MLflow contract
+
+| File | Pins | Needs mlflow |
+| --- | --- | --- |
+| `test_mlflow.py` | One numeric `Feedback` per top-level field plus overall/precision/recall/f1, confusion-matrix rollup as JSON metadata, precision/recall/f1 and argument order, both expectations paths (dataset dict and trace assessments keyed by name), invalid predictions scoring 0 instead of dropping out of the means, custom scorer name prefixing feedback names, and end-to-end `mlflow.genai.evaluate` per-field metrics and `result_df` columns | yes, skipped otherwise |
+
+```bash
+pytest tests/integrations/test_mlflow.py   # skips without mlflow installed
+```
