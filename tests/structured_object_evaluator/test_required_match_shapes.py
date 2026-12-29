@@ -15,6 +15,18 @@ class _Det(StructuredModel):
     x: int = ComparableField()
 
 
+class _Other(StructuredModel):
+    y: int = ComparableField()
+
+
+class _SelfRef(StructuredModel):
+    dets: List[_Det] = ComparableField()
+    child: Optional["_SelfRef"] = ComparableField()
+
+
+_SelfRef.model_rebuild()
+
+
 def test_forward_ref_nested_model_built_through_parent_list_raises():
     class A(StructuredModel):
         pos: Optional["Pos"] = ComparableField()
@@ -30,6 +42,49 @@ def test_forward_ref_nested_model_built_through_parent_list_raises():
     assert not A.__pydantic_complete__
     with pytest.raises(ValueError, match="nested Pos"):
         Outer(items=[{"pos": {"cls": "x"}}])
+
+
+def test_forward_ref_union_holding_required_model_does_not_raise():
+    # Mirrors `from __future__ import annotations`, where the whole annotation
+    # stays a single string until model_rebuild().
+    class A(StructuredModel):
+        pos: "Optional[Union[Pos, _Other]]" = ComparableField()
+
+    class Outer(StructuredModel):
+        items: List[A] = ComparableField()
+
+    class Pos(StructuredModel):
+        cls: str = ComparableField(
+            comparator=ExactComparator(), required_match=True
+        )
+
+    assert not A.__pydantic_complete__
+    outer_other = Outer(items=[{"pos": {"y": 1}}])
+    outer_pos = Outer(items=[{"pos": {"cls": "x"}}])
+    assert outer_other.compare_with(outer_other)["overall_score"] == 1.0
+    assert outer_pos.compare_with(outer_pos)["overall_score"] == 1.0
+
+
+def test_forward_ref_base_holding_required_subclass_does_not_raise():
+    class A(StructuredModel):
+        pos: Optional["Base"] = ComparableField()
+
+    class Outer(StructuredModel):
+        items: List[A] = ComparableField()
+
+    class Base(StructuredModel):
+        x: int = ComparableField()
+
+    class Tracked(Base):
+        tid: str = ComparableField(
+            comparator=ExactComparator(), required_match=True
+        )
+
+    assert not A.__pydantic_complete__
+    outer_base = Outer(items=[{"pos": {"x": 1}}])
+    outer_tracked = Outer(items=[{"pos": Tracked(x=1, tid="t")}])
+    assert outer_base.compare_with(outer_base)["overall_score"] == 1.0
+    assert outer_tracked.compare_with(outer_tracked)["overall_score"] == 1.0
 
 
 def test_list_starting_with_non_model_warns_and_skips_veto():
@@ -104,4 +159,15 @@ def test_wrapper_holding_list_of_required_model_warns_in_dict_and_nested_list():
     assert any(
         "_Det" in str(w.message) and "in a nested list" in str(w.message)
         for w in nested_warnings
+    )
+
+    with warnings.catch_warnings(record=True) as recursive_warnings:
+        warnings.simplefilter("always")
+
+        class InRecursiveDict(StructuredModel):
+            d: Dict[str, _SelfRef] = ComparableField()
+
+    assert any(
+        "_Det" in str(w.message) and "as a Dict value" in str(w.message)
+        for w in recursive_warnings
     )

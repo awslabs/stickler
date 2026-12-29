@@ -22,6 +22,7 @@ from typing import (
     Union,
     get_args,
     get_origin,
+    get_type_hints,
 )
 
 import typing_extensions
@@ -1497,17 +1498,32 @@ class StructuredModel(BaseModel):
                 if not isinstance(annotation, (str, ForwardRef)):
                     continue
                 value = getattr(self, field_name, None)
-                if (
+                if not (
                     isinstance(value, StructuredModel)
                     and value.__class__._required_match_fields
                 ):
-                    required = list(value.__class__._required_match_fields)
+                    continue
+                try:
+                    annotation = get_type_hints(
+                        cls,
+                        localns={value.__class__.__name__: value.__class__},
+                        include_extras=True,
+                    )[field_name]
+                except NameError:
+                    continue
+                while True:
+                    inner = unwrap_optional(unwrap_annotated(annotation))[0]
+                    if inner is annotation:
+                        break
+                    annotation = inner
+                if _is_model(annotation) and annotation._required_match_fields:
+                    required = list(annotation._required_match_fields)
                     raise ValueError(
-                        f"Field '{field_name}' is a nested {value.__class__.__name__}, "
+                        f"Field '{field_name}' is a nested {annotation.__name__}, "
                         f"which sets required_match on {required}. A nested object "
                         f"is not paired, so the veto would never apply. Move the "
                         f"required field up to this class, or make the field a "
-                        f"List[{value.__class__.__name__}]."
+                        f"List[{annotation.__name__}]."
                     )
 
     @classmethod
