@@ -757,6 +757,14 @@ Each release links to full notes on the
   list. Annotate it as `Tuple[...]` to keep the old behaviour. `Tuple`, `Any`,
   bare `Sequence` and a union that names a tuple type are unchanged
   ([#664](https://github.com/awslabs/stickler/issues/664)).
+- **`explain()` now says when an inferred comparator compares two tuples, or two
+  sets, exactly.** A field typed `Any` or `List[Any]` with no `comparator=` was
+  reported as `LevenshteinComparator` alone, although a pair of tuples or sets in
+  it is scored by `ExactComparator`. The field's `why` trail now adds a
+  `value:tuple|set -> ExactComparator per value` line, and its comparison info
+  reads `LevenshteinComparator (tuples and sets compared exactly)`. A comparator
+  the field declared is still reported by its name alone. Scores do not change
+  ([#718](https://github.com/awslabs/stickler/issues/718)).
 
 ### Documentation
 

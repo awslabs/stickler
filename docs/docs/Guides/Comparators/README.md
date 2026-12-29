@@ -651,6 +651,10 @@ scores 0.0. A tuple or set against a list scores 0.0 from `compare()` and `compa
 even with a comparator named. Inside a `List[Any]`, a tuple or set uses `ExactComparator` if no
 comparator is declared; a tuple scores 0.0 against a set or a string element.
 
+`explain()` reports when two tuples, or two sets, are compared exactly. The `why` list of an `Any` or
+`List[Any]` field that names no comparator ends with a `value:tuple|set -> ExactComparator per value` line. A field that declares a
+comparator has no such line, because its comparator scores every pair.
+
 A `Sequence[int]` field, or any other `Sequence[...]`, stores a tuple as a list, so it is scored element by
 element exactly as a `List[int]` field is. The order of the elements does not matter, and a tuple can match
 a list. If the order matters, annotate the field as a `Tuple`.

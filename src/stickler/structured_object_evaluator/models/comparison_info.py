@@ -2,12 +2,42 @@
 Comparison configuration for structured model fields.
 """
 
-from typing import Any, Dict, Optional
+from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
+from typing import Any, Dict, Optional, get_args, get_origin
 
 from stickler.comparators.base import BaseComparator
 from stickler.comparators.levenshtein import LevenshteinComparator
 
+from .optional_annotation import unwrap_annotated, unwrap_optional
 from .threshold_helper import ThresholdHelper
+
+
+def _may_hold_a_tuple_or_set(annotation: Any, element: bool = False) -> bool:
+    """Whether a value of ``annotation``, or an element of its list, may be one.
+
+    ``Any``, ``object`` and a bare ``Sequence`` admit a tuple. A field typed
+    ``Sequence[...]`` stores a tuple as a list (#664), so it is read as a list
+    is: by its elements, which keep the type they were given. A union of one of
+    these with another type is not looked into, so a report says less than it
+    could there, and never claims a rule the field cannot use.
+
+    Args:
+        annotation: The field's annotation, or the type of its elements.
+        element: Whether ``annotation`` is the type of a list's elements.
+    """
+    annotation = unwrap_annotated(unwrap_optional(annotation)[0])
+    if annotation is Any or annotation is object:
+        return True
+    kind = get_origin(annotation) or annotation
+    args = get_args(annotation)
+    if kind is Sequence and (element or not args):
+        return True
+    if element:
+        return isinstance(kind, type) and issubclass(kind, (tuple, AbstractSet))
+    return kind in (list, Sequence) and any(
+        _may_hold_a_tuple_or_set(arg, element=True) for arg in args
+    )
 
 
 class ComparableFieldConfig:
@@ -31,6 +61,7 @@ class ComparableFieldConfig:
         weight: float = 1.0,
         clip_under_threshold: bool = True,
         comparator_explicit: bool = False,
+        annotation: Any = None,
     ):
         """Initialize comparison configuration.
 
@@ -42,12 +73,40 @@ class ComparableFieldConfig:
             comparator_explicit: Whether the field declared ``comparator``, rather
                 than it being inferred. A declared comparator is called for any
                 pair of non-structured values (#383).
+            annotation: The field's annotation, read only by
+                ``per_value_exact``.
         """
         self.comparator = comparator or LevenshteinComparator()
         self.comparator_explicit = comparator_explicit
+        self.annotation = annotation
         self.threshold = threshold
         self.weight = weight
         self.clip_under_threshold = clip_under_threshold
+
+    @property
+    def per_value_exact(self) -> bool:
+        """Whether two tuples, or two sets, in this field are compared exactly.
+
+        An inferred comparator does not score such a pair: ``ExactComparator``
+        does (#391, #717). False for a declared comparator, which scores every
+        pair, and for a field whose annotation does not admit such a value.
+
+        Worked out when read, because only reports need it, and this object is
+        built for every field of every pair that list matching scores (#718).
+        """
+        return not self.comparator_explicit and _may_hold_a_tuple_or_set(
+            self.annotation
+        )
+
+    @property
+    def comparator_description(self) -> str:
+        """The comparator's name, saying so when ``per_value_exact`` applies."""
+        name = type(self.comparator).__name__
+        return (
+            f"{name} (tuples and sets compared exactly)"
+            if self.per_value_exact
+            else name
+        )
 
     def compare(self, value1: Any, value2: Any) -> float:
         """Compare two values and return a similarity score between 0 and 1.
