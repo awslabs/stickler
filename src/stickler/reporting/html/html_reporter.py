@@ -115,6 +115,20 @@ class EvaluationHTMLReporter:
                 # request, so `raw` alone would leave out the failed fields (#425).
                 # That request is a second comparison, so skip it when unused.
                 results = dict(evaluation_results.raw)
+                # `raw` nests its counts under `confusion_matrix`. The summary and
+                # field sections read them from the top level, so put them there as
+                # a bulk result has them: `overall` counts, and no row for a field
+                # that was never compared, which would read as a 0.000 (#884).
+                overall = evaluation_results.overall
+                results["overall"] = {
+                    f"cm_{rate}": getattr(overall, rate)
+                    for rate in ("precision", "recall", "f1", "accuracy")
+                }
+                results["fields"] = {
+                    path: field.overall.model_dump()
+                    for path, field in evaluation_results.fields.items()
+                    if any(field.overall.model_dump().values())
+                }
                 if config.include_non_matches:
                     non_matches = evaluation_results.non_matches
                     doc_id = evaluation_results.doc_id
