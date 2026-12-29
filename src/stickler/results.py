@@ -247,7 +247,7 @@ class FieldMetrics(_Rates, BaseModel):
     mean_score: Optional[float] = None
     """Mean of the field's score over the documents that scored it. ``None`` when none
     did, and for a value inside a list. For an object or list inside a list, each
-    document contributes only its first matched item."""
+    document contributes the mean over its matched items."""
 
     def _rate_counts(self) -> Counts:
         return self.overall
