@@ -268,6 +268,12 @@ Each release links to full notes on the
   ([#851](https://github.com/awslabs/stickler/issues/851)). Upgrade note: a
   frame with bad rows now reports a higher `fn` and lower recall and F1; pass
   `elide_errors=True` to keep the old counts.
+- **`ErrorCaptureAtBudgetMetric` keeps every review budget it is given.** Results
+  were keyed by the budget rounded to two decimals, so 0.001, 0.002 and 0.004 all
+  landed under `"0.00"`: only the last one was kept, and `value` read its gain
+  instead of the middle budget's. Upgrade note: a budget with more than two
+  decimals gets a longer key, such as `"0.005"` instead of `"0.01"` and
+  `"0.333333"` instead of `"0.33"` for 1/3. Other keys do not change.
 - **`stickler.evaluate()` accepts `None` inside a `List[Any]`.** `["x", None]`
   raised a `ValidationError` ("Input should be a valid string") when the field
   was annotated `List[Any]`, `List[object]` or bare `List`, and so did `None` in
