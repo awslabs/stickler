@@ -68,7 +68,7 @@ def _readers(model, gt, pred):
     result = model(f=gt).compare_with(model(f=pred), include_confusion_matrix=True)
     counts = result["confusion_matrix"]["fields"]["f"]["overall"]
     label = [k for k in ("tp", "fd", "fa", "fn", "tn") if counts[k]]
-    raw = model(f=gt).compare_field_raw("f", pred)
+    raw = model(f=gt).compare_field_raw("f", model(f=pred).f)
     return result["field_scores"]["f"], label, raw
 
 
@@ -267,14 +267,13 @@ class TestATupleInsideAListedModel:
 class TestATupleOrSetValueIsOneValueInAnyField:
     """With an inferred comparator, the value decides, not only the annotation.
 
-    An ``Any`` or ``Sequence[int]`` field holding two identical tuples scored
-    0.0 in ``compare_with()``, and 1.0 in ``compare()`` through the inferred
+    An ``Any`` field holding two identical tuples scored 0.0 in
+    ``compare_with()``, and 1.0 in ``compare()`` through the inferred
     Levenshtein. Two tuples, or two sets, now go to ``ExactComparator`` in both.
+    A ``Sequence[int]`` field treats tuples as lists instead (#664).
     """
 
-    @pytest.mark.parametrize(
-        "annotation", [Any, Optional[Any], Optional[Sequence[int]]]
-    )
+    @pytest.mark.parametrize("annotation", [Any, Optional[Any]])
     @pytest.mark.parametrize(
         "gt, pred, score, label",
         [
@@ -289,6 +288,23 @@ class TestATupleOrSetValueIsOneValueInAnyField:
         model = _holder(annotation, ComparableField())
         field_score, field_label, raw = _readers(model, gt, pred)
         assert (field_score, field_label) == (score, label)
+        assert raw == score
+
+    @pytest.mark.parametrize(
+        "gt, pred, score, label",
+        [
+            ((1, 2), (1, 2), 1.0, ["tp"]),
+            ((1, 2), (2, 1), 1.0, ["tp"]),
+            ((1, 2), [1, 2], 1.0, ["tp"]),
+            ((), (), 1.0, ["tn"]),
+            ((), None, 1.0, ["tn"]),
+        ],
+    )
+    def test_a_tuple_in_sequence_int_field(self, gt, pred, score, label):
+        model = _holder(Optional[Sequence[int]], ComparableField())
+        field_score, field_label, raw = _readers(model, gt, pred)
+        assert field_score == score
+        assert field_label == label
         assert raw == score
 
     @pytest.mark.parametrize(
@@ -464,18 +480,12 @@ class TestADeclaredComparatorFollowsOneGateInCompare:
                 (1.0, 2.0),
                 [1.0, 2.0],
             ),
-            (
-                Sequence[float],
-                PointDistanceComparator(max_distance=1.0),
-                (1.0, 2.0),
-                [1.0, 2.0],
-            ),
             (Any, _FixedScore(), (1.0, 2.0), [1.0, 2.0]),
             (Any, _FixedScore(), [1.0, 2.0], (1.0, 2.0)),
             (Any, _FixedScore(), {1, 2}, [1, 2]),
             (Any, _FixedScore(), (1, 2), {"a": 1}),
             (Any, _FixedScore(), {1, 2}, _NestedPayload(value=1)),
-            (Sequence[float], BBoxIoUComparator(), (0, 0, 10, 10), [0, 0, 10, 10]),
+            (Any, BBoxIoUComparator(), (0, 0, 10, 10), [0, 0, 10, 10]),
         ],
     )
     def test_a_structured_value_against_a_tuple_or_set_mismatches_in_both_readers(

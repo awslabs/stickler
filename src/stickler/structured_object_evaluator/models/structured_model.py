@@ -25,7 +25,7 @@ from typing import (
 )
 
 import typing_extensions
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, ValidationInfo, field_validator
 from pydantic.json_schema import GenerateJsonSchema
 
 from stickler.algorithms.hungarian import ScoreOutOfRangeError
@@ -273,6 +273,48 @@ def _annotation_is_list(annotation: Any) -> bool:
     # is the package's single source for a union's non-None arms and returns
     # `()` for a non-union, so this also bottoms out the recursion.
     return any(_annotation_is_list(arg) for arg in union_args(annotation))
+
+
+def _annotation_is_parameterized_sequence(annotation: Any) -> bool:
+    """Whether ``annotation`` names ``Sequence[...]`` with a type parameter.
+
+    Includes ``Sequence[Any]``: a tuple there is still a finite sequence of
+    elements, not one opaque value (#664). Bare ``Sequence`` without ``[...]``
+    does not qualify. ``str`` and ``bytes`` are not coerced at the value layer.
+    """
+    annotation = unwrap_annotated(_unalias(annotation))
+    args = get_args(annotation)
+    if get_origin(annotation) is collections.abc.Sequence and args:
+        return True
+    return any(
+        _annotation_is_parameterized_sequence(arg) for arg in union_args(annotation)
+    )
+
+
+def _annotation_allows_a_tuple_type(annotation: Any) -> bool:
+    """Whether ``annotation`` is a tuple type, or a union with one in it."""
+    annotation = unwrap_annotated(_unalias(annotation))
+    kind = get_origin(annotation) or annotation
+    if isinstance(kind, type) and issubclass(kind, tuple):
+        return True
+    return any(_annotation_allows_a_tuple_type(arg) for arg in union_args(annotation))
+
+
+def _coerce_sequence_field_value(annotation: Any, value: Any) -> Any:
+    """``value`` as a list, if it is a tuple in a ``Sequence[...]`` field.
+
+    Pydantic turns a tuple into a list for ``List[...]`` but keeps it for
+    ``Sequence[...]``, so the same data scored differently (#664). Only a tuple
+    is rewritten: ``str`` and ``bytes`` are sequences too, and stay as they are.
+    So does a tuple in a union that names a tuple type, which asked for one.
+    """
+    if (
+        isinstance(value, tuple)
+        and _annotation_is_parameterized_sequence(annotation)
+        and not _annotation_allows_a_tuple_type(annotation)
+    ):
+        return list(value)
+    return value
 
 
 def _arms(annotation: Any) -> tuple:
@@ -1089,6 +1131,20 @@ class StructuredModel(BaseModel):
         "arbitrary_types_allowed": True,
         "extra": "allow",  # Allow extra fields to be stored in extra_fields
     }
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def _store_sequence_tuples_as_lists(cls, value: Any, info: ValidationInfo) -> Any:
+        """Hold a tuple in a ``Sequence[...]`` field as the list it stands for.
+
+        Done once here, so every reader of the field sees what it would see for
+        ``List[...]`` (#664).
+        """
+        if not isinstance(value, tuple):
+            return value
+        return _coerce_sequence_field_value(
+            cls.model_fields[info.field_name].annotation, value
+        )
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs):
