@@ -883,6 +883,25 @@ class StructuredModel(BaseModel):
             cls._collect_required_match_fields()
         return rebuilt
 
+    def _first_failed_required_match(self, other: Any) -> Optional[str]:
+        """Return the first required field of either object that fails, or ``None``.
+
+        ``self`` is the ground truth. Stops at the first failure so later
+        comparators are never invoked for an already-vetoed pair.
+        """
+        owners = (
+            (self.__class__, other.__class__)
+            if isinstance(other, StructuredModel) and other.__class__ is not self.__class__
+            else (self.__class__,)
+        )
+        for owner_class in owners:
+            for field_name, comparator, threshold in owner_class._required_match_checks:
+                if self._required_match_field_fails(
+                    owner_class, field_name, comparator, threshold, other
+                ):
+                    return field_name
+        return None
+
     def _fails_required_match(self, other: Any) -> bool:
         """Whether a required field of either object is not matched by the other.
 
@@ -891,45 +910,32 @@ class StructuredModel(BaseModel):
         itself is scored, because a comparator such as
         ``NumericComparator(relative_tolerance=...)`` is not symmetric.
         """
-        if self._fails_required_fields_of(self.__class__, other):
+        return self._first_failed_required_match(other) is not None
+
+    def _required_match_field_fails(
+        self,
+        owner_class: type,
+        field_name: str,
+        comparator: Any,
+        threshold: float,
+        other: Any,
+    ) -> bool:
+        """Whether one required field fails between ``self`` (ground truth) and ``other``."""
+        mine = getattr(self, field_name, None)
+        theirs = getattr(other, field_name, None)
+        mine_is_null = NullHelper.is_effectively_null_for_primitives(mine)
+        theirs_is_null = NullHelper.is_effectively_null_for_primitives(theirs)
+        if mine_is_null or theirs_is_null:
+            return mine_is_null != theirs_is_null
+        score = comparator.compare(mine, theirs)
+        if not ThresholdHelper.is_above_threshold(score, threshold):
+            if not score >= -1e-6:
+                raise ScoreOutOfRangeError(
+                    f"{type(comparator).__name__} on {owner_class.__name__}."
+                    f"{field_name} returned {score}. A comparator's score must "
+                    f"be a finite number between 0.0 and 1.0."
+                )
             return True
-        return (
-            isinstance(other, StructuredModel)
-            and other.__class__ is not self.__class__
-            and self._fails_required_fields_of(other.__class__, other)
-        )
-
-    def _fails_required_fields_of(self, owner_class: type, other: Any) -> bool:
-        """Whether a field ``owner_class`` requires fails, with ``self`` as ground truth.
-
-        A value null on one side fails and null on both passes. Otherwise the
-        field fails when the owner class's comparator, given the ground truth
-        value first, scores it under the owner class's resolved threshold, by
-        the same test every other classification gate uses.
-
-        Raises:
-            ScoreOutOfRangeError: If the failing score is not from 0.0 to 1.0. A
-                vetoed pair is not scored, so the matcher's own check never sees
-                it, and a broken comparator would look like a real mismatch.
-        """
-        for field_name, comparator, threshold in owner_class._required_match_checks:
-            mine = getattr(self, field_name, None)
-            theirs = getattr(other, field_name, None)
-            mine_is_null = NullHelper.is_effectively_null_for_primitives(mine)
-            theirs_is_null = NullHelper.is_effectively_null_for_primitives(theirs)
-            if mine_is_null or theirs_is_null:
-                if mine_is_null != theirs_is_null:
-                    return True
-                continue
-            score = comparator.compare(mine, theirs)
-            if not ThresholdHelper.is_above_threshold(score, threshold):
-                if not score >= -1e-6:
-                    raise ScoreOutOfRangeError(
-                        f"{type(comparator).__name__} on {owner_class.__name__}."
-                        f"{field_name} returned {score}. A comparator's score must "
-                        f"be a finite number between 0.0 and 1.0."
-                    )
-                return True
         return False
 
     @classmethod

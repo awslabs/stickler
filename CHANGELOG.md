@@ -14,6 +14,11 @@ Each release links to full notes on the
 
 ### Added
 
+- **Unmatched list items vetoed by `required_match` now name the failing field(s).**
+  `non_matches` records carry `required_match_failed` (deduplicated list of
+  failing field names across candidate pairs) and append it to `reason`; the
+  static and interactive HTML reports display it inside the Type column
+  ([#883](https://github.com/awslabs/stickler/issues/883)).
 - **`NumericComparator(strip_units=False)` reads a value only when it is a
   number and nothing else.** `"10 kg"` then matches neither `"10 lb"` nor `"10"`.
   The default, `True`, compares only the number and keeps every score

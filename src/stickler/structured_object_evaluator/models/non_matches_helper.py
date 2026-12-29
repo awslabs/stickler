@@ -82,6 +82,7 @@ class NonMatchesHelper(ComparisonHelperBase):
     def _create_non_match_entry(
         self, field_name, gt_object, pred_object, non_match_type,
         object_index=None, similarity_score=None, reason=None,
+        required_match_failed=None,
     ):
         """Format an entry using an already-classified reason, without a threshold."""
         # Generate indexed field path if object_index provided
@@ -115,9 +116,21 @@ class NonMatchesHelper(ComparisonHelperBase):
         elif non_match_type == "FN":
             # False Negative: unmatched ground truth
             entry["reason"] = "unmatched ground truth"
+            if required_match_failed:
+                failed = list(required_match_failed)
+                entry["required_match_failed"] = failed
+                entry["reason"] = (
+                    f"{entry['reason']} (required_match failed: {', '.join(failed)})"
+                )
         elif non_match_type == "FA":
             # False Alarm: unmatched prediction
             entry["reason"] = "unmatched prediction"
+            if required_match_failed:
+                failed = list(required_match_failed)
+                entry["required_match_failed"] = failed
+                entry["reason"] = (
+                    f"{entry['reason']} (required_match failed: {', '.join(failed)})"
+                )
         else:
             entry["reason"] = "unknown non-match type"
 
@@ -169,6 +182,7 @@ class NonMatchesHelper(ComparisonHelperBase):
         similarity_score: float,
         reason: str,
         pair_result: Optional[ReportingContext] = None,
+        required_match_failed: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         """Extract non-match entries from structured model objects.
         
@@ -229,6 +243,9 @@ class NonMatchesHelper(ComparisonHelperBase):
             object_index,
             similarity_score,
             reason=reason if non_match_type == "FD" else None,
+            required_match_failed=(
+                required_match_failed if non_match_type in ("FN", "FA") else None
+            ),
         )
         return [entry]
     
@@ -284,6 +301,10 @@ class NonMatchesHelper(ComparisonHelperBase):
 
             if "similarity_score" in non_match:
                 field_entry["similarity_score"] = non_match["similarity_score"]
+            if "required_match_failed" in non_match:
+                field_entry["required_match_failed"] = non_match[
+                    "required_match_failed"
+                ]
 
             field_non_matches.append(field_entry)
 
