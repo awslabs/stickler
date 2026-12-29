@@ -160,12 +160,27 @@ class HungarianHelper:
                 "unmatched_pred_indices": pred_present,
                 "matched_gt_indices": set(),
                 "matched_pred_indices": set(),
+                "vetoed_pairs": {},
             }
+
+        # Record the first failing required_match field during exclusion so
+        # non-match reporting never re-runs comparators skipped by the veto.
+        vetoed_by_obj: Dict[tuple, str] = {}
+
+        def _is_pair_excluded(gt_item: Any, pred_item: Any) -> bool:
+            first_failure = getattr(gt_item, "_first_failed_required_match", None)
+            if first_failure is not None:
+                field_name = first_failure(pred_item)
+                if field_name is not None:
+                    vetoed_by_obj[(id(gt_item), id(pred_item))] = field_name
+                    return True
+                return False
+            return _fails_required_match(gt_item, pred_item)
 
         matcher = HungarianMatcher(
             self._pairs,
             normalize_values=self._normalize,
-            is_pair_excluded=_fails_required_match,
+            is_pair_excluded=_is_pair_excluded,
         )
         # The bar that classifies a pair also breaks a tie between pairings.
         # Classes may set different bars, so each row has its own ground
@@ -186,6 +201,12 @@ class HungarianHelper:
             (gt_present[i], pred_present[j], score)
             for i, j, score in metrics["matched_pairs"]
         ]
+        vetoed_pairs = {
+            (i, j): vetoed_by_obj[(id(gt_list[i]), id(pred_list[j]))]
+            for i in gt_present
+            for j in pred_present
+            if (id(gt_list[i]), id(pred_list[j])) in vetoed_by_obj
+        }
 
         # Derive all other information from this single result
         assignments = [(i, j) for i, j, _ in matched_pairs]
@@ -204,4 +225,5 @@ class HungarianHelper:
             "unmatched_pred_indices": unmatched_pred_indices,
             "matched_gt_indices": matched_gt_indices,
             "matched_pred_indices": matched_pred_indices,
+            "vetoed_pairs": vetoed_pairs,
         }

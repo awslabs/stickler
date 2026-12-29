@@ -1219,7 +1219,7 @@ class TestDefaultMetricsFactory:
 
 class TestLegacyAurocKeyShim:
     """The pre-rename ``auroc_confidence_metric`` result key is still
-    populated for one release so callers doing
+    populated so callers doing
     ``result["auroc_confidence_metric"]`` keep working on upgrade."""
 
     def test_legacy_key_present_with_deprecation(self):
@@ -1229,7 +1229,9 @@ class TestLegacyAurocKeyShim:
             "price": {"_value": 99.99, "_confidence": 0.3},
             "sku": {"_value": "ABC123", "_confidence": 0.8},
         })
-        with pytest.warns(DeprecationWarning, match="auroc_confidence_metric"):
+        with pytest.warns(
+            DeprecationWarning, match="auroc_confidence_metric.*in a future release"
+        ):
             result = gt.compare_with(
                 pred,
                 add_confidence_metrics=True,

@@ -1,5 +1,6 @@
 ---
 title: MLflow
+description: "Use Stickler as a scorer in MLflow GenAI evaluation."
 ---
 
 # MLflow
@@ -51,8 +52,8 @@ prefixes every feedback name, so two scorers in one `evaluate` call
 keep separate metrics; the default name keeps the `stickler/...` names
 above.
 
-A prediction that fails validation — a missing required field, a wrong
-type, or a raw JSON string instead of a dict — scores 0 on every field
+A prediction that fails validation (a missing required field, a wrong
+type, or a raw JSON string instead of a dict) scores 0 on every field
 and on overall/precision/recall/f1, with the validation error in the
 overall feedback's rationale. It does not raise: MLflow averages only
 the rows that scored, so raising would drop the broken row from every
@@ -64,9 +65,8 @@ a validation failure: the fields that are present are scored, as
 `EvalSpec.evaluate` scores them.
 
 Field scores are top-level only: a nested `address: Address` field
-scores as `stickler/address`, not `stickler/address.city`. Per-field
-scores for leaves under `List[StructuredModel]` are tracked in
-[#249](https://github.com/awslabs/stickler/issues/249).
+scores as `stickler/address`, not `stickler/address.city`. Fields
+inside a `List[StructuredModel]` get no scores of their own.
 
 There is no pass/fail `matched` feedback: an empty prediction can clear
 the match threshold on a sparse schema while recall is 0, so a verdict

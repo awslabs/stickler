@@ -1,5 +1,6 @@
 ---
 title: Map/Reduce Evaluation
+description: "Compare documents in parallel, save the results, and combine them later."
 ---
 
 # Map/Reduce Evaluation
@@ -73,7 +74,7 @@ For confidence metrics to survive the JSONL round-trip:
 
 1. **Predictions must use `from_json()`** with rich values (`_value`, `_confidence`). Direct construction (`Invoice(invoice_number="INV-1", total=100.0)`) does not store raw JSON.
 2. **`compare_with()` must include `document_field_comparisons=True`**. This provides the field-level comparison data needed to reconstruct confidence pairs.
-3. **`compare_with()` must include `include_confusion_matrix=True`**. This is required by `update_from_comparison_result()` — passing a dict without a `confusion_matrix` key raises `ValueError` at the call site rather than being silently recorded as a per-doc error.
+3. **`compare_with()` must include `include_confusion_matrix=True`**. This is required by `update_from_comparison_result()`: passing a dict without a `confusion_matrix` key raises `ValueError` at the call site rather than being silently recorded as a per-doc error.
 
 ## Parity Guarantee
 

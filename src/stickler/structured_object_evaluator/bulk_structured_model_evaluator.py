@@ -207,6 +207,16 @@ def _migrate_legacy_acc_states(state: Dict[str, Any]) -> Dict[str, Any]:
     return acc_states
 
 
+class _DocumentDelta:
+    """What one document adds to the totals, built in full before any is added."""
+
+    def __init__(self) -> None:
+        self.overall: Dict[str, float] = defaultdict(int)
+        self.fields: Dict[str, Dict[str, float]] = defaultdict(lambda: defaultdict(int))
+        self.score_sums: Dict[str, float] = defaultdict(float)
+        self.score_counts: Dict[str, int] = defaultdict(int)
+
+
 class BulkStructuredModelEvaluator:
     """
     Stateful bulk evaluator for StructuredModel objects.
@@ -542,34 +552,19 @@ class BulkStructuredModelEvaluator:
             # (via prediction_raw in the comparison result).
             accepted = self._accumulate_result(comparison_result, given_doc_id)
 
-            # JSONL append of raw comparison result after accumulation
-            # succeeds, so the file reflects "successfully accumulated"
-            # rather than "attempted".
-            if self.individual_results_jsonl and accepted:
-                if self._jsonl_handle is None:
-                    self._jsonl_handle = open(
-                        self.individual_results_jsonl, "a", encoding="utf-8"
-                    )
-                # A missing value in a float id column is NaN. Written as null,
-                # the report could not select it; as "nan" it matches the id
-                # the report's tables show.
-                jsonl_id = (
-                    str(doc_id)
-                    if isinstance(doc_id, float) and not math.isfinite(doc_id)
-                    else doc_id
-                )
-                record = {"doc_id": jsonl_id, "comparison_result": comparison_result}
-                self._jsonl_handle.write(_jsonl_line(record, default=self._jsonl_default) + "\n")
-                # Flush per line preserves crash-resilience: a process
-                # killed mid-run still leaves a complete-line JSONL.
-                self._jsonl_handle.flush()
-
         except Exception as e:
             self._record_document_failure(doc_id, e)
             return None
 
         if not accepted:
             return None
+        if self.individual_results_jsonl:
+            # Outside the `try` above: the document is counted by now, so a
+            # failed write must not count it again (#507).
+            try:
+                self._write_individual_result(doc_id, comparison_result)
+            except Exception as e:
+                self._record_jsonl_failure(doc_id, e)
         # `raw` has the keys `evaluate()` gives it, plus the non-matches.
         raw = dict(comparison_result)
         from stickler.auto import EvalResult
@@ -588,6 +583,28 @@ class BulkStructuredModelEvaluator:
             doc_id=_plain_id(doc_id),
             field_comparisons=rows,
         )
+
+    def _write_individual_result(
+        self, doc_id: Any, comparison_result: Dict[str, Any]
+    ) -> None:
+        """Append one counted document to the JSONL file."""
+        if self._jsonl_handle is None:
+            self._jsonl_handle = open(
+                self.individual_results_jsonl, "a", encoding="utf-8"
+            )
+        # A missing value in a float id column is NaN. Written as null,
+        # the report could not select it; as "nan" it matches the id
+        # the report's tables show.
+        jsonl_id = (
+            str(doc_id)
+            if isinstance(doc_id, float) and not math.isfinite(doc_id)
+            else doc_id
+        )
+        record = {"doc_id": jsonl_id, "comparison_result": comparison_result}
+        self._jsonl_handle.write(_jsonl_line(record, default=self._jsonl_default) + "\n")
+        # Flush per line preserves crash-resilience: a process
+        # killed mid-run still leaves a complete-line JSONL.
+        self._jsonl_handle.flush()
 
     def _spec_for(self, cls: Type[StructuredModel]) -> "EvalSpec":
         """The compiled spec for a schema, which knows every path it declares."""
@@ -631,7 +648,7 @@ class BulkStructuredModelEvaluator:
     def _accumulate_result(
         self, comparison_result: Dict[str, Any], doc_id: Optional[str]
     ) -> bool:
-        """Accumulate one result; return False if an accumulator rejected it."""
+        """Accumulate one result; return False if it failed or was rejected."""
         given_doc_id = doc_id
         if doc_id is None:
             doc_id = f"doc_{self._processed_count}"
@@ -661,44 +678,67 @@ class BulkStructuredModelEvaluator:
                 self._record_accumulator_failure(doc_id, acc.name, acc_err)
                 failed.add(i)
 
+        # Everything that can fail runs before anything is counted, so a
+        # malformed result counts only as an error (#507).
         try:
-            # Collect non-matches if enabled and present
+            non_matches: List[Dict[str, Any]] = []
+            uncollected = False
             if self.document_non_matches:
-                if "non_matches" in comparison_result and self._non_matches is not None:
-                    for non_match in comparison_result["non_matches"]:
-                        non_match_with_doc = non_match.copy()
-                        non_match_with_doc["doc_id"] = doc_id
-                        self._non_matches.append(non_match_with_doc)
-                elif "non_matches" not in comparison_result:
-                    self._non_matches_uncollected = True
-
-            cm_result = comparison_result["confusion_matrix"]
-            self._accumulate_confusion_matrix(cm_result)
-
-            if "overall_score" in comparison_result:
-                self._accumulate_overall_score(comparison_result["overall_score"])
-
-            # Isolate per-accumulator failures so one bad accumulator can't tank the cm.
-            prediction_raw = comparison_result.get("prediction_raw")
-            for i, acc in enumerate(self._accumulators):
-                if i in failed:
-                    continue
-                try:
-                    acc.accumulate(comparison_result, prediction_raw)
-                except Exception as acc_err:
-                    self._record_accumulator_failure(doc_id, acc.name, acc_err)
-
-            self._processed_count += 1
-            if self.keep_documents:
-                self._documents.append(self._summarize(comparison_result, doc_id))
-
-            if self.verbose and self._processed_count % 1000 == 0:
-                elapsed = time.time() - self._start_time
-                print(f"Processed {self._processed_count} documents ({elapsed:.2f}s)")
-
+                uncollected = "non_matches" not in comparison_result
+                if not uncollected and self._non_matches is not None:
+                    non_matches = [
+                        {**non_match, "doc_id": doc_id}
+                        for non_match in comparison_result["non_matches"]
+                    ]
+            delta = _DocumentDelta()
+            self._accumulate_confusion_matrix(
+                comparison_result["confusion_matrix"], delta
+            )
+            document = (
+                self._summarize(comparison_result, doc_id)
+                if self.keep_documents
+                else None
+            )
         except Exception as e:
             self._record_document_failure(doc_id, e)
+            return False
+
+        self._commit(delta)
+        if non_matches:
+            self._non_matches.extend(non_matches)
+        self._non_matches_uncollected |= uncollected
+        if "overall_score" in comparison_result:
+            self._accumulate_overall_score(comparison_result["overall_score"])
+        if document is not None:
+            self._documents.append(document)
+        self._processed_count += 1
+
+        # Isolate per-accumulator failures so one bad accumulator can't tank the cm.
+        prediction_raw = comparison_result.get("prediction_raw")
+        for i, acc in enumerate(self._accumulators):
+            if i in failed:
+                continue
+            try:
+                acc.accumulate(comparison_result, prediction_raw)
+            except Exception as acc_err:
+                self._record_accumulator_failure(doc_id, acc.name, acc_err)
+
+        if self.verbose and self._processed_count % 1000 == 0:
+            elapsed = time.time() - self._start_time
+            print(f"Processed {self._processed_count} documents ({elapsed:.2f}s)")
         return True
+
+    def _commit(self, delta: _DocumentDelta) -> None:
+        """Add one document's counts and scores to the totals."""
+        for metric_name, value in delta.overall.items():
+            self._confusion_matrix["overall"][metric_name] += value
+        for path, counts in delta.fields.items():
+            totals = self._confusion_matrix["fields"][path]
+            for metric_name, value in counts.items():
+                totals[metric_name] += value
+        for path, score in delta.score_sums.items():
+            self._field_score_sums[path] += score
+            self._field_score_counts[path] += delta.score_counts[path]
 
     def _summarize(
         self, comparison_result: Dict[str, Any], doc_id: Any
@@ -727,6 +767,15 @@ class BulkStructuredModelEvaluator:
             self._errors.append(_error_record(doc_id, exc, accumulator=name))
         if self.verbose:
             print(f"Accumulator {name!r} failed on {doc_id}: {exc}")
+
+    def _record_jsonl_failure(self, doc_id: Any, exc: Exception) -> None:
+        """Record a counted document whose JSONL row was not written."""
+        if not self.elide_errors:
+            self._errors.append(
+                _error_record(doc_id, exc, jsonl=str(self.individual_results_jsonl))
+            )
+        if self.verbose:
+            print(f"Could not write the JSONL row for {doc_id}: {exc}")
 
     def _record_document_failure(self, doc_id: str, exc: Exception) -> None:
         error_record = _error_record(doc_id, exc)
@@ -826,9 +875,11 @@ class BulkStructuredModelEvaluator:
         except Exception as exc:
             logger.debug("close() raised during __del__: %s", exc)
 
-    def _accumulate_confusion_matrix(self, cm_result: Dict[str, Any]) -> None:
+    def _accumulate_confusion_matrix(
+        self, cm_result: Dict[str, Any], delta: _DocumentDelta
+    ) -> None:
         """
-        Accumulate confusion matrix results from a single document evaluation.
+        Read one document's confusion matrix into ``delta``.
 
         This method handles the core accumulation logic, properly aggregating
         both overall metrics and field-level metrics while maintaining correct
@@ -836,19 +887,20 @@ class BulkStructuredModelEvaluator:
 
         Args:
             cm_result: Confusion matrix result from compare_with method
+            delta: What this document adds to the totals
         """
         # Accumulate overall metrics
         if "overall" in cm_result:
             for metric_name, value in cm_result["overall"].items():
                 if isinstance(value, (int, float)) and metric_name in _CM_COUNT_KEYS:
-                    self._confusion_matrix["overall"][metric_name] += value
+                    delta.overall[metric_name] += value
 
         # Accumulate field-level metrics with proper path handling
         if "fields" in cm_result:
-            self._accumulate_field_metrics(cm_result["fields"], "")
+            self._accumulate_field_metrics(cm_result["fields"], "", delta)
 
     def _accumulate_field_metrics(
-        self, fields_dict: Dict[str, Any], path_prefix: str
+        self, fields_dict: Dict[str, Any], path_prefix: str, delta: _DocumentDelta
     ) -> None:
         """Recursively accumulate field-level CM counts and threshold_applied_score.
 
@@ -858,8 +910,8 @@ class BulkStructuredModelEvaluator:
         recorded only where a node carries a finite
         ``threshold_applied_score``. Inside a list element, only the
         element's own StructuredModel and list-of-StructuredModel fields
-        (``items.addr``, ``items.parts``) carry one, copied from the first
-        matched element pair. Every other path inside an element (leaves,
+        (``items.addr``, ``items.parts``) carry one, the mean over the
+        document's matched element pairs. Every other path inside an element (leaves,
         primitive lists, ``items.addr.geo``) carries CM counts only, so it
         gets no ``mean_score`` (see #249). An element pair below the match
         threshold emits no element fields, so every path inside an element
@@ -871,18 +923,18 @@ class BulkStructuredModelEvaluator:
                 continue
             current_path = _join_path(path_prefix, field_name)
 
-            self._accumulate_single_field_metrics(current_path, field_data)
+            self._accumulate_single_field_metrics(current_path, field_data, delta)
 
             if isinstance(field_data.get("overall"), dict):
                 self._accumulate_single_field_metrics(
-                    current_path, field_data["overall"]
+                    current_path, field_data["overall"], delta
                 )
 
             if "threshold_applied_score" in field_data:
                 score = field_data["threshold_applied_score"]
                 if self._is_valid_score(score):
-                    self._field_score_sums[current_path] += float(score)
-                    self._field_score_counts[current_path] += 1
+                    delta.score_sums[current_path] += float(score)
+                    delta.score_counts[current_path] += 1
                 else:
                     logger.debug(
                         "Skipping non-finite threshold_applied_score=%r at %s",
@@ -891,14 +943,14 @@ class BulkStructuredModelEvaluator:
                     )
 
             if isinstance(field_data.get("fields"), dict):
-                self._accumulate_field_metrics(field_data["fields"], current_path)
+                self._accumulate_field_metrics(field_data["fields"], current_path, delta)
             if isinstance(field_data.get("nested_fields"), dict):
                 self._accumulate_field_metrics(
-                    field_data["nested_fields"], current_path
+                    field_data["nested_fields"], current_path, delta
                 )
 
     def _accumulate_single_field_metrics(
-        self, field_path: str, metrics: Dict[str, Any]
+        self, field_path: str, metrics: Dict[str, Any], delta: _DocumentDelta
     ) -> None:
         """
         Accumulate the confusion counts in ``metrics``, ignoring its other keys.
@@ -906,10 +958,11 @@ class BulkStructuredModelEvaluator:
         Args:
             field_path: Dotted path to the field (e.g., 'transactions.date')
             metrics: Node to read counts from; no entry is created if it has none
+            delta: What this document adds to the totals
         """
         for metric_name, value in metrics.items():
             if metric_name in _CM_COUNT_KEYS and isinstance(value, (int, float)):
-                self._confusion_matrix["fields"][field_path][metric_name] += value
+                delta.fields[field_path][metric_name] += value
 
     @staticmethod
     def _is_valid_score(value: Any) -> bool:
@@ -1293,8 +1346,9 @@ class BulkStructuredModelEvaluator:
 
     @staticmethod
     def _brings_documents(state: Dict[str, Any]) -> bool:
-        # A document that raised can still have added non-match rows. With
-        # elide_errors=True it leaves no trace here, so its rows are not covered.
+        # In a state saved by 1.1.0 or earlier, a document that raised can still
+        # have added non-match rows. With elide_errors=True it leaves no trace
+        # here, so its rows are not covered.
         return bool(state["processed_count"] or state["errors"])
 
     def _documents_from(self, state: Dict[str, Any]) -> List[Tuple[Any, ...]]:

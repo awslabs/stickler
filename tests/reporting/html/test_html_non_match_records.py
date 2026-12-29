@@ -8,6 +8,10 @@ boundary. These tests drive the real objects end to end.
 
 from typing import Optional
 
+import pytest
+
+from stickler import EvalResult, evaluate
+from stickler.reporting.html.html_reporter import EvaluationHTMLReporter
 from stickler.reporting.html.report_config import ReportConfig
 from stickler.reporting.html.section_generator import SectionGenerator
 from stickler.reporting.html.utils.data_extractors import DataExtractor
@@ -282,3 +286,73 @@ def test_the_full_report_says_a_collected_empty_list_is_clean(tmp_path):
 
     assert "<p>No non-matches found.</p>" in page
     assert "No non-match records in these results." not in page
+
+
+def test_an_eval_result_reports_its_non_matches(tmp_path):
+    """An `EvalResult` was refused, and its `raw` alone would omit the records (#425)."""
+    output = tmp_path / "report.html"
+
+    report = EvaluationHTMLReporter().generate_report(
+        evaluate(*_wrong_pair()), str(output)
+    )
+
+    assert report.success, report.errors
+    html = output.read_text(encoding="utf-8")
+    assert "Found 1 non-matches." in html
+    assert "Ada" in html
+    assert "Grace" in html
+
+
+@pytest.mark.parametrize("doc_id", ["inv-7", 0])
+def test_an_eval_result_names_its_document_on_each_non_match(tmp_path, doc_id):
+    """The Document column said "N/A" for a result that has a `doc_id`."""
+    result = evaluate(*_wrong_pair(), doc_id=doc_id)
+    output = tmp_path / "report.html"
+
+    report = EvaluationHTMLReporter().generate_report(result, str(output))
+
+    assert report.success, report.errors
+    html = output.read_text(encoding="utf-8")
+    assert f"<td>{doc_id}</td>" in html
+    assert "<td>N/A</td>" not in html
+    assert "doc_id" not in result.non_matches[0]  # the result is left alone
+
+
+def test_non_matches_turned_off_are_not_computed(tmp_path, monkeypatch):
+    """`EvalResult.non_matches` compares again, which an LLM comparator charges for."""
+    result = evaluate(*_wrong_pair())
+    monkeypatch.setattr(
+        _Person, "compare_with", lambda *a, **k: pytest.fail("compared again")
+    )
+    output = tmp_path / "report.html"
+
+    report = EvaluationHTMLReporter().generate_report(
+        result, str(output), config=ReportConfig(include_non_matches=False)
+    )
+
+    assert report.success, report.errors
+    assert "Grace" not in output.read_text(encoding="utf-8")
+
+
+def test_a_clean_eval_result_is_a_success(tmp_path):
+    same = _Person(name="Ada", city="London")
+    output = tmp_path / "report.html"
+
+    report = EvaluationHTMLReporter().generate_report(evaluate(same, same), str(output))
+
+    assert report.success, report.errors
+    assert "No non-matches found" in output.read_text(encoding="utf-8")
+
+
+def test_an_eval_result_loaded_from_json_says_why_it_cannot_be_reported(tmp_path):
+    """A saved result has no comparison, so the report fails with that reason."""
+    saved = evaluate(*_wrong_pair()).model_dump_json()
+    output = tmp_path / "report.html"
+
+    report = EvaluationHTMLReporter().generate_report(
+        EvalResult.model_validate_json(saved), str(output)
+    )
+
+    assert not report.success
+    assert "loaded from JSON" in report.errors[0]
+    assert not output.exists()

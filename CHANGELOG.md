@@ -14,6 +14,15 @@ Each release links to full notes on the
 
 ### Added
 
+- **Unmatched list items vetoed by `required_match` now name the failing field(s).**
+  `non_matches` records carry `required_match_failed` (deduplicated list of
+  failing field names across candidate pairs) and append it to `reason`; the
+  static and interactive HTML reports display it inside the Type column
+  ([#883](https://github.com/awslabs/stickler/issues/883)).
+- **`NumericComparator(strip_units=False)` reads a value only when it is a
+  number and nothing else.** `"10 kg"` then matches neither `"10 lb"` nor `"10"`.
+  The default, `True`, compares only the number and keeps every score
+  ([#890](https://github.com/awslabs/stickler/issues/890)).
 - **`BulkStructuredModelEvaluator` accepts plain Pydantic objects.** Pass a
   plain class as `target_schema` and ordinary instances to `update()`; they
   score as `stickler.evaluate()` scores them. Upgrade note: plain instances
@@ -173,11 +182,54 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Catch forward-referenced nested `required_match` models built via a parent list and warn through nested containers.**
+  Direct forward-referenced nested models holding `required_match` fields now
+  raise `ValueError` even when instantiated only through a parent's list (where
+  `model_rebuild()` is skipped), and models holding `List[Det]` inside a `Dict`
+  or nested list now warn that `Det`'s `required_match` is ignored. Remaining
+  `required_match` edge cases are documented and tested
+  ([#882](https://github.com/awslabs/stickler/issues/882)).
+- **Model exports now warn when dropping a model default or losing models inside a nested list.**
+  Both `to_json_schema()` and `to_stickler_config()` now emit a `UserWarning`
+  when a `Model` or `List[Model]` default holds a model instance (which rebuilds
+  as `None`), or when a nested list contains a model directly or inside a
+  mapping such as `List[List[Dict[str, Card]]]` (which rebuilds as plain
+  `dict`s and can score differently). The Model Export table matches both
+  ([#891](https://github.com/awslabs/stickler/issues/891)).
+- **The bulk evaluator no longer counts one document twice after a failure.** If
+  writing its `individual_results_jsonl` row failed, a counted document also added
+  a false negative. It now counts once, and `errors` gets a record with the path
+  under `jsonl`. A malformed result passed to `update_from_comparison_result()`
+  left part of its counts and non-matches behind; now it adds only its error.
+  Upgrade note: totals from a run with such failures change
+  ([#507](https://github.com/awslabs/stickler/issues/507)).
+- **`EvaluationHTMLReporter.generate_report()` accepts an `EvalResult`.**
+  Passing the result of `stickler.evaluate()` failed with `'EvalResult' object
+  has no attribute 'get'`. The report now lists the same non-matches as one
+  built from `compare_with(document_non_matches=True)`, with the result's
+  `doc_id` in the Document column when it has one
+  ([#425](https://github.com/awslabs/stickler/issues/425)).
+- **Three deprecation warnings no longer promise removal "in 0.5.0".** The
+  `process_confidence` argument, the `{"value", "confidence"}` rich-value shape
+  and the `auroc_confidence_metric` result key still work. Their warnings now say
+  they will be removed in a future release
+  ([#570](https://github.com/awslabs/stickler/issues/570)).
 - **`NumericComparator` reads an amount beside a currency abbreviation that ends
   in a dot.** `"Rs. 1,250.00"` read as no number, so it scored 0.0 even against
   itself, and `"Rs. 1,250"` read as 0.1250. Both now read 1250, as do `"kr."`,
   `"S/."`, `"B/."`, `"Rp."` and the other symbols the comparator knows, before or
   after the number.
+- **`DateComparator` scores a date near year 9999 or year 1 instead of raising.**
+  `"9999-12-31T23:59:59-05:00"`, a common way to write "no expiry", raised
+  `OverflowError` against any other timestamp with a UTC offset, itself included,
+  so `evaluate()` stopped and the bulk evaluator recorded an error. It now
+  matches itself and scores like any other date, and so does a year-less range
+  against a range ending 12/31/9999 under `allow_partial_year=True`. Two values
+  with an impossible offset, such as `+9999`, score 0.0 instead of raising
+  `ValueError`. A pandas `Timestamp` with digits below a microsecond now matches
+  another value on the same day; it scored 0.0 before. Upgrade note: a bulk run
+  counts documents that used to raise instead of recording an error for each, so
+  its totals can change.
 - **`examples/notebooks/fixtures/systemone/record_systemone.py` no longer leaks
   `TYPESAFE_API_KEY` in plaintext.** With a key set, the script now refuses to
   start unless `--url` is `https://` or a loopback host (exit code 4), never
@@ -209,6 +261,12 @@ Each release links to full notes on the
   ([#851](https://github.com/awslabs/stickler/issues/851)). Upgrade note: a
   frame with bad rows now reports a higher `fn` and lower recall and F1; pass
   `elide_errors=True` to keep the old counts.
+- **`stickler.evaluate()` accepts `None` inside a `List[Any]`.** `["x", None]`
+  raised a `ValidationError` ("Input should be a valid string") when the field
+  was annotated `List[Any]`, `List[object]` or bare `List`, and so did `None` in
+  a required `object` field. The `None` now scores as it does in a
+  `List[Optional[str]]`, and an exported schema or config marks these values as
+  nullable.
 - **An `Any` field holding an empty list against a value that is not a list is
   one `field_comparisons` row, `not comparable`.** A number or a boolean raised
   `TypeError` with `document_field_comparisons=True`, so the bulk evaluator
@@ -682,6 +740,23 @@ Each release links to full notes on the
   `pct_errors_random` and `gain` can move by one field for budgets such as
   `0.7`, `0.35` or `0.29` at some field counts. The default budgets (`0.1`,
   `0.3`, `0.5`) give the same counts as before for up to a million fields.
+- **`mean_score` no longer depends on the order of list elements.** For an object
+  or list inside a list element, such as `items.addr`, the bulk evaluator reported
+  the first matched pair's score. It now reports the mean over each document's
+  matched pairs. Counts and `overall_score` do not change. Upgrade note:
+  `mean_score` moves at these paths, including in Strands Evals field metrics
+  ([#428](https://github.com/awslabs/stickler/issues/428)).
+- **A tuple in a `Sequence[...]` field of a `StructuredModel` is scored like a
+  list.** Pydantic turns a tuple into a list for `List[int]` but keeps it for
+  `Sequence[int]`, so the same data scored differently: a box given as a tuple
+  scored `0.0` against the same box as a list, and `()` against `None` was a
+  false negative. The model now stores the tuple as a list, so both annotations
+  give the same scores, counts and reports. Upgrade note: two tuples in a `Sequence[...]` field are now
+  compared element by element in any order, with one count for each element,
+  where they were one value compared exactly. The field also reads back as a
+  list. Annotate it as `Tuple[...]` to keep the old behaviour. `Tuple`, `Any`,
+  bare `Sequence` and a union that names a tuple type are unchanged
+  ([#664](https://github.com/awslabs/stickler/issues/664)).
 
 ### Documentation
 

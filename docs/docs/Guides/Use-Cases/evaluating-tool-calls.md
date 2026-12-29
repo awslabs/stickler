@@ -1,5 +1,6 @@
 ---
 title: Evaluating tool calls
+description: "Check whether an agent called the right tools with the right arguments."
 ---
 
 # Evaluating tool calls

@@ -937,7 +937,7 @@ def _print_no_non_matches(
     failed = sum(
         1
         for error in getattr(results, "errors", None) or []
-        if "accumulator" not in error
+        if "accumulator" not in error and "jsonl" not in error
     )
     if failed:
         message = (

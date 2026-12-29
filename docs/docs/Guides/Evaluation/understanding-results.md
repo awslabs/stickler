@@ -325,6 +325,7 @@ Each mistake has a record. Which keys it has depends on the kind of field and th
 | `details` | dict | Scalar and nested fields: holds `"reason"` (e.g., `"below threshold (0.300 < 1.0)"`). |
 | `reason` | string | List records: the reason, in place of `details`. |
 | `similarity` | float | Whole list-item false discoveries: the same value as `similarity_score`. |
+| `required_match_failed` | list of string | Unmatched list items vetoed against every present candidate on the other side: the first failing `required_match` field per candidate, deduplicated in encounter order. Also appended to `reason`. |
 
 A list item that matches overall but has a sub-field below its threshold produces a record at the sub-field (`"products[0].name"`), not at the item. That record has `reason` (currently always `"field mismatch"`) and `similarity_score`, with no `similarity` and no `details`.
 

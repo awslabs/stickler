@@ -1,29 +1,21 @@
 ---
 title: Bulk Evaluation
+description: "Score a whole test set and get totals for each field."
 ---
 
 # Bulk Evaluation
 
-When you need to evaluate many document pairs -- hundreds to thousands -- use `BulkStructuredModelEvaluator` for memory-efficient streaming evaluation. Instead of holding all results in memory, it accumulates confusion matrix counts incrementally and computes aggregate metrics at the end.
+`BulkStructuredModelEvaluator` scores a whole test set. You pass it one document at a time and ask for the totals at the end. It keeps the counts and a record of each mismatch, but not the documents themselves, so it works for large test sets.
 
----
+You get precision, recall and F1 for the whole set and for each field. You can also save a result for each document to a JSONL file and find the documents that scored worst.
 
-## When to Use Bulk Evaluation
-
-Use `BulkStructuredModelEvaluator` when you need to:
-
-- **Evaluate large datasets** that would be impractical to process with individual `compare_with()` calls and manual aggregation.
-- **Compute aggregate metrics** (precision, recall, F1, accuracy) across an entire corpus.
-- **Stream results** through a pipeline without loading everything into memory at once.
-- **Write per-document results** to JSONL for downstream analysis.
-
-For a single pair of documents, use [`stickler.evaluate()`](README.md#which-call-do-i-use).
+For a single document, use [`stickler.evaluate()`](README.md#which-call-do-i-use).
 
 ---
 
 ## Basic Setup
 
-Define a `StructuredModel`, a `dataset` of `(gt, pred, doc_id)` model pairs, and a `json_dataset` of `(doc_id, gt_json, pred_json)` tuples to reuse across the examples below:
+The examples on this page share this setup. `dataset` holds the right answer, the prediction and an ID for each document. `json_dataset` holds the same kind of data as plain JSON, with confidence scores:
 
 ```python
 from stickler import (
@@ -87,10 +79,10 @@ Passing anything else to `update()`, such as a dict or an instance of an unrelat
 
 ## The Update / Compute Pattern
 
-The core workflow follows two steps:
+There are two steps:
 
-1. **`update()`** -- Feed in one ground-truth/prediction pair at a time. Each call scores the pair, adds its counts to the totals and returns that document's [`EvalResult`](../../API-Reference/results.md).
-2. **`compute()`** -- Calculate final aggregate metrics from the accumulated state.
+1. **`update()`**: Call this once for each document. It scores the pair, adds its counts to the totals and returns that document's [`EvalResult`](../../API-Reference/results.md).
+2. **`compute()`**: Call this at the end to get the totals.
 
 ```python
 # Accumulate results one pair at a time
@@ -293,7 +285,7 @@ final = evaluator.compute()
 | `weighted_overall_score` | See [below](#weighted-overall-score). |
 | `fields` | Dotted path to that field's `overall` counts and `mean_score`. |
 | `documents` | One summary per document, with `keep_documents=True`. |
-| `errors` | One record for each document that raised. |
+| `errors` | One record for each document that raised, each accumulator failure, and each failed JSONL write. |
 | `non_matches` | Every failure record, each with its `doc_id`, when `document_non_matches=True`. `None` after a load or merge of state ([below](#checkpointing-and-distributed-processing)). |
 | `confidence_metrics` | See [Confidence Evaluation](confidence-evaluation.md). |
 | `metrics`, `field_metrics` | The same numbers as `overall` and `fields`, as dicts: `metrics["cm_f1"]` is `f1`, and `field_metrics["vendor"]["cm_f1"]` is `result["vendor"].f1`. |
@@ -304,7 +296,7 @@ final = evaluator.compute()
 
 `weighted_overall_score` is the mean of per-document `overall_score`; use it instead of `f1` when weights differ. The denominator is the count of documents with a finite `overall_score` (`0.0` when none are eligible).
 
-`mean_score` is the mean field score over documents where the field was scored. Where it was not, it is `None`, and absent from `field_metrics`. For a value inside a list element, `mean_score` is `None`; for an object or list inside a list, each document contributes only its first matched item.
+`mean_score` is the mean field score over documents where the field was scored. Where it was not, it is `None`, and absent from `field_metrics`. For a value inside a list element, `mean_score` is `None`; for an object or list inside a list, each document contributes the mean over its matched items.
 
 ---
 
@@ -332,7 +324,7 @@ With `individual_results_jsonl`, call `evaluator.close()` (or `compute()`) to re
 
 Each line holds `doc_id` and `comparison_result`, the full `compare_with()` output: `confusion_matrix`, `field_comparisons`, and `non_matches` included (when `document_non_matches=True`). Every line is strict JSON: NaN and infinite numbers are written as `null`, except a `doc_id`, a confidence (`_confidence`, `prediction_confidences`), or a box-map value (`ground_truth_bboxes`, `prediction_bboxes`), which is written as the string `"nan"`, `"inf"` or `"-inf"`. Strings keep replay matching `update()`: a string confidence is still rejected, while a string box is still present but fails box parsing and scores zero IoU; `null` would read either value as absent.
 
-Lines are appended only after the comparison has been successfully accumulated into the bulk evaluator's state, so the JSONL reflects "successfully accumulated" outcomes rather than "attempted" ones. Documents that error inside `update()` are recorded in the in-memory error list and do not produce a JSONL row.
+Lines are appended only after the comparison has been successfully accumulated into the bulk evaluator's state, so the JSONL reflects "successfully accumulated" outcomes rather than "attempted" ones. Documents that error inside `update()` are recorded in the in-memory error list and do not produce a JSONL row. If the write itself fails, for example on a full disk, the document still counts once: `errors` gets a record with the file path under `jsonl`, and no false negative is added.
 
 ---
 
@@ -417,7 +409,7 @@ It supports color output, visual progress bars, field filtering with regex patte
 
 ## HTML Reports
 
-Stickler includes an `EvaluationHTMLReporter` that generates interactive HTML reports from evaluation results. The reporter supports both `ProcessEvaluation` objects from `BulkStructuredModelEvaluator` and individual comparison results.
+Stickler includes an `EvaluationHTMLReporter` that generates interactive HTML reports from evaluation results. The reporter supports `ProcessEvaluation` objects from `BulkStructuredModelEvaluator`, an `EvalResult` from `stickler.evaluate()`, and individual comparison results.
 
 ```python
 from stickler.reporting.html.html_reporter import EvaluationHTMLReporter
@@ -430,7 +422,7 @@ reporter.generate_report(
 )
 ```
 
-The reporter accepts `ProcessEvaluation` objects from bulk evaluation, individual comparison result dictionaries, optional document file mappings for linking source documents, a `model_schema` parameter that shows each field's threshold beside its F1 score, and a path to a JSONL file of individual results for per-document drill-down.
+The reporter accepts `ProcessEvaluation` objects from bulk evaluation, an `EvalResult` for one document (not one loaded from JSON, which has no comparison to report), individual comparison result dictionaries, optional document file mappings for linking source documents, a `model_schema` parameter that shows each field's threshold beside its F1 score, and a path to a JSONL file of individual results for per-document drill-down.
 
 The threshold shown is the similarity one value needs to count as a match, not a target for F1. For a `List[StructuredModel]` field it is the element class's `match_threshold`.
 

@@ -477,7 +477,7 @@ class ComparisonEngine:
                 "The 'auroc_confidence_metric' result key is deprecated; "
                 "use "
                 "result['confidence_metrics']['overall']['auroc']['value'] "
-                "instead. The legacy key will be removed in 0.5.0.",
+                "instead. The legacy key will be removed in a future release.",
                 stacklevel=_COMPARE_WITH_WARN_ONCE_STACKLEVEL,
             )
 

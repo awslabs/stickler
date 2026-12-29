@@ -1,3 +1,7 @@
+---
+description: "Every attribute on the results that evaluate() and the bulk evaluator return."
+---
+
 # Result Objects
 
 `stickler.evaluate()` returns an [`EvalResult`](#stickler.auto.facade.EvalResult), a Pydantic model
