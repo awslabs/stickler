@@ -5,6 +5,8 @@ The comparator system provides a flexible framework for measuring similarity bet
 
 `BaseComparator.compare()` is a template method: it applies the shared `None` policy (see Best Practices below) and then delegates to `_compare()`. Comparators implement `_compare()` and never receive `None`.
 
+Subclasses set `DEFAULT_THRESHOLD` on the class, accept `threshold: Optional[float] = None` in `__init__`, and pass `threshold` unchanged to `super().__init__(threshold=threshold)` so `ComparableField` can distinguish a caller-supplied threshold from the class default.
+
 ## Available Comparators
 
 ### 1. Basic Comparators

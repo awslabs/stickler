@@ -4,7 +4,7 @@ title: Map/Reduce Evaluation
 
 # Map/Reduce Evaluation
 
-In production pipelines, documents are often compared individually in a distributed map step, with results saved to JSONL. A separate reduce step aggregates those results into bulk metrics. This pattern supports all metric types including confidence (AUROC, ECE, etc.) and will support future metadata-based metrics (bounding box MAP, etc.).
+In production pipelines, documents are often compared individually in a distributed map step, with results saved to JSONL. A separate reduce step aggregates those results into bulk metrics. This pattern supports all metric types including confidence (AUROC, ECE, etc.) and bounding box mAP.
 
 ## How It Works
 
@@ -17,12 +17,23 @@ The key mechanism: when predictions are created via `from_json()` with rich valu
 
 ```python
 import json
+from stickler import ComparableField, NumericComparator, StructuredModel
 
-for doc_id, gt_json, pred_json in your_dataset:
+class Invoice(StructuredModel):
+    invoice_number: str = ComparableField()
+    total: float = ComparableField(comparator=NumericComparator())
+
+dataset = [
+    ("doc-1", {"invoice_number": "INV-1", "total": 100.0},
+     {"invoice_number": {"_value": "INV-1", "_confidence": 0.95},
+      "total": {"_value": 100.0, "_confidence": 0.9}}),
+]
+
+for doc_id, gt_json, pred_json in dataset:
     gt = Invoice(**gt_json)
     pred = Invoice.from_json(pred_json)  # from_json() preserves rich value metadata
 
-    result = gt.compare_with(
+    comparison = gt.compare_with(
         pred,
         include_confusion_matrix=True,
         document_field_comparisons=True,  # required for confidence metrics
@@ -30,13 +41,14 @@ for doc_id, gt_json, pred_json in your_dataset:
 
     # prediction_raw is included automatically when pred has rich values
     with open("results.jsonl", "a") as f:
-        record = {"doc_id": doc_id, "comparison_result": result}
+        record = {"doc_id": doc_id, "comparison_result": comparison}
         f.write(json.dumps(record, default=str) + "\n")
 ```
 
 ## Reduce Step
 
 ```python
+import json
 from stickler import BulkStructuredModelEvaluator
 
 evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
@@ -59,11 +71,9 @@ print(f"Coverage: {result.confidence_metrics['coverage']}")
 
 For confidence metrics to survive the JSONL round-trip:
 
-1. **Predictions must use `from_json()`** with rich values (`_value`, `_confidence`). Direct construction (`Invoice(name="Widget")`) does not store raw JSON.
+1. **Predictions must use `from_json()`** with rich values (`_value`, `_confidence`). Direct construction (`Invoice(invoice_number="INV-1", total=100.0)`) does not store raw JSON.
 2. **`compare_with()` must include `document_field_comparisons=True`**. This provides the field-level comparison data needed to reconstruct confidence pairs.
 3. **`compare_with()` must include `include_confusion_matrix=True`**. This is required by `update_from_comparison_result()` — passing a dict without a `confusion_matrix` key raises `ValueError` at the call site rather than being silently recorded as a per-doc error.
-
-When these conditions are met, `update_from_comparison_result()` produces identical metrics to the direct `update()` path.
 
 ## Parity Guarantee
 
@@ -74,7 +84,7 @@ Both evaluation paths produce the same results:
 | `update(gt, pred)` | Direct model comparison | Reads confidence from model instance |
 | `update_from_comparison_result(result)` | From serialized comparison dict | Reconstructs confidence from `prediction_raw` |
 
-This is tested explicitly. See `test_prediction_raw_roundtrip.py::TestBulkVsJsonlReplay`.
+`update()` and `update_from_comparison_result()` give identical metrics when the requirements above are met.
 
 ## Alternative: aggregate_from_comparisons()
 
@@ -85,7 +95,7 @@ from stickler.structured_object_evaluator.bulk_structured_model_evaluator import
     aggregate_from_comparisons,
 )
 
-comparisons = [result1, result2, result3]
+comparisons = [comparison]  # list of compare_with() outputs
 evaluation = aggregate_from_comparisons(comparisons)
 ```
 

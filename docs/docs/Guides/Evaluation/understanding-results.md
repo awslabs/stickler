@@ -50,7 +50,7 @@ overall_score = sum(field_score * field_weight) / sum(field_weights)
 
 Fields with `clip_under_threshold=True` contribute 0.0 if they score below their threshold, rather than their partial similarity. On a `StructuredModel` declared in Python that is the default, except on dict and plain-model fields. JSON Schema and the zero-config path have their own defaults ([JSON Schema](README.md#extension-reference), [zero-config](../../API-Reference/auto.md#inference)). A list field follows the [Score](../../Advanced/classification-logic.md#list-contract) rule of the list contract instead.
 
-A field absent on both sides scores `1.0` and carries its full weight: a value the model correctly left blank is a value it got right. On a schema where most fields are usually empty this makes `overall_score` behave more like accuracy than like a hit rate. See [Sparse Objects](../../Getting-Started/thresholds-and-metrics.md#sparse-objects) for which metric answers which question.
+A field absent on both sides scores `1.0` and carries its full weight: a value the model correctly left blank is a value it got right. On a schema where most fields are usually empty this makes `overall_score` behave more like accuracy than like a hit rate. See [Sparse Objects](../Best-Practices/README.md#sparse-objects) for which metric answers which question.
 
 ### `field_scores` (dict)
 
@@ -230,7 +230,7 @@ Of all the values that should have been found, what fraction did the model find 
 
 Note: When `recall_with_fd=True` is passed to `compare_with()`, the formula changes to `TP / (TP + FN + FD)`, penalizing incorrect values in addition to missing ones.
 
-Under the default (`recall_with_fd=False`), be aware that a pair *becoming* an FD moves recall in opposite directions depending on what it was before: a TP that becomes an FD lowers recall, while an FN that becomes an FD **raises** it. See [Two moves that push recall in opposite directions](../../Getting-Started/thresholds-and-metrics.md#two-moves-that-push-recall-in-opposite-directions) before comparing recall across releases or threshold changes.
+Under the default (`recall_with_fd=False`), be aware that a pair *becoming* an FD moves recall in opposite directions depending on what it was before: a TP that becomes an FD lowers recall, while an FN that becomes an FD **raises** it. See [Two moves that push recall in opposite directions](../../Advanced/hungarian-matching.md#two-moves-that-push-recall-in-opposite-directions) before comparing recall across releases or threshold changes.
 
 ### F1 Score
 
@@ -350,7 +350,7 @@ For list fields (e.g., products, line items), non-match entries can be at the ob
 
 `stickler.evaluate()` always includes these as typed rows in `result.field_comparisons`, with `schema_path` added.
 
-When you pass `document_field_comparisons=True`, the result includes a `field_comparisons` list documenting every individual field comparison -- both matches and non-matches. For a list there is one row per element of a primitive, dict or plain-model list, one row per leaf of a TP `StructuredModel` item, and one object row per FD, FN or FA item ([Reports](../../Advanced/classification-logic.md#list-contract)). Inside a list item, a nested list or object gets one row instead of being expanded, a [known gap](../../Advanced/classification-logic.md#list-contract).
+When you pass `document_field_comparisons=True`, the result includes a `field_comparisons` list documenting every individual field comparison -- both matches and non-matches. For a list there is one row per element of a primitive, dict or plain-model list, one row per leaf of a TP `StructuredModel` item, and one object row per FD, FN or FA item ([Reports](../../Advanced/classification-logic.md#list-contract)).
 
 ```python
 result = ground_truth.compare_with(prediction, document_field_comparisons=True)
@@ -368,8 +368,8 @@ Each entry contains:
 | `expected_value` | any | The ground truth value. |
 | `actual_key` | string | Field path in prediction (may differ for list items due to Hungarian matching). |
 | `actual_value` | any | The predicted value. |
-| `match` | bool | Whether the row's own classification is TP or TN: a value or object row met its threshold, except a top-level or nested-model pair that cannot be compared, which is `false` whatever the threshold; a list row had every element paired as a TP ([Reports](../../Advanced/classification-logic.md#list-contract)). |
-| `score` | float | Raw similarity score. Inside a list item it is the clipped score, a [known gap](../../Advanced/classification-logic.md#list-contract). |
+| `match` | bool | Whether the row's own classification is TP or TN: a value or object row met its threshold, except a top-level or nested-model pair that cannot be compared, which is `false` whatever the threshold ([Reports](../../Advanced/classification-logic.md#list-contract)). |
+| `score` | float | Raw similarity score. |
 | `weighted_score` | float | For a value row, the clipped score multiplied by the field's weight. A list element row ignores the list field's weight: a primitive element row carries its raw, unclipped similarity, an object row carries its score, and a leaf of a TP item uses the leaf's own weight. |
 | `reason` | string | Human-readable explanation. |
 

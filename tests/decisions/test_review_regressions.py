@@ -198,8 +198,8 @@ def test_evaluator_format_returns_numeric_metrics_for_document_with_nothing_aske
 
 
 def test_bulk_evaluator_excludes_unasked_document_from_weighted_overall_score():
-    ev = BulkStructuredModelEvaluator(target_schema=Flat)
-    # Wrong answer scores 0.0; unasked document scores None and is excluded.
+    ev = BulkStructuredModelEvaluator(target_schema=Flat, keep_documents=True)
+    # Wrong answer scores 0.0; the unasked document is excluded.
     ev.update(
         Flat(intent="ask"),
         Flat.from_json({"intent": choice(0.1)}),
@@ -210,8 +210,11 @@ def test_bulk_evaluator_excludes_unasked_document_from_weighted_overall_score():
         Flat.from_json({"urgent": noul(0.9)}),
         doc_id="d2",
     )
-    metrics = ev.compute().metrics
-    assert metrics["weighted_overall_score"] == pytest.approx(0.0)
+    result = ev.compute()
+    assert result.metrics["weighted_overall_score"] == pytest.approx(0.0)
+    # The per-document rows say the same: no score, so no verdict.
+    rows = {row.doc_id: (row.overall_score, row.matched) for row in result.documents}
+    assert rows == {"d1": (pytest.approx(0.0), False), "d2": (None, None)}
 
 
 def test_nested_unasked_decision_model_does_not_raise_in_compare_or_list():
@@ -287,5 +290,7 @@ def test_list_item_any_field_with_unasked_model_of_different_class_does_not_rais
     pred = DocWithAny(items=[Item(name="x", action=ActionB(url="u"))])
 
     result = gt.compare_with(pred, include_confusion_matrix=True)
-    assert result["overall_score"] == pytest.approx(1.0)
-    assert result["field_scores"] == {"items": pytest.approx(1.0)}
+    # Models of two classes are a false discovery whatever they hold, even when
+    # the ground truth asked nothing.
+    assert result["overall_score"] == pytest.approx(0.5)
+    assert result["field_scores"] == {"items": pytest.approx(0.5)}

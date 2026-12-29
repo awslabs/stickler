@@ -8,12 +8,13 @@ dispatcher, collectors, and calculators.
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Union
 
+from pydantic import BaseModel
+
 from stickler.structured_object_evaluator.models.bbox import MAPCalculator
 from stickler.utils.deprecation import warn_once
 
 from .aggregate_metrics_calculator import AggregateMetricsCalculator
 from .derived_metrics_calculator import DerivedMetricsCalculator
-from .null_helper import NullHelper
 from .reporting_context import ReportingContext
 from .score_change_notice import ScoreChange
 
@@ -168,6 +169,13 @@ class ComparisonEngine:
             >>> result = engine.compare_recursive(pred_model)
             >>> print(result["overall"]["similarity_score"])
         """
+        from .structured_model import StructuredModel
+
+        if isinstance(other, BaseModel) and not isinstance(other, StructuredModel):
+            raise TypeError(
+                f"{type(self.model).__name__}.compare_with() needs another "
+                f"StructuredModel, got a plain pydantic {type(other).__name__}"
+            )
         if _ACTIVE_LIST_MATCHES.get() is not None:
             return self._compare_recursive(
                 other, _report_context=_report_context, _nested_scores=_nested_scores
@@ -506,7 +514,7 @@ class ComparisonEngine:
                 "The 'auroc_confidence_metric' result key is deprecated; "
                 "use "
                 "result['confidence_metrics']['overall']['auroc']['value'] "
-                "instead. The legacy key will be removed in 0.5.0.",
+                "instead. The legacy key will be removed in a future release.",
                 stacklevel=_COMPARE_WITH_WARN_ONCE_STACKLEVEL,
             )
 
@@ -700,6 +708,7 @@ class ComparisonEngine:
             fa_count += len(other.__pydantic_extra__)
 
         # Also recursively check nested StructuredModel objects for extra fields
+        from .comparison_helper import is_model_list_pair
         from .structured_model import StructuredModel
 
         active_matches = _ACTIVE_LIST_MATCHES.get()
@@ -725,9 +734,8 @@ class ComparisonEngine:
                 and gt_val
                 and pred_val
             ):
-                # Check if list contains StructuredModel instances
-                representative = NullHelper.first_present(gt_val, pred_val)
-                if isinstance(representative, StructuredModel):
+                # Pairs are recorded only for a list compared as models.
+                if is_model_list_pair(gt_val, pred_val):
                     entry = (
                         active_matches.get((id(gt_val), id(pred_val)))
                         if active_matches is not None

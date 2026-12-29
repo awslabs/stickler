@@ -4,10 +4,12 @@ Regenerate the schema snapshot after an intended change:
     python tests/structured_object_evaluator/test_typed_bulk_result.py
 """
 
+import gc
 import json
 import re
 import subprocess
 import sys
+import weakref
 from pathlib import Path
 from typing import List, Optional
 
@@ -26,6 +28,7 @@ from stickler.results import DocumentSummary, FieldMetrics
 from stickler.structured_object_evaluator.models.post_comparison_accumulator import (
     DocumentRejected,
 )
+from stickler.structured_object_evaluator.utils.pretty_print import print_non_matches
 from stickler.utils.process_evaluation import ProcessEvaluation
 
 DOCS = Path(__file__).resolve().parents[2] / "docs/docs"
@@ -195,6 +198,82 @@ def test_save_metrics_writes_the_documents(tmp_path):
     ]
 
 
+def test_saved_totals_keep_the_version_that_scored_them(tmp_path, monkeypatch):
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+    document = evaluator.update(invoice(), invoice())
+    result = evaluator.compute()
+    assert document.stickler_version == result.stickler_version == stickler.__version__
+
+    path = tmp_path / "metrics.json"
+    evaluator.save_metrics(str(path))
+    metadata = json.loads(path.read_text(encoding="utf-8"))["metadata"]
+    assert metadata["stickler_version"] == stickler.__version__
+
+    saved = result.model_dump_json()
+    monkeypatch.setattr(stickler, "__version__", "99.0.0")
+    assert ProcessEvaluation.model_validate_json(saved).stickler_version != "99.0.0"
+
+    unlabelled = json.loads(saved)
+    del unlabelled["stickler_version"]
+    assert ProcessEvaluation.model_validate(unlabelled).stickler_version is None
+
+
+def _scored_with(monkeypatch, version):
+    monkeypatch.setattr(stickler, "__version__", version)
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+    evaluator.update(invoice(), invoice())
+    return evaluator
+
+
+def test_a_state_keeps_the_version_that_scored_it(monkeypatch):
+    old = _scored_with(monkeypatch, "1.0.0").get_state()
+    new = _scored_with(monkeypatch, "2.0.0").get_state()
+
+    def version(*states, then_update=False):
+        evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+        evaluator.load_state(states[0])
+        for state in states[1:]:
+            evaluator.merge_state(state)
+        if then_update:
+            evaluator.update(invoice(), invoice())
+        return evaluator.compute().stickler_version
+
+    assert version(old) == version(old, old) == "1.0.0"
+    assert version(old, new) is version(new, old) is None
+    assert version(old, then_update=True) is None
+    assert version(new, then_update=True) == "2.0.0"
+
+    unlabelled = {k: v for k, v in new.items() if k != "stickler_version"}
+    assert version(unlabelled) is version(new, unlabelled) is None
+
+    empty = BulkStructuredModelEvaluator(target_schema=Invoice).get_state()
+    assert version(empty, old) == version(old, empty) == "1.0.0"
+
+
+def test_totals_of_saved_comparisons_name_no_version(tmp_path):
+    comparison = invoice().compare_with(invoice(), include_confusion_matrix=True)
+    assert stickler.aggregate_from_comparisons([comparison]).stickler_version is None
+
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+    evaluator.update(invoice(), invoice())
+    evaluator.update_from_comparison_result(comparison)
+    assert evaluator.compute().stickler_version is None
+    evaluator.save_metrics(str(tmp_path / "m.json"))
+    saved = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    assert saved["metadata"]["stickler_version"] is None
+
+    evaluator.reset()
+    assert evaluator.compute().stickler_version == stickler.__version__
+
+
+@pytest.mark.parametrize("model", [ProcessEvaluation, stickler.EvalResult])
+def test_an_unknown_schema_version_raises_on_load(model):
+    fields = {"overall_score": 1.0, "match_threshold": 0.7, "matched": True}
+    assert model.model_validate({**fields, "schema_version": 1})
+    with pytest.raises(ValueError, match="schema_version"):
+        model.model_validate({**fields, "schema_version": 2})
+
+
 def test_documents_are_none_unless_requested():
     evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
     evaluator.update(invoice(), invoice())
@@ -272,6 +351,63 @@ def test_state_without_documents_is_refused_when_they_were_requested(method):
     getattr(plain, method)(run().get_state())  # the other way round is fine
 
 
+def test_non_matches_through_state_are_none_not_empty(capsys):
+    single = run().compute()
+    assert len(single.non_matches) > 0  # the rows a merge would lose
+    state = json.loads(json.dumps(run(PAIRS[:2]).get_state()))
+    assert "non_matches" not in state  # the state stays independent of the rows
+
+    reloaded = run([])
+    reloaded.load_state(state)
+    reloaded.update(*PAIRS[2][1:], doc_id="bad")  # a later row would look complete
+    after = reloaded.compute()
+    assert after.non_matches is None
+    assert after.errors == [] and after.document_count == 3  # the update still counts
+    print_non_matches(after, use_color=False)
+    assert "merge_state() do not carry them." in capsys.readouterr().out
+
+    merged = run()
+    merged.merge_state(json.loads(json.dumps(run(PAIRS[2:]).get_state())))
+    assert merged.compute().non_matches is None
+    merged.update(*PAIRS[2][1:], doc_id="bad2")
+    assert merged.compute().errors == []  # the update after a merge still counts
+
+    merged.reset()
+    merged.update(*PAIRS[2][1:], doc_id="bad")
+    assert len(merged.compute().non_matches) > 0
+
+
+@pytest.mark.parametrize("method", ["load_state", "merge_state"])
+def test_a_state_whose_only_document_raised_loses_the_non_matches(method):
+    """An earlier release could save such a state after adding the rows."""
+    peer = run([])
+    row = {"field_path": "vendor", "non_match_type": "FD"}
+    peer.update_from_comparison_result(
+        {"confusion_matrix": None, "non_matches": [row]}, doc_id="broken"
+    )
+    state = peer.get_state()
+    assert state["processed_count"] == 0 and len(state["errors"]) == 1
+    assert peer.compute().non_matches == []  # a document that raised adds no row
+
+    evaluator = run()
+    getattr(evaluator, method)(json.loads(json.dumps(state)))
+    assert evaluator.compute().non_matches is None
+
+
+def test_an_empty_state_keeps_the_non_matches():
+    evaluator = run()
+    rows = evaluator.compute().non_matches
+    evaluator.merge_state(run([]).get_state())
+    assert evaluator.compute().non_matches == rows
+
+
+def test_loading_an_empty_state_clears_the_non_matches():
+    evaluator = run()
+    assert len(evaluator.compute().non_matches) > 0
+    evaluator.load_state(run([]).get_state())  # replaces, so the old rows go
+    assert evaluator.compute().non_matches == []
+
+
 # --- built from dicts, saved and loaded --------------------------------------
 
 
@@ -289,10 +425,40 @@ def test_a_result_built_from_the_dicts_alone_is_typed():
 
 def test_json_round_trip():
     result = run().compute()
-    loaded = ProcessEvaluation.model_validate_json(result.model_dump_json())
+    saved = result.model_dump_json()
+    loaded = ProcessEvaluation.model_validate_json(saved)
     assert loaded.model_dump(mode="json") == result.model_dump(mode="json")
+    # The rates are saved, so a reader without stickler need not recompute them.
+    sku = json.loads(saved)["fields"]["items.sku"]
+    assert sku["overall"]["f1"] == result["items.sku"].f1
+    assert "f1" not in sku  # once per row, in its counts
     assert loaded.f1 == result.f1
     assert loaded["items.sku"] == result["items.sku"]
+
+
+def _without_rates(node):
+    if isinstance(node, dict):
+        rates = {"precision", "recall", "f1", "accuracy"}
+        return {k: _without_rates(v) for k, v in node.items() if k not in rates}
+    if isinstance(node, list):
+        return [_without_rates(v) for v in node]
+    return node
+
+
+@pytest.mark.parametrize("edit", ["remove the rates", "tamper with one f1"])
+def test_loading_recomputes_the_rates(edit):
+    result = run().compute()
+    saved = json.loads(result.model_dump_json())
+    if edit == "remove the rates":
+        saved = _without_rates(saved)
+    else:
+        saved["fields"]["items.sku"]["overall"]["f1"] = 0.123
+        saved["overall"]["f1"] = 0.123
+        assert 0.123 not in (result["items.sku"].f1, result.f1)
+    loaded = ProcessEvaluation.model_validate_json(json.dumps(saved))
+    assert loaded["items.sku"].f1 == result["items.sku"].f1
+    assert loaded.f1 == result.f1
+    assert loaded.model_dump(mode="json") == result.model_dump(mode="json")
 
 
 def test_schema_snapshot():
@@ -341,6 +507,165 @@ def test_bulk_guide_examples_print_what_the_guide_shows(tmp_path):
         cwd=tmp_path,
     )
     assert done.stdout.rstrip() == shown, done.stderr
+
+
+# --- follow-ups --------------------------------------------------------------
+
+
+def test_specs_cache_uses_weak_keys_and_clears_on_reset():
+    def _update_with_dynamic_schema(ev: BulkStructuredModelEvaluator):
+        schema = {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+        }
+        dyn_cls = StructuredModel.from_json_schema(schema)
+        ev.update(dyn_cls(name="a"), dyn_cls(name="a"))
+        return weakref.ref(dyn_cls)
+
+    evaluator = BulkStructuredModelEvaluator(target_schema=None)
+    ref = _update_with_dynamic_schema(evaluator)
+    assert len(evaluator._specs) == 1
+
+    evaluator.reset()
+    assert len(evaluator._specs) == 0
+
+    ref = _update_with_dynamic_schema(evaluator)
+    assert len(evaluator._specs) == 1
+    gc.collect()
+    assert ref() is None
+    assert len(evaluator._specs) == 0
+
+
+def test_bulk_evaluator_pickles_through_joblib_workers():
+    from joblib import Parallel, delayed
+
+    class LineItem(StructuredModel):
+        description: Optional[str] = None
+
+    class Invoice(StructuredModel):
+        total: Optional[str] = None
+        line_items: Optional[List[LineItem]] = None
+
+    def score(ev, chunk):
+        for doc_id, (g, p) in chunk:
+            ev.update(Invoice(total=g), Invoice(total=p), doc_id=doc_id)
+        return ev.get_state()
+
+    chunks = [[("d1", ("10", "10"))], [("d2", ("20", "99"))]]
+    ev = BulkStructuredModelEvaluator(target_schema=Invoice)
+    for state in Parallel(n_jobs=2)(delayed(score)(ev, chunk) for chunk in chunks):
+        ev.merge_state(state)
+
+    result = ev.compute()
+    assert result.document_count == 2
+    assert result.overall.tp == 1
+    assert result.overall.fd == 1
+
+
+def test_process_evaluation_model_copy_preserves_declared_empty_schema_paths():
+    class LineItem(StructuredModel):
+        description: Optional[str] = None
+
+    class Invoice(StructuredModel):
+        total: Optional[str] = None
+        line_items: Optional[List[LineItem]] = None
+
+    ev = BulkStructuredModelEvaluator(target_schema=Invoice)
+    ev.update(Invoice(total="10"), Invoice(total="10"))
+    result = ev.compute()
+
+    same = result.model_copy(update={"field_metrics": result.field_metrics})
+    assert list(same.fields) == list(result.fields)
+    assert same["line_items.description"].overall.tp == 0
+    assert same["line_items.description"].overall.fp == 0
+    assert same["line_items.description"].overall.fn == 0
+
+    dropped = result.model_copy(update={"field_metrics": {}})
+    assert list(dropped.fields) == list(result.fields)
+    assert dropped["total"].overall.tp == 0
+    assert dropped["line_items.description"].overall.tp == 0
+
+
+def test_process_evaluation_model_copy_syncs_typed_view():
+    base = ProcessEvaluation(
+        metrics={"tp": 1, "fp": 0, "fn": 0, "weighted_overall_score": 0.5},
+        field_metrics={"total": {"tp": 1, "fp": 0, "fn": 0, "mean_score": 0.5}},
+    )
+    updated_metrics = base.model_copy(
+        update={"metrics": {"tp": 4, "fp": 1, "fn": 0, "weighted_overall_score": 0.9}}
+    )
+    assert updated_metrics.overall.tp == 4
+    assert updated_metrics.precision == 0.8
+    assert updated_metrics.weighted_overall_score == 0.9
+
+    reset_score = base.model_copy(update={"metrics": {"tp": 2}})
+    assert reset_score.overall.tp == 2
+    assert reset_score.weighted_overall_score == 0.0
+
+    updated_fields = base.model_copy(
+        update={"field_metrics": {"total": {"tp": 2, "fp": 0, "fn": 1, "mean_score": 0.75}}}
+    )
+    assert updated_fields["total"].overall.tp == 2
+    assert updated_fields["total"].overall.fn == 1
+    assert updated_fields["total"].mean_score == 0.75
+
+    explicit = base.model_copy(
+        update={
+            "metrics": {"tp": 9, "weighted_overall_score": 0.2},
+            "weighted_overall_score": 0.99,
+            "field_metrics": {"a": {"tp": 1}},
+            "fields": {},
+        }
+    )
+    assert explicit.overall.tp == 9
+    assert explicit.weighted_overall_score == 0.99
+    assert explicit.fields == {}
+
+    unrelated = base.model_copy(update={"document_count": 99})
+    assert unrelated.fields == base.fields
+    assert unrelated.overall == base.overall
+    assert unrelated.document_count == 99
+
+
+@pytest.mark.parametrize("method", ["load_state", "merge_state"])
+@pytest.mark.parametrize(
+    "bad_documents",
+    [
+        "not-a-list",
+        {"doc": 1},
+        [["d1", 0.5]],
+        ["12345678"],
+        [[None, 1.0, True, 1, 0, 0, 0, 0]],
+        [["d1", float("nan"), True, 1, 0, 0, 0, 0]],
+        [["d1", 1.0, "yes", 1, 0, 0, 0, 0]],
+        [["d1", 1.0, True, -1, 0, 0, 0, 0]],
+        [["d1", 1.0, True, "1", 0, 0, 0, 0]],
+    ],
+)
+def test_malformed_documents_rejected_eagerly(method, bad_documents):
+    keeper = run()
+    before = keeper.get_state()
+    incoming = run(PAIRS[:1]).get_state()
+    incoming["documents"] = bad_documents
+    with pytest.raises(ValueError):
+        getattr(keeper, method)(incoming)
+    assert keeper.get_state() == before
+
+
+def test_evaluation_readme_example_runs(tmp_path):
+    page = (DOCS / "Guides/Evaluation/README.md").read_text(encoding="utf-8")
+    model = re.search(r"### Example Model.*?```python\n(.*?)```", page, re.S)[1]
+    run_block = re.search(r"## Run the Evaluation.*?```python\n(.*?)```", page, re.S)[1]
+    done = subprocess.run(
+        [sys.executable, "-c", model + "\n" + run_block],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "EvalResult: matched" in done.stdout
+    assert "customer_name Acme Corporation Acme Corp" in done.stdout
 
 
 if __name__ == "__main__":

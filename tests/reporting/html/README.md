@@ -18,6 +18,7 @@ Tests for `src/stickler/reporting/html/`, whose own README documents the module.
 | `test_script_embedding.py` | document data in `<script>` cannot end the block (#431), byte-identical escaping |
 | `test_script_embedding_nonfinite.py` | NaN/inf read from the JSONL as `null`, so the payload parses as strict JSON; one reaching `_json_for_script` raises (#450). The writer side is `../../structured_object_evaluator/test_jsonl_nonfinite.py` |
 | `test_field_name_escaping.py` | a field name with `<>&'"` from a config or a JSON Schema is escaped in the performance and non-matches table cells (#451) |
+| `test_caller_strings_render_as_text.py` | one marker in field names, values, doc ids, the title and gallery keys and paths, through every gallery mode with and without the JSONL; the parsed page has no injected element, attribute or `javascript:` URL, whatever code built the HTML (#449) |
 
 ## Mocking boundary, and why one file deliberately crosses it
 
@@ -44,8 +45,12 @@ Three states, and they must stay distinguishable:
 - `None`: no records collected. `compare_with()` writes the `non_matches` key only under
   `document_non_matches=True`, with or without `evaluator_format=True`, and `ProcessEvaluation.non_matches` is `None` when the bulk
   evaluator was built with `document_non_matches=False`. Says nothing about whether fields
-  matched, so the section reports the records as missing.
-- `[]`: collected, none produced. The only state that may claim success.
+  matched, so the section reports the records as missing. A bulk result that has no records and
+  was given a result without the key keeps `non_matches == []` but renders the same way (#425).
+- `[]`: collected, none produced. The only state that may claim success, and only when no document
+  raised: a document that raised was never compared (#425). An `errors` record with an
+  `accumulator` key does not count, since its document was compared. Under `elide_errors=True` a
+  document that raised leaves no record, so the section still claims success.
 - a populated list: rendered as the table, capped by `ReportConfig.max_non_matches_displayed`.
 
 The terminal printers in `structured_object_evaluator/utils/pretty_print.py` carry the same

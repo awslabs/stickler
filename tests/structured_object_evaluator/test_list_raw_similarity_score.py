@@ -13,8 +13,13 @@ from typing import List, Optional
 import pytest
 
 from stickler import ComparableField, StructuredModel
+from stickler.algorithms.hungarian import ScoreOutOfRangeError
 from stickler.auto import eval_for
-from stickler.comparators import ExactComparator, LevenshteinComparator
+from stickler.comparators import (
+    BaseComparator,
+    ExactComparator,
+    LevenshteinComparator,
+)
 from stickler.decisions import Choice, Noul
 
 
@@ -434,6 +439,54 @@ def test_outer_list_tie_break_survives_float_rounding_in_asked_scores():
         assert result["overall_score"] == pytest.approx(0.604166667)
         assert gold.compare(pred) == pytest.approx(0.604166667)
         assert (overall["tp"], overall["fd"]) == (2, 2)
+
+
+class Ticket(StructuredModel):
+    a: Optional[bool] = Noul()
+    b: Optional[bool] = Noul()
+    c: Optional[str] = Choice(criteria=["x", "y"])
+
+
+class Tickets(StructuredModel):
+    items: Optional[List[Ticket]] = ComparableField(default=None)
+
+
+def test_an_unasked_gold_item_does_not_change_how_a_tie_breaks():
+    """Among equal pairings, the one with most matches wins, with ``{}`` or not."""
+    gold = [
+        {"a": True, "b": False, "c": "x"},
+        {"a": False, "b": False, "c": "y"},
+        {"a": False, "b": True, "c": "y"},
+    ]
+    pred = Tickets.from_json(
+        {
+            "items": [
+                {"a": True, "b": False, "c": "y"},
+                {"a": True, "b": True, "c": "x"},
+                {"a": False, "b": False, "c": "y"},
+            ]
+        }
+    )
+    for items in (gold, gold + [{}], [{}] + gold):
+        node = _node(Tickets.from_json({"items": items}), pred, "items")[1]
+        assert (node["overall"]["tp"], node["overall"]["fd"]) == (1, 2), items
+
+
+def test_an_unasked_gold_item_does_not_skip_the_score_range_check():
+    class Seven(BaseComparator):
+        def _compare(self, a, b):
+            return 7.0
+
+    class Scored(StructuredModel):
+        urgent: Optional[bool] = Noul()
+        name: Optional[str] = ComparableField(comparator=Seven(), default=None)
+
+    class Doc(StructuredModel):
+        items: Optional[List[Scored]] = ComparableField(default=None)
+
+    pred = Doc(items=[Scored(name="a"), Scored(name="b")])
+    with pytest.raises(ScoreOutOfRangeError):
+        Doc(items=[Scored(name="a"), Scored()]).compare_with(pred)
 
 
 def test_explain_list_verdict_does_not_read_raw_as_one_score():

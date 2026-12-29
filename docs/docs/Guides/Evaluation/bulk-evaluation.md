@@ -79,7 +79,9 @@ json_dataset = [
 evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
 ```
 
-The `target_schema` argument accepts any `StructuredModel` subclass. The evaluator uses it to validate inputs and label output metrics.
+The `target_schema` argument accepts a `StructuredModel` subclass or a plain Pydantic class. For a plain class, comparators and thresholds are inferred as [`stickler.evaluate()`](../../Getting-Started/ultra-quick-start.md) infers them, and you pass your ordinary instances to `update()`.
+
+Passing anything else to `update()`, such as a dict or an instance of an unrelated class, raises `TypeError`. Against a hand-written `StructuredModel`, a plain class is unrelated when it shares no field name with it.
 
 ---
 
@@ -119,8 +121,10 @@ result.weighted_overall_score   # average document score, respecting field weigh
 result.f1                       # also precision, recall and accuracy
 result["vendor"].f1             # one field across every document; a typo suggests the closest
 result["vendor"].mean_score
-result.model_dump_json()        # save it
+saved = result.model_dump_json()  # stickler.ProcessEvaluation.model_validate_json(saved) loads it
 ```
+
+In `saved`, `result.f1` is `overall.f1` and `result["vendor"].f1` is `fields.vendor.overall.f1`.
 
 `update()` returns `None` for a document that raised. Use its return value to act on a document as it is scored:
 
@@ -147,13 +151,92 @@ It is off by default because memory and `get_state()` then grow with the number 
 
 `update()` accepts an optional `doc_id` for tracking errors and labeling per-document output. For legacy pandas workflows, `evaluator.evaluate_dataframe(df)` evaluates a DataFrame directly.
 
+### Gate a run
+
+Check each document as it is scored, with the same `gate()` as [Gate a build](../../API-Reference/results.md#recipes). `None` means the document raised or was rejected, and `compute().errors` lists it unless `elide_errors=True`:
+
+```python
+def gate(document, must_be_right):
+    """True when the document matched and no path in must_be_right has an error."""
+    return document.matched and not any(
+        document[p].overall.fd + document[p].overall.fa + document[p].overall.fn
+        for p in must_be_right
+    )
+
+
+must_be_right = ["invoice_id", "vendor"]
+failed_docs = []
+
+evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+for gt_model, pred_model, doc_id in dataset:
+    document = evaluator.update(gt_model, pred_model, doc_id=doc_id)
+    if document is None or not gate(document, must_be_right):
+        failed_docs.append(doc_id)
+
+print(failed_docs)
+```
+
+```text
+['doc_002']
+```
+
+### Find the weakest fields
+
+Sort by error count, not by `f1` as `pretty_print_metrics()` does:
+
+```python
+evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+evaluator.update_batch(dataset)
+result = evaluator.compute()
+
+
+def field_errors(field):
+    return field.overall.fd + field.overall.fa + field.overall.fn
+
+
+for field in sorted(result.fields.values(), key=field_errors, reverse=True):
+    print(f"{field.path:12} errors {field_errors(field)}  f1 {field.f1:.3f}")
+```
+
+```text
+vendor       errors 1  f1 0.667
+invoice_id   errors 0  f1 1.000
+```
+
+Each field's `f1` has its own denominator, so it does not compare across fields: a value counts once per document, and a leaf inside a list once per matched item. Items that are missing, extra or below the match threshold count only on the list's own row.
+
+### Compare two runs
+
+Compare runs on the same documents, by error count for the reason above. Check that `stickler_version` matches too: scores can move between releases. Here the ground truth stands in for a second model's predictions:
+
+```python
+from stickler.utils.process_evaluation import ProcessEvaluation
+
+saved = result.model_dump_json()  # the earlier run, as saved
+
+evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+evaluator.update_batch([(gt_model, gt_model, doc_id) for gt_model, _, doc_id in dataset])
+
+before = ProcessEvaluation.model_validate_json(saved)
+after = evaluator.compute()
+assert (before.document_count, len(before.errors)) == (after.document_count, len(after.errors))
+
+for path in before.fields:
+    print(f"{path:12} errors {field_errors(before[path])} -> {field_errors(after[path])}")
+```
+
+```text
+invoice_id   errors 0 -> 0
+vendor       errors 1 -> 0
+```
+
 ---
 
 ## Constructor Parameters
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `target_schema` | `Type[StructuredModel]` | `None` | The StructuredModel class for validation. Required when using `update()`. |
+| `target_schema` | `Type[BaseModel]` | `None` | The `StructuredModel` or plain Pydantic class to score. Required when using `update()`. |
 | `verbose` | `bool` | `False` | Print progress information (every 1,000 documents and at completion). |
 | `document_non_matches` | `bool` | `True` | Track detailed non-match information for every failed field. |
 | `elide_errors` | `bool` | `False` | When `True`, skip documents that raise errors silently. When `False`, record the error and count a false negative. |
@@ -182,13 +265,16 @@ This calls `update()` for each tuple and triggers garbage collection for batches
 You can check intermediate metrics at any point without resetting the evaluator state:
 
 ```python
+evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+evaluator.update_batch(dataset[:1])
+
 # After processing some documents...
 current = evaluator.get_current_metrics()
 print(f"Documents so far: {current.document_count}")
 print(f"Current F1: {current.f1:.3f}")
 
 # Continue processing more documents...
-evaluator.update(gt_model, pred_model)
+evaluator.update_batch(dataset[1:])
 
 # Final computation
 final = evaluator.compute()
@@ -207,8 +293,8 @@ final = evaluator.compute()
 | `weighted_overall_score` | See [below](#weighted-overall-score). |
 | `fields` | Dotted path to that field's `overall` counts and `mean_score`. |
 | `documents` | One summary per document, with `keep_documents=True`. |
-| `errors` | One record for each document that raised. |
-| `non_matches` | Every failure record, each with its `doc_id`, when `document_non_matches=True`. |
+| `errors` | One record for each document that raised, each accumulator failure, and each failed JSONL write. |
+| `non_matches` | Every failure record, each with its `doc_id`, when `document_non_matches=True`. `None` after a load or merge of state ([below](#checkpointing-and-distributed-processing)). |
 | `confidence_metrics` | See [Confidence Evaluation](confidence-evaluation.md). |
 | `metrics`, `field_metrics` | The same numbers as `overall` and `fields`, as dicts: `metrics["cm_f1"]` is `f1`, and `field_metrics["vendor"]["cm_f1"]` is `result["vendor"].f1`. |
 
@@ -216,9 +302,9 @@ final = evaluator.compute()
 
 ### Weighted Overall Score
 
-`weighted_overall_score` is the mean of per-document `overall_score`; use it instead of `f1` when weights differ. The denominator is the count of documents with a finite `overall_score` (`0.0` when none are eligible).
+`weighted_overall_score` is the mean of per-document `overall_score`; use it instead of `f1` when weights differ. The denominator is the count of documents with a finite `overall_score` (`0.0` when none are eligible). A document marked `unscored`, because its ground truth answers none of the decision questions, is left out even though its `overall_score` is `1.0`.
 
-`mean_score` is the mean field score over documents where the field was scored. Where it was not, it is `None`, and absent from `field_metrics`. Inside list elements, a nested field's `mean_score` is the first matched pair's score, so element order changes it.
+`mean_score` is the mean field score over documents where the field was scored. Where it was not, it is `None`, and absent from `field_metrics`. For a value inside a list element, `mean_score` is `None`; for an object or list inside a list, each document contributes only its first matched item.
 
 ---
 
@@ -246,7 +332,7 @@ With `individual_results_jsonl`, call `evaluator.close()` (or `compute()`) to re
 
 Each line holds `doc_id` and `comparison_result`, the full `compare_with()` output: `confusion_matrix`, `field_comparisons`, and `non_matches` included (when `document_non_matches=True`). Every line is strict JSON: NaN and infinite numbers are written as `null`, except a `doc_id`, a confidence (`_confidence`, `prediction_confidences`), or a box-map value (`ground_truth_bboxes`, `prediction_bboxes`), which is written as the string `"nan"`, `"inf"` or `"-inf"`. Strings keep replay matching `update()`: a string confidence is still rejected, while a string box is still present but fails box parsing and scores zero IoU; `null` would read either value as absent.
 
-Lines are appended only after the comparison has been successfully accumulated into the bulk evaluator's state, so the JSONL reflects "successfully accumulated" outcomes rather than "attempted" ones. Documents that error inside `update()` are recorded in the in-memory error list and do not produce a JSONL row.
+Lines are appended only after the comparison has been successfully accumulated into the bulk evaluator's state, so the JSONL reflects "successfully accumulated" outcomes rather than "attempted" ones. Documents that error inside `update()` are recorded in the in-memory error list and do not produce a JSONL row. If the write itself fails, for example on a full disk, the document still counts once: `errors` gets a record with the file path under `jsonl`, and no false negative is added.
 
 ---
 
@@ -258,7 +344,7 @@ Save aggregate metrics to JSON for reporting or later analysis:
 evaluator.save_metrics("evaluation_metrics.json")
 ```
 
-The output file includes overall metrics, field-level metrics, processing statistics, error summaries, and evaluator configuration.
+The output file includes overall metrics, field-level metrics, processing statistics, error summaries, evaluator configuration, and the `stickler_version` that computed the scores (under `metadata`).
 
 ---
 
@@ -295,80 +381,13 @@ combined.merge_state(state2)
 final_result = combined.compute()
 ```
 
+The state does not carry non-match rows, so `non_matches` is `None` after `load_state()` or `merge_state()` brings in documents. To keep the rows from each worker, set `individual_results_jsonl`. `stickler_version` is kept when every worker ran the same release, and is `None` otherwise.
+
 ---
 
 ## Map/Reduce: Single-Doc Compare, Bulk Aggregate
 
-In production pipelines (like the IDP Accelerator), documents are often compared individually in a map step, with results saved to JSONL. A separate reduce step aggregates those results into bulk metrics. This pattern works for both confusion matrix metrics and confidence metrics.
-
-### How It Works
-
-When predictions are created via `from_json()` with rich values (e.g., `{"_value": "Widget", "_confidence": 0.95}`), the original prediction JSON is automatically stored in the comparison result as `prediction_raw`. This enables the reduce step to reconstruct confidence pairs without needing the original model instances.
-
-### Map Step: Compare Individual Documents
-
-```python
-import json
-
-results_file = "comparison_results.jsonl"
-
-for doc_id, gt_json, pred_json in json_dataset:
-    gt = Invoice(**gt_json)
-    pred = Invoice.from_json(pred_json)  # from_json() preserves rich value metadata
-
-    result = gt.compare_with(
-        pred,
-        include_confusion_matrix=True,
-        document_field_comparisons=True,
-    )
-
-    # Save to JSONL. prediction_raw is included automatically.
-    with open(results_file, "a") as f:
-        record = {"doc_id": doc_id, "comparison_result": result}
-        f.write(json.dumps(record, default=str) + "\n")
-```
-
-### Reduce Step: Aggregate from JSONL
-
-```python
-evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
-
-with open(results_file) as f:
-    for line in f:
-        record = json.loads(line)
-        evaluator.update_from_comparison_result(
-            record["comparison_result"],
-            doc_id=record["doc_id"],
-        )
-
-result = evaluator.compute()
-print(f"F1: {result.f1:.3f}")
-print(f"AUROC: {result.confidence_metrics['overall']['auroc']['value']}")
-```
-
-### Requirements
-
-For confidence metrics to survive the JSONL round-trip:
-
-1. Predictions must be created via `from_json()` (not direct construction)
-2. Rich values must use the `_value`/`_confidence` convention
-3. `compare_with()` must be called with `document_field_comparisons=True`
-
-When these conditions are met, `update_from_comparison_result()` produces identical confidence metrics to the direct `update()` path.
-
-### Alternative: aggregate_from_comparisons()
-
-For simpler cases where you have a list of comparison results in memory:
-
-```python
-from stickler import aggregate_from_comparisons
-
-results = [
-    gt.compare_with(pred, include_confusion_matrix=True)
-    for gt, pred, _ in dataset
-]
-evaluation = aggregate_from_comparisons(results)
-```
+Compare documents individually in a map step, save results to JSONL (`prediction_raw` is preserved automatically for `from_json()` rich values), and aggregate later via `update_from_comparison_result()` or `aggregate_from_comparisons()`. See [Map/Reduce Evaluation](../../Advanced/map-reduce-evaluation.md) for the full pattern and requirements.
 
 ---
 
@@ -387,8 +406,9 @@ For single-document or custom result dictionaries (standard `compare_with()` out
 ```python
 from stickler.structured_object_evaluator.utils.pretty_print import print_confusion_matrix
 
-result = ground_truth.compare_with(prediction, include_confusion_matrix=True)
-print_confusion_matrix(result, show_details=True)
+gt_model, pred_model, _ = dataset[1]
+comparison = gt_model.compare_with(pred_model, include_confusion_matrix=True)
+print_confusion_matrix(comparison, show_details=True)
 ```
 
 It supports color output, visual progress bars, field filtering with regex patterns, and sorting by name, precision, recall, or F1.
@@ -397,7 +417,7 @@ It supports color output, visual progress bars, field filtering with regex patte
 
 ## HTML Reports
 
-Stickler includes an `EvaluationHTMLReporter` that generates interactive HTML reports from evaluation results. The reporter supports both `ProcessEvaluation` objects from `BulkStructuredModelEvaluator` and individual comparison results.
+Stickler includes an `EvaluationHTMLReporter` that generates interactive HTML reports from evaluation results. The reporter supports `ProcessEvaluation` objects from `BulkStructuredModelEvaluator`, an `EvalResult` from `stickler.evaluate()`, and individual comparison results.
 
 ```python
 from stickler.reporting.html.html_reporter import EvaluationHTMLReporter
@@ -410,7 +430,7 @@ reporter.generate_report(
 )
 ```
 
-The reporter accepts `ProcessEvaluation` objects from bulk evaluation, individual comparison result dictionaries, optional document file mappings for linking source documents, a `model_schema` parameter that shows each field's threshold beside its F1 score, and a path to a JSONL file of individual results for per-document drill-down.
+The reporter accepts `ProcessEvaluation` objects from bulk evaluation, an `EvalResult` for one document (not one loaded from JSON, which has no comparison to report), individual comparison result dictionaries, optional document file mappings for linking source documents, a `model_schema` parameter that shows each field's threshold beside its F1 score, and a path to a JSONL file of individual results for per-document drill-down.
 
 The threshold shown is the similarity one value needs to count as a match, not a target for F1. For a `List[StructuredModel]` field it is the element class's `match_threshold`.
 

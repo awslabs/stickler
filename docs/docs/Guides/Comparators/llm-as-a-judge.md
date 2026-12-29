@@ -1,4 +1,4 @@
-# LLM-as-a-Judge Comparators
+# Semantic and LLM Comparators
 
 When standard string or numeric comparison is not enough, Stickler provides three AI-powered comparators that bring semantic understanding to field evaluation. These comparators can determine that "123 Main Street" and "123 Main St" are equivalent, or that "The package was left at the front door" and "Delivered to entrance" mean the same thing -- something no edit-distance algorithm can do reliably.
 
@@ -35,12 +35,7 @@ export AWS_DEFAULT_REGION=us-east-1
 
 ### Configuration
 
-| Parameter | Default | Description |
-|---|---|---|
-| `model_id` | `"amazon.titan-embed-text-v2:0"` | Bedrock embedding model to use |
-| `sim_function` | `"cosine_similarity"` | Similarity function (currently only cosine is supported) |
-| `embedding_function` | `None` | Custom embedding function to bypass Bedrock entirely |
-| `threshold` | `0.7` | Similarity threshold for binary classification |
+See [SemanticComparator](README.md#semanticcomparator) in the comparators catalog for parameters.
 
 ### Example
 
@@ -51,10 +46,8 @@ from stickler import SemanticComparator
 
 class DeliveryNote(StructuredModel):
     description: str = ComparableField(
-        comparator=SemanticComparator(
-            model_id="amazon.titan-embed-text-v2:0",
-            threshold=0.8
-        ),
+        comparator=SemanticComparator(model_id="amazon.titan-embed-text-v2:0"),
+        clip_under_threshold=False,
         weight=1.0
     )
 
@@ -110,11 +103,7 @@ No AWS credentials or API keys are needed.
 
 ### Configuration
 
-| Parameter | Default | Description |
-|---|---|---|
-| `threshold` | `0.7` | Similarity threshold for binary classification |
-
-The model is loaded globally as `distilbert-base-uncased` via the `evaluate` library. The first comparison will take longer as the model is downloaded and loaded.
+See [BERTComparator](README.md#bertcomparator) in the comparators catalog for parameters. The model is loaded globally as `distilbert-base-uncased` via the `evaluate` library. The first comparison will take longer as the model is downloaded and loaded.
 
 ### Example
 
@@ -125,7 +114,8 @@ from stickler import BERTComparator
 
 class Article(StructuredModel):
     headline: str = ComparableField(
-        comparator=BERTComparator(threshold=0.85),
+        comparator=BERTComparator(),
+        clip_under_threshold=False,
         weight=1.0
     )
 
@@ -152,9 +142,9 @@ The `LLMComparator` sends both values to a Large Language Model and asks it to d
 
 1. A prompt is constructed with both values and optional evaluation guidelines using a Jinja2 template.
 2. The prompt is sent to an LLM via the `strands-agents` library and AWS Bedrock.
-3. The LLM is asked to reply with one word, `true` or `false`.
-4. Only the reply's text blocks are read, so a reasoning model's reasoning is skipped. The reply is normalized: surrounding whitespace, quotes, backticks and markdown emphasis (`*`, `_`) and any trailing `.` `,` `;` `:` `!` `?` are stripped, and case is ignored. Exactly `true` scores 1.0 and exactly `false` scores 0.0, so `**True**.` and `"false"` are read as verdicts.
-5. Any other reply, such as `untrue`, `Not true` or `True, they are equivalent.`, scores 0.0 and emits a `UserWarning` showing the start of the reply. It does not raise, so one verbose reply does not stop a bulk run. A reply with no text block, including one that holds only reasoning, raises `ValueError` from `compare()`, `evaluate()` and `compare_with()`.
+3. The LLM is asked for a structured verdict: a single boolean `match` field. `true` scores 1.0 and `false` scores 0.0, whatever text the model adds around it.
+4. If that call fails for any reason but missing AWS credentials or throttling (for example, the model has no tool use), the prompt is sent again with one added line asking for one word, `true` or `false`. Only the reply's text blocks are read, so a reasoning model's reasoning is skipped. The reply is normalized: surrounding whitespace, quotes, backticks and markdown emphasis (`*`, `_`) and any trailing `.` `,` `;` `:` `!` `?` are stripped, and case is ignored. Exactly `true` scores 1.0 and exactly `false` scores 0.0, so `**True**.` and `"false"` are read as verdicts.
+5. Any other text reply, such as `untrue`, `Not true` or `True, they are equivalent.`, scores 0.0 and emits a `UserWarning` showing the start of the reply. It does not raise, so one verbose reply does not stop a bulk run. A text reply with no text block, including one that holds only reasoning, raises `ValueError` from `compare()`, `evaluate()` and `compare_with()`.
 
 ### Setup
 
@@ -171,10 +161,7 @@ aws configure
 
 ### Configuration
 
-| Parameter | Default | Description |
-|---|---|---|
-| `model` | *Required* | Bedrock model ID string (e.g., `"us.amazon.nova-lite-v1:0"`) or a `strands.models.Model` instance |
-| `eval_guidelines` | `None` | Custom natural-language guidelines for the LLM to follow |
+See [LLMComparator](README.md#llmcomparator) in the comparators catalog for parameters.
 
 ### Custom Evaluation Guidelines
 
@@ -190,7 +177,7 @@ comparator = LLMComparator(
 )
 ```
 
-Guidelines should only shape the judgment, not the reply format: the model must still answer with one word, and a reply whose text adds reasoning scores 0.0 with a warning (see step 5 above).
+Guidelines should only shape the judgment, not the reply format: on the text fallback the model must still answer with one word, and a reply whose text adds reasoning scores 0.0 with a warning (see step 5 above).
 
 ### Example
 
@@ -246,7 +233,8 @@ if "error" in details:
     print(details["error"])               # The call failed, for example no Bedrock access
 else:
     print(details["prompt"])              # The formatted prompt sent to the LLM
-    print(details["llm_response"])        # Raw reply, not normalized
+    print(details["llm_response"])        # 'true' or 'false' from a structured verdict;
+                                          # else the raw text reply, not normalized
     print(details["comparison_result"])   # Score of that same reply (1.0 or 0.0)
 ```
 
@@ -254,7 +242,7 @@ When the call fails, `details` holds only `error` and `comparison_result`.
 
 ### Cost and Latency
 
-- **Latency:** Highest of all comparators. Each comparison requires a full LLM inference call (typically 1--5 seconds depending on the model).
+- **Latency:** Highest of all comparators. Each comparison requires a full LLM inference call (typically 1--5 seconds depending on the model), and can take 2 or 3: one more if the model answers in text and `strands-agents` asks again for the structured verdict, and one more for the text fallback.
 - **Cost:** Bedrock LLM charges apply per input and output token. Costs vary significantly by model. See [AWS Bedrock pricing](https://aws.amazon.com/bedrock/pricing/).
 - **Tip:** Use LLMComparator selectively -- only on fields where simpler comparators cannot capture the required logic. Combine with cheaper comparators for other fields.
 
@@ -262,16 +250,7 @@ When the call fails, `details` holds only `error` and `comparison_result`.
 
 ## Comparison Table
 
-| | SemanticComparator | BERTComparator | LLMComparator |
-|---|---|---|---|
-| **Approach** | Embedding cosine similarity | BERTScore (contextual token matching) | LLM binary judgment |
-| **Score type** | Continuous (0.0--1.0) | Continuous (0.0--1.0) | Binary (0.0 or 1.0) |
-| **Speed** | Moderate (API call) | Moderate (local inference) | Slow (LLM inference) |
-| **Cost** | Low (embedding API) | Free (local) | Highest (LLM API) |
-| **AWS required?** | Yes (Bedrock) | No | Yes (Bedrock) |
-| **Custom logic** | No | No | Yes (eval_guidelines) |
-| **Best for** | General semantic similarity | Contextual similarity without cloud | Domain-specific rules, abbreviations, reasoning |
-| **Install** | `pip install "stickler-eval[semantic]"` | `pip install "stickler-eval[bert]"` | `pip install "stickler-eval[llm]"` |
+See [Which Comparator Should I Use?](README.md#which-comparator-should-i-use) in the comparators catalog for speed, AWS requirements, and score types across all comparators.
 
 ---
 
