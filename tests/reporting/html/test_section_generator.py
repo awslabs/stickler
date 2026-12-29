@@ -174,7 +174,7 @@ class TestSectionGenerator:
         assert '<table>Table</table>' in result
         
         mock_extract_field_metrics.assert_called_once_with(self.mock_results)
-        self.mock_viz_engine.generate_field_performance_chart.assert_called_once_with(mock_field_metrics, config)
+        self.mock_viz_engine.generate_field_performance_chart.assert_called_once_with(mock_field_metrics, config, {})
         self.mock_viz_engine.generate_field_performance_table.assert_called_once_with(mock_field_metrics, config)
     
     @patch('stickler.reporting.html.utils.data_extractors.DataExtractor.extract_field_metrics')
@@ -533,7 +533,8 @@ class TestSectionGenerator:
 
     def test_document_gallery_coerces_numpy_key_and_path_in_both_modes(self):
         """The gallery accepts the DataFrame-shaped key and Path value from #454."""
-        document_files = {np.int64(1001): Path('assets/scan.png')}
+        path = Path('assets/scan.png')
+        document_files = {np.int64(1001): path}
 
         image_result = SectionGenerator.generate_document_gallery(
             document_files, ReportConfig(document_file_type='image')
@@ -542,9 +543,9 @@ class TestSectionGenerator:
             document_files, ReportConfig(document_file_type='pdf')
         )
 
-        assert '<img src="assets/scan.png" alt="1001">' in image_result
+        assert f'<img src="{path}" alt="1001">' in image_result
         assert 'data-doc-id="1001"' in pdf_result
-        assert 'data-pdf-path="assets/scan.png"' in pdf_result
+        assert f'data-pdf-path="{path}"' in pdf_result
 
     def test_document_gallery_preserves_entries_with_colliding_string_keys(self):
         """Conversion preserves both ordered input entries when their keys collide."""

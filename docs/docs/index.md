@@ -6,30 +6,48 @@ title: Stickler Documentation
 
 Stickler is a Python library for structured JSON comparison and evaluation, built for generative AI workflows. It uses specialized comparators, business-weighted scoring, and the Hungarian algorithm to tell you not just whether your AI output is accurate, but whether the errors actually matter.
 
-### Key Use Case: Key Information Extraction (KIE)
-
-Generative AI models extract structured data from documents — invoices, forms, receipts, medical records. But how accurate is the extraction? And do the errors actually matter? Stickler answers both questions by comparing AI output against ground truth with field-level precision, business-weighted scoring, and optimal list matching.
+Score a Pydantic model as it is. Stickler picks a comparator for each field and returns a typed result that shows what failed and why:
 
 ```python
-from stickler import StructuredModel, ComparableField
-from stickler import ExactComparator, NumericComparator
+from pydantic import BaseModel
+import stickler
 
-# 1. Define what "correct" looks like — each field gets its own comparator and weight
-class Invoice(StructuredModel):
-    invoice_id: str = ComparableField(comparator=ExactComparator(), weight=3.0)   # Must match perfectly, high weight
-    total: float = ComparableField(comparator=NumericComparator(tolerance=0.01), weight=2.0)  # Allow rounding
-    vendor: str = ComparableField(weight=1.0)  # Levenshtein (edit distance) by default
+class Invoice(BaseModel):
+    invoice_id: str
+    vendor: str
+    total: float
 
-# 2. Compare ground truth vs AI prediction
-gt = Invoice(invoice_id="INV-001", total=1250.00, vendor="Acme Corp")
-pred = Invoice(invoice_id="INV-001", total=1250.00, vendor="ACME Corporation")
-result = gt.compare_with(pred)
+expected = Invoice(invoice_id="INV-001", vendor="Acme Corp", total=1250.00)
+predicted = Invoice(invoice_id="INV-001", vendor="Acme Corp", total=1520.00)
 
-# 3. Get a single weighted score + per-field breakdown
-print(f"Score: {result['overall_score']:.3f}")  # 0.927
-print(result['field_scores'])
-# {'invoice_id': 1.0, 'total': 1.0, 'vendor': 0.5625}
+print(stickler.evaluate(expected, predicted))
 ```
+
+```text
+EvalResult: not matched
+  overall_score 0.667 (match_threshold 0.7)
+  precision 0.667  recall 1.000  f1 0.800  (tp 2, fd 1, fa 0, fn 0, tn 0)
+
+  failures: 1
+    total: below threshold (0.000 < 0.95)
+      expected 1250.0
+      got      1520.0
+
+  field       score     f1   tp  fd  fa  fn  tn
+  invoice_id  1.000  1.000    1   0   0   0   0
+  vendor      1.000  1.000    1   0   0   0   0
+  total       0.000  0.000    0   1   0   0   0
+```
+
+`tp` is a correct value and `tn` one rightly left empty. `fd` is a wrong value, `fn` a missing one, and `fa` one that should not be there.
+
+See the [Ultra Quick Start](Getting-Started/ultra-quick-start.md) for the walkthrough and [Result Objects](API-Reference/results.md) for everything the result holds.
+
+To choose each field's comparator, threshold and weight yourself, see [Getting Started](Getting-Started/README.md).
+
+---
+
+See the [ordered examples index](Examples.md) for all notebooks and runnable scripts, their requirements, and whether they need credentials.
 
 ---
 
@@ -55,9 +73,9 @@ graph TD
 
     ---
 
-    Installation, quick start, and your first evaluation in 30 seconds.
+    Score a Pydantic model with no configuration, in 30 seconds.
 
-    [:octicons-arrow-right-24: Get started](Getting-Started/README.md)
+    [:octicons-arrow-right-24: Get started](Getting-Started/ultra-quick-start.md)
 
 -   **Comparators**
 

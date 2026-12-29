@@ -8,6 +8,8 @@ Edge case scenarios are drawn from Appendix A of the DocSplit paper
 (arXiv:2602.15958, Table 3).
 """
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from stickler.doc_split import DocSplitClassificationMetrics
@@ -398,6 +400,53 @@ class TestInvalidPageIndices:
         assert result["accuracy"] == 1.0
 
 
+class TestArrayPageIndices:
+    """Page indices held in a NumPy array or a pandas Series, as a groupby gives them."""
+
+    @pytest.mark.parametrize(
+        "make_indices", [np.array, pd.Series], ids=["ndarray", "series"]
+    )
+    @pytest.mark.parametrize(
+        "make_section", [_make_section, _make_nested_section], ids=["flat", "nested"]
+    )
+    def test_array_indices_read_as_a_list(self, make_indices, make_section):
+        gt = [
+            make_section("s1", "cover", make_indices([0])),
+            make_section("s2", "invoice", make_indices([1, 2, 3])),
+        ]
+        pred = [
+            make_section("p1", "cover", make_indices([0])),
+            make_section("p2", "invoice", make_indices([3, 2, 1])),
+        ]
+        m = DocSplitClassificationMetrics()
+        m.load_sections(gt, pred)
+        results = m.calculate_all_metrics()
+
+        assert results["page_level_accuracy"]["total_pages"] == 4
+        assert results["page_level_accuracy"]["accuracy"] == 1.0
+        assert results["split_accuracy_without_order"]["accuracy"] == 1.0
+        assert results["split_accuracy_with_order"]["accuracy"] == 0.5
+        assert [s["page_indices"] for s in m.sections_gt] == [[0], [1, 2, 3]]
+        assert all(type(idx) is int for s in m.sections_gt for idx in s["page_indices"])
+
+    def test_single_page_zero_array_is_not_empty(self):
+        gt = [_make_section("s1", "cover", np.array([0]))]
+        pred = [_make_section("p1", "invoice", np.array([0]))]
+        m = DocSplitClassificationMetrics()
+        m.load_sections(gt, pred)
+        result = m.calculate_page_level_accuracy()
+        assert result["total_pages"] == 1
+        assert result["accuracy"] == 0.0
+
+    def test_empty_array_is_empty(self):
+        gt = [_make_section("s1", "invoice", np.array([], dtype=int))]
+        pred = [_make_section("p1", "invoice", [])]
+        m = DocSplitClassificationMetrics()
+        m.load_sections(gt, pred)
+        assert m.sections_gt[0]["page_indices"] == []
+        assert m.calculate_page_level_accuracy()["total_pages"] == 0
+
+
 class TestNonSequentialPageIndices:
     """Page indices that are not sequential (e.g., interleaved documents)."""
 
@@ -467,6 +516,44 @@ class TestMarkdownReport:
         report = m.generate_markdown_report(metrics)
         # The unmatched prediction should appear in the report
         assert "p2" in report
+
+    @staticmethod
+    def _split_analysis_rows(report):
+        """Cells of each row of the Section Split Analysis table."""
+        table = report.split("## 📑 Section Split Analysis")[1].split("\n## ")[0]
+        rows = [
+            line for line in table.splitlines() if line.startswith(("| ✅", "| ❌"))
+        ]
+        return [[cell.strip() for cell in row.strip("|").split("|")] for row in rows]
+
+    @pytest.mark.parametrize("pred_id", [0, "", 0.0, False], ids=repr)
+    def test_report_matched_prediction_with_falsy_id(self, pred_id):
+        gt = [_make_section("s1", "invoice", [0, 1])]
+        pred = [_make_section(pred_id, "invoice", [0, 1])]
+        m = DocSplitClassificationMetrics()
+        m.load_sections(gt, pred)
+        report = m.generate_markdown_report(m.calculate_all_metrics())
+
+        # One row: the ground truth section, matched by the prediction.
+        assert self._split_analysis_rows(report) == [
+            ["✅", "✅", "s1", "invoice", "[0, 1]", "invoice", "[0, 1]", str(pred_id)]
+        ]
+
+    @pytest.mark.parametrize("pred_id", [0, ""], ids=repr)
+    def test_report_unmatched_prediction_with_falsy_id(self, pred_id):
+        gt = [_make_section("s1", "invoice", [0, 1])]
+        pred = [
+            _make_section("p1", "invoice", [0, 1]),
+            _make_section(pred_id, "form", [2, 3]),
+        ]
+        m = DocSplitClassificationMetrics()
+        m.load_sections(gt, pred)
+        report = m.generate_markdown_report(m.calculate_all_metrics())
+
+        assert self._split_analysis_rows(report) == [
+            ["✅", "✅", "s1", "invoice", "[0, 1]", "invoice", "[0, 1]", "p1"],
+            ["❌", "❌", "N/A", "No Match", "N/A", "form", "[2, 3]", str(pred_id)],
+        ]
 
 
 # ---------------------------------------------------------------------------

@@ -64,7 +64,7 @@ def test_bulk_file_output_matches_terminal(result, tmp_path, capsys, show_detail
     pretty_print.print_confusion_matrix(
         result, output_file=output, show_details=show_details
     )
-    assert output.read_text() == expected
+    assert output.read_text(encoding="utf-8") == expected
     assert capsys.readouterr().out == ""
 
 
@@ -102,5 +102,5 @@ def test_file_output_matches_terminal(printer, result, tmp_path, capsys):
     expected = capsys.readouterr().out
     output = tmp_path / "result.txt"
     render(result, output_file=output)
-    assert output.read_text() == expected
+    assert output.read_text(encoding="utf-8") == expected
     assert capsys.readouterr().out == ""

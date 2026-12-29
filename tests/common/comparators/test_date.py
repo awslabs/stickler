@@ -1413,18 +1413,39 @@ class TestInputLengthCap:
     The length cap short-circuits before parsing (#141 review hardening).
     """
 
+
+    @pytest.fixture
+    def parse_recorder(self, monkeypatch):
+        """Record every string handed to dateutil's parser."""
+        from stickler.comparators import date as date_module
+
+        parsed = []
+        real_parse = date_module._dateutil_parser.parse
+
+        def recording_parse(timestr, *args, **kwargs):
+            parsed.append(timestr)
+            return real_parse(timestr, *args, **kwargs)
+
+        monkeypatch.setattr(date_module._dateutil_parser, "parse", recording_parse)
+        return parsed
+
     def test_over_length_input_scores_zero(self):
         cmp = DateComparator()
         garbage = "a" * 100_000
         assert cmp.compare(garbage, "2025-01-01") == 0.0
         assert cmp.compare("2025-01-01", garbage) == 0.0
 
-    def test_over_length_input_with_delimiter_not_split(self):
+    def test_over_length_input_with_delimiter_not_split(self, parse_recorder):
         cmp = DateComparator()
         # A huge string containing ' to ' must not be split into two
-        # huge range halves and parsed — the cap rejects it first.
+        # huge range halves and parsed: the cap rejects it first.
+        cmp.compare("2025-01-01", "2025-01-01")
+        assert parse_recorder, "the parse recorder saw no calls"
+        parse_recorder.clear()
+
         garbage = ("x" * 50_000) + " to " + ("y" * 50_000)
         assert cmp.compare(garbage, "2025-01-01") == 0.0
+        assert set(parse_recorder) == {"2025-01-01"}
 
     def test_realistic_long_date_unaffected(self):
         cmp = DateComparator()
@@ -1433,14 +1454,19 @@ class TestInputLengthCap:
             cmp.compare("Wednesday, January 1, 2025", "2025-01-01") == 1.0
         )
 
-    def test_cap_completes_quickly(self):
-        import time
-
+    def test_cap_rejects_before_parsing(self, parse_recorder):
+        # Check the work done, not the time taken: the over-length side
+        # must never reach dateutil, whatever the runner's speed.
         cmp = DateComparator()
+
+        # A short-only call first shows the recorder is live, without
+        # relying on _compare parsing the second side after the first fails.
+        cmp.compare("2025-01-01", "2025-01-02")
+        assert parse_recorder, "the parse recorder saw no calls"
+        parse_recorder.clear()
+
         big = "z" * 200_000
-        start = time.perf_counter()
-        cmp.compare(big, "2025-01-01")
-        elapsed = time.perf_counter() - start
-        # Generous bound: capped rejection is sub-millisecond; an
-        # uncapped dateutil parse of 200k chars is tens of ms or more.
-        assert elapsed < 0.01
+        assert cmp.compare(big, "2025-01-01") == 0.0
+        # The short side is still parsed; the long one never is.
+        assert big not in parse_recorder
+        assert set(parse_recorder) == {"2025-01-01"}

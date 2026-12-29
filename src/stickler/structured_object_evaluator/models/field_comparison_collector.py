@@ -88,6 +88,10 @@ class FieldComparisonCollector:
             pred_is_empty = isinstance(
                 pred_val, list
             ) and NullHelper.is_effectively_null_for_lists(pred_val)
+            both_list_or_none = all(
+                v is None or isinstance(v, list) for v in (gt_val, pred_val)
+            )
+            at_least_one_list = isinstance(gt_val, list) or isinstance(pred_val, list)
 
             # A list read as one value, such as a box, is one row from the
             # value branch below, also against an absent side (#635).
@@ -98,9 +102,17 @@ class FieldComparisonCollector:
                 gt_val,
                 pred_val,
             )
-            # Handle null list cases
-            if not scored_as_one_value and (gt_is_empty or pred_is_empty):
-                # GT empty, pred has items → use helper for FA entries
+            # Handle null list cases (None vs populated list matches [] vs populated list).
+            # An empty list against a value that is not a list is one pair, as scoring
+            # counted it, and has no items to list.
+            if (
+                not scored_as_one_value
+                and both_list_or_none
+                and at_least_one_list
+                and (gt_val is None or gt_is_empty or pred_val is None or pred_is_empty)
+                and not field_result.get("not_comparable")
+            ):
+                # GT empty/None, pred has items → use helper for FA entries (and vice versa)
                 null_comparisons = self.helper.process_null_cases(
                     field_name, gt_val, pred_val
                 )
@@ -130,6 +142,7 @@ class FieldComparisonCollector:
                     isinstance(gt_val, StructuredModel)
                     and isinstance(pred_val, StructuredModel)
                     and "fields" in field_result
+                    and not field_result.get("not_comparable")
                 ):
                     # Recursively collect field comparisons from nested objects
                     nested_collector = FieldComparisonCollector(gt_val)
@@ -142,9 +155,10 @@ class FieldComparisonCollector:
                         nested_comp["expected_key"] = (
                             f"{field_name}.{nested_comp['expected_key']}"
                         )
-                        nested_comp["actual_key"] = (
-                            f"{field_name}.{nested_comp['actual_key']}"
-                        )
+                        if nested_comp["actual_key"] is not None:
+                            nested_comp["actual_key"] = (
+                                f"{field_name}.{nested_comp['actual_key']}"
+                            )
                         all_field_comparisons.append(nested_comp)
 
                 # Create field-level comparison entries for primitive fields
@@ -154,16 +168,23 @@ class FieldComparisonCollector:
                     threshold_score = field_result.get("threshold_applied_score", raw_score)
                     weight = field_result.get("weight", 1.0)
                     weighted_score = threshold_score * weight
-                    
-                    # Determine if this is a match based on threshold
+
+                    # Determine if this is a match based on threshold. A pair the
+                    # dispatcher could not compare is already judged: one FD at
+                    # 0.0. Reading that 0.0 as a score would call it a match at a
+                    # threshold of 0.0, where the confusion matrix says FD (#509).
                     info = self.model._get_comparison_info(field_name)
-                    is_match = bool(
-                        ThresholdHelper.is_above_threshold(raw_score, info.threshold)
-                    )
-                    
-                    reason = ThresholdHelper.match_reason(
-                        is_match, raw_score, info.threshold
-                    )
+                    if field_result.get("not_comparable"):
+                        is_match = False
+                        reason = "not comparable"
+                    else:
+                        is_match = bool(
+                            ThresholdHelper.is_above_threshold(raw_score, info.threshold)
+                        )
+
+                        reason = ThresholdHelper.match_reason(
+                            is_match, raw_score, info.threshold
+                        )
                     
                     # Use scoring's float-NaN-as-missing rule without changing the displayed values.
                     missing_reason = _missing_side_reason(gt_val, pred_val)
