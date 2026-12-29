@@ -91,6 +91,8 @@ EvalResult: not matched
 overall_score = sum(field_score * field_weight) / sum(field_weights)
 ```
 
+If no field could be scored, as when the ground truth answers none of the questions in a [decision model](decision-models.md), `overall_score` is `1.0` and `result.unscored` is `True`. Bulk evaluation leaves that document out of its average score.
+
 `matched` is true when `overall_score` is at least `match_threshold`, which is 0.7 unless you change it. This invoice scored 0.646, so it didn't pass. A document can also pass and still have mistakes in it, so check `failures` too.
 
 `field_scores` holds the score of each field:

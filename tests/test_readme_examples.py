@@ -1,9 +1,10 @@
-"""The README's annotated example output and the Extension Reference defaults
-are the numbers the code produces.
+"""The JSON Schema example's annotated output and the Extension Reference
+defaults are the numbers the code produces.
 
-Both surfaces here were wrong for as long as they existed and nothing read them:
-the README's schema example annotated a 0.562 as ``~0.85``, and its Quick
-Reference published ``clip-under-threshold`` as ``false``. See #352.
+Both surfaces were wrong for as long as they existed and nothing read them: the
+schema example annotated a 0.562 as ``~0.85``, and a quick reference published
+``clip-under-threshold`` as ``false``. See #352. They live on the Dynamic Model
+Creation page. ``test_on_ramp_examples.py`` runs the README's own examples.
 """
 
 import ast
@@ -30,11 +31,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(scope="module")
-def readme():
-    return (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-
-
-@pytest.fixture(scope="module")
 def extension_reference():
     return (
         REPO_ROOT / "docs" / "docs" / "Advanced" / "dynamic-models.md"
@@ -48,8 +44,7 @@ def _section_block(text: str, heading: str, lang: str) -> str:
 
 
 QUICK_START = "## Get Started in 30 Seconds"
-SCHEMA_EXAMPLE = "### Using Your Schema"
-README_EXAMPLES = [QUICK_START, SCHEMA_EXAMPLE]
+SCHEMA_EXAMPLE = "### Complete example"
 
 
 def _annotated_rows(code, namespace=None):
@@ -147,16 +142,16 @@ def _annotated_rows(code, namespace=None):
     return rows
 
 
-def _run_readme_example(readme, heading):
-    """Run a README block and return its namespace and labeled numeric claims."""
-    code = _section_block(readme, heading, "python")
+def _run_example(text, heading):
+    """Run a documented block and return its namespace and labeled numeric claims."""
+    code = _section_block(text, heading, "python")
     namespace = {}
     if heading == SCHEMA_EXAMPLE:
         load = "with open('invoice_schema.json') as f:\n    schema = json.load(f)"
         assert load in code, "the example no longer loads its schema this way"
         code = code.replace(load, "schema = SCHEMA")
         namespace["SCHEMA"] = json.loads(
-            _section_block(readme, "### Complete Real-World Example", "json")
+            _section_block(text, SCHEMA_EXAMPLE, "json")
         )
     return namespace, _annotated_rows(code, namespace)
 
@@ -194,19 +189,17 @@ def _element_matching_threshold(model, field):
     return item.match_threshold
 
 
-@pytest.mark.parametrize("heading", README_EXAMPLES)
-def test_readme_example_prints_its_annotations(readme, heading):
-    _, rows = _run_readme_example(readme, heading)
+def test_schema_example_prints_its_annotations(extension_reference):
+    _, rows = _run_example(extension_reference, SCHEMA_EXAMPLE)
     assert rows, "no annotated print lines found"
     for label, _, measured, claimed in rows:
         assert measured == pytest.approx(claimed, abs=0.005), label
 
 
-@pytest.mark.parametrize("heading", README_EXAMPLES)
-def test_readme_example_does_not_annotate_a_miss_as_a_pass(readme, heading):
+def test_schema_example_does_not_annotate_a_miss_as_a_pass(extension_reference):
     """An annotation within 0.005 of its score must still sit on the same side
     of the threshold the model applies: the field's, or ``match_threshold``."""
-    namespace, rows = _run_readme_example(readme, heading)
+    namespace, rows = _run_example(extension_reference, SCHEMA_EXAMPLE)
     model = namespace["Invoice"]
     for label, field, measured, claimed in rows:
         threshold = _matching_threshold(model, field)
@@ -280,6 +273,10 @@ UNDECLARED_PROPERTIES = {
     "enumed_items": {"type": "array", "items": {"type": "integer", "enum": [1, 2]}},
     "emailed_items": {"type": "array", "items": {"type": "string", "format": "email"}},
     "mappings": {"type": "array", "items": {"type": "object"}},
+    "tupled": {
+        "type": "array",
+        "prefixItems": [{"type": "number"}, {"type": "number"}],
+    },
 }
 FORMAT_ENUM_CONST = (
     "`enum` or `const` on any type, or a string `format` of "
@@ -372,112 +369,20 @@ def test_extension_reference_covers_every_position(extension_reference):
     _assert_rows_covered(table, POSITION_CASES)
 
 
-def _readme_defaults(readme):
-    return {
-        key: " ".join(value.split())
-        for key, value in re.findall(
-            r"^#### `(x-aws-stickler-[^`]+)`\n(?:(?!^#### ).)*?"
-            r"^\*\*Default:\*\* (.*?)(?=\n\n)",
-            readme,
-            re.M | re.S,
-        )
-    }
-
-
-def test_readme_extension_defaults_match_schema(readme, undeclared):
-    defaults = _readme_defaults(readme)
-    assert set(defaults) == {
-        "x-aws-stickler-comparator",
-        "x-aws-stickler-threshold",
-        "x-aws-stickler-weight",
-        "x-aws-stickler-clip-under-threshold",
-        "x-aws-stickler-model-name",
-        "x-aws-stickler-match-threshold",
-    }, "README Default lines changed; update their test coverage"
-    infos = [undeclared._get_comparison_info(f) for f in UNDECLARED_PROPERTIES]
-    assert {info.weight for info in infos} == {
-        float(defaults["x-aws-stickler-weight"].strip("`"))
-    }
-    assert defaults["x-aws-stickler-clip-under-threshold"] == (
-        '`true`, except `false` for a free-form `{"type": "object"}`, an array of them, or an array of models'
-    )
-    unclipped = {"mapping", "mappings", "models"}
-    assert all(
-        info.clip_under_threshold is (name not in unclipped)
-        for name, info in zip(UNDECLARED_PROPERTIES, infos)
-    )
-    assert undeclared.__name__ == json.loads(
-        defaults["x-aws-stickler-model-name"].strip("`")
-    )
-    assert undeclared.match_threshold == float(
-        defaults["x-aws-stickler-match-threshold"].strip("`")
-    )
-    assert defaults["x-aws-stickler-comparator"].startswith(
-        "Type-dependent (see table below)"
-    )
-    threshold = defaults["x-aws-stickler-threshold"]
-    patterns = [
-        (
-            r"`([0-9.]+)` for a plain scalar, an array of plain scalars, and an array of models",
-            ["scalar", "number", "integer", "boolean", "scalars", "models"],
-        ),
-        (r"`([0-9.]+)` for an object with `properties`", ["nested"]),
-        # The enum/const/format clause shares that number. Requiring it to
-        # follow the number with no new value in between means a README edit
-        # that gives the clause its own threshold has to update this pattern.
-        (
-            r"`([0-9.]+)` for a free-form\s+`\{\"type\": \"object\"\}`\s+"
-            r"\(or an array of them\)\s+and for any property or array\s+`items`\s+"
-            r"with\s+`enum`,\s+`const`,\s+or a string\s+`format` of "
-            r"`date`/`date-time`/`uri`/`uuid`/`time`",
-            [
-                "mapping",
-                "mappings",
-                "int_enum",
-                "num_const",
-                "typeless_enum",
-                "dated_levenshtein",
-                "dated",
-                "timestamped",
-                "linked",
-                "identified",
-                "timed",
-                "enumed",
-                "constant",
-                "dated_items",
-                "enumed_items",
-            ],
-        ),
-    ]
-    for pattern, fields in patterns:
-        match = re.search(pattern, threshold)
-        assert match, f"README threshold Default prose changed: {pattern}"
-        assert {undeclared._get_comparison_info(f).threshold for f in fields} == {
-            float(match.group(1))
-        }
-
-
 COMPARATOR_CASES = [
-    ('`"string"`', ["scalar"]),
-    ('`"number"`', ["number"]),
-    ('`"integer"`', ["integer"]),
-    ('`"boolean"`', ["boolean"]),
-    ('`"format": "date"` or `"date-time"`', ["dated", "timestamped"]),
+    ("`string`", ["scalar", "emailed"]),
+    ("`number` / `integer`", ["number", "integer"]),
+    ("`boolean`", ["boolean"]),
+    ("`string` + `format: date`", ["dated"]),
+    ("`string` + `format: date-time`", ["timestamped"]),
+    ("`string` + `format: time`", ["timed"]),
+    ("`string` + `format: uri`", ["linked"]),
+    ("`string` + `format: uuid`", ["identified"]),
+    ("`string` + `enum: [...]`", ["enumed", "int_enum", "typeless_enum"]),
+    ("`const`", ["constant", "num_const"]),
+    ("`array` (objects)", ["models"]),
     (
-        '`"enum"`, `"const"`, `"format": "uri"`/`"uuid"`/`"time"`',
-        [
-            "enumed",
-            "constant",
-            "int_enum",
-            "num_const",
-            "typeless_enum",
-            "linked",
-            "identified",
-            "timed",
-        ],
-    ),
-    (
-        '`"array"` (primitives)',
+        "`array` (primitives)",
         [
             "scalars",
             "number_items",
@@ -487,54 +392,56 @@ COMPARATOR_CASES = [
             "enumed_items",
         ],
     ),
-    ('`"array"` of objects with `properties`', ["models"]),
-    ('`"object"` with `properties`', ["nested"]),
-    (
-        '`"object"` without `properties`, or an `"array"` of them',
-        ["mapping", "mappings"],
-    ),
+    ("`array` with `prefixItems`", ["tupled"]),
+    ("`object`", ["nested"]),
+    ("`object` with no `properties`", ["mapping", "mappings"]),
 ]
-COMPARATOR_HEADER = "| JSON Schema | Default Comparator | Default Threshold |"
+COMPARATOR_HEADER = "| Property | Default Comparator | Default Threshold |"
 
 
-def test_readme_comparator_table_covers_every_row(readme):
-    _assert_rows_covered(_table_after(readme, COMPARATOR_HEADER), COMPARATOR_CASES)
+def test_comparator_table_covers_every_row(extension_reference):
+    _assert_rows_covered(
+        _table_after(extension_reference, COMPARATOR_HEADER), COMPARATOR_CASES
+    )
 
 
 @pytest.mark.parametrize("position, fields", COMPARATOR_CASES)
-def test_readme_comparator_table_matches_schema(readme, undeclared, position, fields):
-    comparator, threshold, _ = _row(_table_after(readme, COMPARATOR_HEADER), position)
+def test_comparator_table_matches_schema(
+    extension_reference, undeclared, position, fields
+):
+    table = _table_after(extension_reference, COMPARATOR_HEADER)
+    comparator, threshold = _row(table, position)
     for field in fields:
         info = undeclared._get_comparison_info(field)
-        if position == '`"array"` of objects with `properties`':
+        if position == "`array` (objects)":
             assert comparator == "Hungarian matching"
-            match = re.fullmatch(
-                r"`([0-9.]+)`, pairing elements at `([0-9.]+)`", threshold
-            )
-            assert match, "README model-list threshold cell changed"
+            match = re.fullmatch(r"([0-9.]+), pairing elements at ([0-9.]+)", threshold)
+            assert match, "model-list threshold cell changed"
             assert info.threshold == float(match.group(1))
             assert _element_matching_threshold(undeclared, field) == float(
                 match.group(2)
             )
-        elif position == '`"object"` with `properties`':
+        elif position == "`object`":
             assert comparator == "Recursive comparison"
             annotation, _ = undeclared._unwrap_optional(
                 undeclared.model_fields[field].annotation
             )
             assert issubclass(annotation, StructuredModel)
-            assert info.threshold == float(threshold.strip("`"))
-        elif position == '`"array"` (primitives)':
-            assert comparator == threshold == "Based on item type"
-            element_schema = UNDECLARED_PROPERTIES[field]["items"]
+            assert info.threshold == float(threshold)
+        elif position == "`array` (primitives)":
+            assert comparator == "the element's row, applied per element"
+            assert threshold == "the element's"
             element = StructuredModel.from_json_schema(
-                {"type": "object", "properties": {"value": element_schema}}
-            )
-            element_info = element._get_comparison_info("value")
-            assert type(info.comparator) is type(element_info.comparator)
-            assert info.threshold == element_info.threshold
+                {
+                    "type": "object",
+                    "properties": {"value": UNDECLARED_PROPERTIES[field]["items"]},
+                }
+            )._get_comparison_info("value")
+            assert type(info.comparator) is type(element.comparator)
+            assert info.threshold == element.threshold
         else:
-            assert type(info.comparator).__name__ == comparator.strip("`")
-            assert info.threshold == float(threshold.strip("`"))
+            assert type(info.comparator).__name__ == comparator.split(",")[0]
+            assert info.threshold == float(threshold)
 
 
 @pytest.mark.parametrize(
@@ -623,7 +530,7 @@ def test_module_import_defers_document_reads_and_schema_building(monkeypatch):
     monkeypatch.setattr(Path, "read_text", unavailable)
     monkeypatch.setattr(StructuredModel, "from_json_schema", unavailable)
     namespace = runpy.run_path(__file__)
-    assert {"readme", "extension_reference", "undeclared"} <= namespace.keys()
+    assert {"extension_reference", "undeclared"} <= namespace.keys()
 
 
 @pytest.mark.parametrize(
@@ -645,11 +552,11 @@ def test_example_verdict_check_uses_the_element_match_threshold(
     model = _threshold_model()
     monkeypatch.setitem(
         globals(),
-        "_run_readme_example",
+        "_run_example",
         lambda *_: ({"Invoice": model}, [("Items", "items", measured, claimed)]),
     )
     with pytest.raises(AssertionError, match="Items"):
-        test_readme_example_does_not_annotate_a_miss_as_a_pass("", "unused")
+        test_schema_example_does_not_annotate_a_miss_as_a_pass("")
 
 
 @pytest.mark.parametrize(
@@ -662,10 +569,10 @@ def test_a_field_threshold_crossing_does_not_change_a_model_lists_verdict(
     model = _threshold_model()
     monkeypatch.setitem(
         globals(),
-        "_run_readme_example",
+        "_run_example",
         lambda *_: ({"Invoice": model}, [("Items", "items", measured, claimed)]),
     )
-    test_readme_example_does_not_annotate_a_miss_as_a_pass("", "unused")
+    test_schema_example_does_not_annotate_a_miss_as_a_pass("")
 
 
 @pytest.mark.parametrize(
@@ -674,7 +581,7 @@ def test_a_field_threshold_crossing_does_not_change_a_model_lists_verdict(
 def test_prose_print_comments_are_not_numeric_claims(comment):
     code = f'print(f"Score: {{1.0}}")  # {comment}\n'
     text = f"{QUICK_START}\n```python\n{code}```\n"
-    _, rows = _run_readme_example(text, QUICK_START)
+    _, rows = _run_example(text, QUICK_START)
     assert rows == []
 
 
@@ -682,7 +589,7 @@ def test_prose_print_comments_are_not_numeric_claims(comment):
 def test_only_the_annotated_print_contributes_a_claim(unannotated):
     code = f'{unannotated}\nprint(f"Score: {{1.0}}")  # 1.0\n{unannotated}\n'
     text = f"{QUICK_START}\n```python\n{code}```\n"
-    _, rows = _run_readme_example(text, QUICK_START)
+    _, rows = _run_example(text, QUICK_START)
     assert rows == [("Score", None, 1.0, 1.0)]
 
 
@@ -702,20 +609,5 @@ def test_each_annotated_print_keeps_its_own_claim_when_labels_repeat():
 
 def test_leading_spaces_in_an_annotated_label_are_preserved():
     code = 'print(f"  Customer: {0.562:.3f}")  # 0.562\n'
-    _, rows = _run_readme_example(f"{QUICK_START}\n```python\n{code}```\n", QUICK_START)
+    _, rows = _run_example(f"{QUICK_START}\n```python\n{code}```\n", QUICK_START)
     assert rows == [("Customer", None, 0.562, 0.562)]
-
-
-@pytest.mark.parametrize(
-    "field", ["int_enum", "num_const", "typeless_enum", "dated_levenshtein"]
-)
-def test_readme_default_check_catches_drift_in_every_enum_const_format_field(
-    readme, field
-):
-    properties = {name: dict(spec) for name, spec in UNDECLARED_PROPERTIES.items()}
-    properties[field]["x-aws-stickler-threshold"] = 0.4
-    altered = StructuredModel.from_json_schema(
-        {"type": "object", "properties": properties}
-    )
-    with pytest.raises(AssertionError):
-        test_readme_extension_defaults_match_schema(readme, altered)

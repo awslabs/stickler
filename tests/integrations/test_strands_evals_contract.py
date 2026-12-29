@@ -453,3 +453,36 @@ class TestAggregate:
         metrics = _aggregate([stored_comparison(r) for r in results]).metrics
         assert metrics["tn"] == len(Lead.model_fields)
         assert metrics["tp"] == metrics["fn"] == 0
+
+    def test_unasked_decision_document_keeps_1x_contract(self):
+        from typing import Optional
+
+        from stickler import StructuredModel, aggregate_from_comparisons, eval_for
+        from stickler.decisions import Choice, Noul
+
+        class Ticket(StructuredModel):
+            urgent: Optional[bool] = Noul()
+            intent: Optional[str] = Choice(criteria=["ask", "complain"])
+
+        spec = eval_for(Ticket, match_threshold=STRANDS_DEFAULT_THRESHOLD)
+        unasked = spec.evaluate(Ticket(), Ticket.from_json({}))
+        assert _is_unit_float(unasked.overall_score)
+        assert unasked.overall_score == 1.0
+        assert unasked.unscored is True
+        assert unasked.matched is True
+        for name in ("precision", "recall", "f1", "accuracy"):
+            assert _is_unit_float(getattr(unasked, name)), name
+        assert strands_test_pass(unasked, STRANDS_DEFAULT_THRESHOLD) is True
+
+        wrong = spec.evaluate(
+            Ticket(intent="ask"),
+            Ticket.from_json(
+                {"intent": {"type": "choice", "probabilities": {"ask": 0.1, "complain": 0.9}}}
+            ),
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            agg = aggregate_from_comparisons(
+                [stored_comparison(wrong), stored_comparison(unasked)]
+            )
+        assert agg.metrics["weighted_overall_score"] == pytest.approx(0.0)
