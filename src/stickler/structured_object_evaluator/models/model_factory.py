@@ -105,7 +105,8 @@ class ModelFactory:
                        "comparator_config": {"threshold": 0.9},  # Optional; a threshold the field adopts must be a number from 0.0 to 1.0, else ValueError
                        "threshold": 0.8,  # Optional; default: a threshold named on the comparator (comparator_config or a custom constructor), else 0.5
                        "weight": 2.0,     # Optional, default 1.0
-                       "clip_under_threshold": true,  # Optional, default true (false for a dict field or a list of dicts)
+                       "clip_under_threshold": true,  # Optional, default true (false for a dict field, a list of dicts or a list of models)
+                       "required_match": true,  # Optional, default false
                        "required": true,  # Optional, default false
                        "default": "value", # Optional
                        "description": "Field description",  # Optional

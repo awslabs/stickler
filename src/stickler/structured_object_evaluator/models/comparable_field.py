@@ -158,9 +158,9 @@ def ComparableField(
         clip_under_threshold: Whether to zero out scores below threshold
                   (effective default: True). ``None`` means "not specified",
                   which lets a field annotated as a mapping, a plain pydantic
-                  model, or a list of either default it to False so partial
-                  credit survives, while an explicit True or False is always
-                  honoured. See ``StructuredModel._install_object_grade_comparators``
+                  model, a list of either, or a list of StructuredModels
+                  default it to False so partial credit survives, while an
+                  explicit True or False is always honoured. See ``StructuredModel._install_object_grade_comparators``
                   and ``ConfigurationHelper.object_grade_clip``.
         required_match: Whether a score below this field's resolved threshold
                   vetoes the pair when the owning object is matched inside a
