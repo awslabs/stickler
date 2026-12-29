@@ -321,6 +321,12 @@ Each release links to full notes on the
   Nested set defaults (`Dict[str, Set[int]]`, `List[Set[int]]`) also serialize
   recursively in `to_stickler_config()` and `to_json_schema()`
   ([#714](https://github.com/awslabs/stickler/issues/714)).
+- **The HTML report no longer scores a bool or NaN `cm_f1` or `f1`.** A `True`
+  was drawn as `1.000`. The report now draws no Overall gauge and no field bar
+  for such a value, and the field table shows it as it is, without a colour, as
+  the Executive Summary card already did. NumPy numbers are formatted and
+  coloured like any other score
+  ([#654](https://github.com/awslabs/stickler/issues/654)).
 - **Packet ordering counts only documents present in the data.** Upgrade note:
   scores can decrease when a categorical `group_id` retains unused categories
   after filtering. Each absent document previously earned a perfect ordering

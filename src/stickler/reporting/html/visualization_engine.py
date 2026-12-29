@@ -76,7 +76,7 @@ class VisualizationEngine:
         for field_name, metrics in field_metrics.items():
             if isinstance(metrics, dict):
                 f1_score = metrics.get('cm_f1', metrics.get('f1', 0))
-                if isinstance(f1_score, (int, float)):
+                if _finite(f1_score) is not None:
                     percentage = int(f1_score * 100)
                     
                     color = ColorUtils.get_performance_color(f1_score, config.color_thresholds)
@@ -141,14 +141,24 @@ class VisualizationEngine:
                 fn = metrics.get('fn', 0)
                 
             
-                f1_color = ColorUtils.get_performance_color(f1, config.color_thresholds)
+                if _finite(f1) is not None:
+                    f1_color = ColorUtils.get_performance_color(
+                        f1, config.color_thresholds
+                    )
+                    f1_cell = (
+                        '<td style="background-color: '
+                        f'{f1_color}; color: white; font-weight: bold;">'
+                        f'{html.escape(f"{f1:.3f}")}</td>'
+                    )
+                else:
+                    f1_cell = f'<td>{html.escape(_score_text(f1))}</td>'
                 
                 html_string += f'''
                 <tr>
                     <td>{html.escape(str(field_name))}</td>
-                    <td>{html.escape(f"{precision:.3f}")}</td>
-                    <td>{html.escape(f"{recall:.3f}")}</td>
-                    <td style="background-color: {f1_color}; color: white; font-weight: bold;">{html.escape(f"{f1:.3f}")}</td>
+                    <td>{html.escape(_score_text(precision))}</td>
+                    <td>{html.escape(_score_text(recall))}</td>
+                    {f1_cell}
                 '''
 
                 html_string += f'''
@@ -302,6 +312,12 @@ def _finite(value: Any) -> Optional[float]:
         return None
     out = float(value)
     return out if math.isfinite(out) else None
+
+
+def _score_text(value: Any) -> str:
+    """A score to three decimals. Anything that is not a score, as it is."""
+    v = _finite(value)
+    return str(value) if v is None else f"{v:.3f}"
 
 
 def _fmt(value: Any, digits: int = 3) -> str:
