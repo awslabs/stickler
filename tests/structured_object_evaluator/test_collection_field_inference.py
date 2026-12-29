@@ -69,7 +69,7 @@ def _readers(model, gt, pred):
     result = model(f=gt).compare_with(model(f=pred), include_confusion_matrix=True)
     counts = result["confusion_matrix"]["fields"]["f"]["overall"]
     label = [k for k in ("tp", "fd", "fa", "fn", "tn") if counts[k]]
-    raw = model(f=gt).compare_field_raw("f", pred)
+    raw = model(f=gt).compare_field_raw("f", model(f=pred).f)
     return result["field_scores"]["f"], label, raw
 
 
@@ -268,14 +268,13 @@ class TestATupleInsideAListedModel:
 class TestATupleOrSetValueIsOneValueInAnyField:
     """With an inferred comparator, the value decides, not only the annotation.
 
-    An ``Any`` or ``Sequence[int]`` field holding two identical tuples scored
-    0.0 in ``compare_with()``, and 1.0 in ``compare()`` through the inferred
+    An ``Any`` field holding two identical tuples scored 0.0 in
+    ``compare_with()``, and 1.0 in ``compare()`` through the inferred
     Levenshtein. Two tuples, or two sets, now go to ``ExactComparator`` in both.
+    A ``Sequence[int]`` field treats tuples as lists instead (#664).
     """
 
-    @pytest.mark.parametrize(
-        "annotation", [Any, Optional[Any], Optional[Sequence[int]]]
-    )
+    @pytest.mark.parametrize("annotation", [Any, Optional[Any]])
     @pytest.mark.parametrize(
         "gt, pred, score, label",
         [
@@ -290,6 +289,23 @@ class TestATupleOrSetValueIsOneValueInAnyField:
         model = _holder(annotation, ComparableField())
         field_score, field_label, raw = _readers(model, gt, pred)
         assert (field_score, field_label) == (score, label)
+        assert raw == score
+
+    @pytest.mark.parametrize(
+        "gt, pred, score, label",
+        [
+            ((1, 2), (1, 2), 1.0, ["tp"]),
+            ((1, 2), (2, 1), 1.0, ["tp"]),
+            ((1, 2), [1, 2], 1.0, ["tp"]),
+            ((), (), 1.0, ["tn"]),
+            ((), None, 1.0, ["tn"]),
+        ],
+    )
+    def test_a_tuple_in_sequence_int_field(self, gt, pred, score, label):
+        model = _holder(Optional[Sequence[int]], ComparableField())
+        field_score, field_label, raw = _readers(model, gt, pred)
+        assert field_score == score
+        assert field_label == label
         assert raw == score
 
     @pytest.mark.parametrize(
@@ -465,18 +481,12 @@ class TestADeclaredComparatorFollowsOneGateInCompare:
                 (1.0, 2.0),
                 [1.0, 2.0],
             ),
-            (
-                Sequence[float],
-                PointDistanceComparator(max_distance=1.0),
-                (1.0, 2.0),
-                [1.0, 2.0],
-            ),
             (Any, _FixedScore(), (1.0, 2.0), [1.0, 2.0]),
             (Any, _FixedScore(), [1.0, 2.0], (1.0, 2.0)),
             (Any, _FixedScore(), {1, 2}, [1, 2]),
             (Any, _FixedScore(), (1, 2), {"a": 1}),
             (Any, _FixedScore(), {1, 2}, _NestedPayload(value=1)),
-            (Sequence[float], BBoxIoUComparator(), (0, 0, 10, 10), [0, 0, 10, 10]),
+            (Any, BBoxIoUComparator(), (0, 0, 10, 10), [0, 0, 10, 10]),
         ],
     )
     def test_a_structured_value_against_a_tuple_or_set_mismatches_in_both_readers(
@@ -638,7 +648,7 @@ class TestTheExportNamesTheComparatorThatScores:
 class TestTheReportSaysTuplesAndSetsAreExact:
     """The reported comparator names the one rule an inferred one adds (#718).
 
-    A field typed ``Any`` or ``Sequence[int]`` names no comparator, so the
+    A field typed ``Any`` names no comparator, so the
     inferred one is what the report shows: Levenshtein. The bare name claims a
     score the field never produces for a whole value that is two tuples or two
     sets, which is scored exactly, so the report says that too.
@@ -648,7 +658,7 @@ class TestTheReportSaysTuplesAndSetsAreExact:
     """
 
     @pytest.mark.parametrize(
-        "annotation", [Any, object, Sequence[int], Optional[Any]]
+        "annotation", [Any, object, Sequence, Optional[Any]]
     )
     def test_the_comparison_info_says_it(self, annotation):
         info = _holder(annotation, ComparableField())._get_comparison_info("f")
@@ -674,7 +684,7 @@ class TestTheReportSaysTuplesAndSetsAreExact:
         assert info.per_value_exact is False
         assert info.comparator_description == "LevenshteinComparator"
 
-    @pytest.mark.parametrize("annotation", [Any, object, Sequence[int]])
+    @pytest.mark.parametrize("annotation", [Any, object, Sequence])
     def test_explain_carries_the_line(self, annotation):
         from stickler.auto import eval_for
 
@@ -684,17 +694,38 @@ class TestTheReportSaysTuplesAndSetsAreExact:
             "(two tuples, or two sets, are compared exactly)"
         )
 
-    def test_a_list_says_it_about_its_elements(self):
-        # A tuple inside a `List[Any]` is compared exactly too (#717).
+    @pytest.mark.parametrize(
+        "annotation",
+        [
+            List[Any],
+            Sequence[Any],
+            List[Sequence[int]],
+            Sequence[Sequence[int]],
+            Sequence[Tuple[int, int]],
+        ],
+    )
+    def test_a_list_says_it_about_its_elements(self, annotation):
+        # A tuple inside a `List[Any]` is compared exactly too (#717). A
+        # `Sequence[...]` field is a list, whose elements stay tuples (#664).
         from stickler.auto import eval_for
 
-        model = _holder(List[Any], ComparableField())
+        model = _holder(annotation, ComparableField())
         why = eval_for(model).explain()["f"]["why"]
         assert why[-1].startswith("value:tuple|set -> ExactComparator")
         assert model(f=[(1, 2)]).compare(model(f=[(2, 1)])) == 0.0
 
     @pytest.mark.parametrize(
-        "annotation", [str, int, float, Union[int, str], List[str], List[Tuple[int, int]]]
+        "annotation",
+        [
+            str,
+            int,
+            float,
+            Union[int, str],
+            List[str],
+            List[Tuple[int, int]],
+            Sequence[int],
+            Optional[Sequence[str]],
+        ],
     )
     def test_a_field_that_cannot_hold_a_tuple_carries_no_line(self, annotation):
         from stickler.auto import eval_for

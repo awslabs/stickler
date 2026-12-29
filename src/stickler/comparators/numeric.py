@@ -92,6 +92,17 @@ _SCIENTIFIC_SIGN = "[+" + re.escape(_MINUS_SIGNS) + "]?"
 _SCIENTIFIC_NUMBER = re.compile(
     _SCIENTIFIC_SIGN + r"[0-9]+(?:\.[0-9]+)?[eE]" + _SCIENTIFIC_SIGN + r"[0-9]{1,5}"
 )
+# A value that is one number and nothing else, for ``strip_units=False``: digits of
+# any script and their separators, a sign on either side of accounting parentheses
+# or none, and white space around the number but not inside it.
+_ANY_SIGN = "(?:[+" + re.escape(_MINUS_SIGNS) + r"]\s*)?"
+_SEPARATOR = "[" + re.escape(_SEPARATOR_CHARS) + "]"
+_BARE_DIGITS = rf"{_SEPARATOR}?\d+(?:{_SEPARATOR}\d+)*{_SEPARATOR}?"
+_BARE_NUMBER = re.compile(
+    rf"\s*{_ANY_SIGN}(?:{_BARE_DIGITS}"
+    rf"|[{re.escape(_OPEN_PARENS)}]\s*{_ANY_SIGN}{_BARE_DIGITS}\s*"
+    rf"[{re.escape(_CLOSE_PARENS)}])\s*"
+)
 # ISO 4217 codes of the currencies that are legal tender in some territory, as
 # CLDR 47 lists them.
 _CURRENCY_CODES = frozenset(
@@ -569,6 +580,10 @@ class NumericComparator(BaseComparator):
     -1250.00. Parentheses beside any other word are a note: ``"Total (12)"``
     reads 12.
 
+    With ``strip_units=False`` a value with anything beside the number reads as no
+    number, so ``"10 kg"`` matches neither ``"10 lb"`` nor ``"10"``. The number may
+    still have a sign, separators and accounting parentheses.
+
     A ``float``, ``int`` or ``Decimal`` field rejects ``"١٬٢٥٠٫٥٠"`` before the
     comparator runs; declare the field ``str``.
 
@@ -586,6 +601,12 @@ class NumericComparator(BaseComparator):
 
         # Arabic-Indic digits and separators
         exact.compare("1,250.00", "١٬٢٥٠٫٠٠")  # Returns 1.0
+
+        # Only the number, or the number and nothing else
+        exact.compare("10 kg", "10 lb")  # Returns 1.0
+        bare = NumericComparator(strip_units=False)
+        bare.compare("10 kg", "10 lb")   # Returns 0.0
+        bare.compare("1,250", "1250.0")  # Returns 1.0
         ```
     """
 
@@ -597,6 +618,7 @@ class NumericComparator(BaseComparator):
         relative_tolerance: float = 0.0,
         absolute_tolerance: float = 0.0,
         tolerance: Optional[float] = None,
+        strip_units: bool = True,
     ):
         """Initialize the comparator.
 
@@ -605,9 +627,13 @@ class NumericComparator(BaseComparator):
             relative_tolerance: Relative tolerance for comparison (default 0.0)
             absolute_tolerance: Absolute tolerance for comparison (default 0.0)
             tolerance: Alias for absolute_tolerance (for backward compatibility)
+            strip_units: Ignore what stands beside the number, such as a unit or a
+                currency (default True). With False, such a value reads as no
+                number and scores 0.0, even against the same text
         """
         super().__init__(threshold=threshold)
         self.relative_tolerance = relative_tolerance
+        self.strip_units = strip_units
 
         # Handle tolerance alias for backward compatibility
         if tolerance is not None:
@@ -627,6 +653,8 @@ class NumericComparator(BaseComparator):
             config["relative_tolerance"] = self.relative_tolerance
         if self.absolute_tolerance != 0.0:
             config["absolute_tolerance"] = self.absolute_tolerance
+        if not self.strip_units:
+            config["strip_units"] = False
         return config or None
 
     def _compare(self, str1: Any, str2: Any) -> float:
@@ -692,6 +720,9 @@ class NumericComparator(BaseComparator):
         marked_negative = False
         if not value.isascii():
             value = _prepare(value)
+        if not self.strip_units and not _BARE_NUMBER.fullmatch(value):
+            return None
+        if not value.isascii():
             if any(map(_is_other_script_digit, value)):
                 if _switches_digit_script(value):
                     return None

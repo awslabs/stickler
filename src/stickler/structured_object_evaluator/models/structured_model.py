@@ -25,7 +25,7 @@ from typing import (
 )
 
 import typing_extensions
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, ValidationInfo, field_validator
 from pydantic.json_schema import GenerateJsonSchema
 
 from stickler.algorithms.hungarian import ScoreOutOfRangeError
@@ -273,6 +273,48 @@ def _annotation_is_list(annotation: Any) -> bool:
     # is the package's single source for a union's non-None arms and returns
     # `()` for a non-union, so this also bottoms out the recursion.
     return any(_annotation_is_list(arg) for arg in union_args(annotation))
+
+
+def _annotation_is_parameterized_sequence(annotation: Any) -> bool:
+    """Whether ``annotation`` names ``Sequence[...]`` with a type parameter.
+
+    Includes ``Sequence[Any]``: a tuple there is still a finite sequence of
+    elements, not one opaque value (#664). Bare ``Sequence`` without ``[...]``
+    does not qualify. ``str`` and ``bytes`` are not coerced at the value layer.
+    """
+    annotation = unwrap_annotated(_unalias(annotation))
+    args = get_args(annotation)
+    if get_origin(annotation) is collections.abc.Sequence and args:
+        return True
+    return any(
+        _annotation_is_parameterized_sequence(arg) for arg in union_args(annotation)
+    )
+
+
+def _annotation_allows_a_tuple_type(annotation: Any) -> bool:
+    """Whether ``annotation`` is a tuple type, or a union with one in it."""
+    annotation = unwrap_annotated(_unalias(annotation))
+    kind = get_origin(annotation) or annotation
+    if isinstance(kind, type) and issubclass(kind, tuple):
+        return True
+    return any(_annotation_allows_a_tuple_type(arg) for arg in union_args(annotation))
+
+
+def _coerce_sequence_field_value(annotation: Any, value: Any) -> Any:
+    """``value`` as a list, if it is a tuple in a ``Sequence[...]`` field.
+
+    Pydantic turns a tuple into a list for ``List[...]`` but keeps it for
+    ``Sequence[...]``, so the same data scored differently (#664). Only a tuple
+    is rewritten: ``str`` and ``bytes`` are sequences too, and stay as they are.
+    So does a tuple in a union that names a tuple type, which asked for one.
+    """
+    if (
+        isinstance(value, tuple)
+        and _annotation_is_parameterized_sequence(annotation)
+        and not _annotation_allows_a_tuple_type(annotation)
+    ):
+        return list(value)
+    return value
 
 
 def _arms(annotation: Any) -> tuple:
@@ -1089,6 +1131,20 @@ class StructuredModel(BaseModel):
         "arbitrary_types_allowed": True,
         "extra": "allow",  # Allow extra fields to be stored in extra_fields
     }
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def _store_sequence_tuples_as_lists(cls, value: Any, info: ValidationInfo) -> Any:
+        """Hold a tuple in a ``Sequence[...]`` field as the list it stands for.
+
+        Done once here, so every reader of the field sees what it would see for
+        ``List[...]`` (#664).
+        """
+        if not isinstance(value, tuple):
+            return value
+        return _coerce_sequence_field_value(
+            cls.model_fields[info.field_name].annotation, value
+        )
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs):
@@ -2458,7 +2514,9 @@ class StructuredModel(BaseModel):
             PYTHON_TYPE_TO_JSON_TYPE,
             JsonSchemaFieldConverter,
             add_exportable_default,
+            first_model_in_type,
             string_accepts_every_value,
+            warn_dropped_model_default,
             warn_unmapped_export,
         )
 
@@ -2621,6 +2679,18 @@ class StructuredModel(BaseModel):
                                 effect="which re-import as strings and reject "
                                 "elements the original accepts",
                             )
+                        elif (
+                            get_origin(element_type) is list
+                            and (nested_model := first_model_in_type(element_type))
+                            is not None
+                        ):
+                            warn_unmapped_export(
+                                nested_model,
+                                f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                                'plain objects ("type": "object")',
+                                effect="so models inside the nested list rebuild as "
+                                "dicts and may score differently",
+                            )
                     # The same rule as a scalar field (#636): string items
                     # that reject some element values warn.
                     elif (
@@ -2648,6 +2718,12 @@ class StructuredModel(BaseModel):
                     is_nullable=annotation_is_nullable(field_info.annotation),
                     where=f"to_json_schema() field '{cls.__name__}.{field_name}'",
                     metadata=cls._export_metadata(field_name),
+                )
+
+            if "default" not in property_schema:
+                warn_dropped_model_default(
+                    f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                    field_info,
                 )
 
             schema["properties"][field_name] = property_schema
@@ -3012,7 +3088,9 @@ class StructuredModel(BaseModel):
         from .json_schema_field_converter import (
             JsonSchemaFieldConverter,
             add_exportable_default,
+            first_model_in_type,
             needs_optional_config_type,
+            warn_dropped_model_default,
             warn_unmapped_export,
         )
         from .type_resolver import resolve_type_string
@@ -3219,6 +3297,20 @@ class StructuredModel(BaseModel):
                             f'"{field_config["type"]}"',
                             effect="which model_from_json() cannot read",
                         )
+                    else:
+                        if (
+                            get_origin(element_type) is list
+                            and (nested_model := first_model_in_type(element_type))
+                            is not None
+                        ):
+                            warn_unmapped_export(
+                                nested_model,
+                                f"to_stickler_config() field "
+                                f"'{cls.__name__}.{field_name}'",
+                                f'"{field_config["type"]}"',
+                                effect="so models inside the nested list rebuild as "
+                                "dicts and may score differently",
+                            )
             else:
                 # Primitive type - use converter for consistent formatting
                 field_config = converter.field_to_stickler_config(
@@ -3226,6 +3318,12 @@ class StructuredModel(BaseModel):
                     field_info,
                     where=f"to_stickler_config() field '{cls.__name__}.{field_name}'",
                     metadata=cls._export_metadata(field_name),
+                )
+
+            if "default" not in field_config:
+                warn_dropped_model_default(
+                    f"to_stickler_config() field '{cls.__name__}.{field_name}'",
+                    field_info,
                 )
 
             config["fields"][field_name] = field_config

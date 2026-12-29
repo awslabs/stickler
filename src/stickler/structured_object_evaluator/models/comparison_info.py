@@ -3,6 +3,7 @@ Comparison configuration for structured model fields.
 """
 
 from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
 from typing import Any, Dict, Optional, get_args, get_origin
 
 from stickler.comparators.base import BaseComparator
@@ -12,20 +13,31 @@ from .optional_annotation import unwrap_annotated, unwrap_optional
 from .threshold_helper import ThresholdHelper
 
 
-def _may_hold_a_tuple_or_set(annotation: Any) -> bool:
+def _may_hold_a_tuple_or_set(annotation: Any, element: bool = False) -> bool:
     """Whether a value of ``annotation``, or an element of its list, may be one.
 
-    ``Any``, ``object`` and ``Sequence[...]`` admit a tuple. A union of one of
-    them with another type is not looked into, so a report says less than it
+    ``Any``, ``object`` and a bare ``Sequence`` admit a tuple. A field typed
+    ``Sequence[...]`` stores a tuple as a list (#664), so it is read as a list
+    is: by its elements, which keep the type they were given. A union of one of
+    these with another type is not looked into, so a report says less than it
     could there, and never claims a rule the field cannot use.
+
+    Args:
+        annotation: The field's annotation, or the type of its elements.
+        element: Whether ``annotation`` is the type of a list's elements.
     """
     annotation = unwrap_annotated(unwrap_optional(annotation)[0])
     if annotation is Any or annotation is object:
         return True
-    origin = get_origin(annotation)
-    if origin is list:
-        return any(map(_may_hold_a_tuple_or_set, get_args(annotation)))
-    return origin is Sequence
+    kind = get_origin(annotation) or annotation
+    args = get_args(annotation)
+    if kind is Sequence and (element or not args):
+        return True
+    if element:
+        return isinstance(kind, type) and issubclass(kind, (tuple, AbstractSet))
+    return kind in (list, Sequence) and any(
+        _may_hold_a_tuple_or_set(arg, element=True) for arg in args
+    )
 
 
 class ComparableFieldConfig:

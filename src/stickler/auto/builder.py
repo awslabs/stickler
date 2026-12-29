@@ -66,6 +66,7 @@ from ..utils.canonical import (
     canonicalize_json_sorted,
     jsonable_mapping,
 )
+from ..utils.optional_annotation import union_args, unwrap_aliases_and_annotated
 from .inference import (
     InferredSpec,
     _is_literal,
@@ -479,21 +480,21 @@ def _field_definition(
     ``_path`` is this field's own dotted path, forwarded to any model reached
     through it so a refusal can name the field rather than only the class.
 
-    Nullability of the shadow field comes from the SOURCE annotation
-    (``Optional[X]`` / ``X | None``), not from required-ness: a required
-    ``Optional[str]`` must still accept None, and a non-required plain ``str``
-    gets a None default only because the shadow model needs a placeholder for
-    an omitted value.
+    Nullability of the shadow field, and of a list's elements, comes from the
+    SOURCE annotation (``Optional[X]`` / ``X | None`` / ``Any`` / ``object``),
+    not from required-ness: a required ``Optional[str]`` must still accept
+    None, and a non-required plain ``str`` gets a None default only because the
+    shadow model needs a placeholder for an omitted value.
     """
     annotation, was_optional = unwrap_optional(field_info.annotation)
     kind = _field_kind(annotation)
     # An omitted optional field materializes as None after model_dump, so the
     # shadow must accept None whenever the source annotation does OR the field
-    # can be absent. Any admits None by definition.
+    # can be absent.
     required = field_info.is_required() and not (
         leave_out_excluded and _has_exclude_if(field_info)
     )
-    nullable = was_optional or not required or annotation is Any
+    nullable = was_optional or not required or _accepts_anything(annotation)
 
     if kind == "model":
         child = _shadow_for(
@@ -545,7 +546,8 @@ def _field_definition(
         element, element_optional = unwrap_optional(_list_element(annotation))
         spec = _primitive_spec(name, element, weight_hints, match_threshold)
         wire = _scalar_wire_type(element)
-        element_type = Optional[wire] if element_optional else wire
+        element_nullable = element_optional or _accepts_anything(element)
+        element_type = Optional[wire] if element_nullable else wire
         list_type = List[element_type]
         return (
             Optional[list_type] if nullable else list_type,
@@ -665,6 +667,16 @@ def _list_element(annotation: Any) -> Any:
     """Element annotation of a list type; Any when unparameterized."""
     args = get_args(annotation)
     return args[0] if args else Any
+
+
+def _accepts_anything(annotation: Any) -> bool:
+    """Whether the annotation is, or is a union with, ``Any`` or ``object``.
+
+    Both admit ``None`` without naming it.
+    """
+    annotation = unwrap_aliases_and_annotated(annotation)
+    arms = union_args(annotation) or (annotation,)
+    return any(arm is Any or arm is object for arm in arms)
 
 
 def _is_model(annotation: Any) -> bool:
