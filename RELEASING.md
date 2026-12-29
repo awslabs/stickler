@@ -94,9 +94,9 @@ leaving it behind fails CI: `uv lock --check` reports "the lockfile needs to be
 updated", and every workflow runs `uv sync --frozen`.
 
 Patch that one line **by hand**. Do not run `uv lock` to pick it up: in this
-repo it also rewrites `exclude-newer` to `0001-01-01` and strips platform
-markers from the CUDA and nvidia entries. See
-[AGENTS.md](./AGENTS.md#dependencies-and-uvlock).
+repo it strips platform markers from the CUDA and nvidia entries (its
+`0001-01-01` rewrite of `exclude-newer` is harmless when `exclude-newer-span`
+is present). See [AGENTS.md](./AGENTS.md#dependencies-and-uvlock).
 
 ```bash
 uv lock --check          # must pass before committing
