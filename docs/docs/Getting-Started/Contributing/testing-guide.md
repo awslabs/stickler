@@ -327,8 +327,8 @@ uv run pytest tests/structured_object_evaluator/test_comparators.py::TestLevensh
 # Run tests matching pattern
 uv run pytest tests/ -k "levenshtein"
 
-# Run tests excluding pattern
-uv run pytest tests/ -k "not slow"
+# Run tests excluding the `slow` marker
+uv run pytest tests/ -m "not slow"
 ```
 
 ### Coverage Commands

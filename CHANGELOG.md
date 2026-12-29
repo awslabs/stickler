@@ -711,6 +711,12 @@ Each release links to full notes on the
   `pct_errors_random` and `gain` can move by one field for budgets such as
   `0.7`, `0.35` or `0.29` at some field counts. The default budgets (`0.1`,
   `0.3`, `0.5`) give the same counts as before for up to a million fields.
+- **`mean_score` no longer depends on the order of list elements.** For an object
+  or list inside a list element, such as `items.addr`, the bulk evaluator reported
+  the first matched pair's score. It now reports the mean over each document's
+  matched pairs. Counts and `overall_score` do not change. Upgrade note:
+  `mean_score` moves at these paths, including in Strands Evals field metrics
+  ([#428](https://github.com/awslabs/stickler/issues/428)).
 
 ### Documentation
 
