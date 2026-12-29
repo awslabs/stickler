@@ -35,14 +35,16 @@ When an AI agent changes Stickler:
 
 ### Common Commands
 
+> **Using pip + venv?** Drop the `uv run` prefix and run the tools directly (e.g., `pytest tests/`).
+
 | Task | Command |
 |------|---------|
-| Run all tests | `pytest tests/` |
-| Run with coverage | `coverage run -m pytest tests/ && coverage report` |
-| Run specific module tests | `pytest tests/structured_object_evaluator/` |
-| Run single test | `pytest tests/path/test_file.py::test_name` |
-| Lint check | `ruff check .` |
-| Lint fix | `ruff check --fix .` |
+| Run all tests | `uv run pytest tests/` |
+| Run with coverage | `uv run coverage run -m pytest tests/ && uv run coverage report` |
+| Run specific module tests | `uv run pytest tests/structured_object_evaluator/` |
+| Run single test | `uv run pytest tests/path/test_file.py::test_name` |
+| Lint check | `uv run ruff check .` |
+| Lint fix | `uv run ruff check --fix .` |
 
 ### Development Workflow
 
