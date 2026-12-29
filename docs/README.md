@@ -4,7 +4,7 @@
 
 The Stickler documentation site is built using [MkDocs](https://www.mkdocs.org/) with the Material theme. The site structure includes conceptual documentation, practical guides, and auto-generated API reference from Python docstrings using mkdocstrings.
 
-Documentation source files are in `docs/` (Markdown), configuration is in `mkdocs.yml`, and the built site outputs to `site/`. Navigation is automatically generated from the directory structure via the awesome-nav plugin.
+Documentation source files are in `docs/` (Markdown), configuration is in `mkdocs.yml`, and the built site outputs to `site/`. Navigation is automatically generated from the directory structure via the awesome-nav plugin. Colors are set in `docs/stylesheets/aws.css`.
 
 ## Prerequisites
 
@@ -38,7 +38,7 @@ The site will be available at `http://127.0.0.1:8000`. Changes to Markdown files
 - Navigation is auto-generated from directory structure via the awesome-nav plugin
 - Use `README.md` files for section index pages
 - API documentation is generated from Python docstrings in `src/stickler/`
-- User-facing pages describe current behaviour: no issue or PR numbers, and no release history (history goes in `CHANGELOG.md`). Describe an open limit in words (e.g., "inside list elements, a nested field's `mean_score` is the first matched pair's score") and drop version numbers from pending removal warnings. `docs/docs/Getting-Started/Contributing/` is contributor documentation and is exempt.
+- User-facing pages describe current behaviour: no issue or PR numbers, and no release history (history goes in `CHANGELOG.md`). Describe an open limit in words (e.g., "fields inside a list have counts but no score of their own") and drop version numbers from pending removal warnings. `docs/docs/Getting-Started/Contributing/` is contributor documentation and is exempt.
 
 ### Testing
 

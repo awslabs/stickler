@@ -169,9 +169,9 @@ validation error: it is left as-is and classified as a false discovery, so one
 odd document does not abort a corpus run.
 
 Nullability of a shadow field comes from the **source annotation**
-(`Optional[X]` / `X | None` / `Any`), not from required-ness: a required
-`Optional[str]` accepts `None` as a value, and omitting it is still an error
-in the user's own model.
+(`Optional[X]` / `X | None` / `Any` / `object`), not from required-ness: a
+required `Optional[str]` accepts `None` as a value, and omitting it is still an
+error in the user's own model. List elements follow the same rule.
 
 ## Unsupported shapes (loud errors, not crashes)
 

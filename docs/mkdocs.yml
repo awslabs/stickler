@@ -20,12 +20,16 @@ theme:
     # Light mode (auto-selected when system prefers light)
     - media: "(prefers-color-scheme: light)"
       scheme: default
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     # Dark mode (auto-selected when system prefers dark)
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
@@ -78,6 +82,9 @@ plugins:
               # docstring carries the per-comparator Args, Returns and Raises.
               # Keep the default exclusion and re-admit that one name.
               filters: ["!^_[^_]", "^_compare$"]
+
+extra_css:
+  - stylesheets/aws.css
 
 extra_javascript:
   # Workaround for site_url breaking mermaid rendering; see the following for more info:

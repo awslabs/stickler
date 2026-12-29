@@ -1,3 +1,7 @@
+---
+description: "Compare values by meaning, using embeddings, BERTScore or an LLM."
+---
+
 # Semantic and LLM Comparators
 
 When standard string or numeric comparison is not enough, Stickler provides three AI-powered comparators that bring semantic understanding to field evaluation. These comparators can determine that "123 Main Street" and "123 Main St" are equivalent, or that "The package was left at the front door" and "Delivered to entrance" mean the same thing -- something no edit-distance algorithm can do reliably.

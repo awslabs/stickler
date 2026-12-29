@@ -1,3 +1,7 @@
+---
+description: "Reference for Stickler's utility functions."
+---
+
 # Utils
 
 ::: stickler.structured_object_evaluator.utils

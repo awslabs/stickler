@@ -23,6 +23,7 @@ from typing import (
     get_origin,
 )
 
+from pydantic import BaseModel
 from pydantic.fields import FieldInfo, PydanticUndefined
 
 from .configuration_helper import ConfigurationHelper
@@ -325,6 +326,68 @@ def string_accepts_every_value(annotation: Any) -> bool:
             for arg in get_args(annotation)
         )
     return False
+
+
+def _contains_model(value: Any) -> bool:
+    """Whether ``value`` is or contains a Pydantic ``BaseModel`` instance."""
+    if isinstance(value, BaseModel):
+        return True
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(_contains_model(item) for item in value)
+    if isinstance(value, dict):
+        return any(
+            _contains_model(key) or _contains_model(item)
+            for key, item in value.items()
+        )
+    return False
+
+
+def first_model_in_type(annotation: Any) -> Optional[Type[BaseModel]]:
+    """Return the first ``BaseModel`` subclass nested in ``annotation``, or ``None``."""
+    seen: set[int] = set()
+
+    def _walk(node: Any) -> Optional[Type[BaseModel]]:
+        node_id = id(node)
+        if node_id in seen:
+            return None
+        seen.add(node_id)
+        inner = ConfigurationHelper.strip_annotation_wrappers(node)
+        if isinstance(inner, type) and issubclass(inner, BaseModel):
+            return inner
+        for arg in get_args(inner):
+            found = _walk(arg)
+            if found is not None:
+                return found
+        return None
+
+    return _walk(annotation)
+
+
+def warn_dropped_model_default(where: str, field_info: FieldInfo) -> None:
+    """Warn when a non-required field's default or factory holds a model and was dropped."""
+    if field_info.is_required():
+        return
+    has_dropped_literal = (
+        field_info.default is not PydanticUndefined
+        and field_info.default is not None
+        and _contains_model(field_info.default)
+    )
+    has_dropped_factory = (
+        field_info.default_factory is not None
+        and not any(
+            field_info.default_factory is safe for safe in _SAFE_EXPORT_FACTORIES
+        )
+        and first_model_in_type(field_info.annotation) is not None
+    )
+    if not (has_dropped_literal or has_dropped_factory):
+        return
+    warnings.warn(
+        f"{where} drops its default because defaults holding a model are not "
+        f"exported; the rebuilt field defaults to None and may score differently "
+        f"when omitted.",
+        UserWarning,
+        stacklevel=stacklevel_outside(),
+    )
 
 
 def warn_unmapped_export(

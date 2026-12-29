@@ -1,5 +1,6 @@
 ---
 title: Aggregate Metrics
+description: "Where to find counts for every level of a nested result."
 ---
 
 # Aggregate Metrics

@@ -1,5 +1,6 @@
 ---
 title: Engine Architecture
+description: "How the comparison engine works inside, for contributors."
 ---
 
 # Comparison Engine Architecture
@@ -8,7 +9,7 @@ Internal architecture reference for contributors and maintainers working on the 
 
 ## Overview
 
-The comparison engine evaluates how well a predicted structured object matches a ground truth object. It produces similarity scores, confusion matrix metrics, and match/non-match documentation — all in a **single traversal** of the model tree.
+The comparison engine evaluates how well a predicted structured object matches a ground truth object. It produces similarity scores, confusion matrix metrics, and match/non-match documentation, all in a **single traversal** of the model tree.
 
 The system follows a **delegation pattern**: `StructuredModel` exposes the public API, but all comparison work is delegated to specialized helper classes with single responsibilities. Helpers receive the model instance as a parameter (composition over inheritance) and are lazily initialized to avoid circular imports.
 
@@ -18,7 +19,7 @@ The system follows a **delegation pattern**: `StructuredModel` exposes the publi
 StructuredModel
 │
 ├── compare_with()            # Public API entry point
-│   └── ComparisonEngine      # Orchestrator — single-traversal loop
+│   └── ComparisonEngine      # Orchestrator: single-traversal loop
 │       ├── ComparisonDispatcher        # 5-step field routing
 │       │   ├── NullHelper              # Null/empty detection
 │       │   ├── ResultHelper            # Standard result factories
@@ -191,11 +192,11 @@ For details on Hungarian matching mechanics, see [Advanced > Hungarian Matching]
 
 ### StructuredListComparator
 
-The most complex comparator — handles `List[StructuredModel]` with three phases:
+The most complex comparator. It handles `List[StructuredModel]` with three phases:
 
-1. **Object-level metrics** — Hungarian matching determines TP/FD/FA/FN at the *object* level (counting whole objects, not individual fields)
-2. **Similarity scoring** — Threshold-corrected individual comparisons for each matched pair
-3. **Nested field metrics** — Threshold-gated recursive analysis of matched pairs
+1. **Object-level metrics**: Hungarian matching determines TP/FD/FA/FN at the *object* level (counting whole objects, not individual fields)
+2. **Similarity scoring**: Threshold-corrected individual comparisons for each matched pair
+3. **Nested field metrics**: Threshold-gated recursive analysis of matched pairs
 
 #### Threshold-Gated Recursion Internals
 
@@ -255,7 +256,7 @@ threshold_applied_score = (
 For a **list**, it is applied per ELEMENT, inside `ComparisonHelper.unordered_list_metrics`, before the matched pairs are averaged:
 
 ```python
-# See: comparison_helper.py — clipping for list elements
+# See: comparison_helper.py, clipping for list elements
 if ThresholdHelper.is_above_threshold(score, classification_threshold):
     threshold_applied_similarities.append(score)
 elif clip_under_threshold:
@@ -338,7 +339,7 @@ Threshold-gated recursion in `StructuredListComparator` avoids expensive recursi
 
 ### Hungarian Algorithm Complexity
 
-The Hungarian algorithm runs in **O(n³)** time. For `StructuredListComparator`, this is applied at the object level (not field level), so `n` is the number of list items — typically small. For large lists, this can become a bottleneck.
+The Hungarian algorithm runs in **O(n³)** time. For `StructuredListComparator`, this is applied at the object level (not field level), so `n` is the number of list items, which is typically small. For large lists, this can become a bottleneck.
 
 ## Debugging & Troubleshooting
 
@@ -403,19 +404,19 @@ tracemalloc.stop()
 print(f"Peak memory: {peak / 1024 / 1024:.2f} MB")
 ```
 
-For CPU profiling, wrap `compare_recursive` with `cProfile` and sort by cumulative time — the dispatch and Hungarian matching methods will typically dominate.
+For CPU profiling, wrap `compare_recursive` with `cProfile` and sort by cumulative time. The dispatch and Hungarian matching methods will typically dominate.
 
 ## Maintenance Guidelines
 
 ### Delegation Pattern Rules
 
-1. **Keep helpers focused** — each class has one responsibility. Don't add unrelated logic to an existing helper.
-2. **Preserve lazy initialization** — all cross-module imports inside `@property` methods to avoid circular import chains.
-3. **Consistent result structures** — all comparators must return dicts with `overall`, `raw_similarity_score`, `similarity_score`, `threshold_applied_score`, and `weight` keys. Hierarchical comparators also include `fields`.
+1. **Keep helpers focused**: each class has one responsibility. Don't add unrelated logic to an existing helper.
+2. **Preserve lazy initialization**: all cross-module imports inside `@property` methods to avoid circular import chains.
+3. **Consistent result structures**: all comparators must return dicts with `overall`, `raw_similarity_score`, `similarity_score`, `threshold_applied_score`, and `weight` keys. Hierarchical comparators also include `fields`.
 
 ### Single-Traversal Integrity
 
-Any new feature that needs comparison data **must** integrate into the existing `compare_recursive` loop or post-process its result — never add a second traversal.
+Any new feature that needs comparison data **must** integrate into the existing `compare_recursive` loop or post-process its result. Never add a second traversal.
 
 ### API Compatibility
 

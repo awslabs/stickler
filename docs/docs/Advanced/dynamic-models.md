@@ -1,5 +1,6 @@
 ---
 title: Dynamic Model Creation
+description: "Create models at runtime from JSON Schema, Stickler configuration or a Pydantic model."
 ---
 
 # Dynamic Model Creation
@@ -340,7 +341,7 @@ by inference (`notes`):
 A property that is **not** listed in `required` (or that declares an explicit
 `"default": null`) is built as an optional field: its Python annotation is
 widened to `Optional[T]` and its default is `None`. This keeps the model usable
-through every construction path — in particular `from_json(..., process_rich_values=True)`,
+through every construction path, in particular `from_json(..., process_rich_values=True)`,
 which round-trips nested objects and would otherwise re-validate the `None`
 default against a non-nullable annotation and raise.
 
@@ -358,7 +359,7 @@ Two consequences are worth noting:
   `{"type": "string"}` gains an explicit `"null"` on export that the input schema
   never stated. This is intended: "absent from `required`" already means the value
   may be `None`, and the exported schema now says so out loud instead of leaving it
-  implicit. The round trip is idempotent — re-importing the exported schema and
+  implicit. The round trip is idempotent: re-importing the exported schema and
   exporting again yields the same document, and accepts the same values.
 
 ### A string a numeric field cannot read

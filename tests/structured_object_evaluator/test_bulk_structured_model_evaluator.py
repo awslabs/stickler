@@ -1187,7 +1187,7 @@ class TestWeightedOverallScore:
         List[StructuredModel] fields get mean_score.
 
         compare_with() scores the list parent and those fields (``items.addr``,
-        ``items.parts``), copied from the first matched pair (#428), but emits
+        ``items.parts``), as the mean over the matched pairs (#428), but emits
         every other path inside an element without threshold_applied_score:
         leaves, primitive lists, a plain BaseModel field, and anything two levels
         down (``items.addr.geo``, ``items.parts.sku``). Those get CM counts only,
@@ -1259,6 +1259,39 @@ class TestWeightedOverallScore:
         # List[StructuredModel] fields, and top-level leaves do surface mean_score.
         for path in ("items", "items.addr", "items.parts", "order_id"):
             assert "mean_score" in fm[path], path
+
+    @pytest.mark.parametrize("order", [(0, 1, 2), (1, 0, 2), (2, 1, 0)])
+    def test_nested_mean_score_does_not_depend_on_element_order(self, order):
+        """An object or list inside a list element took the first pair's score,
+        so reordering the elements moved it between 1.0 and 0.0 (#428)."""
+        from typing import List as _List
+
+        class _Sub(StructuredModel):
+            city: str = ComparableField(threshold=0.5)
+
+        class _Item(StructuredModel):
+            match_threshold = 0.3
+            sku: str = ComparableField()
+            addr: _Sub = ComparableField()
+            lines: _List[_Sub] = ComparableField()
+
+        class _Doc(StructuredModel):
+            items: _List[_Item] = ComparableField()
+
+        def doc(cities):
+            items = [
+                _Item(sku=sku, addr=_Sub(city=city), lines=[_Sub(city=city)])
+                for sku, city in zip(("aaaa", "bbbb", "cccc"), cities)
+            ]
+            return _Doc(items=[items[i] for i in order])
+
+        gt, pred = doc(["Paris", "Lyon", "Rome"]), doc(["Paris", "Nice", "Rome"])
+        evaluator = BulkStructuredModelEvaluator(target_schema=_Doc)
+        evaluator.update(gt, pred)
+        fm = evaluator.compute().field_metrics
+
+        assert fm["items.addr"]["mean_score"] == pytest.approx(2 / 3)
+        assert fm["items.lines"]["mean_score"] == pytest.approx(2 / 3)
 
     def test_invalid_overall_score_skipped(self):
         """Non-numeric, non-finite, and bool overall_score are silently dropped.

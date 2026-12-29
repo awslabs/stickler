@@ -1,5 +1,6 @@
 ---
 title: Postal Codes and Addresses
+description: "How to compare postal codes and addresses."
 ---
 
 # Postal Codes and Addresses

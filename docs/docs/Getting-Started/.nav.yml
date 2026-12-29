@@ -1,8 +1,7 @@
 nav:
+  - ultra-quick-start.md
   - README.md
   - installation.md
-  - ultra-quick-start.md
   - choosing-a-configuration-path.md
   - thresholds-and-metrics.md
   - known-issues.md
-  - Contributing/

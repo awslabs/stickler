@@ -1,3 +1,7 @@
+---
+description: "Reference for BulkStructuredModelEvaluator."
+---
+
 # Evaluator
 
 ::: stickler.structured_object_evaluator.bulk_structured_model_evaluator
