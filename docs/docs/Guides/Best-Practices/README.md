@@ -1,23 +1,24 @@
 ---
 title: Best Practices
+description: "Choose thresholds and weights that work on real data, and debug scores that look wrong."
 ---
 # Best Practices
 
-This section covers practical guidance for getting the most out of Stickler: tuning thresholds, assigning weights, optimizing performance, debugging evaluation results, and designing effective models.
+A score is only useful if it agrees with what your team would call right or wrong. This page helps you choose thresholds and weights for real data, find out why a score looks off, and keep large runs fast.
 
 ---
 
 ## Threshold Tuning
 
-The threshold determines the minimum similarity score required for a field comparison to be classified as a match. Choosing the right threshold depends on the field's role in your business process.
+The threshold is how similar two values need to be to count as correct. The right one depends on what happens when the value is wrong.
 
-**Get a baseline first.** `stickler.evaluate(gt, pred).explain()` shows the comparator and threshold chosen for each field. Then tune.
+Start with the thresholds Stickler picks. `stickler.evaluate(gt, pred).explain()` shows them for each field. Then change the ones that give the wrong answer on your data.
 
 | Field Category               | Threshold Range | Examples                                |
 | ---------------------------- | --------------- | --------------------------------------- |
-| Critical identifiers         | 0.95 -- 1.0     | Invoice IDs, PO numbers, account codes  |
-| Important operational fields | 0.8 -- 0.9      | Names, addresses                        |
-| Flexible text fields         | 0.5 -- 0.7      | Descriptions, notes, comments, metadata |
+| Critical identifiers         | 0.95 to 1.0     | Invoice IDs, PO numbers, account codes  |
+| Important operational fields | 0.8 to 0.9      | Names, addresses                        |
+| Flexible text fields         | 0.5 to 0.7      | Descriptions, notes, comments, metadata |
 
 **Guidelines:**
 
@@ -42,7 +43,7 @@ class Invoice(StructuredModel):
 
 ## Calibrating Comparators with SMEs
 
-Before deploying, calibrate your comparator thresholds with subject matter experts (SMEs). The process:
+The people who use the data know best which differences matter. Ask one of these subject matter experts (SMEs) to help you set the thresholds:
 
 1. **Assemble calibration pairs.** Collect 30–50 pairs of (ground truth, prediction) values for each field type.
 2. **Get SME labels.** Have an SME label each pair as "match" or "non-match" based on business rules.
@@ -76,11 +77,11 @@ Weights reflect **business importance**, not data complexity. A simple string fi
 
 | Priority | Weight Range | Use When                                                       |
 | -------- | ------------ | -------------------------------------------------------------- |
-| Critical | 2.5 -- 3.0   | Errors cause operational failures (IDs, amounts, status codes) |
-| High     | 1.5 -- 2.0   | Errors require manual correction (names, dates, addresses)     |
+| Critical | 2.5 to 3.0   | Errors cause operational failures (IDs, amounts, status codes) |
+| High     | 1.5 to 2.0   | Errors require manual correction (names, dates, addresses)     |
 | Normal   | 1.0          | Standard fields with moderate impact                           |
-| Low      | 0.5 -- 0.8   | Nice-to-have fields, secondary information                     |
-| Minimal  | 0.1 -- 0.3   | Metadata, debug info, internal notes                           |
+| Low      | 0.5 to 0.8   | Nice-to-have fields, secondary information                     |
+| Minimal  | 0.1 to 0.3   | Metadata, debug info, internal notes                           |
 
 **How the weighted average works:**
 
@@ -119,7 +120,7 @@ class Invoice(StructuredModel):
 ```
 
 !!! tip "Dataset-level headline: use `weighted_overall_score`"
-    When evaluating a corpus with `BulkStructuredModelEvaluator`, read the headline number from `result.weighted_overall_score` -- it preserves your declared weights across the dataset. `f1` ignores weights and treats every field-match equally, so a high-weight field being wrong can look identical to a low-weight field being wrong in that single number. See [Weighted Overall Score](../Evaluation/bulk-evaluation.md#weighted-overall-score).
+    For a whole test set, use `result.weighted_overall_score` as your main number, because it uses the weights you set. `f1` ignores them, so a wrong invoice ID counts the same as a wrong comment. See [Weighted Overall Score](../Evaluation/bulk-evaluation.md#weighted-overall-score).
 
 ---
 
@@ -212,9 +213,9 @@ This works for plain Pydantic models and configured `StructuredModel` classes, a
 
 When you call `compare_with()` directly, Stickler provides several flags to expose what is happening during evaluation:
 
-- **`document_non_matches=True`** -- Lists every field that did not match: scalars, nested leaves and list items.
-- **`document_field_comparisons=True`** -- Shows individual field comparison results for each pair. Reveals which specific fields are dragging scores down.
-- **`include_confusion_matrix=True`** -- Produces TP/FP/FN/TN counts for classification analysis.
+- **`document_non_matches=True`**: Lists every field that did not match: scalars, nested leaves and list items.
+- **`document_field_comparisons=True`**: Shows individual field comparison results for each pair. Reveals which specific fields are dragging scores down.
+- **`include_confusion_matrix=True`**: Produces TP/FP/FN/TN counts for classification analysis.
 
 ```python
 result = ground_truth.compare_with(
@@ -277,7 +278,7 @@ class Invoice(StructuredModel):
 
 ### Use JSON Schema for configuration-driven evaluation
 
-When your evaluation criteria need to change without code modifications -- for example, across document types or during A/B testing of field configurations -- use JSON Schema with `x-aws-stickler-*` extensions.
+If your settings change more often than your code, for example because each document type needs its own, keep them in a JSON Schema with `x-aws-stickler-*` keys.
 
 ```python
 import json
