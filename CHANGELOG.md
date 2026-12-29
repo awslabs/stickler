@@ -173,6 +173,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Model exports now warn when dropping a model default or losing models inside a nested list.**
+  Both `to_json_schema()` and `to_stickler_config()` now emit a `UserWarning`
+  when a `Model` or `List[Model]` default holds a model instance (which rebuilds
+  as `None`), or when a nested list contains a model directly or inside a
+  mapping such as `List[List[Dict[str, Card]]]` (which rebuilds as plain
+  `dict`s and can score differently). The Model Export table matches both
+  ([#891](https://github.com/awslabs/stickler/issues/891)).
 - **The bulk evaluator no longer counts one document twice after a failure.** If
   writing its `individual_results_jsonl` row failed, a counted document also added
   a false negative. It now counts once, and `errors` gets a record with the path

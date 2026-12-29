@@ -2458,7 +2458,9 @@ class StructuredModel(BaseModel):
             PYTHON_TYPE_TO_JSON_TYPE,
             JsonSchemaFieldConverter,
             add_exportable_default,
+            first_model_in_type,
             string_accepts_every_value,
+            warn_dropped_model_default,
             warn_unmapped_export,
         )
 
@@ -2517,6 +2519,10 @@ class StructuredModel(BaseModel):
                     metadata, output_format="json_schema"
                 )
                 property_schema.update(extensions)
+                warn_dropped_model_default(
+                    f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                    field_info,
+                )
             elif get_origin(field_type) is list:
                 # Handle List[StructuredModel] or List[primitive]
                 args = get_args(field_type)
@@ -2553,6 +2559,11 @@ class StructuredModel(BaseModel):
                     # Without the factory's `[]`, `default_factory=list`
                     # imported back as None (#360).
                     add_exportable_default(property_schema, field_info)
+                    if "default" not in property_schema:
+                        warn_dropped_model_default(
+                            f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                            field_info,
+                        )
                     metadata = cls._export_metadata(field_name)
                     metadata.pop("comparator", None)
                     # Drop the threshold for the same reason as the comparator:
@@ -2620,6 +2631,18 @@ class StructuredModel(BaseModel):
                                 "string items",
                                 effect="which re-import as strings and reject "
                                 "elements the original accepts",
+                            )
+                        elif (
+                            get_origin(element_type) is list
+                            and (nested_model := first_model_in_type(element_type))
+                            is not None
+                        ):
+                            warn_unmapped_export(
+                                nested_model,
+                                f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                                'plain objects ("type": "object")',
+                                effect="so models inside the nested list rebuild as "
+                                "dicts and may score differently",
                             )
                     # The same rule as a scalar field (#636): string items
                     # that reject some element values warn.
@@ -3012,7 +3035,9 @@ class StructuredModel(BaseModel):
         from .json_schema_field_converter import (
             JsonSchemaFieldConverter,
             add_exportable_default,
+            first_model_in_type,
             needs_optional_config_type,
+            warn_dropped_model_default,
             warn_unmapped_export,
         )
         from .type_resolver import resolve_type_string
@@ -3073,6 +3098,10 @@ class StructuredModel(BaseModel):
                     metadata, output_format="stickler_config"
                 )
                 field_config.update(extensions)
+                warn_dropped_model_default(
+                    f"to_stickler_config() field '{cls.__name__}.{field_name}'",
+                    field_info,
+                )
             elif get_origin(field_type) is list:
                 # Handle List[StructuredModel] or List[primitive]
                 args = get_args(field_type)
@@ -3132,6 +3161,11 @@ class StructuredModel(BaseModel):
                         include_literal=isinstance(literal, list) and not literal,
                         stickler_config=True,
                     )
+                    if "default" not in field_config:
+                        warn_dropped_model_default(
+                            f"to_stickler_config() field '{cls.__name__}.{field_name}'",
+                            field_info,
+                        )
                     metadata = cls._export_metadata(field_name)
                     metadata.pop("comparator", None)
                     extensions = converter._build_comparison_extensions(
@@ -3219,6 +3253,20 @@ class StructuredModel(BaseModel):
                             f'"{field_config["type"]}"',
                             effect="which model_from_json() cannot read",
                         )
+                    else:
+                        if (
+                            get_origin(element_type) is list
+                            and (nested_model := first_model_in_type(element_type))
+                            is not None
+                        ):
+                            warn_unmapped_export(
+                                nested_model,
+                                f"to_stickler_config() field "
+                                f"'{cls.__name__}.{field_name}'",
+                                f'"{field_config["type"]}"',
+                                effect="so models inside the nested list rebuild as "
+                                "dicts and may score differently",
+                            )
             else:
                 # Primitive type - use converter for consistent formatting
                 field_config = converter.field_to_stickler_config(

@@ -883,9 +883,12 @@ def test_required_optional_list_of_models_warns_that_none_is_rejected():
     assert config["fields"]["cards"]["required"] is True
 
 
-@pytest.mark.parametrize("default_val", [[], [Card(pan="1234")]])
+@pytest.mark.parametrize(
+    "default_val, warns_dropped_default",
+    [([], False), ([Card(pan="1234")], True)],
+)
 def test_non_required_optional_list_of_models_does_not_warn_and_accepts_none(
-    default_val,
+    default_val, warns_dropped_default
 ):
     class Holder(StructuredModel):
         cards: Optional[List[Card]] = ComparableField(default=default_val)
@@ -893,7 +896,12 @@ def test_non_required_optional_list_of_models_does_not_warn_and_accepts_none(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         config = json.loads(json.dumps(Holder.to_stickler_config()))
-    assert caught == []
+    messages = [str(w.message) for w in caught]
+    assert not any("rejects None" in msg for msg in messages)
+    if warns_dropped_default:
+        assert any("drops its default" in msg for msg in messages)
+    else:
+        assert messages == []
     assert "default" not in config["fields"]["cards"]
     rebuilt = StructuredModel.model_from_json(config)
     assert rebuilt(cards=None).cards is None
