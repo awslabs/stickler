@@ -2,7 +2,6 @@
 
 import json
 import os
-import runpy
 import shutil
 import subprocess
 import sys
@@ -10,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
+from stickler.integrations.promptfoo import get_assert
+
 ROOT = Path(__file__).resolve().parents[2]
-ASSERTION = ROOT / "integrations/promptfoo/stickler_assert.py"
 GUIDE = (ROOT / "docs/docs/Guides/Integrations/promptfoo.md").read_text()
-get_assert = runpy.run_path(str(ASSERTION))["get_assert"]
 REFERENCE = {"invoice_id": "A1", "vendor": "Acme"}
 
 
@@ -52,7 +51,7 @@ def test_exact_id_and_threshold(context):
     )
 
 
-@pytest.mark.parametrize("bad", ["{", "null", [], None, 2, {}, {"invoice_id": "A1"}])
+@pytest.mark.parametrize("bad", ["{", "null", [], None, 2, "[1]", '{"vendor": NaN}'])
 def test_bad_output_fails_without_echoing_input(context, bad):
     grade = get_assert(bad, context)
     assert grade["pass"] is False
@@ -61,18 +60,110 @@ def test_bad_output_fails_without_echoing_input(context, bad):
     assert grade["namedScores"] == {"invoice_id": 0, "vendor": 0}
     assert grade["namedScoreWeights"] == {"invoice_id": 3, "vendor": 1}
     assert grade["metadata"]["fieldScores"] == grade["namedScores"]
+    assert grade["reason"] == "The output is not a JSON object"
 
 
-def test_bad_reference_is_not_a_model_failure(context):
-    context["vars"]["expected"] = "not json"
+ORDER_SCHEMA = {
+    "type": "object",
+    "required": ["id", "total", "status", "lines"],
+    "properties": {
+        "id": {"type": "string"},
+        "total": {"type": "number"},
+        "status": {"enum": ["open", "paid"]},
+        "lines": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["sku", "qty"],
+                "properties": {"sku": {"type": "string"}, "qty": {"type": "integer"}},
+            },
+        },
+        "note": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+    },
+}
+ORDER = {
+    "id": "SECRET-1",
+    "total": 10.0,
+    "status": "open",
+    "lines": [{"sku": "x", "qty": 1}, {"sku": "y", "qty": 2}],
+}
+
+
+@pytest.mark.parametrize(
+    "change, field, score, reason",
+    [
+        ({"total": ...}, "total", 0, "`total` is missing"),
+        ({"total": None}, "total", 0, "`total` is not of type number"),
+        ({"id": 777}, "id", 0, "`id` is not of type string"),
+        ({"status": "zzz"}, "status", 0, "`status` is not one of the allowed values"),
+        ({"lines": "zzz"}, "lines", 0, "`lines` is not of type array"),
+        # The reference has no note, so leaving this out must not score 1.
+        ({"note": 777}, "note", 0, "`note` fits none of the shapes the schema allows"),
+        (
+            {"lines": [{"sku": "x", "qty": "zzz"}, {"sku": "y", "qty": 2}]},
+            "lines",
+            0.75,
+            "`lines[0].qty` is not of type integer",
+        ),
+        ({"lines": [{"sku": "x"}, {"sku": "y", "qty": 2}]}, "lines", 0.75, "`lines[0].qty` is missing"),
+    ],
+)
+def test_one_bad_field_fails_the_row_and_keeps_the_other_scores(
+    change, field, score, reason
+):
+    output = {k: v for k, v in {**ORDER, **change}.items() if v is not ...}
+    context = {"config": {"schema": ORDER_SCHEMA}, "vars": {"expected": ORDER}}
+    grade = get_assert(output, context)
+    names = ORDER_SCHEMA["properties"]
+    assert grade["namedScores"] == {**dict.fromkeys(names, 1), field: score}
+    assert grade["score"] == pytest.approx((4 + score) / 5)
+    assert grade["pass"] is False
+    assert grade["reason"].startswith(reason)
+    # Reasons are stored with the results, so they do not repeat values.
+    assert not any(v in grade["reason"] for v in ("SECRET", "777", "zzz"))
+
+
+def test_reason_names_wrong_fields(context):
+    reason = get_assert(dict(REFERENCE, vendor="Beta"), context)["reason"]
+    assert reason == "`vendor` scored 0.00; similarity 0.750, recall 1.000, pass at 0.7"
+
+
+def test_threshold_sets_the_pass_bar(context):
+    output = dict(REFERENCE, vendor="Beta")
+    for threshold, passed in ((0.75, True), (0.8, False)):
+        context["config"]["threshold"] = threshold
+        assert get_assert(output, context)["pass"] is passed
+    context["config"]["threshold"] = 1
+    assert get_assert(REFERENCE, context)["pass"] is True
+
+
+@pytest.mark.parametrize("threshold", [-0.1, 1.1, "0.9", True, None])
+def test_invalid_threshold_is_configuration_error(context, threshold):
+    context["config"]["threshold"] = threshold
+    with pytest.raises(ValueError, match="config.threshold"):
+        get_assert(REFERENCE, context)
+
+
+@pytest.mark.parametrize("expected", ["not json", {"invoice_id": "A1"}, {}])
+def test_bad_reference_is_not_a_model_failure(context, expected):
+    context["vars"]["expected"] = expected
     with pytest.raises(ValueError):
         get_assert(REFERENCE, context)
 
 
-def test_missing_schema(context):
-    context["config"]["schema"] = "file://absent.schema.json"
-    with pytest.raises(FileNotFoundError):
+def test_missing_setup_is_named(context):
+    with pytest.raises(ValueError, match="vars.expected"):
+        get_assert(REFERENCE, {**context, "vars": {}})
+    with pytest.raises(ValueError, match="config.schema"):
+        get_assert(REFERENCE, {**context, "config": {}})
+
+
+def test_missing_schema_file_says_where_it_looked(context, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    context["config"]["schema"] = "absent.schema.json"
+    with pytest.raises(FileNotFoundError, match="where you run promptfoo") as error:
         get_assert(REFERENCE, context)
+    assert str(tmp_path.resolve() / "absent.schema.json") in str(error.value)
 
 
 def run_promptfoo(tmp_path, schema, config):
@@ -80,7 +171,6 @@ def run_promptfoo(tmp_path, schema, config):
         pytest.skip("Promptfoo CLI not installed")
     project = tmp_path / "project"
     project.mkdir()
-    shutil.copy(ASSERTION, project)
     (project / "invoice.schema.json").write_text(json.dumps(schema))
     (project / "promptfooconfig.yaml").write_text(config)
     run = subprocess.run(
@@ -88,17 +178,17 @@ def run_promptfoo(tmp_path, schema, config):
             "promptfoo",
             "eval",
             "-c",
-            "project/promptfooconfig.yaml",
+            "promptfooconfig.yaml",
             "--no-cache",
             "--no-write",
             "-o",
             "result.json",
         ],
-        cwd=tmp_path,
+        cwd=project,
         env=dict(
             os.environ,
             PROMPTFOO_CONFIG_DIR=str(tmp_path / ".pf"),
-            PROMPTFOO_DISABLE_AJV_STRICT_MODE="true",
+            PYTHONPATH=str(ROOT / "src"),
             PROMPTFOO_PYTHON=sys.executable,
             PROMPTFOO_DISABLE_TELEMETRY="1",
             PROMPTFOO_DISABLE_UPDATE="1",
@@ -106,29 +196,26 @@ def run_promptfoo(tmp_path, schema, config):
         check=False,
         timeout=90,
     )
-    results = json.loads((tmp_path / "result.json").read_text())["results"]
+    results = json.loads((project / "result.json").read_text())["results"]
     assert run.returncode == 100  # One intentional assertion failure.
     return results
 
 
 def test_promptfoo_metrics(tmp_path):
-    config = example("yaml")
-    invalid = config.split("tests:\n")[1].replace(',"vendor":"Beta"', "")
-    results = run_promptfoo(tmp_path, json.loads(example("json")), config + invalid)
+    """The guide's own files: a wrong vendor passes, a missing one fails."""
+    results = run_promptfoo(tmp_path, json.loads(example("json")), example("yaml"))
     rows = sorted(results["results"], key=lambda row: row["testIdx"])
-    grade, failed = [row["gradingResult"] for row in rows]
-    assert failed["pass"] is False
-    assert failed["namedScores"] == {"invoice_id": 0, "vendor": 0}
-    assert len(grade["componentResults"]) == 2
-    component = next(
-        c for c in grade["componentResults"] if c["assertion"]["type"] == "python"
-    )
-    assert component["metadata"]["fieldScores"] == grade["namedScores"]
-    assert grade["score"] == 0.875
-    assert grade["namedScores"] == {"invoice_id": 1, "vendor": 0}
-    assert grade["namedScoreWeights"] == {"invoice_id": 3, "vendor": 1}
+    wrong, missing = [row["gradingResult"] for row in rows]
+    assert (wrong["pass"], wrong["score"]) == (True, 0.75)
+    assert (missing["pass"], missing["score"]) == (False, 0.75)
+    assert missing["reason"].startswith("`vendor` is missing")
+    for grade in (wrong, missing):
+        assert grade["namedScores"] == {"invoice_id": 1, "vendor": 0}
+        assert grade["namedScoreWeights"] == {"invoice_id": 3, "vendor": 1}
+        (component,) = grade["componentResults"]
+        assert component["metadata"]["fieldScores"] == grade["namedScores"]
     metrics = results["prompts"][0]["metrics"]
-    assert metrics["namedScores"] == {"invoice_id": 3, "vendor": 0}
+    assert metrics["namedScores"] == {"invoice_id": 6, "vendor": 0}
     assert metrics["namedScoreWeights"] == {"invoice_id": 6, "vendor": 2}
     assert metrics["namedScoresCount"] == {"invoice_id": 2, "vendor": 2}
 
@@ -180,7 +267,8 @@ def test_literal_names_and_collisions(context):
     assert grade["metadata"]["fieldScores"] == grade["namedScores"]
     del actual["_id"]
     failed = get_assert(actual, context)
-    assert failed["namedScores"] == dict.fromkeys(fields, 0)
+    assert failed["namedScores"] == {**grade["namedScores"], "_id": 0}
+    assert failed["reason"].startswith("`_id` is missing; `a.b` scored 0.00")
     assert failed["namedScoreWeights"] == grade["namedScoreWeights"]
 
 
@@ -199,16 +287,14 @@ def test_nested_literal_keys(context):
 
 
 @pytest.mark.parametrize("absolute", [False, True])
-def test_schema_is_relative_to_assertion(tmp_path, monkeypatch, context, absolute):
-    project = tmp_path / "project"
-    project.mkdir()
-    script = shutil.copy(ASSERTION, project)
-    path = project / "invoice.schema.json"
+@pytest.mark.parametrize("prefix", ["", "file://"])
+def test_schema_path(tmp_path, monkeypatch, context, prefix, absolute):
+    """A relative path starts from the working directory, as Promptfoo runs it."""
+    path = tmp_path / "invoice.schema.json"
     path.write_text(example("json"))
     monkeypatch.chdir(tmp_path)
-    (tmp_path / path.name).write_text("invalid shadow file")
-    context["config"]["schema"] = "file://" + str(path if absolute else path.name)
-    assert runpy.run_path(str(script))["get_assert"](REFERENCE, context)["score"] == 1
+    context["config"]["schema"] = prefix + str(path if absolute else path.name)
+    assert get_assert(REFERENCE, context)["score"] == 1
 
 
 @pytest.fixture
@@ -240,17 +326,18 @@ def test_empty_reference_rejects_false_alarms(sparse):
     assert get_assert({"f1": "extra"}, sparse)["pass"] is False
 
 
+def one_test_config(output, expected):
+    head = example("yaml").split("tests:\n")[0]
+    test = {"vars": {"payload": json.dumps(output), "expected": expected}}
+    return f"{head}tests: {json.dumps([test])}\n"
+
+
 def test_promptfoo_sparse_exit(tmp_path, sparse):
-    config = (
-        example("yaml")
-        .replace('{"invoice_id":"A1","vendor":"Beta"}', "{}")
-        .replace("{invoice_id: A1, vendor: Acme}", '{f0: ACME, f1: "42"}')
-    )
+    config = one_test_config({}, sparse["vars"]["expected"])
     results = run_promptfoo(tmp_path, sparse["config"]["schema"], config)
     grade = results["results"][0]["gradingResult"]
     assert grade["pass"] is False
-    assert grade["score"] == 0.9
-    assert results["prompts"][0]["metrics"]["assertPassCount"] == 1
+    assert grade["score"] == 0.8
     assert results["prompts"][0]["metrics"]["assertFailCount"] == 1
 
 
@@ -319,7 +406,9 @@ def test_wrong_value_fails_when_a_combiner_has_several_branches(
 ):
     def model(*names):
         node = {"type": "object", "properties": {n: {"type": "string"} for n in names}}
-        return {**node, "required": list(names)} if required else node
+        # `oneOf` allows exactly one match, so its members must differ.
+        strict = required or form == "oneOf"
+        return {**node, "required": list(names)} if strict else node
 
     person, company = {"$ref": "#/$defs/Person"}, {"$ref": "#/$defs/Company"}
     field = {
@@ -355,13 +444,9 @@ def test_promptfoo_optional_customer_id(tmp_path):
             "Customer": {"type": "object", "properties": {"_id": {"type": "string"}}}
         },
     }
-    config = (
-        example("yaml")
-        .replace('{"invoice_id":"A1","vendor":"Beta"}', '{"customer":{"_id":"WRONG"}}')
-        .replace("{invoice_id: A1, vendor: Acme}", "{customer: {_id: C-1001}}")
-    )
+    config = one_test_config({"customer": {"_id": "WRONG"}}, {"customer": {"_id": "C-1001"}})
     results = run_promptfoo(tmp_path, schema, config)
     grade = results["results"][0]["gradingResult"]
     assert grade["pass"] is False
     assert grade["namedScores"] == {"customer": 0}
-    assert results["prompts"][0]["metrics"]["assertPassCount"] == 1
+    assert results["prompts"][0]["metrics"]["assertFailCount"] == 1

@@ -20,3 +20,9 @@ Contract tests: `tests/integrations/test_systemone.py`, pinned to Decider's publ
 - In-process only: `.register()` needs an upstream MLflow allowlist change. Model class only, no JSON Schema configuration.
 
 Contract tests: `tests/integrations/test_mlflow.py`. Guide: `docs/docs/Guides/Integrations/mlflow.md`.
+
+## promptfoo
+
+`get_assert(output, context)`, a Promptfoo Python assertion configured by JSON Schema. It returns one named score and weight per top-level field, and a pass or fail that also needs the output to fit the schema and recall to reach the threshold. No extra: Promptfoo is a Node tool.
+
+Contract tests: `tests/integrations/test_promptfoo.py`. Guide: `docs/docs/Guides/Integrations/promptfoo.md`.
