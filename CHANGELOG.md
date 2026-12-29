@@ -173,6 +173,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Catch forward-referenced nested `required_match` models built via a parent list and warn through nested containers.**
+  Direct forward-referenced nested models holding `required_match` fields now
+  raise `ValueError` even when instantiated only through a parent's list (where
+  `model_rebuild()` is skipped), and models holding `List[Det]` inside a `Dict`
+  or nested list now warn that `Det`'s `required_match` is ignored. Remaining
+  `required_match` edge cases are documented and tested
+  ([#882](https://github.com/awslabs/stickler/issues/882)).
 - **The bulk evaluator no longer counts one document twice after a failure.** If
   writing its `individual_results_jsonl` row failed, a counted document also added
   a false negative. It now counts once, and `errors` gets a record with the path
