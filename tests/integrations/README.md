@@ -64,7 +64,7 @@ against the real evaluator on every case.
 
 ## Promptfoo
 
-`test_promptfoo.py` exercises the assertion and runs the guide's own files
+`test_promptfoo.py` exercises the standalone assertion and runs the guide
 with the echo provider when the `promptfoo` executable is on PATH.
 The `promptfoo` CI job installs Promptfoo 0.123.1 for the CLI checks.
 

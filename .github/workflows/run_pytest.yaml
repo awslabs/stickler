@@ -110,3 +110,7 @@ jobs:
           export PATH="$RUNNER_TEMP/promptfoo/node_modules/.bin:$PATH"
           promptfoo --version
           uv run --frozen pytest tests/integrations/test_promptfoo.py
+          # Separately exercise the declared minimum. The root conftest
+          # deliberately accepts only the checkout in the regular run.
+          uv run --isolated --no-project --with 'stickler-eval==1.1.0' --with pytest \
+            pytest --confcutdir=tests/integrations tests/integrations/test_promptfoo.py

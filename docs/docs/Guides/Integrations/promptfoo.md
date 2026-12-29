@@ -1,21 +1,17 @@
----
-title: Promptfoo
----
-
 # Promptfoo
 
-[Promptfoo](https://www.promptfoo.dev/) runs your prompts against test cases. This integration grades their JSON
-output field by field, so you can see which field a prompt gets wrong and not only that a row failed.
+Compare an invoice to a reference and chart one metric per top-level field.
+The echo provider runs offline. No Python code or API key is needed.
 
-```bash
-pip install stickler-eval
-```
+From the Stickler checkout, activate a Python 3.10+ environment and run
+`python -m pip install . ./integrations/promptfoo`. The adapter is a separate
+distribution. With Promptfoo installed, run the remaining commands from the
+directory containing both files below.
 
-## Set it up
+## Share one schema
 
-You need two files. The first is a JSON Schema for the output. This one says that the invoice ID must match
-exactly and counts three times as much as the vendor. A vendor with a similarity below 0.9 scores zero.
-[Dynamic models](../../Advanced/dynamic-models.md) lists every setting you can add. Save it as `invoice.schema.json`:
+Save as `invoice.schema.json`. The ID must match exactly and carries three
+times the vendor's weight. Vendor similarities below 0.9 score zero.
 
 ```json
 {
@@ -28,84 +24,79 @@ exactly and counts three times as much as the vendor. A vendor with a similarity
 }
 ```
 
-The second is the Promptfoo config. `defaultTest` applies the assertion to every test, and each test puts its
-reference in `expected`. The `echo` provider returns the prompt as the output, so this example runs offline.
-Replace the provider and the prompt with your own. Save it as `promptfooconfig.yaml`:
+Save as `promptfooconfig.yaml`. Replace `echo` and the prompt for a real provider.
+Keep the reference in `vars.expected`. The assertion accepts a JSON object or
+JSON text for both the reference and the provider response. Quote dates in
+YAML, for example `expected: {d: "2024-03-15"}`. An unquoted date can reach
+Python as an empty object.
 
 ```yaml
 providers: [echo]
-prompts: ['{{payload}}']
-
-defaultTest:
-  assert:
-    - type: python
-      value: |
-        from stickler.integrations.promptfoo import get_assert
-        return get_assert(output, context)
-      config:
-        schema: invoice.schema.json
-
+prompts:
+  - '{{payload}}'
 tests:
   - vars:
-      payload: '{"invoice_id": "A1", "vendor": "Beta"}'
+      payload: '{"invoice_id":"A1","vendor":"Beta"}'
       expected: {invoice_id: A1, vendor: Acme}
-  - vars:
-      payload: '{"invoice_id": "A1"}'
-      expected: {invoice_id: A1, vendor: Acme}
+    assert:
+      - type: is-json
+        value: file://invoice.schema.json
+      - type: python
+        value: file://stickler_assert.py
+        config:
+          schema: file://invoice.schema.json
 ```
 
-Run it from the directory that holds both files:
+Promptfoo 0.123.1 rejects unknown schema keywords by default. For this run,
+allow extension keywords so `is-json` can validate the standard constraints
+while Stickler reads the [comparison settings](../../Advanced/dynamic-models.md).
+This also relaxes unknown-keyword checks for other schemas in the run.
 
 ```bash
-promptfoo eval
+cp "$(python -m stickler_assert)" ./stickler_assert.py
+PROMPTFOO_PYTHON="$(command -v python)" PROMPTFOO_DISABLE_AJV_STRICT_MODE=true promptfoo eval
 promptfoo view
 ```
 
-Both outputs have the right ID and no right vendor, so both score 0.75. The first one passes at the default
-threshold of 0.7. The second one fails, because the schema requires a vendor. Its reason says so:
+Look for `invoice_id` (1) and `vendor` (0) in the viewer's named metrics.
+Stickler returns 0.75 and passes at the default 0.7 threshold. Promptfoo
+averages this with the passing schema check (1), giving 0.875. Remove the
+`is-json` assertion for just the Stickler score. The adapter uses Stickler's
+model validation, which does not enforce every JSON Schema constraint.
 
-```text
-`vendor` is missing; similarity 0.750, recall 0.500, pass at 0.7
-```
+## How a row passes
 
-Promptfoo shows `invoice_id` and `vendor` as metrics, averaged over all the tests with your weights.
+Both similarity and recall must reach the model's match threshold (default
+0.7). When the reference has no values to find, the similarity check still
+applies and any false alarm fails the row.
 
-## When a row passes
+For example, with ten optional fields and two populated reference values,
+an empty prediction can score 0.8 from the eight fields absent on both sides.
+Recall is zero, so the assertion fails even though the score stays 0.8.
+A missing value lowers recall. A wrong value lowers similarity but does
+not count as missing. For example, with 20 optional fields and five expected
+values, one correct and four completely wrong values can still pass with
+similarity 0.8 and recall 1.0. Check the named scores for critical fields.
+See [sparse objects](../Best-Practices/README.md#sparse-objects).
 
-A row passes when all three of these are true:
+`namedScoreWeights` carries the field weights into Promptfoo. Promptfoo stores
+the assertion's field scores and F1 in its component metadata automatically.
+Invalid JSON or an output that fails model validation gives every field zero
+with its configured weight. This keeps failed rows in metric averages.
+Literal field names such as `_id` and `customer.name` remain separate metrics.
 
-- The output fits the schema. A missing required field or a value of the wrong type always fails the row.
-- The similarity, which is the weighted average of the field scores, reaches the threshold.
-- The recall, which is the share of the reference's values that the output filled in, reaches the threshold.
+Relative schema paths resolve beside `stickler_assert.py`. Keep the script
+next to the YAML file when sharing a relative path with `is-json`, or use
+an absolute path.
+A missing schema or malformed reference raises an error so configuration
+mistakes are distinguishable from model failures.
 
-When the reference has no values at all, any value in the output fails the row.
+## Cost per row
 
-A field that is missing or has the wrong type scores zero, and the other fields keep their own scores. If the
-output is not a JSON object, every field scores zero.
-
-A wrong value lowers the similarity but not the recall. In a schema with many optional fields, a few wrong values
-can still pass, because the fields that are correctly blank count as matches. Give important fields more weight,
-raise the threshold, or watch their metrics. See [Sparse Objects](../Best-Practices/README.md#sparse-objects).
-
-To change the threshold, add it beside the schema:
-
-```text
-config:
-  schema: invoice.schema.json
-  threshold: 0.9
-```
-
-## Good to know
-
-- **Python environment.** Promptfoo runs the `python` on your `PATH`. If Stickler is installed somewhere else, set
-  `PROMPTFOO_PYTHON` to that interpreter.
-- **Schema path.** A relative path starts from the directory where you run `promptfoo`. You can also write the
-  schema directly under `schema`.
-- **Dates in YAML.** Quote them, as in `expected: {date: "2024-03-15"}`. An unquoted date does not reach Python as
-  text.
-- **Configuration mistakes.** A missing schema, or a reference that does not fit it, raises an error that says what
-  to fix.
-- **Formats.** The schema's `format` keyword is not checked.
-- **Recursive schemas.** A schema that refers to itself is not supported.
-- **Speed.** Promptfoo starts Python again for every row, which takes about half a second. A comparator that loads a
-  model, such as `SemanticComparator`, loads it again each time.
+Prefer deterministic comparators. Promptfoo 0.123.1 starts Python for each
+assertion, so a local embedding model could reload on every row. On macOS
+arm64 with Python 3.12.15, ten sequential fresh processes per case gave
+median wall times of 22 ms for Python alone, 327 ms with `import stickler`,
+and 458 ms for Promptfoo's `wrapper.py` calling `get_assert` on this invoice
+(including JSON file I/O, excluding Node and provider time). These are
+separate measurements. Model-based comparators were not benchmarked.

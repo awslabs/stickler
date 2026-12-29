@@ -98,11 +98,9 @@ Each release links to full notes on the
   scores 0 on every field instead of dropping out of the means.
   In-process only; `.register()` needs an upstream MLflow allowlist
   change.
-- **Promptfoo integration.** `stickler.integrations.promptfoo` grades JSON output
-  in a Promptfoo config against a reference and a JSON Schema, with a weighted
-  metric for each top-level field. See the
-  [guide](docs/docs/Guides/Integrations/promptfoo.md)
-  ([#375](https://github.com/awslabs/stickler/issues/375)).
+- The separate [Promptfoo integration](docs/docs/Guides/Integrations/promptfoo.md)
+  scores JSON output against a reference and reports a weighted metric for
+  each top-level field (#375).
 
 ### Changed
 
