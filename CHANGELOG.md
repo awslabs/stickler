@@ -196,6 +196,15 @@ Each release links to full notes on the
   itself, and `"Rs. 1,250"` read as 0.1250. Both now read 1250, as do `"kr."`,
   `"S/."`, `"B/."`, `"Rp."` and the other symbols the comparator knows, before or
   after the number.
+- **`DateComparator` scores a date near year 9999 or year 1 instead of raising.**
+  `"9999-12-31T23:59:59-05:00"`, a common way to write "no expiry", raised
+  `OverflowError` against any other timestamp with a UTC offset, itself included,
+  so `evaluate()` stopped and the bulk evaluator recorded an error. It now
+  matches itself and scores like any other date, and so does a year-less range
+  against a range ending 12/31/9999 under `allow_partial_year=True`. Two values
+  with an impossible offset, such as `+9999`, score 0.0 instead of raising
+  `ValueError`. Upgrade note: a bulk run counts these documents instead of
+  recording an error for each, so its totals can change.
 - **`examples/notebooks/fixtures/systemone/record_systemone.py` no longer leaks
   `TYPESAFE_API_KEY` in plaintext.** With a key set, the script now refuses to
   start unless `--url` is `https://` or a loopback host (exit code 4), never

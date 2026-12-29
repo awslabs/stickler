@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Any, Literal, Optional, Tuple, Union
 
 from stickler.comparators.base import BaseComparator
@@ -282,9 +282,9 @@ class DateComparator(BaseComparator):
         # match if one consistent interpretation lines up.
         #
         # A malformed value must never crash an evaluation run, so any
-        # datetime-comparison edge (e.g. mixed tz-awareness the alignment
-        # helpers didn't anticipate) degrades to 0.0 like every other
-        # parse failure. The range/single paths align timezones inline;
+        # datetime-comparison edge (e.g. a UTC offset of 24 hours or more,
+        # which parses but which arithmetic rejects) degrades to 0.0 like every
+        # other parse failure. The range/single paths align timezones inline;
         # this is a backstop, not the primary defense.
         try:
             if self.dayfirst is not None:
@@ -294,7 +294,7 @@ class DateComparator(BaseComparator):
                 self._compare_with_dayfirst(str1, str2, False),
                 self._compare_with_dayfirst(str1, str2, True),
             )
-        except TypeError:
+        except (TypeError, ValueError, OverflowError):
             return 0.0
 
     def _compare_with_dayfirst(
@@ -525,17 +525,17 @@ class DateComparator(BaseComparator):
         if a.has_year and b.has_year:
             if a.md_resolution == 2 and b.md_resolution == 2:
                 # Both full dates: tolerance-aware comparison.
-                a_dt, b_dt = self._align_timezones(a.dt, b.dt)
+                a_time, b_time = self._align_timezones(a.dt, b.dt)
                 if not self._has_subday_tolerance():
                     # Whole-day (or zero) tolerance keeps same-calendar-day
                     # semantics: floor to midnight so intra-day times are
                     # ignored and the window counts whole days.
-                    a_dt = self._truncate_day(a_dt)
-                    b_dt = self._truncate_day(b_dt)
+                    a_time = self._truncate_day(a_time)
+                    b_time = self._truncate_day(b_time)
                 # A sub-day tolerance (e.g. 1.5 days = 36h) means the caller
                 # cares about real elapsed time, so compare actual
                 # timestamps without flooring.
-                return abs(a_dt - b_dt) <= self.tolerance
+                return abs(a_time - b_time) <= self.tolerance
             if a.dt.year != b.dt.year:
                 return False
         if a.has_month and b.has_month and a.dt.month != b.dt.month:
@@ -561,10 +561,10 @@ class DateComparator(BaseComparator):
 
     def _jaccard(self, a: _ParsedRange, b: _ParsedRange) -> float:
         """Jaccard overlap between two date ranges, day-level."""
-        # Normalize to comparable naive days so endpoints from different
+        # Normalize to comparable days so endpoints from different
         # ranges (possibly mixed tz-awareness) can be min/max'd together.
-        # Each cross pair is aligned like the single-date path (a naive side
-        # borrows the aware side's tzinfo) before collapsing to days.
+        # Each cross pair is aligned like the single-date path before
+        # collapsing to days.
         a_lo, b_lo = self._normalize_day_pair(a.start.dt, b.start.dt)
         a_hi, b_hi = self._normalize_day_pair(a.end.dt, b.end.dt)
 
@@ -613,12 +613,10 @@ class DateComparator(BaseComparator):
         # Year-less ranges can't wrap (parser enforces start <= end and
         # both default to 1900); cap the walk at a full year defensively.
         days = min(days, 366)
-        out = set()
-        cur = start
-        for _ in range(days + 1):
-            out.add((cur.month, cur.day))
-            cur += timedelta(days=1)
-        return out
+        # Step from ``start``, never past ``end``: the day after 9999-12-31
+        # is out of range.
+        covered = (start + timedelta(days=n) for n in range(days + 1))
+        return {(day.month, day.day) for day in covered}
 
     # ------------------------------------------------------------------
     # Parsing
@@ -705,8 +703,8 @@ class DateComparator(BaseComparator):
             # Align before the ordering check: endpoints may differ in
             # tz-awareness (one ISO-with-offset, one naive), which would
             # otherwise raise TypeError on the comparison.
-            left_dt, right_dt = self._align_timezones(left_p.dt, right_p.dt)
-            if left_dt > right_dt:
+            left_time, right_time = self._align_timezones(left_p.dt, right_p.dt)
+            if left_time > right_time:
                 return None
             return _ParsedRange(start=left_p, end=right_p)
         return None
@@ -765,36 +763,31 @@ class DateComparator(BaseComparator):
     @staticmethod
     def _align_timezones(
         dt1: datetime, dt2: datetime
-    ) -> tuple[datetime, datetime]:
-        """Make two datetimes tz-comparable for subtraction."""
-        aware1 = dt1.tzinfo is not None
-        aware2 = dt2.tzinfo is not None
-        if aware1 and aware2:
-            return dt1.astimezone(timezone.utc), dt2.astimezone(timezone.utc)
-        if aware1 and not aware2:
-            return dt1, dt2.replace(tzinfo=dt1.tzinfo)
-        if aware2 and not aware1:
-            return dt1.replace(tzinfo=dt2.tzinfo), dt2
-        return dt1, dt2
+    ) -> tuple[timedelta, timedelta]:
+        """Place two datetimes on one clock, as the time elapsed since year 1.
+
+        Both aware: the clock is UTC. Otherwise it is wall-clock time, so a
+        naive side is read on the aware side's calendar. A ``timedelta`` holds
+        what a UTC ``datetime`` cannot: ``9999-12-31T23:59:59-05:00`` falls in
+        year 10000.
+        """
+        wall1 = dt1.replace(tzinfo=None) - datetime.min
+        wall2 = dt2.replace(tzinfo=None) - datetime.min
+        if dt1.tzinfo is None or dt2.tzinfo is None:
+            return wall1, wall2
+        return wall1 - dt1.utcoffset(), wall2 - dt2.utcoffset()
 
     @staticmethod
-    def _truncate_day(dt: datetime) -> datetime:
-        return dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    def _truncate_day(elapsed: timedelta) -> timedelta:
+        return timedelta(days=elapsed.days)
 
     @classmethod
     def _normalize_day_pair(
         cls, dt1: datetime, dt2: datetime
-    ) -> tuple[datetime, datetime]:
-        """Align two datetimes like the single-date path, then collapse to days.
-
-        Both aware: normalized to UTC. One naive: it borrows the aware side's
-        tzinfo. The results are tz-naive midnights, comparable to each other.
-        """
+    ) -> tuple[timedelta, timedelta]:
+        """Align two datetimes like the single-date path, then collapse to days."""
         a, b = cls._align_timezones(dt1, dt2)
-        return (
-            cls._truncate_day(a).replace(tzinfo=None),
-            cls._truncate_day(b).replace(tzinfo=None),
-        )
+        return cls._truncate_day(a), cls._truncate_day(b)
 
     @classmethod
     def _dates_equal_day(cls, dt1: datetime, dt2: datetime) -> bool:

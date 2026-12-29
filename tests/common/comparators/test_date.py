@@ -8,7 +8,9 @@ covered by parametrized format-zoo and unparseable-input tests. Tiers
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
+from pydantic import BaseModel
 
+from stickler import evaluate
 from stickler.comparators import DateComparator
 
 # ---------------------------------------------------------------------------
@@ -1156,6 +1158,71 @@ class TestAwareDateMatchesSameDayInRanges:
         graded = DateComparator()
         assert graded.compare(rng, "2023-12-30 to 2024-01-01") == 1.0
         assert graded.compare("2023-12-30 to 2024-01-01", rng) == 1.0
+
+
+class TestDatesAtTheEdgeOfTheCalendar:
+    """A date near year 1 or year 9999 scores like any other date.
+
+    ``9999-12-31T23:59:59-05:00`` ("no expiry") falls in year 10000 once
+    converted to UTC, which ``datetime`` cannot hold.
+    """
+
+    LAST = "9999-12-31T23:59:59-05:00"
+    FIRST = "0001-01-01T00:00:00+01:00"
+
+    @pytest.mark.parametrize("value", [LAST, FIRST])
+    def test_matches_itself(self, value):
+        cmp = DateComparator()
+        assert cmp.compare(value, value) == 1.0
+        assert cmp.compare(datetime.fromisoformat(value), value) == 1.0
+
+    @pytest.mark.parametrize("value", [LAST, FIRST])
+    def test_does_not_match_an_ordinary_date(self, value):
+        cmp = DateComparator()
+        assert cmp.compare(value, "2024-01-01T00:00:00Z") == 0.0
+        assert cmp.compare("2024-01-01T00:00:00Z", value) == 0.0
+
+    def test_first_and_last_dates_differ(self):
+        assert DateComparator().compare(self.FIRST, self.LAST) == 0.0
+
+    def test_neighbouring_utc_days_stay_apart(self):
+        cmp = DateComparator()
+        # LAST is one UTC day after this value, so they match only with a
+        # one-day tolerance.
+        day_before = "9999-12-31T01:00:00Z"
+        assert cmp.compare(self.LAST, day_before) == 0.0
+        assert DateComparator(tolerance=1).compare(self.LAST, day_before) == 1.0
+
+    def test_subday_tolerance_uses_elapsed_time(self):
+        cmp = DateComparator(tolerance=timedelta(hours=2))
+        assert cmp.compare(self.LAST, "9999-12-31T22:30:00-05:00") == 1.0
+        assert cmp.compare(self.LAST, "9999-12-31T21:30:00-05:00") == 0.0
+
+    def test_open_ended_range(self):
+        open_ended = f"2024-01-01T00:00:00-05:00 to {self.LAST}"
+        assert DateComparator().compare(open_ended, open_ended) == 1.0
+        contains = DateComparator(range_mode="contains")
+        assert contains.compare("2024-06-01T00:00:00-05:00", open_ended) == 1.0
+        assert contains.compare("2023-06-01T00:00:00-05:00", open_ended) == 0.0
+
+    def test_yearless_range_against_the_last_days_of_9999(self):
+        cmp = DateComparator(allow_partial_year=True)
+        assert cmp.compare(
+            "Dec 1 to Dec 31", "12/1/9999 to 12/31/9999"
+        ) == pytest.approx(0.7)
+
+    def test_impossible_utc_offset_scores_zero(self):
+        """An offset of 24 hours or more parses, but arithmetic rejects it."""
+        value = "2024-01-01 10:00 +9999"
+        assert DateComparator().compare(value, value) == 0.0
+
+    def test_evaluate_scores_a_no_expiry_datetime(self):
+        class Policy(BaseModel):
+            policy_id: str
+            expires: datetime
+
+        policy = Policy(policy_id="A1", expires=self.LAST)
+        assert evaluate(policy, policy.model_copy()).overall_score == 1.0
 
 
 # ---------------------------------------------------------------------------
