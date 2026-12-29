@@ -754,6 +754,17 @@ Each release links to full notes on the
   `pct_errors_random` and `gain` can move by one field for budgets such as
   `0.7`, `0.35` or `0.29` at some field counts. The default budgets (`0.1`,
   `0.3`, `0.5`) give the same counts as before for up to a million fields.
+- **Documents with no asked decision fields are now marked `unscored=True` and
+  excluded from `weighted_overall_score`.** Upgrade note: in 1.2.0,
+  `compare_with()` and `EvalResult` keep `overall_score=1.0` (and numeric
+  count-derived rates) for backwards compatibility with the Strands Evals 1.x
+  contract, while setting `unscored=True` and leaving these documents out of
+  `BulkStructuredModelEvaluator`'s `weighted_overall_score`. Returning
+  `overall_score=None` is planned for a future release once announced and
+  supported by Strands Evals. Nested unscored models and lists are omitted from
+  `field_scores`, and list matching prioritizes scorable gold items over
+  unasked-only gold items so list scores are independent of item order
+  ([#706](https://github.com/awslabs/stickler/issues/706)).
 - **`mean_score` no longer depends on the order of list elements.** For an object
   or list inside a list element, such as `items.addr`, the bulk evaluator reported
   the first matched pair's score. It now reports the mean over each document's
