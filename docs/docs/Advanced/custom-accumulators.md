@@ -1,10 +1,11 @@
 ---
 title: Custom Accumulators
+description: "Add your own metric to a bulk evaluation."
 ---
 
 # Custom Accumulators
 
-A `ConfidenceMetric` plugs into the existing confidence pipeline. If you need to evaluate something the confidence pipeline cannot model — e.g. mean Average Precision over bounding boxes, source-span attribution quality, or anything that consumes its own metadata key from the [Rich Value Pattern](rich-value-pattern.md) — implement a `PostComparisonAccumulator` instead.
+A `ConfidenceMetric` plugs into the existing confidence pipeline. If you need to evaluate something the confidence pipeline cannot model, implement a `PostComparisonAccumulator` instead. Examples are mean Average Precision over bounding boxes, source-span attribution quality, and anything that reads its own metadata key from the [Rich Value Pattern](rich-value-pattern.md).
 
 `BulkStructuredModelEvaluator` holds a list of accumulators. Each one sees every comparison result and the prediction's raw JSON, accumulates its own state, and produces its own block of aggregate metrics at `compute()` time. The built-in `ConfidenceAccumulator` is one of them; yours runs alongside it.
 

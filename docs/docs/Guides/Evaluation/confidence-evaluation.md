@@ -1,5 +1,6 @@
 ---
 title: Confidence Evaluation
+description: "Check whether your model's confidence scores can be trusted."
 ---
 
 # Confidence Evaluation Guide

@@ -1,6 +1,12 @@
+---
+description: "Pick the right comparator for each field: IDs, numbers, dates, text and more."
+---
+
 # Comparators
 
-Comparators are the algorithms that determine how similar two field values are. Each comparator is optimized for a different data type or comparison strategy, returning a similarity score between 0.0 (completely different) and 1.0 (identical). When you define a `StructuredModel`, you assign a comparator to each field so Stickler knows *how* to evaluate that field.
+A comparator measures how similar two values are, from 0 (completely different) to 1 (the same). There's one for each kind of data, because a small difference means something else in an invoice number than it does in a comment.
+
+This page helps you pick a comparator for each field. If you pass a plain Pydantic model to `stickler.evaluate()`, Stickler has already picked them, and you only need this page to change one.
 
 ---
 
@@ -69,17 +75,17 @@ If you have a Pydantic model, [`stickler.evaluate()`](../../Getting-Started/ultr
 |---|---|---|---|---|
 | [**ExactComparator**](#exactcomparator) | IDs, codes, booleans | Instant | No | Binary (0.0 or 1.0) |
 | [**NormalizedComparator**](#normalizedcomparator) | Text where formatting differences are noise | Instant | No | Binary (0.0 or 1.0) |
-| [**LevenshteinComparator**](#levenshteincomparator) | Names, addresses, text with typos | Instant | No | Continuous (0.0--1.0) |
+| [**LevenshteinComparator**](#levenshteincomparator) | Names, addresses, text with typos | Instant | No | Continuous (0.0 to 1.0) |
 | [**NumericComparator**](#numericcomparator) | Prices, quantities, measurements | Instant | No | Binary (0.0 or 1.0) |
 | [**AngleComparator**](#anglecomparator) | Heading, yaw, orientation | Instant | No | Binary (0.0 or 1.0) |
-| [**DateComparator**](date-comparator.md) | Date fields with mixed formats, partial dates, ranges | Instant | No | Continuous (0.0--1.0) |
+| [**DateComparator**](date-comparator.md) | Date fields with mixed formats, partial dates, ranges | Instant | No | Continuous (0.0 to 1.0) |
 | [**PhoneComparator**](#phonecomparator) | Phone numbers in any format | Instant | No | Binary (0.0 or 1.0) |
-| [**FuzzyComparator**](#fuzzycomparator) | Flexible text, descriptions, reordered tokens | Fast | No | Continuous (0.0--1.0) |
-| [**BBoxIoUComparator**](#bboxioucomparator) | Bounding boxes, spatial localization | Instant | No | Continuous (0.0--1.0) |
-| [**PointDistanceComparator**](#pointdistancecomparator) | 2D or 3D positions, keypoints | Instant | No | Continuous (0.0--1.0) |
-| [**ANLSStarComparator**](#anlsstarcomparator) | Dicts and nested structures whose keys you do not declare | Moderate | No | Continuous (0.0--1.0) |
-| [**SemanticComparator**](#semanticcomparator) | Meaning-based text similarity | Moderate | Yes (Bedrock) | Continuous (0.0--1.0) |
-| [**BERTComparator**](#bertcomparator) | Contextual semantic similarity | Moderate | No (runs locally) | Continuous (0.0--1.0) |
+| [**FuzzyComparator**](#fuzzycomparator) | Flexible text, descriptions, reordered tokens | Fast | No | Continuous (0.0 to 1.0) |
+| [**BBoxIoUComparator**](#bboxioucomparator) | Bounding boxes, spatial localization | Instant | No | Continuous (0.0 to 1.0) |
+| [**PointDistanceComparator**](#pointdistancecomparator) | 2D or 3D positions, keypoints | Instant | No | Continuous (0.0 to 1.0) |
+| [**ANLSStarComparator**](#anlsstarcomparator) | Dicts and nested structures whose keys you do not declare | Moderate | No | Continuous (0.0 to 1.0) |
+| [**SemanticComparator**](#semanticcomparator) | Meaning-based text similarity | Moderate | Yes (Bedrock) | Continuous (0.0 to 1.0) |
+| [**BERTComparator**](#bertcomparator) | Contextual semantic similarity | Moderate | No (runs locally) | Continuous (0.0 to 1.0) |
 | [**LLMComparator**](#llmcomparator) | Complex semantic evaluation with reasoning | Slow | Yes (Bedrock) | Binary (0.0 or 1.0) |
 
 ---
@@ -312,10 +318,10 @@ class Product(StructuredModel):
 
 **Matching methods explained:**
 
-- `ratio` -- Indel similarity normalized by combined length, via RapidFuzz's `fuzz.ratio`. It differs from `LevenshteinComparator`, which also counts substitutions and normalizes by the longer string ("kitten" vs "sitting": 0.62 vs 0.57).
-- `partial_ratio` -- Finds the best partial match within the longer string. Good when one value is a substring of the other.
-- `token_sort_ratio` -- Splits strings into tokens, sorts them, then compares. Handles reordered words (e.g., "John Smith" vs "Smith John").
-- `token_set_ratio` -- Splits into token sets, comparing the intersection and remainder. Handles extra or missing words.
+- `ratio`: Indel similarity normalized by combined length, via RapidFuzz's `fuzz.ratio`. It differs from `LevenshteinComparator`, which also counts substitutions and normalizes by the longer string ("kitten" vs "sitting": 0.62 vs 0.57).
+- `partial_ratio`: Finds the best partial match within the longer string. Good when one value is a substring of the other.
+- `token_sort_ratio`: Splits strings into tokens, sorts them, then compares. Handles reordered words (e.g., "John Smith" vs "Smith John").
+- `token_set_ratio`: Splits into token sets, comparing the intersection and remainder. Handles extra or missing words.
 
 ---
 
@@ -423,7 +429,7 @@ class Review(StructuredModel):
 
 ### BERTComparator
 
-Uses the BERTScore metric (via the `evaluate` library) to calculate contextual semantic similarity. Returns the F1 score component of BERTScore as the similarity measure. Runs entirely locally -- no API calls required.
+Uses the BERTScore metric (via the `evaluate` library) to calculate contextual semantic similarity. Returns the F1 score component of BERTScore as the similarity measure. It runs on your machine and makes no API calls.
 
 **When to use:** Text fields where you need semantic understanding without cloud dependencies. See [Semantic and LLM Comparators](llm-as-a-judge.md) for a detailed guide.
 
@@ -640,12 +646,16 @@ points, [`BBoxIoUComparator`](#bboxioucomparator) for boxes, or your own. A `Tup
 the partial credit its strings would get as separate `str` fields: `("Acme Corp", "NY")` against
 `("Acme Corporation", "NY")` scores 0.0. Use two fields if each string needs it.
 
-`"comparator": "auto"` in a Stickler config picks the same `ExactComparator`. A field typed `Any` or
-`Sequence[int]` that names no comparator compares two tuples, or two sets, the same way, on a nested
+`"comparator": "auto"` in a Stickler config picks the same `ExactComparator`. A field typed `Any`
+that names no comparator compares two tuples, or two sets, the same way, on a nested
 model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
 scores 0.0. A tuple or set against a list scores 0.0 from `compare()` and `compare_with()` alike,
 even with a comparator named. Inside a `List[Any]`, a tuple or set uses `ExactComparator` if no
 comparator is declared; a tuple scores 0.0 against a set or a string element.
+
+A `Sequence[int]` field, or any other `Sequence[...]`, stores a tuple as a list, so it is scored element by
+element exactly as a `List[int]` field is. The order of the elements does not matter, and a tuple can match
+a list. If the order matters, annotate the field as a `Tuple`.
 
 Nested `BaseModel` fields and dicts default to ANLS\*; nested `StructuredModel` fields are scored field by field. A plain model in a field annotated `Any`, `object`, `List[Any]`, or a union with any member besides the model and `None` (such as `Union[LineItem, str]`), scores `0.0` (`fd=1`) and warns. Annotate the field `LineItem` or `Optional[LineItem]`, or declare `ANLSStarComparator`. See [Classification Logic](../../Advanced/classification-logic.md).
 
@@ -679,19 +689,19 @@ Pass `threshold` straight through without resolving `DEFAULT_THRESHOLD` first, o
 
 `BaseComparator` also provides:
 
-- `__call__` -- makes the comparator callable directly (delegates to `compare`).
-- `binary_compare` -- converts the continuous similarity score to a `(tp, fp)` tuple based on the threshold.
+- `__call__`: makes the comparator callable directly (delegates to `compare`).
+- `binary_compare`: converts the continuous similarity score to a `(tp, fp)` tuple based on the threshold.
 
 ### None Handling
 
 Every comparator treats `None` uniformly: two `None` values are an exact match (`1.0`); a `None` compared against a present value is a non-match (`0.0`). `None` is a *missing* value and never equals an empty string, which is a *present but empty* one.
 
-The policy lives in `BaseComparator.compare` and nowhere else. You don't write any `None`-handling code in your comparator -- by the time `_compare` runs, both arguments are guaranteed not to be `None`.
+The policy lives in `BaseComparator.compare` and nowhere else. You don't write any `None`-handling code in your comparator. By the time `_compare` runs, both arguments are guaranteed not to be `None`.
 
 !!! warning "Implement `_compare`, not `compare`"
     Overriding `compare` directly bypasses the `None` policy and reintroduces exactly the divergence this design prevents. Implement `_compare`.
 
-    A subclass of `BaseComparator` that does not implement `_compare` raises `TypeError` at construction. A subclass of a *concrete* comparator that supplies `compare` inherits `_compare` through the MRO, so it constructs — and emits a `UserWarning` at class definition, because its `compare` shadows the template method and can skip the `None` policy. If you are overriding `compare` deliberately, define `_compare` as well and the warning goes quiet.
+    A subclass of `BaseComparator` that does not implement `_compare` raises `TypeError` at construction. A subclass of a *concrete* comparator that supplies `compare` inherits `_compare` through the MRO, so it constructs, but emits a `UserWarning` at class definition, because its `compare` shadows the template method and can skip the `None` policy. If you are overriding `compare` deliberately, define `_compare` as well and the warning goes quiet.
 
 ### Example: Custom RegexComparator
 
@@ -709,7 +719,7 @@ class RegexComparator(BaseComparator):
         super().__init__(threshold=threshold)
 
     def _compare(self, pattern: Any, value: Any) -> float:
-        # pattern and value are never None here -- BaseComparator handles that.
+        # pattern and value are never None here: BaseComparator handles that.
         try:
             return 1.0 if re.fullmatch(str(pattern), str(value)) else 0.0
         except re.error:

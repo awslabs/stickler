@@ -14,6 +14,11 @@ Each release links to full notes on the
 
 ### Added
 
+- **Unmatched list items vetoed by `required_match` now name the failing field(s).**
+  `non_matches` records carry `required_match_failed` (deduplicated list of
+  failing field names across candidate pairs) and append it to `reason`; the
+  static and interactive HTML reports display it inside the Type column
+  ([#883](https://github.com/awslabs/stickler/issues/883)).
 - **`NumericComparator(strip_units=False)` reads a value only when it is a
   number and nothing else.** `"10 kg"` then matches neither `"10 lb"` nor `"10"`.
   The default, `True`, compares only the number and keeps every score
@@ -177,6 +182,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Catch forward-referenced nested `required_match` models built via a parent list and warn through nested containers.**
+  Direct forward-referenced nested models holding `required_match` fields now
+  raise `ValueError` even when instantiated only through a parent's list (where
+  `model_rebuild()` is skipped), and models holding `List[Det]` inside a `Dict`
+  or nested list now warn that `Det`'s `required_match` is ignored. Remaining
+  `required_match` edge cases are documented and tested
+  ([#882](https://github.com/awslabs/stickler/issues/882)).
 - **Model exports now warn when dropping a model default or losing models inside a nested list.**
   Both `to_json_schema()` and `to_stickler_config()` now emit a `UserWarning`
   when a `Model` or `List[Model]` default holds a model instance (which rebuilds
@@ -207,6 +219,17 @@ Each release links to full notes on the
   itself, and `"Rs. 1,250"` read as 0.1250. Both now read 1250, as do `"kr."`,
   `"S/."`, `"B/."`, `"Rp."` and the other symbols the comparator knows, before or
   after the number.
+- **`DateComparator` scores a date near year 9999 or year 1 instead of raising.**
+  `"9999-12-31T23:59:59-05:00"`, a common way to write "no expiry", raised
+  `OverflowError` against any other timestamp with a UTC offset, itself included,
+  so `evaluate()` stopped and the bulk evaluator recorded an error. It now
+  matches itself and scores like any other date, and so does a year-less range
+  against a range ending 12/31/9999 under `allow_partial_year=True`. Two values
+  with an impossible offset, such as `+9999`, score 0.0 instead of raising
+  `ValueError`. A pandas `Timestamp` with digits below a microsecond now matches
+  another value on the same day; it scored 0.0 before. Upgrade note: a bulk run
+  counts documents that used to raise instead of recording an error for each, so
+  its totals can change.
 - **`examples/notebooks/fixtures/systemone/record_systemone.py` no longer leaks
   `TYPESAFE_API_KEY` in plaintext.** With a key set, the script now refuses to
   start unless `--url` is `https://` or a loopback host (exit code 4), never
@@ -723,6 +746,17 @@ Each release links to full notes on the
   matched pairs. Counts and `overall_score` do not change. Upgrade note:
   `mean_score` moves at these paths, including in Strands Evals field metrics
   ([#428](https://github.com/awslabs/stickler/issues/428)).
+- **A tuple in a `Sequence[...]` field of a `StructuredModel` is scored like a
+  list.** Pydantic turns a tuple into a list for `List[int]` but keeps it for
+  `Sequence[int]`, so the same data scored differently: a box given as a tuple
+  scored `0.0` against the same box as a list, and `()` against `None` was a
+  false negative. The model now stores the tuple as a list, so both annotations
+  give the same scores, counts and reports. Upgrade note: two tuples in a `Sequence[...]` field are now
+  compared element by element in any order, with one count for each element,
+  where they were one value compared exactly. The field also reads back as a
+  list. Annotate it as `Tuple[...]` to keep the old behaviour. `Tuple`, `Any`,
+  bare `Sequence` and a union that names a tuple type are unchanged
+  ([#664](https://github.com/awslabs/stickler/issues/664)).
 - **`NumericComparator` applies `absolute_tolerance` when the reference is
   zero.** With both tolerances set, a reference of `0` was judged by
   `relative_tolerance` alone, so `0` against `4` failed with

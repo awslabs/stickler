@@ -1,3 +1,7 @@
+---
+description: "Reference for evaluate, eval_for and EvalSpec."
+---
+
 # Auto (Zero-Config Evaluation)
 
 ::: stickler.auto
@@ -66,7 +70,7 @@ thresholds, or their `match_threshold` when the list sets `clip_under_threshold`
 
 `why` is the ordered trail: the type signal fired first, then the name token overrode it. Calling
 `explain()` on the `EvalSpec` instead omits `score` and `raw_similarity`, since no pair has been
-scored yet — use it to review the configuration before running a dataset.
+scored yet. Use it to review the configuration before running a dataset.
 
 ## Excluded fields
 

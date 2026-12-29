@@ -1,5 +1,6 @@
 ---
 title: Agentic Development
+description: "Instructions for AI agents that use Stickler to evaluate structured output."
 ---
 
 # Agentic Development
