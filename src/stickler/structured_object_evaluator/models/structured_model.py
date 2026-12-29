@@ -2458,7 +2458,9 @@ class StructuredModel(BaseModel):
             PYTHON_TYPE_TO_JSON_TYPE,
             JsonSchemaFieldConverter,
             add_exportable_default,
+            first_model_in_type,
             string_accepts_every_value,
+            warn_dropped_model_default,
             warn_unmapped_export,
         )
 
@@ -2621,6 +2623,18 @@ class StructuredModel(BaseModel):
                                 effect="which re-import as strings and reject "
                                 "elements the original accepts",
                             )
+                        elif (
+                            get_origin(element_type) is list
+                            and (nested_model := first_model_in_type(element_type))
+                            is not None
+                        ):
+                            warn_unmapped_export(
+                                nested_model,
+                                f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                                'plain objects ("type": "object")',
+                                effect="so models inside the nested list rebuild as "
+                                "dicts and may score differently",
+                            )
                     # The same rule as a scalar field (#636): string items
                     # that reject some element values warn.
                     elif (
@@ -2648,6 +2662,12 @@ class StructuredModel(BaseModel):
                     is_nullable=annotation_is_nullable(field_info.annotation),
                     where=f"to_json_schema() field '{cls.__name__}.{field_name}'",
                     metadata=cls._export_metadata(field_name),
+                )
+
+            if "default" not in property_schema:
+                warn_dropped_model_default(
+                    f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                    field_info,
                 )
 
             schema["properties"][field_name] = property_schema
@@ -3012,7 +3032,9 @@ class StructuredModel(BaseModel):
         from .json_schema_field_converter import (
             JsonSchemaFieldConverter,
             add_exportable_default,
+            first_model_in_type,
             needs_optional_config_type,
+            warn_dropped_model_default,
             warn_unmapped_export,
         )
         from .type_resolver import resolve_type_string
@@ -3219,6 +3241,20 @@ class StructuredModel(BaseModel):
                             f'"{field_config["type"]}"',
                             effect="which model_from_json() cannot read",
                         )
+                    else:
+                        if (
+                            get_origin(element_type) is list
+                            and (nested_model := first_model_in_type(element_type))
+                            is not None
+                        ):
+                            warn_unmapped_export(
+                                nested_model,
+                                f"to_stickler_config() field "
+                                f"'{cls.__name__}.{field_name}'",
+                                f'"{field_config["type"]}"',
+                                effect="so models inside the nested list rebuild as "
+                                "dicts and may score differently",
+                            )
             else:
                 # Primitive type - use converter for consistent formatting
                 field_config = converter.field_to_stickler_config(
@@ -3226,6 +3262,12 @@ class StructuredModel(BaseModel):
                     field_info,
                     where=f"to_stickler_config() field '{cls.__name__}.{field_name}'",
                     metadata=cls._export_metadata(field_name),
+                )
+
+            if "default" not in field_config:
+                warn_dropped_model_default(
+                    f"to_stickler_config() field '{cls.__name__}.{field_name}'",
+                    field_info,
                 )
 
             config["fields"][field_name] = field_config
