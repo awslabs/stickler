@@ -770,9 +770,21 @@ class DateComparator(BaseComparator):
         naive side is read on the aware side's calendar. A ``timedelta`` holds
         what a UTC ``datetime`` cannot: ``9999-12-31T23:59:59-05:00`` falls in
         year 10000.
+
+        Built from the calendar fields rather than ``dt - datetime.min``: a
+        pandas ``Timestamp`` in nanoseconds cannot represent year 1, so that
+        subtraction raises.
         """
-        wall1 = dt1.replace(tzinfo=None) - datetime.min
-        wall2 = dt2.replace(tzinfo=None) - datetime.min
+        wall1, wall2 = (
+            timedelta(
+                days=dt.toordinal() - 1,
+                hours=dt.hour,
+                minutes=dt.minute,
+                seconds=dt.second,
+                microseconds=dt.microsecond,
+            )
+            for dt in (dt1, dt2)
+        )
         if dt1.tzinfo is None or dt2.tzinfo is None:
             return wall1, wall2
         return wall1 - dt1.utcoffset(), wall2 - dt2.utcoffset()

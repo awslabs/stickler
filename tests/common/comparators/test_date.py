@@ -7,6 +7,7 @@ covered by parametrized format-zoo and unparseable-input tests. Tiers
 
 from datetime import date, datetime, timedelta, timezone
 
+import pandas as pd
 import pytest
 from pydantic import BaseModel
 
@@ -1187,6 +1188,8 @@ class TestDatesAtTheEdgeOfTheCalendar:
 
     def test_neighbouring_utc_days_stay_apart(self):
         cmp = DateComparator()
+        # FIRST is one UTC day before this value.
+        assert cmp.compare(self.FIRST, "0001-01-01T12:00:00Z") == 0.0
         # LAST is one UTC day after this value, so they match only with a
         # one-day tolerance.
         day_before = "9999-12-31T01:00:00Z"
@@ -1223,6 +1226,46 @@ class TestDatesAtTheEdgeOfTheCalendar:
 
         policy = Policy(policy_id="A1", expires=self.LAST)
         assert evaluate(policy, policy.model_copy()).overall_score == 1.0
+
+
+class TestNanosecondTimestamps:
+    """A pandas ``Timestamp`` in nanoseconds scores like the same ``datetime``.
+
+    ``read_csv(parse_dates=...)`` and ``to_datetime`` on a column produce them.
+    They cannot hold year 1, so arithmetic against ``datetime.min`` raises.
+    """
+
+    @staticmethod
+    def _nanosecond(value: str) -> pd.Timestamp:
+        # Built from a string, a Timestamp would use seconds in pandas 2.x.
+        return pd.Timestamp(value).as_unit("ns")
+
+    def test_matches_itself_and_the_same_day(self):
+        cmp = DateComparator()
+        due = self._nanosecond("2024-01-01")
+        assert cmp.compare(due, due) == 1.0
+        assert cmp.compare(due, "2024-01-01") == 1.0
+        assert cmp.compare("2024-01-01", due) == 1.0
+        assert cmp.compare(due, "2024-01-02") == 0.0
+
+    def test_parsed_column_value_matches_itself(self):
+        due = pd.to_datetime(pd.Series(["2024-01-01"]))[0]
+        assert DateComparator().compare(due, due) == 1.0
+
+    def test_digits_below_a_microsecond_do_not_split_a_day(self):
+        due = self._nanosecond("2024-01-01") + pd.Timedelta(nanoseconds=1)
+        assert DateComparator().compare(due, "2024-01-01") == 1.0
+
+    def test_aware_value_is_compared_in_utc(self):
+        cmp = DateComparator()
+        due = self._nanosecond("2023-12-31T20:00:00-05:00")
+        assert cmp.compare(due, "2024-01-01T00:00:00Z") == 1.0
+        assert cmp.compare(due, "2023-12-31T00:00:00Z") == 0.0
+
+    def test_inside_a_range(self):
+        due = self._nanosecond("2024-01-01")
+        rng = "2023-12-01 to 2024-02-01"
+        assert DateComparator().compare(due, rng) == 0.5
 
 
 # ---------------------------------------------------------------------------

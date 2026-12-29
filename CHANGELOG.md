@@ -203,8 +203,10 @@ Each release links to full notes on the
   matches itself and scores like any other date, and so does a year-less range
   against a range ending 12/31/9999 under `allow_partial_year=True`. Two values
   with an impossible offset, such as `+9999`, score 0.0 instead of raising
-  `ValueError`. Upgrade note: a bulk run counts these documents instead of
-  recording an error for each, so its totals can change.
+  `ValueError`. A pandas `Timestamp` with digits below a microsecond now matches
+  another value on the same day; it scored 0.0 before. Upgrade note: a bulk run
+  counts documents that used to raise instead of recording an error for each, so
+  its totals can change.
 - **`examples/notebooks/fixtures/systemone/record_systemone.py` no longer leaks
   `TYPESAFE_API_KEY` in plaintext.** With a key set, the script now refuses to
   start unless `--url` is `https://` or a loopback host (exit code 4), never
