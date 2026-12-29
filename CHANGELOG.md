@@ -14,6 +14,11 @@ Each release links to full notes on the
 
 ### Added
 
+- **Unmatched list items vetoed by `required_match` now name the failing field(s).**
+  `non_matches` records carry `required_match_failed` (deduplicated list of
+  failing field names across candidate pairs) and append it to `reason`; the
+  static and interactive HTML reports display it inside the Type column
+  ([#883](https://github.com/awslabs/stickler/issues/883)).
 - **`BulkStructuredModelEvaluator` accepts plain Pydantic objects.** Pass a
   plain class as `target_schema` and ordinary instances to `update()`; they
   score as `stickler.evaluate()` scores them. Upgrade note: plain instances

@@ -211,6 +211,12 @@ class SectionGenerator:
             doc_id = html.escape(str(nm.get('doc_id', 'N/A')))
             field_path = html.escape(str(nm.get('field_path', 'N/A')))
             non_match_type = html.escape(str(nm.get('non_match_type', 'N/A')).replace('NonMatchType.',''))
+            required_failed = nm.get('required_match_failed')
+            if required_failed:
+                fields_text = html.escape(', '.join(str(f) for f in required_failed))
+                non_match_type += (
+                    f'<br><small>required_match failed: {fields_text}</small>'
+                )
             ground_truth_value = _non_match_cell_value(nm.get('ground_truth_value'))
             prediction_value = _non_match_cell_value(nm.get('prediction_value'))
             

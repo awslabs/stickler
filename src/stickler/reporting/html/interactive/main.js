@@ -284,7 +284,8 @@ const extractDocumentMetrics = (doc) => {
             field_path: nonMatch.field_path,
             non_match_type: nonMatch.non_match_type,
             ground_truth_value: nonMatch.ground_truth_value,
-            prediction_value: nonMatch.prediction_value
+            prediction_value: nonMatch.prediction_value,
+            required_match_failed: nonMatch.required_match_failed
         })),
         documentFiles: aggregateData?.documentFiles?.[doc.doc_id] ? {[doc.doc_id]: aggregateData.documentFiles[doc.doc_id]} : {}
     };
@@ -375,10 +376,13 @@ const updateNonMatchesTable = (data) => {
     
     tableBody.innerHTML = '';
     data.forEach(row => {
+        const requiredFailed = Array.isArray(row.required_match_failed) && row.required_match_failed.length > 0
+            ? `<br><small>required_match failed: ${escapeHtml(row.required_match_failed.join(', '))}</small>`
+            : '';
         const tr = createElement('tr', '', `
             <td>${escapeHtml(row.doc_id)}</td>
             <td>${escapeHtml(row.field_path)}</td>
-            <td>${escapeHtml(row.non_match_type)}</td>
+            <td>${escapeHtml(row.non_match_type)}${requiredFailed}</td>
             <td>${escapeHtml(row.ground_truth_value)}</td>
             <td>${escapeHtml(row.prediction_value)}</td>
         `);

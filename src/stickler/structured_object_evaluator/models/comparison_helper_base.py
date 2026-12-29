@@ -202,12 +202,31 @@ class ComparisonHelperBase(ABC):
                 
         return entries
 
+    @staticmethod
+    def _required_match_failed_fields(
+        item: Any, candidates: List[Any], *, item_is_gt: bool
+    ) -> List[str]:
+        """Deduplicated ``required_match`` field names that vetoed ``item``."""
+        failed: List[str] = []
+        for other in candidates:
+            if NullHelper.is_absent_element(other):
+                continue
+            gt_obj, pred_obj = (item, other) if item_is_gt else (other, item)
+            failures = getattr(gt_obj, "_required_match_failures", None)
+            if failures is None:
+                continue
+            for name in failures(pred_obj):
+                if name not in failed:
+                    failed.append(name)
+        return failed
+
     def _unmatched_entries(
         self,
         field_name: str,
         items: List[Any],
         side: str,
         matched: set,
+        opposite_items: Optional[List[Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Entries for the items of one side that no assignment matched.
 
@@ -216,6 +235,8 @@ class ComparisonHelperBase(ABC):
             items: The ground truth list (side "gt") or prediction list (side "pred")
             side: "gt" for False Negatives, "pred" for False Alarms
             matched: Indices of ``items`` that an assignment already used
+            opposite_items: Optional candidates from the other side, used to
+                report ``required_match`` fields that vetoed matching
 
         Returns:
             List of entries, one set per present, unmatched item
@@ -226,11 +247,21 @@ class ComparisonHelperBase(ABC):
             if is_gt
             else "false alarm (unmatched prediction)"
         )
+        tracks_required = "required_match_failed" in self._supported_options(
+            self._extract_entries_from_objects, required_match_failed=[]
+        )
         entries = []
         for idx, item in enumerate(items):
             # A None element is absent, so it is never an FN or FA (#386).
             if idx in matched or NullHelper.is_absent_element(item):
                 continue
+            extra_kwargs: Dict[str, Any] = {}
+            if tracks_required and opposite_items:
+                failed = self._required_match_failed_fields(
+                    item, opposite_items, item_is_gt=is_gt
+                )
+                if failed:
+                    extra_kwargs["required_match_failed"] = failed
             entries.extend(
                 self._extract_entries_from_objects(
                     field_name=field_name,
@@ -241,48 +272,55 @@ class ComparisonHelperBase(ABC):
                     is_match=False,
                     similarity_score=0.0,
                     reason=reason,
+                    **extra_kwargs,
                 )
             )
         return entries
 
     def process_unmatched_gt_items(
-        self, 
-        field_name: str, 
-        gt_list: List[Any], 
-        assignments: List[tuple]
+        self,
+        field_name: str,
+        gt_list: List[Any],
+        assignments: List[tuple],
+        pred_list: Optional[List[Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Process unmatched ground truth items (False Negatives).
-        
+
         Args:
             field_name: Name of the list field
             gt_list: Ground truth list
             assignments: List of (gt_idx, pred_idx) assignment pairs
-            
+            pred_list: Optional prediction list for ``required_match`` failure names
+
         Returns:
             List of entries for unmatched GT items
         """
         matched_gt_indices = set(idx for idx, _ in assignments)
-        return self._unmatched_entries(field_name, gt_list, "gt", matched_gt_indices)
+        return self._unmatched_entries(
+            field_name, gt_list, "gt", matched_gt_indices, opposite_items=pred_list
+        )
 
     def process_unmatched_pred_items(
-        self, 
-        field_name: str, 
-        pred_list: List[Any], 
-        assignments: List[tuple]
+        self,
+        field_name: str,
+        pred_list: List[Any],
+        assignments: List[tuple],
+        gt_list: Optional[List[Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Process unmatched prediction items (False Alarms).
-        
+
         Args:
             field_name: Name of the list field
             pred_list: Prediction list
             assignments: List of (gt_idx, pred_idx) assignment pairs
-            
+            gt_list: Optional ground truth list for ``required_match`` failure names
+
         Returns:
             List of entries for unmatched prediction items
         """
         matched_pred_indices = set(idx for _, idx in assignments)
         return self._unmatched_entries(
-            field_name, pred_list, "pred", matched_pred_indices
+            field_name, pred_list, "pred", matched_pred_indices, opposite_items=gt_list
         )
 
     def process_null_cases(
@@ -450,9 +488,27 @@ class ComparisonHelperBase(ABC):
         ))
 
         # Process unmatched ground truth items (FN)
-        entries.extend(self.process_unmatched_gt_items(field_name, gt_list, assignments))
+        entries.extend(
+            self.process_unmatched_gt_items(
+                field_name,
+                gt_list,
+                assignments,
+                **self._supported_options(
+                    self.process_unmatched_gt_items, pred_list=pred_list
+                ),
+            )
+        )
 
         # Process unmatched prediction items (FA)
-        entries.extend(self.process_unmatched_pred_items(field_name, pred_list, assignments))
+        entries.extend(
+            self.process_unmatched_pred_items(
+                field_name,
+                pred_list,
+                assignments,
+                **self._supported_options(
+                    self.process_unmatched_pred_items, gt_list=gt_list
+                ),
+            )
+        )
 
         return entries

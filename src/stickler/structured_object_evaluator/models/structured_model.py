@@ -857,6 +857,50 @@ class StructuredModel(BaseModel):
             and self._fails_required_fields_of(other.__class__, other)
         )
 
+    def _required_match_field_fails(
+        self,
+        owner_class: type,
+        field_name: str,
+        comparator: Any,
+        threshold: float,
+        other: Any,
+    ) -> bool:
+        """Whether one required field fails between ``self`` (ground truth) and ``other``."""
+        mine = getattr(self, field_name, None)
+        theirs = getattr(other, field_name, None)
+        mine_is_null = NullHelper.is_effectively_null_for_primitives(mine)
+        theirs_is_null = NullHelper.is_effectively_null_for_primitives(theirs)
+        if mine_is_null or theirs_is_null:
+            return mine_is_null != theirs_is_null
+        score = comparator.compare(mine, theirs)
+        if not ThresholdHelper.is_above_threshold(score, threshold):
+            if not score >= -1e-6:
+                raise ScoreOutOfRangeError(
+                    f"{type(comparator).__name__} on {owner_class.__name__}."
+                    f"{field_name} returned {score}. A comparator's score must "
+                    f"be a finite number between 0.0 and 1.0."
+                )
+            return True
+        return False
+
+    def _required_match_failures(self, other: Any) -> List[str]:
+        """Field names required by either object that failed against ``other``."""
+        owners = (
+            (self.__class__, other.__class__)
+            if isinstance(other, StructuredModel) and other.__class__ is not self.__class__
+            else (self.__class__,)
+        )
+        failed: List[str] = []
+        for owner_class in owners:
+            for field_name, comparator, threshold in owner_class._required_match_checks:
+                if field_name in failed:
+                    continue
+                if self._required_match_field_fails(
+                    owner_class, field_name, comparator, threshold, other
+                ):
+                    failed.append(field_name)
+        return failed
+
     def _fails_required_fields_of(self, owner_class: type, other: Any) -> bool:
         """Whether a field ``owner_class`` requires fails, with ``self`` as ground truth.
 
@@ -870,25 +914,12 @@ class StructuredModel(BaseModel):
                 vetoed pair is not scored, so the matcher's own check never sees
                 it, and a broken comparator would look like a real mismatch.
         """
-        for field_name, comparator, threshold in owner_class._required_match_checks:
-            mine = getattr(self, field_name, None)
-            theirs = getattr(other, field_name, None)
-            mine_is_null = NullHelper.is_effectively_null_for_primitives(mine)
-            theirs_is_null = NullHelper.is_effectively_null_for_primitives(theirs)
-            if mine_is_null or theirs_is_null:
-                if mine_is_null != theirs_is_null:
-                    return True
-                continue
-            score = comparator.compare(mine, theirs)
-            if not ThresholdHelper.is_above_threshold(score, threshold):
-                if not score >= -1e-6:
-                    raise ScoreOutOfRangeError(
-                        f"{type(comparator).__name__} on {owner_class.__name__}."
-                        f"{field_name} returned {score}. A comparator's score must "
-                        f"be a finite number between 0.0 and 1.0."
-                    )
-                return True
-        return False
+        return any(
+            self._required_match_field_fails(
+                owner_class, field_name, comparator, threshold, other
+            )
+            for field_name, comparator, threshold in owner_class._required_match_checks
+        )
 
     @classmethod
     def _install_object_grade_comparators(cls) -> None:
