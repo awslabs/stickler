@@ -47,7 +47,7 @@ Built on ``python-dateutil`` for parsing.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal, Optional, Tuple, Union
 
@@ -358,12 +358,15 @@ class DateComparator(BaseComparator):
             return 0.0
 
         # When year-presence differs (only reachable under
-        # allow_partial_year=True), the year-less side's year is a
-        # fictional 1900 placeholder, so endpoint equality and overlap are
-        # judged on (month, day) only — mirroring the range-vs-single
-        # m/d fallback. Otherwise compare full dates.
+        # allow_partial_year=True), or both sides are year-less, endpoint
+        # equality and overlap are judged on (month, day) only — mirroring
+        # the range-vs-single m/d fallback. Year-less ranges use a 1900
+        # placeholder unless they name February 29, so a year-less pair
+        # may not share the same placeholder year. Otherwise compare full
+        # dates.
+        md_only = not year_match or not a.start.has_year
         if self.range_mode in ("strict", "contains"):
-            if year_match:
+            if not md_only:
                 endpoints_match = self._dates_equal_day(
                     a.start.dt, b.start.dt
                 ) and self._dates_equal_day(a.end.dt, b.end.dt)
@@ -376,7 +379,7 @@ class DateComparator(BaseComparator):
             return 0.0
 
         # graded → Jaccard (reject mode is handled before we get here)
-        jaccard = self._jaccard(a, b) if year_match else self._md_jaccard(a, b)
+        jaccard = self._md_jaccard(a, b) if md_only else self._jaccard(a, b)
         return jaccard * partial_year_multiplier
 
     def _compare_range_single(
@@ -419,11 +422,12 @@ class DateComparator(BaseComparator):
         if partial_year_multiplier == 0.0:
             return 0.0
 
-        # Containment: when both sides agree on year-presence we compare
-        # the full datetimes; when they disagree (only possible under
-        # allow_partial_year=True) the year on the year-less side is a
-        # fictional 1900 placeholder, so we compare on (month, day) only.
-        if year_match:
+        # Containment: year-bearing pairs agree on year presence, so we
+        # compare the full datetimes; when they disagree (only possible
+        # under allow_partial_year=True) or both sides are year-less, we
+        # compare on (month, day) only because a year-less range carries a
+        # 1900 placeholder rather than the single's leap-year default.
+        if year_match and rng.start.has_year:
             # Align the single against each endpoint separately: it and the
             # endpoints may differ in tz-awareness, so it is normalized once
             # per endpoint.
@@ -589,9 +593,10 @@ class DateComparator(BaseComparator):
     def _md_jaccard(cls, a: _ParsedRange, b: _ParsedRange) -> float:
         """Jaccard overlap of two ranges in (month, day) space.
 
-        Used when year-presence differs: the year-less side's year is a
-        1900 placeholder, so overlap is measured over the set of
-        ``(month, day)`` pairs each range spans rather than absolute days.
+        Used when year-presence differs or both sides are year-less:
+        a year-less range carries a 1900 placeholder, so overlap is
+        measured over the set of ``(month, day)`` pairs each range spans
+        rather than absolute days.
         """
         a_days = cls._md_set(a)
         b_days = cls._md_set(b)
@@ -607,11 +612,16 @@ class DateComparator(BaseComparator):
         Walks day by day from start to end. Bounded by a one-year cap so
         a malformed multi-year span can't run away.
         """
-        start = rng.start.dt.replace(hour=0, minute=0, second=0, microsecond=0)
-        end = rng.end.dt.replace(hour=0, minute=0, second=0, microsecond=0)
+        start = rng.start.dt.replace(
+            hour=0, minute=0, second=0, microsecond=0, tzinfo=None
+        )
+        end = rng.end.dt.replace(
+            hour=0, minute=0, second=0, microsecond=0, tzinfo=None
+        )
         days = (end - start).days
         # Year-less ranges can't wrap (parser enforces start <= end and
-        # both default to 1900); cap the walk at a full year defensively.
+        # holds 1900 unless they name February 29); cap the walk at a full
+        # year defensively.
         days = min(days, 366)
         out = set()
         cur = start
@@ -702,6 +712,18 @@ class DateComparator(BaseComparator):
             right_p = self._try_parse_single(right.strip(), dayfirst=dayfirst)
             if left_p is None or right_p is None:
                 continue
+            # Year-less ranges keep the non-leap 1900 placeholder unless an
+            # endpoint names February 29: the leap-year parse defaults would
+            # otherwise add a phantom February 29 to every day-count that
+            # crosses the end of February.
+            if (
+                not left_p.has_year
+                and not right_p.has_year
+                and (left_p.dt.month, left_p.dt.day) != (2, 29)
+                and (right_p.dt.month, right_p.dt.day) != (2, 29)
+            ):
+                left_p = replace(left_p, dt=left_p.dt.replace(year=1900))
+                right_p = replace(right_p, dt=right_p.dt.replace(year=1900))
             # Align before the ordering check: endpoints may differ in
             # tz-awareness (one ISO-with-offset, one naive), which would
             # otherwise raise TypeError on the comparison.
@@ -734,12 +756,13 @@ class DateComparator(BaseComparator):
 
         try:
             dt_lo = _dateutil_parser.parse(
-                s, default=datetime(1900, 1, 1), dayfirst=dayfirst
+                s, default=datetime(2000, 1, 1), dayfirst=dayfirst
             )
             # Default differs in year, month, AND day so each component's
-            # presence can be probed independently.
+            # presence can be probed independently. Both defaults are leap
+            # years so a year-less February 29 still parses.
             dt_hi = _dateutil_parser.parse(
-                s, default=datetime(2099, 6, 15), dayfirst=dayfirst
+                s, default=datetime(2096, 6, 15), dayfirst=dayfirst
             )
         except (ValueError, OverflowError, TypeError):
             return None

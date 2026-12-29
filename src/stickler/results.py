@@ -247,7 +247,7 @@ class FieldMetrics(_Rates, BaseModel):
     mean_score: Optional[float] = None
     """Mean of the field's score over the documents that scored it. ``None`` when none
     did, and for a value inside a list. For an object or list inside a list, each
-    document contributes only its first matched item."""
+    document contributes the mean over its matched items."""
 
     def _rate_counts(self) -> Counts:
         return self.overall
@@ -362,8 +362,8 @@ def build_fields(
         node = nodes.get(path, {})
         overall = Counts._of(node.get("overall"))
         in_list = any(schema.get(a, {}).get("kind") == "list" for a in _ancestors(path))
-        # The engine scores an unasked decision but counts nothing for it, and gives
-        # an object inside a list the score of the first pair only.
+        # The engine scores an unasked decision but counts nothing for it. Inside a
+        # list it scores objects and lists but not values, so neither is shown.
         unasked = path in decisions and overall == Counts()
         scored = not in_list and not unasked
         fields[path] = FieldResult(

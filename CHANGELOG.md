@@ -711,6 +711,12 @@ Each release links to full notes on the
   `field_scores`, and list matching prioritizes scorable gold items over
   unasked-only gold items so list scores are independent of item order
   ([#706](https://github.com/awslabs/stickler/issues/706)).
+- **`mean_score` no longer depends on the order of list elements.** For an object
+  or list inside a list element, such as `items.addr`, the bulk evaluator reported
+  the first matched pair's score. It now reports the mean over each document's
+  matched pairs. Counts and `overall_score` do not change. Upgrade note:
+  `mean_score` moves at these paths, including in Strands Evals field metrics
+  ([#428](https://github.com/awslabs/stickler/issues/428)).
 
 ### Documentation
 

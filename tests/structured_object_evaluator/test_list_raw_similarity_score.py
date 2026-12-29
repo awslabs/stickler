@@ -8,7 +8,7 @@ from `compare_with()` output. These tests pin the split, and pin that the score
 and the counts are what they were.
 """
 
-from typing import List, Optional
+from typing import List, Optional, Union
 
 import pytest
 
@@ -454,22 +454,20 @@ class Tickets(StructuredModel):
 def test_an_unasked_gold_item_does_not_change_how_a_tie_breaks():
     """Among equal pairings, the one with most matches wins, with ``{}`` or not."""
     gold = [
-        {"a": True, "b": False, "c": "x"},
-        {"a": False, "b": False, "c": "y"},
-        {"a": False, "b": True, "c": "y"},
+        {"a": False, "c": "y"},
+        {"a": True, "b": False},
     ]
     pred = Tickets.from_json(
         {
             "items": [
+                {"a": True, "b": True},
                 {"a": True, "b": False, "c": "y"},
-                {"a": True, "b": True, "c": "x"},
-                {"a": False, "b": False, "c": "y"},
             ]
         }
     )
     for items in (gold, gold + [{}], [{}] + gold):
         node = _node(Tickets.from_json({"items": items}), pred, "items")[1]
-        assert (node["overall"]["tp"], node["overall"]["fd"]) == (1, 2), items
+        assert (node["overall"]["tp"], node["overall"]["fd"]) == (1, 1), items
 
 
 def test_an_unasked_gold_item_does_not_skip_the_score_range_check():
@@ -477,16 +475,18 @@ def test_an_unasked_gold_item_does_not_skip_the_score_range_check():
         def _compare(self, a, b):
             return 7.0
 
-    class Scored(StructuredModel):
+    class Asked(StructuredModel):
         urgent: Optional[bool] = Noul()
+
+    class Scored(StructuredModel):
         name: Optional[str] = ComparableField(comparator=Seven(), default=None)
 
     class Doc(StructuredModel):
-        items: Optional[List[Scored]] = ComparableField(default=None)
+        items: Optional[List[Union[Scored, Asked]]] = ComparableField(default=None)
 
     pred = Doc(items=[Scored(name="a"), Scored(name="b")])
     with pytest.raises(ScoreOutOfRangeError):
-        Doc(items=[Scored(name="a"), Scored()]).compare_with(pred)
+        Doc(items=[Scored(name="a"), Asked()]).compare_with(pred)
 
 
 def test_explain_list_verdict_does_not_read_raw_as_one_score():

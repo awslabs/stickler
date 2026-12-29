@@ -304,7 +304,7 @@ final = evaluator.compute()
 
 `weighted_overall_score` is the mean of per-document `overall_score`; use it instead of `f1` when weights differ. The denominator is the count of documents with a finite `overall_score` (`0.0` when none are eligible). A document marked `unscored`, because its ground truth answers none of the decision questions, is left out even though its `overall_score` is `1.0`.
 
-`mean_score` is the mean field score over documents where the field was scored. Where it was not, it is `None`, and absent from `field_metrics`. For a value inside a list element, `mean_score` is `None`; for an object or list inside a list, each document contributes only its first matched item.
+`mean_score` is the mean field score over documents where the field was scored. Where it was not, it is `None`, and absent from `field_metrics`. For a value inside a list element, `mean_score` is `None`; for an object or list inside a list, each document contributes the mean over its matched items.
 
 ---
 
