@@ -34,14 +34,6 @@ NOUL_THRESHOLD = 0.5
 _EPS = 1e-15
 
 
-def _f(x: Any) -> Optional[float]:
-    """A plain float, or None for None or a non-finite value."""
-    if x is None:
-        return None
-    x = float(x)
-    return x if np.isfinite(x) else None
-
-
 def _ratio(num: float, den: float) -> float:
     """``num / den``, or 0.0 when ``den`` is 0 (sklearn ``zero_division=0``)."""
     return float(num) / float(den) if den else 0.0

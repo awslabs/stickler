@@ -51,12 +51,6 @@ const ensureNumber = (value, defaultValue = 0) => typeof value === 'number' && !
 // INITIALIZATION
 // ============================================================================
 
-document.addEventListener('DOMContentLoaded', function() {
-    if (getElement('#individual-documents')) {
-        console.log('Document interaction setup');
-    }
-});
-
 function initializeDocumentData(docs, thresholds) {
     documentData = docs;
     fieldThresholds = thresholds;
@@ -92,7 +86,7 @@ const captureExecutiveSummaryData = () => {
     });
     
     return {
-        gaugeValue: gaugeValue ? parseFloat(gaugeValue.replace('/%/g', '')) / 100 : null,
+        gaugeValue: gaugeValue ? parseFloat(gaugeValue) / 100 : null,
         metrics
     };
 };
@@ -538,7 +532,8 @@ const loadPDF = (url, canvasId, loadingId, errorId) => {
     
     // pdf.js 3.11.174 is affected by CVE-2024-4367: with eval allowed, a crafted
     // font in a PDF runs script in the page. Disabling it is the upstream mitigation.
-    pdfjsLib.getDocument({ url, isEvalSupported: false }).promise.then(pdf => {
+    const workerReady = window.__sticklerPdfWorkerReady || Promise.resolve();
+    workerReady.then(() => pdfjsLib.getDocument({ url, isEvalSupported: false }).promise).then(pdf => {
         const pdfContainer = canvas.parentElement;
         const navControls = createElement('div', 'pdf-navigation');
 
@@ -623,7 +618,3 @@ const updateNavigationButtons = (docId) => {
     if (prevBtn) prevBtn.disabled = (pdfInfo.currentPage <= 1);
     if (nextBtn) nextBtn.disabled = (pdfInfo.currentPage >= pdfInfo.doc.numPages);
 };
-
-// Global exports
-window.initializeDocumentData = initializeDocumentData;
-window.navigatePDF = navigatePDF;

@@ -16,6 +16,7 @@ import os
 import tempfile
 from pathlib import Path
 
+import stickler
 from stickler import StructuredModel
 
 
@@ -216,7 +217,7 @@ def create_sample_json_files():
                     "price": {
                         "type": "float",
                         "comparator": "NumericComparator",
-                        "comparator_config": {"tolerance": 0.05},
+                        "comparator_config": {"relative_tolerance": 0.05},
                         "threshold": 0.9,
                         "weight": 1.2,
                     },
@@ -257,7 +258,7 @@ def create_sample_json_files():
                     "sku": "MONITOR-003",  # Reordered
                     "name": '4K UHD Monitor 27"',  # Slight variation
                     "category": "Displays",
-                    "price": 419.99,  # Price difference within tolerance
+                    "price": 419.98,  # Price difference within tolerance
                 },
                 {
                     "sku": "LAPTOP-001",  # Reordered
@@ -336,37 +337,23 @@ def demo_json_to_evaluation_workflow(config_file, data_file, demo_name):
 
     # Step 5: Perform comparison
     print("\n⚖️  Step 5: Performing comparison...")
-    result = ground_truth.compare_with(prediction)
+    result = stickler.evaluate(ground_truth, prediction)
 
     print("   ✓ Comparison completed")
-    print(f"   ✓ Overall Score: {result['overall_score']:.3f}")
+    print(f"   ✓ Overall Score: {result.overall_score:.3f}")
 
     # Step 6: Display detailed results
     print("\n📈 Step 6: Detailed Results")
     print("-" * 40)
-    print(f"Overall Similarity Score: {result['overall_score']:.3f}")
+    print(f"Overall Similarity Score: {result.overall_score:.3f}")
     print("\nField-by-Field Scores:")
 
-    for field_name, score in result["field_scores"].items():
+    for field_name, score in result.field_scores.items():
         print(f"  • {field_name:20} {score:.3f}")
 
-    # Show nested scores if available
-    if "nested_scores" in result and result["nested_scores"]:
-        print("\nNested Structure Scores:")
-        for field_name, nested_result in result["nested_scores"].items():
-            if isinstance(nested_result, dict) and "overall_score" in nested_result:
-                print(f"  • {field_name:20} {nested_result['overall_score']:.3f}")
-                if "field_scores" in nested_result:
-                    for sub_field, sub_score in nested_result["field_scores"].items():
-                        print(f"    - {sub_field:18} {sub_score:.3f}")
-
-    # Show list matching details if available
-    if "list_scores" in result and result["list_scores"]:
-        print("\nList Matching Details:")
-        for field_name, list_result in result["list_scores"].items():
-            if isinstance(list_result, dict):
-                matched = list_result.get("matched_pairs", [])
-                print(f"  • {field_name}: {len(matched)} pairs matched")
+    print("\nWhat Failed:")
+    for row in result.failures:
+        print(f"  • {row.expected_key}: {row.reason}")
 
     return result
 
@@ -504,8 +491,8 @@ def demo_json_batch_evaluation():
             pred = Product(**test_case["prediction"])
 
             # Compare
-            result = gt.compare_with(pred)
-            score = result["overall_score"]
+            result = stickler.evaluate(gt, pred)
+            score = result.overall_score
             total_score += score
 
             print(f"Test Case {i}: {score:.3f}")

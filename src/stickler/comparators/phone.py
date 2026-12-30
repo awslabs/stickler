@@ -92,7 +92,7 @@ class PhoneComparator(BaseComparator):
 
     Args:
         threshold: Similarity threshold (default 1.0). This comparator returns
-            only 0.0 or 1.0, so values below 1.0 accept any valid match.
+            only 0.0 or 1.0, so any value above 0.0 gives the same verdict.
         region: Two-letter ISO 3166-1 region code used to interpret numbers with
             no international prefix (default ``"US"``). Numbers written in E164
             form carry their own country code and are unaffected.
