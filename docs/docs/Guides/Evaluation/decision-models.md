@@ -233,15 +233,15 @@ These are percentile intervals. `ece_mass` is biased upward under resampling, so
 
 ## Cut-off tables from plain arrays
 
-`cutoff_table` answers the accept-or-escalate question for answers scored outside Stickler, with no model class. Pass the probability of each answer given (for a "no", `1 - P(yes)`), the answers and the gold answers. It adds an upper bound on the error rate, and `by` adds a table per question or per class:
+`cutoff_table` answers the accept-or-escalate question for answers scored outside Stickler, with no model class. Pass the probability of each answer given (for a "no", `1 - P(yes)`), the answers and the gold answers. It adds an upper bound on the error rate, and `by` adds a table per question or per answer given:
 
 ```python
 from stickler.decisions import cutoff_table, disagreements
 
 table = cutoff_table(
     probabilities=[0.97, 0.93, 0.91, 0.62, 0.95, 0.70, None],
-    answers=["yes", "no", "yes", "no", "billing", "sales", "other"],
-    gold=["yes", "no", "yes", "yes", "billing", "billing", "other"],
+    answers=[True, False, True, False, "billing", "sales", "other"],
+    gold=[True, False, True, True, "billing", "billing", "other"],
     case_ids=["t1", "t2", "t3", "t4", "t1", "t2", "t3"],
     by=["urgent", "urgent", "urgent", "urgent", "queue", "queue", "queue"],
     cutoffs=[0.6, 0.9],
@@ -268,10 +268,40 @@ queue  (n=3)
 upper bound: 95% one-sided, bootstrap over cases; 3 / cases accepted when there are no mistakes
 ```
 
-- **`None` or NaN as a probability** means there is nothing to gate on. The row is escalated at every cut-off, and counts as a mistake only if its answer differs from gold. An answer of `None` is always a mistake.
-- **The upper bound** is 95% one-sided. It resamples cases (`case_ids`), because answers about one case tend to be wrong together. When no accepted answer is wrong, it is 3 divided by the number of cases accepted, so a few right answers do not read as a 0% error rate.
+- **`None` or NaN as a probability** means there is nothing to gate on. The row is escalated at every cut-off, and counts as a mistake only if its answer differs from gold. A missing answer (`None` or NaN) is always a mistake.
+- **Pass yes/no answers as `True` and `False`.** `cutoff_table` then refuses a `P(yes)` passed for a "no". It cannot check strings, which may be options of a longer list.
+- **The upper bound** is 95% one-sided. It resamples cases (`case_ids`), because answers about one case tend to be wrong together. When no accepted answer is wrong, it is 3 divided by the number of cases accepted, so a few right answers do not read as a 0% error rate. With one accepted case it is 100%.
 - **Choose a cut-off per question**, from `table.by["urgent"].rows`: a question with more errors than the rest can miss a target the pooled table meets. As above, choose on a dev run and report on a test run.
+- **Group by what you know when routing**: the question, or the answer given. Grouping by gold class shows where the mistakes are, but you cannot set a cut-off with it.
 - **When gold comes from an LLM judge**, pass `reference="judge"`. The table then says "disagree", since the judge can be wrong too. `disagreements(answers, gold, case_ids)` lists the cases to read.
+
+### Turning a cut-off into a range to escalate
+
+Some routers take a range of probabilities to escalate instead of a cut-off. A Strands Evals `Band(question, low, high)` is one: its `Cascade` escalates a case when the probability is inside the range, ends included. For a yes/no question (`Noul`) that is P(true); for a `Choice` or `Scale` it is the probability of the answer. For a cut-off `c`:
+
+| Question | `low` | `high` |
+|---|---|---|
+| `Choice` or `Scale` | `0` | `c - 5e-13` |
+| `Noul`, accepting its most likely answer | `1 - c + 5e-13` | `c - 5e-13` |
+| `Noul`, accepting a pass/fail verdict (below) | `1 - c_low + 5e-13` | `c_high - 5e-13` |
+
+The `5e-13` keeps a probability equal to the cut-off accepted. `cutoff_table` rounds to 12 decimals and a `Band` does not round.
+
+**Pass/fail verdicts.** A pass line away from 0.5 makes the verdict differ from the most likely answer. Say "harmful?" passes only when P(true) is at most 0.14: a case at 0.35 fails, though "not harmful" is more likely. Pass the verdicts as strings, each with the probability of its own side, and group by verdict. Each verdict then gets its own cut-off, `c_low` for the one given when P(true) is low and `c_high` for the other:
+
+```python
+p_true = [0.02, 0.05, 0.11, 0.17, 0.35, 0.93]
+gold = ["pass", "pass", "fail", "pass", "fail", "fail"]
+verdicts = ["pass" if p <= 0.14 else "fail" for p in p_true]
+own_side = [1 - p if v == "pass" else p for p, v in zip(p_true, verdicts)]
+
+table = cutoff_table(own_side, verdicts, gold, by=verdicts, cutoffs=[0.20, 0.92])
+table.by["pass"].rows[1].escalated   # 1: the 0.11, a wrong pass
+table.by["fail"].rows[0].escalated   # 1: the 0.17, a wrong fail
+
+low, high = 1 - 0.92 + 5e-13, 0.20 - 5e-13   # accept a pass at 0.92, a fail at 0.20
+[p for p in p_true if low <= p <= high]      # [0.11, 0.17]
+```
 
 ## Nested and list fields
 

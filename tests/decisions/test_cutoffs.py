@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from stickler.decisions import cutoff_table, disagreements
+from stickler.decisions.escalate import DEFAULT_TAUS
 
 # Six yes/no answers, one per case. Wrong: the 0.8 and the 0.6.
 P = [0.99, 0.9, 0.9, 0.8, 0.7, 0.6]
@@ -32,13 +33,40 @@ def test_rows_match_hand_counts():
     assert counts == [(0.5, 6, 0, 0, 2), (0.8, 4, 2, 1, 2), (0.9, 3, 3, 2, 2)]
     assert [r.coverage for r in table.rows] == pytest.approx([1.0, 4 / 6, 0.5])
     assert [r.error_rate for r in table.rows] == pytest.approx([2 / 6, 1 / 4, 0.0])
-    assert table.n == 6
+    assert table.n_total == 6
 
 
 def test_probability_equal_to_the_cutoff_is_accepted():
     # 1 - 0.1 and 1 - 0.43 carry floating-point noise; both must tie with their cut-off.
     table = cutoff_table([1 - 0.1, 1 - 0.43], [False, False], [False, False], cutoffs=[0.57, 0.9])
     assert [r.accepted for r in table.rows] == [2, 1]
+
+
+@pytest.mark.parametrize(
+    "probability, cutoff",
+    [(1 - 0.43, 1 - 0.43), (0.6, np.arange(0.5, 0.75, 0.05)[2]), (0.3 * 3, 0.9), (0.9, 0.3 * 3)],
+)
+def test_cutoffs_are_rounded_as_probabilities_are(probability, cutoff):
+    row = cutoff_table([probability], ["a"], ["a"], cutoffs=[cutoff]).rows[0]
+    assert row.accepted == 1
+    assert row.cutoff == round(cutoff, 12)
+
+
+def test_cutoffs_may_be_a_generator():
+    table = cutoff_table(P, ANSWERS, GOLD, by=["q"] * 6, cutoffs=(c for c in [0.5, 0.9]))
+    assert [r.cutoff for r in table.rows] == [r.cutoff for r in table.by["q"].rows] == [0.5, 0.9]
+
+
+def test_default_cutoffs_are_those_of_accept_or_escalate():
+    assert tuple(r.cutoff for r in cutoff_table(P, ANSWERS, GOLD).rows) == DEFAULT_TAUS
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_yes_no_probability_may_be_just_under_one_half(answer):
+    # P(yes) and P(no) may sum to 0.99, so the likelier one can be 0.495.
+    assert cutoff_table([0.495], [answer], [answer], cutoffs=[0.4]).rows[0].accepted == 1
+    with pytest.raises(ValueError, match="yes/no answer cannot have probability"):
+        cutoff_table([0.4949], [answer], [answer])
 
 
 def test_choice_answers_may_have_a_probability_below_one_half():
@@ -71,8 +99,9 @@ def test_no_probability_is_escalated_at_every_cutoff(nothing):
         assert row.coverage == pytest.approx(1 / 3)
 
 
-def test_missing_answer_is_an_escalated_mistake():
-    row = cutoff_table([0.9, None], ["a", None], ["a", "a"], cutoffs=[0.5]).rows[0]
+@pytest.mark.parametrize("nothing", [None, float("nan")])
+def test_missing_answer_is_an_escalated_mistake(nothing):
+    row = cutoff_table([0.9, None], ["a", nothing], ["a", "a"], cutoffs=[0.5]).rows[0]
     assert (row.accepted, row.escalated, row.errors_escalated, row.errors_total) == (1, 1, 1, 1)
 
 
@@ -93,6 +122,16 @@ def test_zero_errors_bound_counts_cases_not_rows():
 
 def test_zero_errors_bound_is_at_most_one_on_a_tiny_sample():
     assert cutoff_table([0.9, 0.9], ["a", "a"], ["a", "a"], cutoffs=[0.5]).rows[0].error_upper == 1.0
+
+
+def test_one_accepted_case_bounds_nothing():
+    # Ten answers about one case, one wrong: every resample has the same 10%.
+    rows = cutoff_table(
+        [0.9] * 10 + [0.6], ["a"] * 11, ["b"] + ["a"] * 10, case_ids=["t1"] * 10 + ["t2"], cutoffs=[0.5, 0.9]
+    ).rows
+    assert rows[1].error_rate == pytest.approx(0.1)
+    assert rows[1].error_upper == 1.0
+    assert rows[0].error_upper < 1.0
 
 
 def test_bound_with_errors_is_the_one_sided_case_bootstrap():
@@ -179,6 +218,17 @@ def test_guide_example_prints_what_the_guide_shows(capsys):
     assert capsys.readouterr().out.strip() == shown.strip()
 
 
+def test_guide_range_escalates_what_the_table_does():
+    guide = Path(__file__).parents[2] / "docs/docs/Guides/Evaluation/decision-models.md"
+    section = guide.read_text(encoding="utf-8").split("### Turning a cut-off into a range to escalate")[1]
+    ns = {"cutoff_table": cutoff_table}
+    exec(re.search(r"```python\n(.*?)```", section, re.S).group(1), ns)
+    by, escalated = ns["table"].by, [p for p in ns["p_true"] if ns["low"] <= p <= ns["high"]]
+    assert escalated == [0.11, 0.17]
+    assert (by["pass"].rows[1].escalated, by["fail"].rows[0].escalated) == (1, 1)
+    assert (by["pass"].rows[1].errors_escalated, by["fail"].rows[0].errors_escalated) == (1, 1)
+
+
 # Invalid input
 
 
@@ -192,7 +242,11 @@ def test_guide_example_prints_what_the_guide_shows(capsys):
         (([1.2], ["a"], ["a"]), {}, r"Row 0: probability must be in \[0, 1\]"),
         (([-0.1], ["a"], ["a"]), {}, r"Row 0: probability must be in \[0, 1\]"),
         (([0.9], ["a"], [None]), {}, "Row 0 has no gold answer"),
+        (([0.9], ["a"], [float("nan")]), {}, "Row 0 has no gold answer"),
+        (([0.9, 0.9], ["a", "a"], ["a", "a"]), {"case_ids": ["t1", None]}, "Row 1 has no case id"),
+        (([0.9], ["a"], ["a"]), {"case_ids": [float("nan")]}, "Row 0 has no case id"),
         (([0.9], [None], ["a"]), {}, "a probability but no answer"),
+        (([0.9], [float("nan")], ["a"]), {}, "a probability but no answer"),
         (([0.9], ["true"], [True]), {}, "different types"),
         (([0.9], [1], [True]), {}, "different types"),
         (([0.1], [False], [False]), {}, r"1 - P\(yes\)"),
@@ -211,9 +265,9 @@ def test_invalid_input_raises(args, kwargs, message):
 
 
 def test_disagreements_lists_cases_in_input_order():
-    answers = ["a", "b", None, "a", "b"]
-    gold = ["b", "b", "a", "a", "a"]
-    assert disagreements(answers, gold, ["t9", "t2", "t3", "t4", "t1"]) == ["t9", "t1"]
+    answers = ["a", "b", None, "a", "b", float("nan")]
+    gold = ["b", "b", "a", "a", "a", "a"]
+    assert disagreements(answers, gold, ["t9", "t2", "t3", "t4", "t1", "t5"]) == ["t9", "t1"]
 
 
 def test_disagreements_checks_its_input():
@@ -221,3 +275,7 @@ def test_disagreements_checks_its_input():
         disagreements(["a"], ["a"], [])
     with pytest.raises(ValueError, match="different types"):
         disagreements(["true"], [True], ["t1"])
+    with pytest.raises(ValueError, match="no gold answer"):
+        disagreements([1.0], [float("nan")], ["t1"])
+    with pytest.raises(ValueError, match="no case id"):
+        disagreements(["a"], ["b"], [None])

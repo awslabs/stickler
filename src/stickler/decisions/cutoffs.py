@@ -11,12 +11,11 @@ from typing import Any, Dict, Hashable, List, Optional, Sequence
 
 import numpy as np
 
-from .arrays import DecisionArrays
-from .escalate import _check_unit_interval, accept_or_escalate, arrays_from_result
+from .arrays import CONF_DECIMALS, DecisionArrays
+from .escalate import DEFAULT_TAUS, _check_unit_interval
 from .metrics import bootstrap_ci
 from .normalize import sum_tolerance
-
-DEFAULT_CUTOFFS = (0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95)
+from .primitives import spec_from_question
 
 # (column heading, what a mistake is called). A judge can be wrong too, so a
 # difference from it is a disagreement.
@@ -58,7 +57,7 @@ class CutoffTable:
     """A cut-off table over every row, and one per group in ``by``."""
 
     rows: List[CutoffRow]
-    n: int
+    n_total: int
     reference: str = "labels"
     by: Dict[Hashable, "CutoffTable"] = field(default_factory=dict)
 
@@ -68,7 +67,7 @@ class CutoffTable:
         sent = f"{mistakes} escalated"
         lines: List[str] = []
         for name, t in [("all", self), *self.by.items()]:
-            lines.append(f"{name}  (n={t.n})")
+            lines.append(f"{name}  (n={t.n_total})")
             lines.append(f"  cut-off  {'accepted':>14}  {among}  upper bound  {sent}")
             for r in t.rows:
                 accepted = f"{_pct(r.coverage)} ({r.accepted})"
@@ -94,7 +93,7 @@ def cutoff_table(
     *,
     case_ids: Optional[Sequence[Hashable]] = None,
     by: Optional[Sequence[Hashable]] = None,
-    cutoffs: Sequence[float] = DEFAULT_CUTOFFS,
+    cutoffs: Sequence[float] = DEFAULT_TAUS,
     reference: str = "labels",
     n_boot: int = 1000,
     seed: int = 0,
@@ -103,19 +102,28 @@ def cutoff_table(
 
     Every sequence has one entry per answer.
 
+    Probabilities and cut-offs are compared after rounding to 12 decimals, so
+    0.3 * 3 meets a cut-off of 0.9. A router that escalates a range with both
+    ends included and does not round, such as a Strands Evals ``Band``, sends
+    the same rows when each end that comes from a cut-off is moved 5e-13 into
+    the range.
+
     Args:
         probabilities: Probability of the answer given. For a "no" that is
             ``1 - P(yes)``. None or NaN means there is nothing to gate on, so
             the row is escalated at every cut-off, even 0.
-        answers: The model's answers. None means it gave none, which counts
-            as a mistake; its probability must be None or NaN.
+        answers: The model's answers. None or NaN means it gave none, which
+            counts as a mistake; its probability must be None or NaN. Pass
+            yes/no answers as True and False: only those are checked against
+            a probability of the wrong side.
         gold: The reference answers, of the same type as ``answers``.
         case_ids: The case each answer belongs to. Answers about one case tend
             to be wrong together, so the bound resamples cases. Default: every
             row is its own case.
-        by: A group per answer, such as its question id or its gold class.
-            Adds one table per group, in ``by`` on the result, each the same
-            as calling this function on that group's rows alone.
+        by: A group per answer: its question id, or the answer given. Adds one
+            table per group, in ``by`` on the result, each the same as calling
+            this function on that group's rows alone. Grouping by gold class
+            is a diagnosis only: gold is unknown when an answer is routed.
         cutoffs: Cut-offs to report, each in [0, 1].
         reference: What ``gold`` holds: ``"labels"``, or ``"judge"`` for
             another model's answers. It changes only the words in
@@ -131,13 +139,16 @@ def cutoff_table(
         ``error_upper`` is the 95th percentile of the error rate over
         ``bootstrap_ci`` resamples. With no mistakes among the accepted
         answers every resample has none either, so the bound is 3 / (cases
-        accepted), at most 1: the rule of three.
+        accepted), at most 1: the rule of three. One accepted case says
+        nothing about other cases, so its bound is 1.
 
     Raises:
         ValueError: If the sequences differ in length, a probability or
-            cut-off is outside [0, 1], a gold answer is None, an answer and
-            its gold have different types, or a yes/no answer has a
-            probability below 0.5.
+            cut-off is outside [0, 1], a gold answer or case id is None or
+            NaN, an answer and its gold have different types, a missing answer
+            has a probability, a True or False answer has a probability below
+            0.495 (0.5, less the rounding allowed in the two probabilities),
+            ``reference`` is unknown, or ``n_boot`` is below 1.
     """
     if reference not in _WORDS:
         raise ValueError(f"reference must be one of {sorted(_WORDS)}, got {reference!r}")
@@ -147,18 +158,25 @@ def cutoff_table(
     n = p.size
     ids = range(n) if case_ids is None else case_ids
     _check_lengths(probabilities=p, answers=answers, gold=gold, case_ids=ids, by=ids if by is None else by)
-    correct = _correct(answers, gold)
+    _check_case_ids(ids)
+    correct = np.array(_correct(answers, gold), dtype=bool)
     _check_probabilities(p, answers)
-    cutoffs = tuple(cutoffs)
+    cutoffs = tuple(cutoffs)  # read once: a generator would be used up by the check
     _check_unit_interval(cutoffs, "cutoffs")
+    cutoffs = tuple(round(float(c), CONF_DECIMALS) for c in cutoffs)  # as DecisionArrays.conf is
 
     # Case ids can be any hashable, so number them in order of appearance.
     numbers: Dict[Hashable, int] = {}
-    docs = [numbers.setdefault(c, len(numbers)) for c in ids]
+    docs = np.array([numbers.setdefault(c, len(numbers)) for c in ids], dtype=int)
+    # Two options: the answer given, and anything else. No probability gives a NaN row.
+    P = np.column_stack([p, np.where(np.isnan(p), np.nan, 0.0)])
+    spec = spec_from_question("choice", ["given", "other"])
+    arrays = DecisionArrays(spec, P, np.where(correct, 0, 1), docs)
 
     def build(rows: Sequence[int], **kw: Any) -> CutoffTable:
-        records = [_record(docs[i], correct[i], p[i]) for i in rows]
-        return CutoffTable(_rows_with_bounds(records, cutoffs, n_boot, seed), len(records), reference, **kw)
+        idx = np.array(rows, dtype=int)
+        table_rows = _rows_with_bounds(arrays.subset(idx), ~correct[idx], cutoffs, n_boot, seed)
+        return CutoffTable(table_rows, len(idx), reference, **kw)
 
     groups: Dict[Hashable, List[int]] = {}
     for i, name in enumerate(() if by is None else by):
@@ -169,22 +187,34 @@ def cutoff_table(
 def disagreements(answers: Sequence[Any], gold: Sequence[Any], case_ids: Sequence[Hashable]) -> List[Hashable]:
     """The case id of each answer that differs from its gold answer, in input order.
 
-    A None answer is not listed: there is no answer to compare. A case with
-    several differing answers is listed once per answer.
+    A None or NaN answer is not listed: there is no answer to compare. A case
+    with several differing answers is listed once per answer.
 
     Raises:
-        ValueError: If the sequences differ in length, a gold answer is None,
-            or an answer and its gold have different types.
+        ValueError: If the sequences differ in length, a gold answer or case
+            id is None or NaN, or an answer and its gold have different types.
     """
     _check_lengths(answers=answers, gold=gold, case_ids=case_ids)
+    _check_case_ids(case_ids)
     correct = _correct(answers, gold)
-    return [c for c, a, ok in zip(case_ids, answers, correct) if a is not None and not ok]
+    return [c for c, a, ok in zip(case_ids, answers, correct) if not _missing(a) and not ok]
 
 
 def _check_lengths(**columns: Sequence[Any]) -> None:
     lengths = {name: len(column) for name, column in columns.items()}
     if len(set(lengths.values())) > 1:
         raise ValueError(f"Every sequence needs one entry per answer, got lengths {lengths}")
+
+
+def _missing(value: Any) -> bool:
+    """None, or NaN as pandas writes a missing value."""
+    return value is None or (isinstance(value, (float, np.floating)) and bool(np.isnan(value)))
+
+
+def _check_case_ids(case_ids: Sequence[Hashable]) -> None:
+    for i, c in enumerate(case_ids):
+        if _missing(c):
+            raise ValueError(f"Row {i} has no case id; rows without one would count as a single case")
 
 
 def _kind(value: Any) -> str:
@@ -196,11 +226,11 @@ def _kind(value: Any) -> str:
 def _correct(answers: Sequence[Any], gold: Sequence[Any]) -> List[bool]:
     """Whether each answer equals gold. Types must match: "true" against True would count as wrong."""
     for i, (a, g) in enumerate(zip(answers, gold)):
-        if g is None:
+        if _missing(g):
             raise ValueError(f"Row {i} has no gold answer; leave out rows that were not labelled")
-        if a is not None and _kind(a) != _kind(g):
+        if not _missing(a) and _kind(a) != _kind(g):
             raise ValueError(f"Row {i}: answer {a!r} and gold {g!r} have different types")
-    return [a is not None and bool(a == g) for a, g in zip(answers, gold)]
+    return [not _missing(a) and bool(a == g) for a, g in zip(answers, gold)]
 
 
 def _check_probabilities(p: np.ndarray, answers: Sequence[Any]) -> None:
@@ -210,7 +240,7 @@ def _check_probabilities(p: np.ndarray, answers: Sequence[Any]) -> None:
             continue
         if not 0.0 <= x <= 1.0:
             raise ValueError(f"Row {i}: probability must be in [0, 1], got {x}")
-        if a is None:
+        if _missing(a):
             raise ValueError(f"Row {i} has a probability but no answer")
         if _kind(a) == "bool" and x < lowest_yes_no:
             raise ValueError(
@@ -219,50 +249,39 @@ def _check_probabilities(p: np.ndarray, answers: Sequence[Any]) -> None:
             )
 
 
-def _record(doc: int, correct: bool, p: float) -> Dict[str, Any]:
-    """One answer as a ``decision_metrics`` record with two options: the answer given, anything else.
-
-    A row with nothing to gate on gets confidence -1, below every cut-off. A
-    ``None`` distribution would escalate it too, but would count it as a
-    mistake even when its answer is right.
-    """
-    return {"doc": doc, "gold": 0 if correct else 1, "probs": [-1.0, -2.0] if np.isnan(p) else [p, 0.0]}
-
-
 def _rows_with_bounds(
-    records: List[Dict[str, Any]], cutoffs: Sequence[float], n_boot: int, seed: int
+    a: DecisionArrays, wrong: np.ndarray, cutoffs: Sequence[float], n_boot: int, seed: int
 ) -> List[CutoffRow]:
-    res = {"fields": {"answers": {"kind": "choice", "labels": ["given", "other"], "records": records}}}
-    measured = accept_or_escalate(res, taus=cutoffs).fields["answers"]["rows"]
-    a = arrays_from_result(res)["answers"]
-
+    # ``wrong`` is passed in because ``a.correct`` is False for a row with no
+    # probability, even when its answer is right.
     def error_rates(sample: DecisionArrays) -> Dict[str, float]:
-        conf, wrong = sample.conf, ~sample.correct
-        accepted = [conf >= c for c in cutoffs]
-        return {str(i): float(wrong[acc].mean()) for i, acc in enumerate(accepted) if acc.any()}
+        conf, incorrect = sample.conf, ~sample.correct
+        accepted = [conf >= c for c in cutoffs]  # False for NaN
+        return {str(i): float(incorrect[acc].mean()) for i, acc in enumerate(accepted) if acc.any()}
 
     # The high end of a 90% two-sided interval is a 95% one-sided bound.
     bounds = bootstrap_ci(a, error_rates, n_boot=n_boot, seed=seed, alpha=0.1)
 
     rows = []
-    for i, m in enumerate(measured):
-        errors_accepted = m["errors_total"] - m["errors_escalated"]
+    n_total, errors_total, conf = a.n_total, int(wrong.sum()), a.conf
+    for i, c in enumerate(cutoffs):
+        accept = conf >= c
+        accepted, errors = int(accept.sum()), int(wrong[accept].sum())
         error_rate = error_upper = None
-        if m["accepted"]:
-            error_rate = errors_accepted / m["accepted"]
-            error_upper = bounds[str(i)]["high"]
-            if not errors_accepted:
-                error_upper = min(1.0, 3 / np.unique(a.groups[a.conf >= m["tau"]]).size)
+        if accepted:
+            cases = np.unique(a.groups[accept]).size
+            error_rate = errors / accepted
+            error_upper = bounds[str(i)]["high"] if errors and cases > 1 else min(1.0, 3 / cases)
         rows.append(
             CutoffRow(
-                cutoff=m["tau"],
-                coverage=m["coverage"],
-                accepted=m["accepted"],
-                escalated=m["escalated"],
+                cutoff=c,
+                coverage=accepted / n_total if n_total else None,
+                accepted=accepted,
+                escalated=n_total - accepted,
                 error_rate=error_rate,
                 error_upper=error_upper,
-                errors_escalated=m["errors_escalated"],
-                errors_total=m["errors_total"],
+                errors_escalated=errors_total - errors,
+                errors_total=errors_total,
             )
         )
     return rows
