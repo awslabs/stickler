@@ -9,9 +9,12 @@ aggregate confusion matrix metrics by rolling up child field metrics to parent n
 class AggregateMetricsCalculator:
     """Calculates aggregate metrics by rolling up child field metrics.
     
-    The aggregate field contains the sum of all primitive field confusion matrices
-    below that node in the tree. This provides universal field-level granularity
-    for analyzing model comparison results.
+    The aggregate field sums the counts of the fields below that node. In a list
+    of models it covers only the items that matched: an unmatched item, or one
+    below its ``match_threshold``, is one wrong item in ``overall`` and adds
+    nothing to ``aggregate``. If no item in the list matched, there are no fields
+    to sum, so ``aggregate`` repeats the list's ``overall`` and counts items. See
+    https://awslabs.github.io/stickler/Guides/Evaluation/understanding-results/#overall-vs-aggregate
     
     Architecture:
     -------------
@@ -47,8 +50,7 @@ class AggregateMetricsCalculator:
         calculating aggregate metrics at each level by summing child field metrics.
         
         The aggregate field is added as a sibling to 'overall' and 'fields' at each
-        level, containing the sum of all primitive field confusion matrices below
-        that node in the tree.
+        level. The class docstring says which list items it covers.
         
         Algorithm:
         ----------
