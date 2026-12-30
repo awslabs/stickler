@@ -275,7 +275,7 @@
             "f1": 0.0,
             "accuracy": 0.0
           },
-          "description": "Counts of the values underneath this field. Same as ``overall`` for a value."
+          "description": "Counts of the values underneath this field. Same as ``overall`` for a value.\nOn a list, includes the values of missing, extra and rejected items."
         }
       },
       "required": [
@@ -407,7 +407,7 @@
         "f1": 0.0,
         "accuracy": 0.0
       },
-      "description": "Counts over the individual values at every depth. Inside a list, covers matched\nitems only."
+      "description": "Counts every value in the document once. Those of a list item that is missing,\nextra or rejected all count as wrong."
     },
     "fields": {
       "additionalProperties": {

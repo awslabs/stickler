@@ -60,6 +60,7 @@ print(result)
 EvalResult: not matched
   overall_score 0.646 (match_threshold 0.7)
   precision 0.800  recall 0.800  f1 0.800  (tp 4, fd 0, fa 1, fn 1, tn 0)
+  every value: precision 0.818  recall 0.692  f1 0.750  (tp 9, fd 1, fa 1, fn 4, tn 0)
 
   failures: 3
     po_number: false alarm (unmatched prediction)
@@ -174,7 +175,7 @@ Recall doesn't go down when the AI returns a wrong value instead of an empty one
 When your data has lists or nested objects, there are two ways to count it:
 
 - **`overall`** counts the fields of the document itself. Each item in a list counts once, as a whole.
-- **`aggregate`** counts the single values inside those fields and items.
+- **`aggregate`** counts every single value in the document, including the values inside those items.
 
 ```python
 for name in ("overall", "aggregate"):
@@ -184,16 +185,49 @@ for name in ("overall", "aggregate"):
 
 ```text
 overall    tp 4  fd 0  fa 1  fn 1
-aggregate  tp 9  fd 1  fa 1  fn 0
+aggregate  tp 9  fd 1  fa 1  fn 4
 ```
 
-The three mistakes show up in different places:
+The three mistakes count differently:
 
 - **The invented PO number** is an `fa` in both, because it's a single value on the document.
 - **The wrong quantity** is only in `aggregate`. Three of the cable's four fields are right, so the item as a whole passes, and `overall` counts it as correct.
-- **The missing keyboard** is only in `overall`. `aggregate` looks inside items that matched, and the keyboard has nothing to match.
+- **The missing keyboard** is one `fn` in `overall`, because it's one item. It's four in `aggregate`, because it has four values.
 
-`result.precision`, `result.recall`, `result.f1` and `result.accuracy` all come from `overall`. For the same numbers per value, use `result.aggregate.f1` and so on.
+`result.precision`, `result.recall`, `result.f1` and `result.accuracy` all come from `overall`. For the same numbers per value, use `result.aggregate.f1` and so on. `print(result)` shows them on the `every value` line when the two differ.
+
+### How `aggregate` counts values
+
+`aggregate` counts every value once. A list of text or numbers has one value per element, and a field that's empty on both sides isn't a mistake.
+
+How the values in a list item are counted depends on whether the item found a match:
+
+| List item | How its values count |
+|---|---|
+| Matched | Each field is compared: right is a `tp`, wrong is an `fd`, missing is an `fn`, invented is an `fa` |
+| Paired, but below `match_threshold` | None are right, including values in its own lists. Each is an `fd`, and if one side has more values, the extras are `fn` or `fa` |
+| Missing from the prediction | Each expected value is an `fn` |
+| Extra in the prediction | Each predicted value is an `fa` |
+
+**Why does a rejected item get no credit?** Below the threshold, Stickler treats the two as different items. Two different products can both have a quantity of 1, but that doesn't mean the AI read the quantity correctly.
+
+!!! note "If too many items are being rejected"
+
+    There are two settings to adjust:
+
+    - **`match_threshold`:** lower it to accept looser matches. On a `StructuredModel`, set it on the item's class. On a plain Pydantic model, pass it to `evaluate()`, which also lowers the score the whole document needs: at 0.6, this invoice would match. If you set it too low, items that really are different start to match, and values that agree by chance earn credit.
+    - **Field weights:** give more weight to the fields that identify an item, such as `sku`, and less to the ones that don't, such as `quantity`. Items then match when their key fields agree, even if other details are wrong. On a `StructuredModel`, set `weight` on each field. On a plain Pydantic model, pass `weight_hints=True` to `evaluate()`, and Stickler picks the weights from the field names.
+
+    Weights also change `overall_score`, because the same weights are used to score the document.
+
+A nested object that isn't in a list is different. There's only one it could be compared with, so its fields are always compared, whatever the object scores. If one side is missing the object, its values are all `fn` or all `fa`.
+
+The invoice shows how this adds up. You can check the totals yourself:
+
+- `tp + fd + fn` is the number of values you expected: 9 + 1 + 4 = 14.
+- `tp + fd + fa` is the number of values the AI returned: 9 + 1 + 1 = 11.
+
+By default, recall leaves out `fd`, so it doesn't count a rejected item's wrong values as missed. It can still drop, because none of the item's values count as right. To count them as missed too, use `compare_with()` with `recall_with_fd=True`.
 
 ### Which node answers which question
 
@@ -202,15 +236,17 @@ Every field has its own `overall` and `aggregate`:
 | Question | Where to look |
 |---|---|
 | How many list items did the AI find? | `result["line_items"].overall` |
-| In the items it found, how many values were right? | `result["line_items"].aggregate` |
+| How many values in the list are right? | `result["line_items"].aggregate` |
 | How often is one field right, across all matched items? | `result["line_items.quantity"].f1` |
 | Is anything wrong anywhere? | Both `result.overall` and `result.aggregate` |
 
 To count list items, use the list's own `overall`. The document's `overall` also includes its other fields.
 
+A field inside a list, such as `line_items.quantity`, only counts matched items. The values of missing, extra and rejected items are added to the list as a whole, so its fields can add up to less than its `aggregate`.
+
 ### Asking whether anything failed
 
-Because each one can miss a mistake that the other sees, check both:
+Check both. `overall` misses a wrong value inside an item that matched, and `aggregate` misses an object that fails as a whole while each of its fields passes:
 
 ```python
 mistakes = (
@@ -224,29 +260,7 @@ print("clean" if mistakes == 0 else "has mistakes")
 has mistakes
 ```
 
-Use this as a yes or no answer. A mistake that shows up in both is counted twice.
-
-### Seeing inside an item that didn't match
-
-An item that scores below its `match_threshold` counts as one wrong item, and `aggregate` doesn't include its fields. To see them, lower the threshold. Where you set it depends on the kind of model:
-
-- **Plain Pydantic models:** pass `match_threshold` to `evaluate()`. This also lowers the score the whole document needs to match.
-- **`StructuredModel`:** set `match_threshold` on the item's class.
-
-For example, take two items with six fields each, where the second has two wrong fields and scores 0.667:
-
-| `match_threshold` | Second item | `overall` | `aggregate` |
-|---|---|---|---|
-| 0.70 | Doesn't match | `tp` 1, `fd` 1 | `tp` 6, `fd` 0 |
-| 0.66 | Matches | `tp` 2, `fd` 0 | `tp` 10, `fd` 2 |
-
-This only applies to lists. A nested object that isn't in a list has its fields in `aggregate` whatever it scores, as long as both sides have the object. If one side is missing it, it counts once.
-
-### When a list's items are all rejected {: #aggregate-counts-objects-for-an-all-rejected-list }
-
-If no item in a list of objects matched, there are no values to count inside it. The list's `aggregate` then repeats its `overall`, so it counts items instead of values, and so does that list's share of the document's `aggregate`.
-
-This matters if you rank fields by their number of errors, because you'd be comparing items with values. The [ranking example](#rank-fields-by-errors) below labels which one each number is.
+Use this as a yes or no answer. A mistake that shows up in both is counted twice. An item with every field empty has no values to count, so if one goes missing from a list inside another list, only that inner list's `overall` shows it.
 
 ## The `compare_with()` dictionary
 
@@ -294,28 +308,24 @@ clean = (
 
 #### Rank fields by errors
 
-This prints the F1 and the number of errors for each field. Whether a number counts objects or values cannot be derived from the confusion matrix, because a list of primitives with one wrong element looks the same as a list of objects whose only item was rejected. So name your lists of objects in `OBJECT_LISTS`:
+This prints the F1 and the number of wrong values for each field:
 
 ```python
-OBJECT_LISTS = {'line_items'}
-
 print(f"Total F1: {cm['aggregate']['derived']['cm_f1']:.3f}")
 
 for section, data in cm['fields'].items():
     if 'aggregate' in data:
         f1 = data['aggregate']['derived']['cm_f1']
         errors = data['aggregate']['fp'] + data['aggregate']['fn']
-        counts_objects = section in OBJECT_LISTS and data['overall']['tp'] == 0
-        unit = 'object rows' if counts_objects else 'leaves'
-        print(f"  {section}: F1={f1:.3f}, Errors={errors} ({unit})")
+        print(f"  {section}: F1={f1:.3f}, Errors={errors}")
 ```
 
 ```text
-Total F1: 0.900
-  invoice_id: F1=1.000, Errors=0 (leaves)
-  vendor: F1=1.000, Errors=0 (leaves)
-  po_number: F1=0.000, Errors=1 (leaves)
-  line_items: F1=0.933, Errors=1 (leaves)
+Total F1: 0.750
+  invoice_id: F1=1.000, Errors=0
+  vendor: F1=1.000, Errors=0
+  po_number: F1=0.000, Errors=1
+  line_items: F1=0.737, Errors=5
 ```
 
 ### `non_matches`

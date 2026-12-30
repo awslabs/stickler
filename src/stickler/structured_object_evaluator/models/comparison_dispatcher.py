@@ -18,6 +18,7 @@ from .null_helper import NullHelper
 from .reporting_context import ReportingContext
 from .result_helper import ResultHelper
 from .structured_model import StructuredModel
+from .unopened_counts import holds_models, unopened_counts
 
 
 class ComparisonDispatcher:
@@ -130,6 +131,22 @@ class ComparisonDispatcher:
                 "weight": float
             }
         """
+        result = self._dispatch(field_name, gt_val, pred_val)
+        # A model that is missing, extra or beside something else has no fields
+        # in the result, so its values are counted for `aggregate` here.
+        if (
+            not result.get("fields")
+            and "unopened" not in result
+            and (holds_models(gt_val) or holds_models(pred_val))
+            and not (result["overall"]["tp"] or result["overall"]["tn"])
+        ):
+            result["unopened"] = unopened_counts([(gt_val, pred_val)])
+        return result
+
+    def _dispatch(
+        self, field_name: str, gt_val: Any, pred_val: Any
+    ) -> Dict[str, Any]:
+        """The routing :meth:`dispatch_field_comparison` describes."""
         # ============================================================================
         # STEP 1: Get field configuration
         # ============================================================================

@@ -1118,18 +1118,8 @@ class TestMatchedHasOneDefinition:
         aggregate = result.confusion_matrix["aggregate"]
         assert aggregate["fd"] + aggregate["fn"] == 1
 
-    def test_a_rejected_object_contributes_no_leaf_rows(self):
-        """Why "did anything fail" reads both rollup nodes, not just `aggregate`.
-
-        An object scoring below `match_threshold` is a spurious non-match: it is
-        recorded as one `fd` on `overall` and is not descended into, so it
-        contributes no leaf rows to `aggregate`. That is deliberate, since
-        reporting the leaves of an object already rejected as a whole would
-        score something the comparison declared not comparable. A caller who
-        wants those leaves lowers `match_threshold` until the object qualifies.
-
-        So the two nodes scope different things and a complete check reads both.
-        """
+    def test_a_rejected_object_earns_no_credit_for_its_values(self):
+        """It is one `fd` on `overall`, and each of its values is one on `aggregate`."""
 
         class Line(BaseModel):
             a: Optional[str] = None
@@ -1154,12 +1144,10 @@ class TestMatchedHasOneDefinition:
         cm = result.confusion_matrix
         aggregate, overall = cm["aggregate"], cm["overall"]
 
-        # Twelve leaves exist, but only the six under the comparable object are
-        # scored, and all six landed, so the leaf view is clean.
-        assert aggregate["tp"] == 6
-        assert aggregate["fd"] + aggregate["fn"] == 0
+        # Twelve values: six in the matched object, six in the rejected one.
+        assert (aggregate["tp"], aggregate["fd"], aggregate["fn"]) == (6, 6, 0)
 
-        # The rejected object is recorded here instead, as one object-level fd.
+        # The rejected object is one object-level fd.
         assert overall["tp"] == 1
         assert overall["fd"] == 1
 
