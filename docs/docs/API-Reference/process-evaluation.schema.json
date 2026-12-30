@@ -172,7 +172,7 @@
             }
           ],
           "default": null,
-          "description": "Mean of the field's score over the documents that scored it. ``None`` when none\ndid, and for a value inside a list. For an object or list inside a list, each\ndocument contributes only its first matched item.",
+          "description": "Mean of the field's score over the documents that scored it. ``None`` when none\ndid, and for a value inside a list. For an object or list inside a list, each\ndocument contributes the mean over its matched items.",
           "title": "Mean Score"
         }
       },
@@ -191,6 +191,19 @@
       "description": "Version of this shape. Changes only when a field is removed or changes\nmeaning.",
       "title": "Schema Version",
       "type": "integer"
+    },
+    "stickler_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The stickler release that scored every document. ``None`` when that is not known:\ndocuments scored by different releases, any added from a saved ``compare_with()``\nresult, or a result saved without a release. Loading keeps the saved value.",
+      "title": "Stickler Version"
     },
     "document_count": {
       "anyOf": [

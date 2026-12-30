@@ -1,12 +1,11 @@
 ---
 title: Ultra Quick Start
+description: "Score a Pydantic model you already have, with no setup."
 ---
 
 # Ultra Quick Start
 
-**Already have a Pydantic model? You can evaluate with it as-is, with no configuration required.**
-
-If you have a [Pydantic](https://docs.pydantic.dev/) model (say, the `response_model` your agent produces structured output with) you do **not** need to define a `StructuredModel`, pick comparators, choose thresholds, or write a JSON schema. Hand Stickler your two objects and it picks sensible defaults for you, then shows you exactly what it chose.
+If your AI already returns a [Pydantic](https://docs.pydantic.dev/) model, you can score it without any setup. Give Stickler the right answer and the AI's output. It decides how to compare each field, and you can see and change what it decided.
 
 ```python
 # pip install stickler-eval
@@ -21,11 +20,11 @@ result.f1                     # precision, recall and accuracy too
 result.failures               # each wrong value: expected, predicted, reason
 ```
 
-That's the whole integration. `ground_truth` and `prediction` are ordinary Pydantic instances of the same model.
+Here `ground_truth` is the right answer and `prediction` is what the AI returned. Both are ordinary instances of your Pydantic model.
 
 ## The full example
 
-Here is a realistic model with the types that usually make evaluation annoying: an enum, a date, an optional field, and a nested list. You configure none of it.
+This invoice has some of the types that are awkward to compare by hand: an enum, a date, an optional field and a list of items. You can paste it into a file and run it.
 
 ```python
 import datetime
@@ -67,12 +66,18 @@ ground_truth = Invoice(
     priority=Priority.HIGH,
     notes="Net 30 payment terms",
     line_items=[
-        LineItem(sku="WM-100", description="Wireless Mouse", quantity=2, unit_price=29.99),
-        LineItem(sku="UC-050", description="USB-C Cable 1m", quantity=5, unit_price=12.99),
+        LineItem(
+            sku="WM-100", description="Wireless Mouse",
+            quantity=2, unit_price=29.99,
+        ),
+        LineItem(
+            sku="UC-050", description="USB-C Cable 1m",
+            quantity=5, unit_price=12.99,
+        ),
     ],
 )
 
-# What the model actually produced: minor variations, reordered list.
+# What the AI returned: small differences, and the items in another order.
 prediction = Invoice(
     invoice_id="INV-2024-0042",
     vendor_name="Acme Corp",                       # abbreviated
@@ -81,8 +86,14 @@ prediction = Invoice(
     priority=Priority.HIGH,
     notes="net 30 terms",                          # reworded
     line_items=[
-        LineItem(sku="UC-050", description="USB-C Cable 1 m", quantity=5, unit_price=12.99),
-        LineItem(sku="WM-100", description="Wireless Mouse", quantity=2, unit_price=29.99),
+        LineItem(
+            sku="UC-050", description="USB-C Cable 1 m",
+            quantity=5, unit_price=12.99,
+        ),
+        LineItem(
+            sku="WM-100", description="Wireless Mouse",
+            quantity=2, unit_price=29.99,
+        ),
     ],
 )
 
@@ -115,21 +126,21 @@ EvalResult: matched
     unit_price       -  1.000    2   0   0   0   0
 ```
 
-Inside a list, a field has counts but no score of its own, so `score` shows `-`.
+The counts show how each value was judged: `tp` is correct, `fd` is wrong, `fn` is missing, `fa` was filled in when it should have been empty, and `tn` was correctly left empty. Fields inside a list have counts but no score, so `score` shows `-`.
 
-Notice what happened with **zero configuration**:
+You didn't configure anything, and Stickler still treated each field differently:
 
-- `invoice_id` was matched **exactly** (an ID typo is never "close enough").
-- `total_amount` matched despite being a float, using a small numeric tolerance.
-- `invoice_date` matched as a real date, not string edit-distance.
-- `priority` (an enum) matched exactly.
-- `notes` ("Net 30 payment terms" vs "net 30 terms") matched with **fuzzy** text matching, so reworded free text still counts.
-- `line_items` scored **0.996** even though the list was reordered. Stickler pairs list elements optimally (Hungarian matching) rather than comparing by position.
-- `vendor_name` scored **0.0**, and that's the interesting one. Read on.
+- `invoice_id` had to match exactly, because an ID with a typo is a different ID.
+- `total_amount` was compared as a number, with a small tolerance.
+- `invoice_date` was compared as a date, not as text.
+- `priority` is an enum, so it had to match exactly.
+- `notes` was compared as free text, so "net 30 terms" is close enough to "Net 30 payment terms".
+- `line_items` scored 0.996 even though the items came back in another order. Stickler pairs up the most similar items instead of comparing by position.
+- `vendor_name` failed. "Acme Corp" wasn't close enough to "Acme Corporation" for a name. [Why did a field fail?](#why-did-a-field-fail) explains how that was decided.
 
 ## Use the result in code
 
-`print` is for reading. Everything it shows is a typed attribute, and the shape is the same for every document:
+Everything in the printout is also available as an attribute:
 
 ```python
 result.matched                       # True: overall_score is at least 0.7
@@ -139,75 +150,115 @@ result["line_items.sku"].f1          # 1.0, one field across every list item
 for row in result.failures:
     print(row.expected_key, row.expected_value, row.actual_value, row.reason)
 
-saved = result.model_dump_json()     # stickler.EvalResult.model_validate_json(saved) loads it
+# Save it. stickler.EvalResult.model_validate_json(saved) loads it again.
+saved = result.model_dump_json()
 ```
 
-See [Result Objects](../API-Reference/results.md) for every attribute, and for recipes such as gating a build or loading results into pandas.
+[Result Objects](../API-Reference/results.md) lists every attribute, and shows how to fail a build on a low score or load results into pandas.
 
-## Every decision is inspectable
+## Why did a field fail?
 
-You didn't make any of these choices, so you shouldn't have to defend them from memory. `.explain()` tells you exactly what Stickler decided and why, for when a reviewer (or future you) asks:
+Call `explain()` to see how Stickler compared each field:
 
 ```python
 for field, info in result.explain().items():
-    print(f"{field:22} {info['comparator']:40} threshold={info['threshold']} src={info['source']}")
+    print(f"{field:22} {info['comparator'][:22]:22}",
+          info["threshold"], info["source"], sep="  ")
 ```
 
 ```text
-invoice_id             ExactComparator                          threshold=1.0 src=name-token
-vendor_name            LevenshteinComparator                    threshold=0.85 src=name-token
-invoice_date           DateComparator                           threshold=0.95 src=name-token
-total_amount           NumericComparator                        threshold=0.95 src=name-token
-priority               ExactComparator                          threshold=1.0 src=type
-notes                  FuzzyComparator                          threshold=0.6 src=name-token
-line_items             Hungarian (per-element StructuredModel)  threshold=0.7 src=type
-line_items.sku         ExactComparator                          threshold=1.0 src=name-token
-line_items.description FuzzyComparator                          threshold=0.6 src=name-token
-line_items.quantity    NumericComparator                        threshold=1.0 src=name-token
-line_items.unit_price  NumericComparator                        threshold=0.95 src=name-token
+invoice_id             ExactComparator         1.0  name-token
+vendor_name            LevenshteinComparator   0.85  name-token
+invoice_date           DateComparator          0.95  name-token
+total_amount           NumericComparator       0.95  name-token
+priority               ExactComparator         1.0  type
+notes                  FuzzyComparator         0.6  name-token
+line_items             Hungarian (per-element  0.7  type
+line_items.sku         ExactComparator         1.0  name-token
+line_items.description FuzzyComparator         0.6  name-token
+line_items.quantity    NumericComparator       1.0  name-token
+line_items.unit_price  NumericComparator       0.95  name-token
 ```
 
-Nested fields appear under dotted paths (`line_items.sku`), so every decision at every depth is auditable.
+The comparator measures how similar two values are, from 0 to 1. The threshold is how similar they need to be to count as correct. Fields inside a list are named with a dot, as in `line_items.sku`.
 
-And the answer to "why did `vendor_name` score 0.0 for *this* pair?" is right in the result:
+For one field, `verdict` says what happened to this pair of values:
 
 ```python
 result.explain()["vendor_name"]["verdict"]
 # 'raw 0.56 < threshold 0.85 -> clipped to 0.0'
 ```
 
-"Acme Corporation" vs "Acme Corp" was 56% similar, **below** the `0.85` similarity threshold Stickler picked for a name field, and by default scores under the threshold are clipped to zero. A near-miss and a total mismatch are distinguishable at a glance. If you disagree with a decision, see [Getting Started: configure fields by hand](README.md) where you set the comparator, threshold, and weight per field explicitly.
+The two names are 56% similar, and Stickler asks for 85% on a name. A value that misses its threshold scores 0. If 56% is good enough for you, [change that field](#change-one-decision).
 
-`src` tells you where each decision came from:
+The last column says what each choice was based on:
 
-- **`type`**: inferred from the Python type. For example, `priority: Priority` is an enum, so it gets `ExactComparator`.
-- **`name-token`**: sharpened by the field name. A field named `..._id` gets `ExactComparator`, `..._amount` gets `NumericComparator`, and `notes` gets `FuzzyComparator`.
+- **`type`**: the field's Python type. `priority` is an enum, so it has to match exactly.
+- **`name-token`**: a word in the field's name. `invoice_id` contains `id`, so it has to match exactly too.
 
-## How it decides (the 10-second version)
+## Change one decision
+
+To change how one field is compared, create a subclass and declare only that field. The other fields stay as they were:
+
+```python
+from stickler import ComparableField, LevenshteinComparator, StructuredModel
+
+class InvoiceEval(StructuredModel.from_pydantic(Invoice)):
+    vendor_name: str = ComparableField(
+        comparator=LevenshteinComparator(), threshold=0.5
+    )
+
+result = stickler.evaluate(
+    InvoiceEval.from_json(ground_truth.model_dump(by_alias=False)),
+    InvoiceEval.from_json(prediction.model_dump(by_alias=False)),
+)
+print(f"{result.overall_score:.3f}, failures: {len(result.failures)}")
+```
+
+```text
+0.937, failures: 0
+```
+
+"Acme Corp" now passes, and the score goes from 0.857 to 0.937.
+
+A few things to know:
+
+- Always choose a comparator. Without one, a field is compared as text, even if it holds a number.
+- Keep `by_alias=False` if your model uses aliases, because `InvoiceEval` reads field names.
+- `InvoiceEval` also compares fields marked `Field(exclude=True)`, which `evaluate()` [leaves out](../API-Reference/auto.md#excluded-fields) when you give it the plain model.
+
+To keep these settings in a file instead of in code, see [Model Export](../Advanced/model-export.md).
+
+## How Stickler chooses
 
 | Your field looks like | Stickler uses | Why |
 |---|---|---|
-| `bool`, `Enum`, `Literal` | `ExactComparator` | must match exactly |
+| `bool`, `Enum`, `Literal` | `ExactComparator` | it has to be the same value |
 | `int` | `NumericComparator` (exact) | counts are exact |
 | `float` | `NumericComparator` (small tolerance) | `1247.50` is close enough to `1247.5001` |
-| `date` / `datetime` | `DateComparator` | real date semantics, not text |
+| `date` / `datetime` | `DateComparator` | compares dates, not text |
 | `str` | `LevenshteinComparator` | tolerate typos |
 | a field named `*_id`, `sku`, `code` | `ExactComparator` | IDs must be exact |
 | a field named `*amount`, `price`, `total` | `NumericComparator` | money |
 | a field named `notes`, `description` | `FuzzyComparator` | free text, reworded is fine |
-| a field named `address`, `addr`, `street`, `city`, `location` | `FuzzyComparator` (word order ignored), threshold 0.8 | `12 Main St` and `Main St 12` match. A name or email token is checked first: `vendor_address`, `street_name` and `city_name` use `LevenshteinComparator` at 0.85, and `email_address` uses `ExactComparator`. Beware: `Austin` and `Austix` also match (0.83) |
-| name and type disagree (`amount: str`) | the type wins | a comparator that cannot parse the type would mis-score |
-| a nested model | recurse into it | field-by-field |
-| a `List[Model]` | Hungarian matching | order-independent |
+| a field named `address`, `addr`, `street`, `city`, `location` | `FuzzyComparator` (word order ignored), threshold 0.8 | `12 Main St` and `Main St 12` match |
+| name and type disagree (`amount: str`) | the type wins | a number comparator can't read every string |
+| a nested model | each field inside it, separately | you can see which part was wrong |
+| a `List[Model]` | the most similar items, paired up | order doesn't matter |
 | `Field(exclude=True)` | nothing, it is left out | outside the model's output ([details](../API-Reference/auto.md#excluded-fields)) |
+
+Two things to watch with addresses:
+
+- One wrong letter can still pass. `Austin` and `Austix` are 83% similar, which is above the 0.8 threshold.
+- If the field name also contains a word like `vendor`, `name` or `email`, that word decides. `vendor_address`, `street_name` and `city_name` use `LevenshteinComparator` at 0.85, and `email_address` uses `ExactComparator`.
 
 `LevenshteinComparator` and `FuzzyComparator` ignore case and surrounding whitespace, so `ACME SUPPLY` matches `Acme Supply`. `ExactComparator` is case-sensitive, except on a field named `email`, `url` or `uri`.
 
-Full rules and rationale live in [`src/stickler/auto/README.md`](https://github.com/awslabs/stickler/blob/main/src/stickler/auto/README.md).
+The full rules are in [`src/stickler/auto/README.md`](https://github.com/awslabs/stickler/blob/main/src/stickler/auto/README.md).
 
 ## Options
 
-The defaults are meant to be enough, but if you want a little more control without defining a `StructuredModel`:
+`evaluate()` takes two options, and `eval_for()` is faster when you have many pairs to score:
 
 ```python
 # Reuse across many pairs (faster than evaluate() per pair):
@@ -221,43 +272,27 @@ result = stickler.evaluate(ground_truth, prediction, match_threshold=0.8)
 result = stickler.evaluate(ground_truth, prediction, weight_hints=True)
 ```
 
-By default every field weighs the same (`weight=1.0`), because business-criticality is not something a plain model encodes and we would rather not guess it silently. `weight_hints=True` turns on name-based weighting (for example, `invoice_id` at 3x and `total_amount` at 2.5x), and, as always, `.explain()` shows you exactly what changed.
+Every field counts the same unless you say otherwise. With `weight_hints=True`, Stickler guesses which fields matter most from their names: `invoice_id` counts 3 times as much as usual, and `total_amount` 2.5 times. `explain()` shows the weight of each field.
 
-Scoring a whole dataset? The same inference is available as a regular
-`StructuredModel` constructor, so the standard
-[Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) pattern applies
-exactly as documented:
+To score a whole dataset, use the [bulk evaluator](../Guides/Evaluation/bulk-evaluation.md). It chooses the same settings as `evaluate()`:
 
 ```python
-from stickler import StructuredModel
-from stickler.structured_object_evaluator.bulk_structured_model_evaluator import (
-    BulkStructuredModelEvaluator,
-)
+from stickler import BulkStructuredModelEvaluator
 
-InvoiceEval = StructuredModel.from_pydantic(Invoice)   # same inference as evaluate()
-dataset = [(ground_truth, prediction)]                  # your (ground truth, prediction) pairs
-
-evaluator = BulkStructuredModelEvaluator(target_schema=InvoiceEval)
-for gt, pred in dataset:
-    evaluator.update(
-        InvoiceEval.from_json(gt.model_dump()),
-        InvoiceEval.from_json(pred.model_dump()),
-    )
+evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+for gt, pred in [(ground_truth, prediction)]:   # your dataset
+    evaluator.update(gt, pred)
 print(evaluator.compute().metrics["cm_f1"])   # corpus-level F1
 ```
 
-If `Invoice` sets `serialize_by_alias=True`, use `model_dump(by_alias=False)`: `InvoiceEval` reads field names.
+If you [changed a field](#change-one-decision), pass `InvoiceEval` as `target_schema`. The loop stays the same.
 
-To change an inferred decision, see [Model Export](../Advanced/model-export.md).
-
-!!! tip "Want full control?"
-    When you outgrow inference, move to [Getting Started: configure fields by hand](README.md) with explicit `ComparableField` comparators, thresholds, and weights. `stickler.evaluate` is the on-ramp, not a ceiling.
-
-    Configuring from a file instead? See [Choosing a Configuration Path](choosing-a-configuration-path.md).
+!!! tip "Want to set every field yourself?"
+    [Getting Started](README.md) shows how to choose the comparator, threshold and weight for each field in Python. To keep them in a JSON Schema instead, see [Choosing a Configuration Path](choosing-a-configuration-path.md).
 
 ## From an LLM JSON string
 
-Parse the text with `json.loads()` and build the prediction with `from_json()`. `Invoice.model_validate_json(text)` is stricter: it rejects `"03/15/2024"` for a `date`, which `DateComparator` reads as a date.
+If you have the AI's raw text instead of a Pydantic object, parse it with `json.loads()` and pass the result to `from_json()`. Use `from_json()` rather than Pydantic's own `model_validate_json()`, which rejects a date written as `"03/15/2024"`. Stickler can read that date.
 
 ```python
 import json
@@ -268,7 +303,7 @@ InvoiceEval = StructuredModel.from_pydantic(Invoice)
 
 
 def parse(text):
-    """The prediction, or None when the text is not a JSON object the model accepts."""
+    """The prediction, or None if the text did not parse."""
     try:
         data = json.loads(text)
         return InvoiceEval.from_json(data) if isinstance(data, dict) else None
@@ -300,18 +335,18 @@ print(f"f1 {run.f1:.3f}, documents {run.document_count}, unparsed {unparsed}")
 f1 0.769, documents 1, unparsed ['inv-2']
 ```
 
+Always report `unparsed` next to the score. Documents that failed to parse aren't in the score, so without that number the run looks better than it was.
+
+Some details about what fails to parse:
+
 - `json.loads()` raises `json.JSONDecodeError` on text that is not JSON, including JSON inside a Markdown code fence.
 - `from_json()` raises pydantic's `ValidationError` when a required key is missing or null, or a value does not convert, such as `"1,247.50"` for a `float` or a string for a list. Check for a dict first, as `parse()` does: a JSON list, number or `null` is not a valid input.
-- A string the field cannot read, such as `"next week"` for a date, does not raise. It is kept and scores as a wrong value.
-- On a hand-written `StructuredModel`, a missing required top-level key does not raise. It becomes `None` and counts as `fn` ([#189](https://github.com/awslabs/stickler/issues/189)).
-
-Stickler never sees a document that did not parse, so report `unparsed` beside the scores. Left out, it makes the run look better than it is.
+- A string the field cannot read, such as `"next week"` for a date, does not raise an error. It counts as a wrong value.
+- On a hand-written `StructuredModel`, a missing required top-level key does not raise. It becomes `None` and counts as `fn`.
 
 ## Next steps
 
-- **Deciding between inference and JSON Schema?** See [Choosing a Configuration Path](choosing-a-configuration-path.md).
-- **Reading or saving a result?** See [Result Objects](../API-Reference/results.md).
-- **Understanding thresholds and metrics?** See [Thresholds and Metrics](thresholds-and-metrics.md).
-- **Evaluating a Strands agent?** See [Evaluating a Strands Agent](../Guides/Use-Cases/evaluate-strands-agent.md).
-- **Scoring a whole test set?** See [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md).
-- **Want to tune comparators by hand?** See [Getting Started: configure fields by hand](README.md).
+- [Thresholds and Metrics](thresholds-and-metrics.md) explains how close is close enough, and what the scores mean.
+- [Bulk Evaluation](../Guides/Evaluation/bulk-evaluation.md) covers scoring a whole test set.
+- [Evaluating a Strands Agent](../Guides/Use-Cases/evaluate-strands-agent.md) scores an agent's output from start to finish.
+- [Getting Started](README.md) shows how to set up every field yourself.

@@ -66,6 +66,7 @@ from ..utils.canonical import (
     canonicalize_json_sorted,
     jsonable_mapping,
 )
+from ..utils.optional_annotation import union_args, unwrap_aliases_and_annotated
 from .inference import (
     InferredSpec,
     _is_literal,
@@ -83,6 +84,22 @@ _CACHE: "weakref.WeakKeyDictionary[type, Dict[Any, Type[StructuredModel]]]" = (
 # StructuredModel reserves this field name for its own extra-field capture;
 # a user field with the same name would be silently dropped from scoring.
 _RESERVED_FIELD_NAMES = frozenset({"extra_fields"})
+
+
+class _SourceRef:
+    """A weak reference to a class that, unlike ``weakref.ref``, can be pickled.
+
+    cloudpickle, which joblib uses, copies a generated class with its attributes.
+    """
+
+    def __init__(self, cls: Optional[type]):
+        self._ref = None if cls is None else weakref.ref(cls)
+
+    def __call__(self) -> Optional[type]:
+        return None if self._ref is None else self._ref()
+
+    def __reduce__(self):
+        return _SourceRef, (self(),)
 
 
 def structured_model_for(
@@ -131,6 +148,9 @@ def structured_model_for(
             _building=set(),
         )
 
+    if shadow is not cls:
+        # Weak, because ``_CACHE`` drops a class nothing else holds.
+        shadow._source_ref = _SourceRef(cls)
     _CACHE.setdefault(cls, {})[key] = shadow
     return shadow
 
@@ -225,15 +245,25 @@ def _collect_specs(
                 # which is the surface half of #210: a model that looks configured
                 # and is not.
                 inferred_trail = _inferred_provenance(cls, name)
+                provenance = (
+                    list(inferred_trail)
+                    if inferred_trail
+                    else ["explicit: configured on the StructuredModel class"]
+                )
+                # The bare name would claim a score that a pair of tuples, or of
+                # sets, never gets (#718).
+                if info.per_value_exact:
+                    provenance.append(
+                        "value:tuple|set -> ExactComparator per value "
+                        "(two tuples, or two sets, are compared exactly)"
+                    )
                 result[path] = InferredSpec(
                     comparator_name=comp_name,
                     threshold=info.threshold,
                     weight=info.weight,
                     clip_under_threshold=info.clip_under_threshold,
                     required_match=name in cls._required_match_fields,
-                    provenance=list(inferred_trail)
-                    if inferred_trail
-                    else ["explicit: configured on the StructuredModel class"],
+                    provenance=provenance,
                 )
                 if kind == "model":
                     _collect_specs(
@@ -450,21 +480,21 @@ def _field_definition(
     ``_path`` is this field's own dotted path, forwarded to any model reached
     through it so a refusal can name the field rather than only the class.
 
-    Nullability of the shadow field comes from the SOURCE annotation
-    (``Optional[X]`` / ``X | None``), not from required-ness: a required
-    ``Optional[str]`` must still accept None, and a non-required plain ``str``
-    gets a None default only because the shadow model needs a placeholder for
-    an omitted value.
+    Nullability of the shadow field, and of a list's elements, comes from the
+    SOURCE annotation (``Optional[X]`` / ``X | None`` / ``Any`` / ``object``),
+    not from required-ness: a required ``Optional[str]`` must still accept
+    None, and a non-required plain ``str`` gets a None default only because the
+    shadow model needs a placeholder for an omitted value.
     """
     annotation, was_optional = unwrap_optional(field_info.annotation)
     kind = _field_kind(annotation)
     # An omitted optional field materializes as None after model_dump, so the
     # shadow must accept None whenever the source annotation does OR the field
-    # can be absent. Any admits None by definition.
+    # can be absent.
     required = field_info.is_required() and not (
         leave_out_excluded and _has_exclude_if(field_info)
     )
-    nullable = was_optional or not required or annotation is Any
+    nullable = was_optional or not required or _accepts_anything(annotation)
 
     if kind == "model":
         child = _shadow_for(
@@ -516,7 +546,8 @@ def _field_definition(
         element, element_optional = unwrap_optional(_list_element(annotation))
         spec = _primitive_spec(name, element, weight_hints, match_threshold)
         wire = _scalar_wire_type(element)
-        element_type = Optional[wire] if element_optional else wire
+        element_nullable = element_optional or _accepts_anything(element)
+        element_type = Optional[wire] if element_nullable else wire
         list_type = List[element_type]
         return (
             Optional[list_type] if nullable else list_type,
@@ -636,6 +667,16 @@ def _list_element(annotation: Any) -> Any:
     """Element annotation of a list type; Any when unparameterized."""
     args = get_args(annotation)
     return args[0] if args else Any
+
+
+def _accepts_anything(annotation: Any) -> bool:
+    """Whether the annotation is, or is a union with, ``Any`` or ``object``.
+
+    Both admit ``None`` without naming it.
+    """
+    annotation = unwrap_aliases_and_annotated(annotation)
+    arms = union_args(annotation) or (annotation,)
+    return any(arm is Any or arm is object for arm in arms)
 
 
 def _is_model(annotation: Any) -> bool:

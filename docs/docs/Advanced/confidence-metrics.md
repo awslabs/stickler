@@ -1,5 +1,6 @@
 ---
 title: Confidence Metrics
+description: "Reference for the metrics that compare confidence scores with correctness."
 ---
 
 # Confidence Metrics

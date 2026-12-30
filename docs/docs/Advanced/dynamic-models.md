@@ -1,5 +1,6 @@
 ---
 title: Dynamic Model Creation
+description: "Create models at runtime from JSON Schema, Stickler configuration or a Pydantic model."
 ---
 
 # Dynamic Model Creation
@@ -130,6 +131,134 @@ order_schema = {
 }
 
 Order = StructuredModel.from_json_schema(order_schema)
+```
+
+### Complete example
+
+This invoice schema sets a comparator, a threshold and a weight for each field. Save it as `invoice_schema.json`:
+
+```json
+{
+  "type": "object",
+  "x-aws-stickler-model-name": "Invoice",
+  "x-aws-stickler-match-threshold": 0.75,
+  "description": "Invoice extraction schema with business-aligned comparison",
+  "properties": {
+    "invoice_id": {
+      "type": "string",
+      "description": "Unique invoice identifier - must be exact",
+      "examples": ["INV-2024-001", "INV-2024-002"],
+      "x-aws-stickler-comparator": "ExactComparator",
+      "x-aws-stickler-threshold": 1.0,
+      "x-aws-stickler-weight": 3.0,
+      "x-aws-stickler-clip-under-threshold": true
+    },
+    "customer_name": {
+      "type": "string",
+      "description": "Customer's full name - allow minor typos",
+      "examples": ["John Smith", "Acme Corporation"],
+      "x-aws-stickler-comparator": "LevenshteinComparator",
+      "x-aws-stickler-threshold": 0.8,
+      "x-aws-stickler-weight": 1.5,
+      "x-aws-stickler-clip-under-threshold": false
+    },
+    "total_amount": {
+      "type": "number",
+      "description": "Total invoice amount in USD - critical for billing",
+      "examples": [1234.56, 99.99],
+      "x-aws-stickler-comparator": "NumericComparator",
+      "x-aws-stickler-comparator-config": {"absolute_tolerance": 0.01},
+      "x-aws-stickler-weight": 2.5,
+      "x-aws-stickler-clip-under-threshold": false
+    },
+    "line_items": {
+      "type": "array",
+      "description": "Individual line items - uses Hungarian matching",
+      "items": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Item description",
+            "x-aws-stickler-comparator": "FuzzyComparator",
+            "x-aws-stickler-threshold": 0.7,
+            "x-aws-stickler-weight": 1.0
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Item quantity",
+            "x-aws-stickler-comparator": "NumericComparator",
+            "x-aws-stickler-threshold": 1.0,
+            "x-aws-stickler-weight": 1.2
+          },
+          "unit_price": {
+            "type": "number",
+            "description": "Price per unit",
+            "x-aws-stickler-comparator": "NumericComparator",
+            "x-aws-stickler-comparator-config": {"absolute_tolerance": 0.01},
+            "x-aws-stickler-weight": 1.5
+          }
+        },
+        "required": ["description", "quantity", "unit_price"]
+      }
+    },
+    "internal_notes": {
+      "type": "string",
+      "description": "Internal processing notes - low priority",
+      "x-aws-stickler-comparator": "FuzzyComparator",
+      "x-aws-stickler-threshold": 0.5,
+      "x-aws-stickler-weight": 0.2,
+      "x-aws-stickler-clip-under-threshold": false
+    }
+  },
+  "required": ["invoice_id", "customer_name", "total_amount", "line_items"]
+}
+```
+
+Then build the model from it and score a prediction:
+
+```python
+import json
+import stickler
+from stickler import StructuredModel
+
+# Load schema
+with open('invoice_schema.json') as f:
+    schema = json.load(f)
+
+# Create model class
+Invoice = StructuredModel.from_json_schema(schema)
+
+# Load test data
+ground_truth = Invoice(**{
+    "invoice_id": "INV-2024-001",
+    "customer_name": "Acme Corporation",
+    "total_amount": 1250.00,
+    "line_items": [
+        {"description": "Widget A", "quantity": 10, "unit_price": 50.00},
+        {"description": "Widget B", "quantity": 5, "unit_price": 100.00}
+    ],
+    "internal_notes": "Processed by system A"
+})
+
+prediction = Invoice(**{
+    "invoice_id": "INV-2024-001",
+    "customer_name": "ACME Corp",  # Variation
+    "total_amount": 1250.00,
+    "line_items": [
+        {"description": "Widget B", "quantity": 5, "unit_price": 100.00},  # Reordered
+        {"description": "Widget A", "quantity": 10, "unit_price": 50.00}   # Reordered
+    ],
+    "internal_notes": "Processed by system B"  # Different
+})
+
+# Compare
+result = stickler.evaluate(ground_truth, prediction)
+
+print(f"Overall Score: {result.overall_score:.3f}")  # 0.919
+print(f"Invoice ID: {result.field_scores['invoice_id']:.3f}")  # 1.000 - exact
+print(f"Customer: {result.field_scores['customer_name']:.3f}")  # 0.562 - below its 0.8 threshold, unclipped because clip is false
+print(f"Line Items: {result.field_scores['line_items']:.3f}")  # 1.000 - reordered, still matched
 ```
 
 ### JSON Schema Extension Reference
@@ -340,7 +469,7 @@ by inference (`notes`):
 A property that is **not** listed in `required` (or that declares an explicit
 `"default": null`) is built as an optional field: its Python annotation is
 widened to `Optional[T]` and its default is `None`. This keeps the model usable
-through every construction path — in particular `from_json(..., process_rich_values=True)`,
+through every construction path, in particular `from_json(..., process_rich_values=True)`,
 which round-trips nested objects and would otherwise re-validate the `None`
 default against a non-nullable annotation and raise.
 
@@ -358,7 +487,7 @@ Two consequences are worth noting:
   `{"type": "string"}` gains an explicit `"null"` on export that the input schema
   never stated. This is intended: "absent from `required`" already means the value
   may be `None`, and the exported schema now says so out loud instead of leaving it
-  implicit. The round trip is idempotent — re-importing the exported schema and
+  implicit. The round trip is idempotent: re-importing the exported schema and
   exporting again yields the same document, and accepts the same values.
 
 ### A string a numeric field cannot read

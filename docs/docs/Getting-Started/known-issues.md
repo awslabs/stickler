@@ -1,3 +1,7 @@
+---
+description: "Installation problems on specific platforms, and how to fix them."
+---
+
 # Known Issues
 
 ## `pip install` tries to compile NumPy and fails

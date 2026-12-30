@@ -96,15 +96,22 @@ class EvalResult(_ByPath, BaseModel):
     schema_version: Literal[1] = 1
     """Version of this shape. Changes only when a field is removed or changes
     meaning."""
+    stickler_version: Optional[str] = None
+    """The stickler release that computed the scores. Loading keeps the saved value,
+    or ``None`` if none was saved."""
     doc_id: Optional[Union[str, int]] = None
     """The id passed to ``evaluate()``, if any."""
     overall_score: float
-    """Weighted mean of ``field_scores``, from 0.0 to 1.0."""
+    """Weighted mean of ``field_scores``, from 0.0 to 1.0 (``1.0`` when ``unscored`` is ``True``)."""
     match_threshold: float
     """The ``overall_score`` at or above which the document matches."""
     matched: bool
     """Whether ``overall_score`` meets ``match_threshold``. Not a promise about every
     field: check ``failures`` for that."""
+    unscored: bool = False
+    """``True`` when no field was scored (for example, all decision fields were unasked).
+    ``overall_score`` stays ``1.0`` in 1.x for backwards compatibility, and bulk evaluation
+    excludes unscored documents from ``weighted_overall_score``."""
     precision: float = 0.0
     """``tp / (tp + fp)`` over ``overall``."""
     recall: float = 0.0
@@ -153,6 +160,9 @@ class EvalResult(_ByPath, BaseModel):
         if raw is None:
             super().__init__(**data)
             return
+        # Imported here because `stickler` imports this module first.
+        from stickler import __version__
+
         cm = raw.get("confusion_matrix", {}) or {}
         derived = (cm.get("overall", {}) or {}).get("derived", {}) or {}
         overall_score = raw.get("overall_score", 0.0)
@@ -160,6 +170,7 @@ class EvalResult(_ByPath, BaseModel):
             data.pop("field_comparisons", None) or raw.get("field_comparisons", [])
         )
         super().__init__(
+            stickler_version=__version__,
             overall_score=overall_score,
             match_threshold=spec._match_threshold,
             # The model-level verdict, defined on the score beside it so the two
@@ -168,6 +179,7 @@ class EvalResult(_ByPath, BaseModel):
             matched=bool(
                 ThresholdHelper.is_above_threshold(overall_score, spec._match_threshold)
             ),
+            unscored=bool(raw.get("unscored", False)),
             precision=derived.get("cm_precision", 0.0),
             recall=derived.get("cm_recall", 0.0),
             f1=derived.get("cm_f1", 0.0),

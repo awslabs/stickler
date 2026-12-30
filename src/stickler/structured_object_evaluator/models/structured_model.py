@@ -9,6 +9,7 @@ from enum import Enum
 from typing import (
     Annotated,
     Any,
+    Callable,
     ClassVar,
     Dict,
     ForwardRef,
@@ -21,10 +22,11 @@ from typing import (
     Union,
     get_args,
     get_origin,
+    get_type_hints,
 )
 
 import typing_extensions
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, ValidationInfo, field_validator
 from pydantic.json_schema import GenerateJsonSchema
 
 from stickler.algorithms.hungarian import ScoreOutOfRangeError
@@ -274,6 +276,48 @@ def _annotation_is_list(annotation: Any) -> bool:
     return any(_annotation_is_list(arg) for arg in union_args(annotation))
 
 
+def _annotation_is_parameterized_sequence(annotation: Any) -> bool:
+    """Whether ``annotation`` names ``Sequence[...]`` with a type parameter.
+
+    Includes ``Sequence[Any]``: a tuple there is still a finite sequence of
+    elements, not one opaque value (#664). Bare ``Sequence`` without ``[...]``
+    does not qualify. ``str`` and ``bytes`` are not coerced at the value layer.
+    """
+    annotation = unwrap_annotated(_unalias(annotation))
+    args = get_args(annotation)
+    if get_origin(annotation) is collections.abc.Sequence and args:
+        return True
+    return any(
+        _annotation_is_parameterized_sequence(arg) for arg in union_args(annotation)
+    )
+
+
+def _annotation_allows_a_tuple_type(annotation: Any) -> bool:
+    """Whether ``annotation`` is a tuple type, or a union with one in it."""
+    annotation = unwrap_annotated(_unalias(annotation))
+    kind = get_origin(annotation) or annotation
+    if isinstance(kind, type) and issubclass(kind, tuple):
+        return True
+    return any(_annotation_allows_a_tuple_type(arg) for arg in union_args(annotation))
+
+
+def _coerce_sequence_field_value(annotation: Any, value: Any) -> Any:
+    """``value`` as a list, if it is a tuple in a ``Sequence[...]`` field.
+
+    Pydantic turns a tuple into a list for ``List[...]`` but keeps it for
+    ``Sequence[...]``, so the same data scored differently (#664). Only a tuple
+    is rewritten: ``str`` and ``bytes`` are sequences too, and stay as they are.
+    So does a tuple in a union that names a tuple type, which asked for one.
+    """
+    if (
+        isinstance(value, tuple)
+        and _annotation_is_parameterized_sequence(annotation)
+        and not _annotation_allows_a_tuple_type(annotation)
+    ):
+        return list(value)
+    return value
+
+
 def _arms(annotation: Any) -> tuple:
     """The types ``annotation`` allows apart from ``None``, unwrapped."""
     annotation = unwrap_annotated(_unalias(annotation))
@@ -322,15 +366,24 @@ def _unreached_models(annotation: Any) -> Iterator[tuple]:
             yield from _models_compared_whole(arm, "")
 
 
-def _models_compared_whole(annotation: Any, where: str) -> Iterator[tuple]:
+def _models_compared_whole(
+    annotation: Any, where: str, seen: Optional[set] = None
+) -> Iterator[tuple]:
     """The models inside a mapping or an inner list, which is compared as one value."""
+    if seen is None:
+        seen = set()
     for arm in _arms(annotation):
         if _is_model(arm):
             yield arm, where, "is ignored there"
+            if arm in seen:
+                continue
+            seen.add(arm)
+            for field_info in arm.model_fields.values():
+                yield from _models_compared_whole(field_info.annotation, where, seen)
         elif (held := _held_by(arm, list, collections.abc.Sequence)) is not None:
-            yield from _models_compared_whole(held, where)
+            yield from _models_compared_whole(held, where, seen)
         elif (held := _held_by(arm, dict, collections.abc.Mapping)) is not None:
-            yield from _models_compared_whole(held, "as a Dict value")
+            yield from _models_compared_whole(held, "as a Dict value", seen)
 
 
 def _is_unresolved(annotation: Any) -> bool:
@@ -581,148 +634,42 @@ def _amend_clip_default(field_info: Any, extra: Any, clip: bool) -> None:
 class StructuredModel(BaseModel):
     """Base class for models with structured comparison capabilities.
 
-    This class extends Pydantic's BaseModel with the ability to compare
-    instances using configurable comparison metrics for each field.
+    Extends Pydantic's ``BaseModel`` so that two instances can be compared
+    field by field, with a configurable comparator, threshold and weight for
+    each field (see ``ComparableField``). The comparison logic lives in
+    dedicated helper modules that this class delegates to; see the Comparison
+    Engine Architecture page of the docs for the component map.
 
-    Architecture - Delegation Pattern:
-    ----------------------------------
-    StructuredModel uses a delegation pattern where comparison logic is
-    distributed across specialized helper classes. This refactoring reduced
-    the class from 2584 lines to ~1486 lines while maintaining all
-    functionality. Several previously-monolithic concerns (recursive
-    comparison, dispatch, list comparison, confusion-matrix metrics,
-    non-match collection, evaluator formatting) now live in dedicated
-    components, with thin delegating shims kept on the model for backward
-    compatibility. See the Comparison Engine Architecture page of the docs
-    for the full component map.
-
-    The delegation pattern works as follows:
-    1. StructuredModel maintains the public API (compare, compare_with, compare_field_raw)
-    2. All implementation details are delegated to specialized helper classes
-    3. Each helper class has a single, well-defined responsibility
-    4. Helpers receive the StructuredModel instance as a parameter (composition)
-    5. This avoids circular dependencies and keeps the architecture clean
-
-    Helper Classes and Their Responsibilities:
-    ------------------------------------------
-
-    **Model Creation:**
-    - ModelFactory: Creates dynamic StructuredModel subclasses from JSON configuration
-      - Validates configuration structure
-      - Converts field definitions to Pydantic fields
-      - Creates model classes using Pydantic's create_model()
-
-    **Comparison Orchestration:**
-    - ComparisonEngine: Main orchestrator for the comparison process
-      - Coordinates between dispatcher, collectors, and calculators
-      - Implements single-traversal optimization
-      - Manages compare_recursive and compare_with methods
-
-    **Field Comparison Routing:**
-    - ComparisonDispatcher: Routes field comparisons to appropriate handlers
-      - Uses match-statement based dispatch for clarity
-      - Handles null cases and type mismatches
-      - Delegates to specialized comparators based on field type
-
-    **Field-Level Comparison:**
-    - FieldComparator: Compares primitive and structured fields
-      - Handles string, int, float comparisons
-      - Handles nested StructuredModel comparisons
-      - Applies threshold-based binary classification
-
-    - PrimitiveListComparator: Compares lists of primitive values
-      - Uses Hungarian matching for optimal pairing
-      - Returns hierarchical structure for API consistency
-      - Handles empty list cases
-
-    - StructuredListComparator: Compares lists of StructuredModels
-      - Uses Hungarian matching with object-level similarity
-      - Performs threshold-gated recursive analysis
-      - Calculates nested field metrics
-
-    **Metrics Calculation:**
-    - AggregateMetricsCalculator: Rolls up child metrics to parent nodes
-      - Performs recursive traversal of result tree
-      - Sums child aggregate metrics to parent
-      - Provides universal field-level granularity
-
-    - DerivedMetricsCalculator: Calculates derived metrics
-      - Computes precision, recall, F1, accuracy
-      - Supports both traditional and FD-inclusive recall
-      - Delegates to MetricsHelper for calculations
-
-    **Non-Match Documentation:**
-    - NonMatchCollector: Documents non-matching fields
-      - Collects object-level non-matches for lists
-      - Collects field-level non-matches (legacy format)
-      - Handles nested StructuredModel recursion
-
-    **Existing Helpers (Pre-Refactoring):**
-    - HungarianHelper: Hungarian algorithm for list matching
-    - MetricsHelper: Derived metrics calculation formulas
-    - ConfigurationHelper: Field configuration management
-    - ComparisonHelper: Comparison utility methods
-    - EvaluatorFormatHelper: Output formatting for evaluators
-    - NonMatchesHelper: Non-match collection utilities
-
-    Benefits of Delegation Pattern:
-    --------------------------------
-    1. **Maintainability**: Each class has a single responsibility
-    2. **Testability**: Components can be tested in isolation
-    3. **Extensibility**: Easy to add new field types or metrics
-    4. **Readability**: Clear separation of concerns
-    5. **Performance**: No overhead - delegation is just function calls
-
-    Migration Notes:
-    ----------------
-    - All public APIs remain unchanged (complete backward compatibility)
-    - All tests pass without modification (80+ test files)
-    - Performance characteristics maintained (single-traversal optimization)
-    - No breaking changes for existing users
-
-    Features:
-    ---------
-    - Field-level comparison configuration via ComparableField
-    - Nested model comparison with recursive evaluation
-    - Integration with ANLS* comparators
-    - JSON schema generation with comparison metadata
-    - Unordered list comparison using Hungarian matching
-    - Confusion matrix metrics (TP, FP, FN, TN, FA, FD)
-    - Aggregate metrics rollup from nested fields
-    - Retention of extra fields not defined in the model
-    - Dynamic model creation from JSON configuration
-    - Threshold-gated recursive analysis for performance
-
-    Example Usage:
-    --------------
-    ```python
-    >>> from stickler import StructuredModel
-    >>> from stickler import ComparableField
-    >>> from stickler import LevenshteinComparator
-    >>>
-    >>> class Product(StructuredModel):
-    ...     name: str = ComparableField(
-    ...         comparator=LevenshteinComparator(),
-    ...         threshold=0.8,
-    ...         weight=2.0
-    ...     )
-    ...     price: float = ComparableField(
-    ...         comparator=NumericComparator(),
-    ...         threshold=0.9
-    ...     )
-    >>>
-    >>> gt = Product(name="Widget", price=29.99)
-    >>> pred = Product(name="Widgit", price=29.99)  # Typo in name
-    >>>
-    >>> # Simple comparison (returns overall similarity score)
-    >>> score = gt.compare(pred)
-    >>> print(f"Similarity: {score:.2f}")
-    >>>
-    >>> # Detailed comparison with confusion matrix
-    >>> result = gt.compare_with(pred, include_confusion_matrix=True)
-    >>> print(f"TP: {result['overall']['tp']}, FD: {result['overall']['fd']}")
-    >>> print(f"F1: {result['aggregate']['derived']['cm_f1']:.2f}")
-    ```
+    Example:
+        >>> from stickler import (
+        ...     ComparableField,
+        ...     LevenshteinComparator,
+        ...     NumericComparator,
+        ...     StructuredModel,
+        ... )
+        >>>
+        >>> class Product(StructuredModel):
+        ...     name: str = ComparableField(
+        ...         comparator=LevenshteinComparator(), threshold=0.8, weight=2.0
+        ...     )
+        ...     price: float = ComparableField(
+        ...         comparator=NumericComparator(), threshold=0.9
+        ...     )
+        >>>
+        >>> gt = Product(name="Widget", price=29.99)
+        >>> # "Gadget" scores 0.67 against "Widget", under the 0.8 threshold
+        >>> pred = Product(name="Gadget", price=29.99)
+        >>>
+        >>> # Detailed comparison with confusion matrix
+        >>> result = gt.compare_with(pred, include_confusion_matrix=True)
+        >>> matrix = result["confusion_matrix"]
+        >>> overall = matrix["overall"]
+        >>> aggregate = matrix["aggregate"]
+        >>> derived = aggregate["derived"]
+        >>> print("TP:", overall["tp"], "FD:", overall["fd"])
+        TP: 1 FD: 1
+        >>> print(f"F1: {derived['cm_f1']:.2f}")
+        F1: 0.67
     """
 
     # Default match threshold - can be overridden in subclasses
@@ -840,6 +787,25 @@ class StructuredModel(BaseModel):
             cls._collect_required_match_fields()
         return rebuilt
 
+    def _first_failed_required_match(self, other: Any) -> Optional[str]:
+        """Return the first required field of either object that fails, or ``None``.
+
+        ``self`` is the ground truth. Stops at the first failure so later
+        comparators are never invoked for an already-vetoed pair.
+        """
+        owners = (
+            (self.__class__, other.__class__)
+            if isinstance(other, StructuredModel) and other.__class__ is not self.__class__
+            else (self.__class__,)
+        )
+        for owner_class in owners:
+            for field_name, comparator, threshold in owner_class._required_match_checks:
+                if self._required_match_field_fails(
+                    owner_class, field_name, comparator, threshold, other
+                ):
+                    return field_name
+        return None
+
     def _fails_required_match(self, other: Any) -> bool:
         """Whether a required field of either object is not matched by the other.
 
@@ -848,45 +814,32 @@ class StructuredModel(BaseModel):
         itself is scored, because a comparator such as
         ``NumericComparator(relative_tolerance=...)`` is not symmetric.
         """
-        if self._fails_required_fields_of(self.__class__, other):
+        return self._first_failed_required_match(other) is not None
+
+    def _required_match_field_fails(
+        self,
+        owner_class: type,
+        field_name: str,
+        comparator: Any,
+        threshold: float,
+        other: Any,
+    ) -> bool:
+        """Whether one required field fails between ``self`` (ground truth) and ``other``."""
+        mine = getattr(self, field_name, None)
+        theirs = getattr(other, field_name, None)
+        mine_is_null = NullHelper.is_effectively_null_for_primitives(mine)
+        theirs_is_null = NullHelper.is_effectively_null_for_primitives(theirs)
+        if mine_is_null or theirs_is_null:
+            return mine_is_null != theirs_is_null
+        score = comparator.compare(mine, theirs)
+        if not ThresholdHelper.is_above_threshold(score, threshold):
+            if not score >= -1e-6:
+                raise ScoreOutOfRangeError(
+                    f"{type(comparator).__name__} on {owner_class.__name__}."
+                    f"{field_name} returned {score}. A comparator's score must "
+                    f"be a finite number between 0.0 and 1.0."
+                )
             return True
-        return (
-            isinstance(other, StructuredModel)
-            and other.__class__ is not self.__class__
-            and self._fails_required_fields_of(other.__class__, other)
-        )
-
-    def _fails_required_fields_of(self, owner_class: type, other: Any) -> bool:
-        """Whether a field ``owner_class`` requires fails, with ``self`` as ground truth.
-
-        A value null on one side fails and null on both passes. Otherwise the
-        field fails when the owner class's comparator, given the ground truth
-        value first, scores it under the owner class's resolved threshold, by
-        the same test every other classification gate uses.
-
-        Raises:
-            ScoreOutOfRangeError: If the failing score is not from 0.0 to 1.0. A
-                vetoed pair is not scored, so the matcher's own check never sees
-                it, and a broken comparator would look like a real mismatch.
-        """
-        for field_name, comparator, threshold in owner_class._required_match_checks:
-            mine = getattr(self, field_name, None)
-            theirs = getattr(other, field_name, None)
-            mine_is_null = NullHelper.is_effectively_null_for_primitives(mine)
-            theirs_is_null = NullHelper.is_effectively_null_for_primitives(theirs)
-            if mine_is_null or theirs_is_null:
-                if mine_is_null != theirs_is_null:
-                    return True
-                continue
-            score = comparator.compare(mine, theirs)
-            if not ThresholdHelper.is_above_threshold(score, threshold):
-                if not score >= -1e-6:
-                    raise ScoreOutOfRangeError(
-                        f"{type(comparator).__name__} on {owner_class.__name__}."
-                        f"{field_name} returned {score}. A comparator's score must "
-                        f"be a finite number between 0.0 and 1.0."
-                    )
-                return True
         return False
 
     @classmethod
@@ -1077,6 +1030,7 @@ class StructuredModel(BaseModel):
                 new_metadata["comparator_name"] = comparator.name
                 new_metadata["comparator_config"] = comparator.config or {}
                 new_metadata["clip_under_threshold"] = clip
+                new_metadata["comparator_explicit"] = True
                 substituted._comparison_metadata = new_metadata
 
             field_default.json_schema_extra = substituted
@@ -1087,6 +1041,20 @@ class StructuredModel(BaseModel):
         "arbitrary_types_allowed": True,
         "extra": "allow",  # Allow extra fields to be stored in extra_fields
     }
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def _store_sequence_tuples_as_lists(cls, value: Any, info: ValidationInfo) -> Any:
+        """Hold a tuple in a ``Sequence[...]`` field as the list it stands for.
+
+        Done once here, so every reader of the field sees what it would see for
+        ``List[...]`` (#664).
+        """
+        if not isinstance(value, tuple):
+            return value
+        return _coerce_sequence_field_value(
+            cls.model_fields[info.field_name].annotation, value
+        )
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs):
@@ -1472,6 +1440,47 @@ class StructuredModel(BaseModel):
         """Initialize confidence storage after model creation."""
         # Use object.__setattr__ to bypass Pydantic field detection
         object.__setattr__(self, "__stickler_field_confidences__", {})
+        cls = self.__class__
+        if not cls.__pydantic_complete__:
+            # A forward-referenced nested class built only through a parent's
+            # list skips model_rebuild(), so check direct nested values here.
+            for field_name, field_info in cls.model_fields.items():
+                annotation = field_info.annotation
+                while True:
+                    inner = unwrap_optional(unwrap_annotated(annotation))[0]
+                    if inner is annotation:
+                        break
+                    annotation = inner
+                if not isinstance(annotation, (str, ForwardRef)):
+                    continue
+                value = getattr(self, field_name, None)
+                if not (
+                    isinstance(value, StructuredModel)
+                    and value.__class__._required_match_fields
+                ):
+                    continue
+                try:
+                    annotation = get_type_hints(
+                        cls,
+                        localns={value.__class__.__name__: value.__class__},
+                        include_extras=True,
+                    )[field_name]
+                except NameError:
+                    continue
+                while True:
+                    inner = unwrap_optional(unwrap_annotated(annotation))[0]
+                    if inner is annotation:
+                        break
+                    annotation = inner
+                if _is_model(annotation) and annotation._required_match_fields:
+                    required = list(annotation._required_match_fields)
+                    raise ValueError(
+                        f"Field '{field_name}' is a nested {annotation.__name__}, "
+                        f"which sets required_match on {required}. A nested object "
+                        f"is not paired, so the veto would never apply. Move the "
+                        f"required field up to this class, or make the field a "
+                        f"List[{annotation.__name__}]."
+                    )
 
     @classmethod
     def _is_list_of_structured_model_type(cls, field_type) -> bool:
@@ -1542,6 +1551,35 @@ class StructuredModel(BaseModel):
     )
 
     @classmethod
+    def _from_rich_json(
+        cls,
+        json_data: Dict[str, Any],
+        build: Callable[[Dict[str, Any]], "StructuredModel"],
+    ) -> "StructuredModel":
+        """``build`` the instance from unwrapped values, and attach their metadata."""
+        # A System One answer on a decision field becomes a rich value: the
+        # predicted answer plus its probability. The answer object itself
+        # stays in __stickler_raw_json__ for the decision metrics.
+        from stickler.decisions.normalize import answers_to_rich_values
+
+        rich_data = answers_to_rich_values(cls, json_data)
+        # Only process rich values on the top-level call
+        processed_data, confidences, extras = RichValueHelper.process_rich_values(
+            rich_data
+        )
+        instance = build(processed_data)
+        if confidences:
+            object.__setattr__(
+                instance, "__stickler_field_confidences__", confidences
+            )
+        if extras:
+            object.__setattr__(instance, "__stickler_field_extras__", extras)
+        # Unconditional so map/reduce aggregation works when confidence
+        # scores are added later; matches the Rich Value Pattern doc.
+        object.__setattr__(instance, "__stickler_raw_json__", json_data)
+        return instance
+
+    @classmethod
     def from_json(
         cls,
         json_data: Dict[str, Any],
@@ -1560,7 +1598,8 @@ class StructuredModel(BaseModel):
             process_rich_values: Whether to unwrap rich values on this call.
                 Set to False for recursive calls where the parent already handled it.
             process_confidence: Deprecated alias for ``process_rich_values``;
-                emits a DeprecationWarning. Will be removed in 0.5.0.
+                emits a DeprecationWarning. Will be removed in a future
+                release.
 
         Returns:
             StructuredModel instance created from the JSON data
@@ -1585,7 +1624,7 @@ class StructuredModel(BaseModel):
                 "",
                 "StructuredModel.from_json(process_confidence=...) is "
                 "deprecated; use process_rich_values=... instead. Support "
-                "for the legacy kwarg will be removed in 0.5.0.",
+                "for the legacy kwarg will be removed in a future release.",
             )
             if process_rich_values is None:
                 process_rich_values = process_confidence
@@ -1594,26 +1633,9 @@ class StructuredModel(BaseModel):
             process_rich_values = True
 
         if process_rich_values:
-            # A System One answer on a decision field becomes a rich value: the
-            # predicted answer plus its probability. The answer object itself
-            # stays in __stickler_raw_json__ for the decision metrics.
-            from stickler.decisions.normalize import answers_to_rich_values
-
-            rich_data = answers_to_rich_values(cls, json_data)
-            # Only process rich values on the top-level call
-            processed_data, confidences, extras = RichValueHelper.process_rich_values(
-                rich_data
+            instance = cls._from_rich_json(
+                json_data, lambda data: ConfigurationHelper.from_json(cls, data)
             )
-            instance = ConfigurationHelper.from_json(cls, processed_data)
-            if confidences:
-                object.__setattr__(
-                    instance, "__stickler_field_confidences__", confidences
-                )
-            if extras:
-                object.__setattr__(instance, "__stickler_field_extras__", extras)
-            # Unconditional so map/reduce aggregation works when confidence
-            # scores are added later; matches the Rich Value Pattern doc.
-            object.__setattr__(instance, "__stickler_raw_json__", json_data)
         else:
             # Skip rich value processing for recursive calls
             instance = ConfigurationHelper.from_json(cls, json_data)
@@ -1641,14 +1663,20 @@ class StructuredModel(BaseModel):
                    Optional keys:
                    - model_name: Name for the generated class (default: "DynamicModel")
                    - match_threshold: Overall matching threshold (default: 0.7)
+                   - infer_unspecified_fields: When true, a primitive field that
+                     names no comparator has its comparator and threshold inferred
+                     from its type and name instead of being rejected (default false)
 
                    Field configuration format:
                    {
                        "type": "str|int|float|bool|List[str]|etc.",  # Required
-                       "comparator": "LevenshteinComparator|ExactComparator|etc.",  # Optional
+                       "comparator": "LevenshteinComparator|ExactComparator|auto|etc.",
+                           # Required for a primitive field, unless
+                           # infer_unspecified_fields is true or the value is "auto"
                        "comparator_config": {"threshold": 0.9},  # Optional; a threshold the field adopts must be a number from 0.0 to 1.0, else ValueError
                        "threshold": 0.8,  # Optional; default: a threshold named on the comparator (comparator_config or a custom constructor), else 0.5
                        "weight": 2.0,     # Optional, default 1.0
+                       "clip_under_threshold": true,  # Optional, default true (false for a dict field, a list of dicts or a list of models)
                        "required_match": true,  # Optional, default false
                        "required": true,  # Optional, default false
                        "default": "value", # Optional
@@ -1656,6 +1684,10 @@ class StructuredModel(BaseModel):
                        "alias": "field_alias",  # Optional
                        "examples": ["example1", "example2"]  # Optional
                    }
+                   A field whose comparator is inferred ("auto", or
+                   infer_unspecified_fields) takes any threshold, weight and
+                   clip_under_threshold it does not state from inference, not
+                   from the defaults above.
 
         Returns:
             A fully functional StructuredModel subclass created with create_model()
@@ -1811,12 +1843,14 @@ class StructuredModel(BaseModel):
             ...             "type": "number",
             ...             "x-aws-stickler-comparator": "NumericComparator",
             ...             "x-aws-stickler-threshold": 0.95,
-            ...             "x-aws-stickler-clip-under-threshold": true
+            ...             "x-aws-stickler-clip-under-threshold": True
             ...         }
             ...     },
             ...     "required": ["name"]
             ... }
             >>> ProductModel = StructuredModel.from_json_schema(schema)
+            >>> product1 = ProductModel(name="Widget", price=29.99)
+            >>> product2 = ProductModel(name="Widgit", price=29.99)
             >>> result = product1.compare_with(product2)
             >>> # name field has weight=2.0, price field clips scores below 0.95
         """
@@ -2026,10 +2060,13 @@ class StructuredModel(BaseModel):
         """Compare two lists as unordered collections using Hungarian matching.
 
         Args:
-            list1: First list
-            list2: Second list
+            gt_list: Ground truth list
+            pred_list: Prediction list
             comparator: Comparator to use for item comparison
             threshold: Minimum score to consider a match
+            clip_under_threshold: Whether a sub-threshold element contributes 0.0
+                rather than its own score
+            field_name: Field being compared, used to name it in warnings
 
         Returns:
             Dictionary with confusion matrix metrics including:
@@ -2040,6 +2077,7 @@ class StructuredModel(BaseModel):
             - fn: False negatives (unmatched ground truth items)
             - fp: Total false positives (fd + fa)
             - overall_score: Similarity score for backward compatibility
+            - raw_overall_score: The same score with no element clipped
         """
         return ComparisonHelper.compare_unordered_lists(
             gt_list,
@@ -2051,7 +2089,9 @@ class StructuredModel(BaseModel):
             field_name=field_name,
         )
 
-    def compare_field_raw(self, field_name: str, other_value: Any) -> float:
+    def compare_field_raw(
+        self, field_name: str, other_value: Any
+    ) -> Optional[float]:
         """Compare a single field with a value WITHOUT applying thresholds.
 
         This version is used by the compare method to get raw similarity scores.
@@ -2061,7 +2101,9 @@ class StructuredModel(BaseModel):
             other_value: Value to compare with
 
         Returns:
-            Raw similarity score between 0.0 and 1.0 without threshold filtering
+            Raw similarity score between 0.0 and 1.0 without threshold filtering,
+            or ``None`` when the field has no scorable content (for example, a
+            nested model or list with only unasked decisions).
         """
         # Get our field value
         my_value = getattr(self, field_name)
@@ -2089,18 +2131,18 @@ class StructuredModel(BaseModel):
                 evaluator_format=False,
                 recall_with_fd=False,
             )
+            if comparison_result.get("unscored"):
+                return None
             return comparison_result["overall_score"]
 
         # For non-StructuredModel fields, use existing logic
         return ComparisonHelper.compare_field_raw(self, field_name, other_value)
 
     def compare_recursive(self, other: "StructuredModel") -> dict:
-        """The ONE clean recursive function that handles everything.
+        """Recursively compare this model with another in a single traversal.
 
-        Enhanced to capture BOTH confusion matrix metrics AND similarity scores
-        in a single traversal to eliminate double traversal inefficiency.
-
-        PHASE 2: Delegates to ComparisonEngine while maintaining identical behavior.
+        Captures both confusion matrix metrics and similarity scores in one pass.
+        Delegates to ``ComparisonEngine.compare_recursive``.
 
         Args:
             other: Another instance of the same model to compare with
@@ -2152,8 +2194,14 @@ class StructuredModel(BaseModel):
     def compare(self, other: "StructuredModel") -> float:
         """Compare this model with another and return a scalar similarity score.
 
-        Returns the overall weighted average score regardless of sufficient/necessary field matching.
-        This provides a more nuanced score for use in comparators.
+        Returns the weighted average of the raw field scores, without applying
+        field thresholds, and leaves out fields that are absent on both sides.
+        ``compare_with()["overall_score"]`` instead weights the
+        ``field_scores`` over every field, and those apply each field's
+        ``clip_under_threshold`` (off by default for a mapping, a plain
+        pydantic model, a list of either, or a list of StructuredModels), so
+        the two can differ. This score is the one used for comparators and
+        list matching.
 
         Args:
             other: Another instance of the same model to compare with
@@ -2174,9 +2222,7 @@ class StructuredModel(BaseModel):
                 nested-model field a traversal has already scored. Other fields
                 are compared here.
         """
-        # We'll calculate the overall weighted score directly instead of using compare_with
-        # This ensures that sufficient/necessary field rules don't cause a zero score
-        # when at least some fields match
+        # Calculate the overall weighted score directly instead of using compare_with.
 
         total_score = 0.0
         total_weight = 0.0
@@ -2221,6 +2267,12 @@ class StructuredModel(BaseModel):
                 else:
                     field_score = self.compare_field_raw(field_name, other_value)
 
+                # A nested model with only unasked decisions returns None from
+                # compare_with(); treat it as unscored and leave it out of
+                # total_weight, just like an unasked decision field (#706).
+                if field_score is None:
+                    continue
+
                 # Update total score
                 compared_fields += 1
                 total_score += field_score * weight
@@ -2260,7 +2312,7 @@ class StructuredModel(BaseModel):
     ) -> Dict[str, Any]:
         """Compare this model with another instance using SINGLE TRAVERSAL optimization.
 
-        PHASE 2: Delegates to ComparisonEngine while maintaining identical behavior.
+        Delegates to ``ComparisonEngine.compare_with``.
 
         Args:
             other: Another instance of the same model to compare with
@@ -2281,9 +2333,11 @@ class StructuredModel(BaseModel):
                 See
                 https://awslabs.github.io/stickler/Guides/Evaluation/understanding-results/#overall-vs-aggregate
             document_non_matches: Whether to document non-matches for analysis
-            evaluator_format: Whether to format results for the evaluator.
-                Its ``non_matches`` key is present only with
-                ``document_non_matches=True``, as in the default output.
+            evaluator_format: Whether to format results for the evaluator. The
+                result is rebuilt from a fixed key set (``overall``, ``fields``,
+                ``confusion_matrix`` and, only with
+                ``document_non_matches=True``, ``non_matches``), so every other
+                key listed under Returns is absent, even when its flag is set.
             recall_with_fd: If True, include FD in recall denominator (TP/(TP+FN+FD))
                             If False, use traditional recall (TP/(TP+FN))
             add_derived_metrics: Whether to add derived metrics to confusion matrix
@@ -2304,13 +2358,21 @@ class StructuredModel(BaseModel):
                 Only used when add_bbox_metrics=True.
 
         Returns:
-            Dictionary with comparison results including:
+            Dictionary with comparison results including (with
+            ``evaluator_format=True`` only the keys named under that parameter):
             - field_scores: Scores for each field
             - overall_score: Weighted average score
+            - unscored: (optional) True when no field was scored, in which case overall_score is 1.0
             - confusion_matrix: (optional) Confusion matrix data if requested
             - non_matches: (optional) Non-match documentation if requested
-            - field_comparisons: (optional) Field level comparison information if requested
+            - field_comparisons: (optional) Field level comparison information; added by document_field_comparisons, add_confidence_metrics or add_bbox_metrics
             - confidence_metrics: (optional) Confidence calibration metrics if requested
+            - auroc_confidence_metric: (optional) Deprecated AUROC float, added alongside confidence_metrics when add_confidence_metrics=True
+            - bbox_metrics: (optional) Bounding-box mAP metrics if add_bbox_metrics=True
+            - prediction_raw: (optional) The JSON that other was built from, present when other was built by from_json with process_rich_values on (the default)
+            - prediction_confidences: (optional) Confidence scores read from the rich values of other, keyed by field path, present only when there are any
+            - ground_truth_bboxes: (optional) The _bbox of each field of this model that has one, keyed by field path, present only when there are any
+            - prediction_bboxes: (optional) The same map for other
         """
         from .comparison_engine import ComparisonEngine
 
@@ -2443,7 +2505,9 @@ class StructuredModel(BaseModel):
             PYTHON_TYPE_TO_JSON_TYPE,
             JsonSchemaFieldConverter,
             add_exportable_default,
+            first_model_in_type,
             string_accepts_every_value,
+            warn_dropped_model_default,
             warn_unmapped_export,
         )
 
@@ -2606,6 +2670,18 @@ class StructuredModel(BaseModel):
                                 effect="which re-import as strings and reject "
                                 "elements the original accepts",
                             )
+                        elif (
+                            get_origin(element_type) is list
+                            and (nested_model := first_model_in_type(element_type))
+                            is not None
+                        ):
+                            warn_unmapped_export(
+                                nested_model,
+                                f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                                'plain objects ("type": "object")',
+                                effect="so models inside the nested list rebuild as "
+                                "dicts and may score differently",
+                            )
                     # The same rule as a scalar field (#636): string items
                     # that reject some element values warn.
                     elif (
@@ -2633,6 +2709,12 @@ class StructuredModel(BaseModel):
                     is_nullable=annotation_is_nullable(field_info.annotation),
                     where=f"to_json_schema() field '{cls.__name__}.{field_name}'",
                     metadata=cls._export_metadata(field_name),
+                )
+
+            if "default" not in property_schema:
+                warn_dropped_model_default(
+                    f"to_json_schema() field '{cls.__name__}.{field_name}'",
+                    field_info,
                 )
 
             schema["properties"][field_name] = property_schema
@@ -2997,7 +3079,9 @@ class StructuredModel(BaseModel):
         from .json_schema_field_converter import (
             JsonSchemaFieldConverter,
             add_exportable_default,
+            first_model_in_type,
             needs_optional_config_type,
+            warn_dropped_model_default,
             warn_unmapped_export,
         )
         from .type_resolver import resolve_type_string
@@ -3204,6 +3288,20 @@ class StructuredModel(BaseModel):
                             f'"{field_config["type"]}"',
                             effect="which model_from_json() cannot read",
                         )
+                    else:
+                        if (
+                            get_origin(element_type) is list
+                            and (nested_model := first_model_in_type(element_type))
+                            is not None
+                        ):
+                            warn_unmapped_export(
+                                nested_model,
+                                f"to_stickler_config() field "
+                                f"'{cls.__name__}.{field_name}'",
+                                f'"{field_config["type"]}"',
+                                effect="so models inside the nested list rebuild as "
+                                "dicts and may score differently",
+                            )
             else:
                 # Primitive type - use converter for consistent formatting
                 field_config = converter.field_to_stickler_config(
@@ -3211,6 +3309,12 @@ class StructuredModel(BaseModel):
                     field_info,
                     where=f"to_stickler_config() field '{cls.__name__}.{field_name}'",
                     metadata=cls._export_metadata(field_name),
+                )
+
+            if "default" not in field_config:
+                warn_dropped_model_default(
+                    f"to_stickler_config() field '{cls.__name__}.{field_name}'",
+                    field_info,
                 )
 
             config["fields"][field_name] = field_config

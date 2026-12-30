@@ -869,9 +869,13 @@ def _extract_non_matches(
     # `results` into a plain dict whose `non_matches` key does not exist -- which
     # is why the printer reported "all fields matched" over a failing document.
     # This also still covers ProcessEvaluation from the bulk evaluator, whose
-    # `non_matches` is None when it was built with `document_non_matches=False`.
+    # `non_matches` is None when it was built with `document_non_matches=False`,
+    # and empty but uncollected when it was given results without records.
     if hasattr(results, "non_matches"):
-        return results.non_matches
+        non_matches = results.non_matches
+        if not non_matches and getattr(results, "_non_matches_uncollected", False):
+            return None
+        return non_matches
 
     # Otherwise fall through to the dictionary formats, unwrapping `raw`.
     raw_results = getattr(results, "raw", None)
@@ -924,6 +928,22 @@ def _print_no_non_matches(
         # Only a default compare_with() dict can be an EvalResult's .raw.
         if isinstance(results, dict) and "overall_score" in results:
             message += " For an EvalResult's .raw, pass the EvalResult itself."
+        print(_colorize(message, Colors.YELLOW, use_color))
+        return
+
+    # A document that raised was never compared, so it has no records and is
+    # not clean (#425). A failed accumulator is not counted: its document was
+    # compared.
+    failed = sum(
+        1
+        for error in getattr(results, "errors", None) or []
+        if "accumulator" not in error and "jsonl" not in error
+    )
+    if failed:
+        message = (
+            "No non-matches in the documents that were compared. "
+            f"{failed} could not be compared; see errors on the results."
+        )
         print(_colorize(message, Colors.YELLOW, use_color))
     else:
         print(_colorize("✅ No non-matches found.", Colors.GREEN, use_color))

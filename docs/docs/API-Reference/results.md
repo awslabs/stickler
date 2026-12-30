@@ -1,3 +1,7 @@
+---
+description: "Every attribute on the results that evaluate() and the bulk evaluator return."
+---
+
 # Result Objects
 
 `stickler.evaluate()` returns an [`EvalResult`](#stickler.auto.facade.EvalResult), a Pydantic model
@@ -137,6 +141,15 @@ saved = result.model_dump_json()
 loaded = stickler.EvalResult.model_validate_json(saved)
 assert loaded.fields == result.fields
 ```
+
+A saved result records the release that scored it in `stickler_version`. Scores can move between
+releases, so when two saved results differ, check that their versions match first. On a
+`ProcessEvaluation` it is `None` when the documents were not all scored by one known release.
+
+`schema_version` is the version of the saved shape, not of the scoring. It changes only when a field
+is removed or changes meaning. Loading a result with a `schema_version` this release does not know
+raises `ValidationError`: load it with the release in its `stickler_version`, or score the documents
+again.
 
 **Load into pandas.**
 

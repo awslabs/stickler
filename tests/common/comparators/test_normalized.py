@@ -33,6 +33,11 @@ class TestDefaultNormalization:
         assert self.comparator.compare("côte", "cote") == 0.0
         assert self.comparator.compare("côte", "co\u0302te") == 1.0
 
+    def test_casefold_preserves_canonical_equivalence(self):
+        word = "Μαΐου"
+        assert self.comparator.compare(word, word.upper()) == 1.0
+        assert self.comparator.compare(word, "Μαϊου") == 0.0
+
 
 class TestConfiguration:
     """Every transform can be selected independently and serialized."""

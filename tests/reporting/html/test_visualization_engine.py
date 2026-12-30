@@ -2,7 +2,11 @@
 Tests for VisualizationEngine class.
 """
 
+import math
 from unittest.mock import patch
+
+import numpy as np
+import pytest
 
 from stickler.reporting.html.report_config import ReportConfig
 from stickler.reporting.html.visualization_engine import VisualizationEngine
@@ -99,6 +103,18 @@ class TestVisualizationEngine:
         assert 'width: 75%' in result
         mock_color_utils.assert_called_once_with(0.75, config.color_thresholds)
     
+    def test_generate_field_performance_chart_skips_a_bool_f1(self):
+        """A True f1 draws no bar: bool is an int subclass (#654)."""
+        field_metrics = {"name": {"cm_f1": True}, "price": {"cm_f1": 0.9}}
+
+        result = self.viz_engine.generate_field_performance_chart(
+            field_metrics, ReportConfig()
+        )
+
+        assert '<div class="field-label">name</div>' not in result
+        assert '<div class="field-label">price</div>' in result
+        assert '0.900' in result
+
     def test_generate_field_performance_chart_escapes_field_names(self):
         """The chart escapes field names, so a later edit cannot quietly undo it (#422)."""
         field_metrics = {"<b>vendor</b> & co": {"f1": 1.0}}
@@ -171,6 +187,46 @@ class TestVisualizationEngine:
         
         assert mock_color_utils.call_count == 2
     
+    def test_generate_field_performance_table_does_not_score_a_bool_f1(self):
+        """A True f1 cell is not a coloured 1.000: bool is an int subclass (#654)."""
+        field_metrics = {"name": {"cm_precision": 0.9, "cm_recall": 0.8, "cm_f1": True}}
+
+        result = self.viz_engine.generate_field_performance_table(
+            field_metrics, ReportConfig()
+        )
+
+        assert '<td>True</td>' in result
+        assert 'font-weight: bold;">1.000' not in result
+
+    @pytest.mark.parametrize(
+        "value, text",
+        [(np.float32(0.85), "0.850"), (np.float64(0.85), "0.850"), (np.int64(1), "1.000")],
+    )
+    def test_numpy_scores_are_formatted_and_drawn(self, value, text):
+        """A NumPy number is a score like any other, in every cell and the chart."""
+        field_metrics = {"name": {"cm_precision": value, "cm_recall": value, "cm_f1": value}}
+        config = ReportConfig()
+
+        table = self.viz_engine.generate_field_performance_table(field_metrics, config)
+        chart = self.viz_engine.generate_field_performance_chart(field_metrics, config)
+
+        assert table.count(f"<td>{text}</td>") == 2
+        assert f'font-weight: bold;">{text}</td>' in table
+        assert '<div class="field-label">name</div>' in chart
+
+    @pytest.mark.parametrize("value", [True, np.bool_(True), math.nan])
+    def test_values_that_are_not_scores_are_shown_uncoloured(self, value):
+        """A bool or NaN is shown as it is and gets no bar (#654)."""
+        field_metrics = {"name": {"cm_precision": value, "cm_recall": value, "cm_f1": value}}
+        config = ReportConfig()
+
+        table = self.viz_engine.generate_field_performance_table(field_metrics, config)
+        chart = self.viz_engine.generate_field_performance_chart(field_metrics, config)
+
+        assert table.count(f"<td>{value}</td>") == 3
+        assert "font-weight: bold;" not in table
+        assert '<div class="field-label">name</div>' not in chart
+
     def test_generate_field_performance_table_escapes_field_names(self):
         """A field name is text, not markup, as in the chart (#422)."""
         field_metrics = {"<b>vendor</b> & co": {"precision": 1.0, "recall": 1.0, "f1": 1.0}}

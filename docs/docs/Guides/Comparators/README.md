@@ -1,6 +1,12 @@
+---
+description: "Pick the right comparator for each field: IDs, numbers, dates, text and more."
+---
+
 # Comparators
 
-Comparators are the algorithms that determine how similar two field values are. Each comparator is optimized for a different data type or comparison strategy, returning a similarity score between 0.0 (completely different) and 1.0 (identical). When you define a `StructuredModel`, you assign a comparator to each field so Stickler knows *how* to evaluate that field.
+A comparator measures how similar two values are, from 0 (completely different) to 1 (the same). There's one for each kind of data, because a small difference means something else in an invoice number than it does in a comment.
+
+This page helps you pick a comparator for each field. If you pass a plain Pydantic model to `stickler.evaluate()`, Stickler has already picked them, and you only need this page to change one.
 
 ---
 
@@ -69,17 +75,17 @@ If you have a Pydantic model, [`stickler.evaluate()`](../../Getting-Started/ultr
 |---|---|---|---|---|
 | [**ExactComparator**](#exactcomparator) | IDs, codes, booleans | Instant | No | Binary (0.0 or 1.0) |
 | [**NormalizedComparator**](#normalizedcomparator) | Text where formatting differences are noise | Instant | No | Binary (0.0 or 1.0) |
-| [**LevenshteinComparator**](#levenshteincomparator) | Names, addresses, text with typos | Instant | No | Continuous (0.0--1.0) |
+| [**LevenshteinComparator**](#levenshteincomparator) | Names, addresses, text with typos | Instant | No | Continuous (0.0 to 1.0) |
 | [**NumericComparator**](#numericcomparator) | Prices, quantities, measurements | Instant | No | Binary (0.0 or 1.0) |
 | [**AngleComparator**](#anglecomparator) | Heading, yaw, orientation | Instant | No | Binary (0.0 or 1.0) |
-| [**DateComparator**](date-comparator.md) | Date fields with mixed formats, partial dates, ranges | Instant | No | Continuous (0.0--1.0) |
+| [**DateComparator**](date-comparator.md) | Date fields with mixed formats, partial dates, ranges | Instant | No | Continuous (0.0 to 1.0) |
 | [**PhoneComparator**](#phonecomparator) | Phone numbers in any format | Instant | No | Binary (0.0 or 1.0) |
-| [**FuzzyComparator**](#fuzzycomparator) | Flexible text, descriptions, reordered tokens | Fast | No | Continuous (0.0--1.0) |
-| [**BBoxIoUComparator**](#bboxioucomparator) | Bounding boxes, spatial localization | Instant | No | Continuous (0.0--1.0) |
-| [**PointDistanceComparator**](#pointdistancecomparator) | 2D or 3D positions, keypoints | Instant | No | Continuous (0.0--1.0) |
-| [**ANLSStarComparator**](#anlsstarcomparator) | Dicts and nested structures whose keys you do not declare | Moderate | No | Continuous (0.0--1.0) |
-| [**SemanticComparator**](#semanticcomparator) | Meaning-based text similarity | Moderate | Yes (Bedrock) | Continuous (0.0--1.0) |
-| [**BERTComparator**](#bertcomparator) | Contextual semantic similarity | Moderate | No (runs locally) | Continuous (0.0--1.0) |
+| [**FuzzyComparator**](#fuzzycomparator) | Flexible text, descriptions, reordered tokens | Fast | No | Continuous (0.0 to 1.0) |
+| [**BBoxIoUComparator**](#bboxioucomparator) | Bounding boxes, spatial localization | Instant | No | Continuous (0.0 to 1.0) |
+| [**PointDistanceComparator**](#pointdistancecomparator) | 2D or 3D positions, keypoints | Instant | No | Continuous (0.0 to 1.0) |
+| [**ANLSStarComparator**](#anlsstarcomparator) | Dicts and nested structures whose keys you do not declare | Moderate | No | Continuous (0.0 to 1.0) |
+| [**SemanticComparator**](#semanticcomparator) | Meaning-based text similarity | Moderate | Yes (Bedrock) | Continuous (0.0 to 1.0) |
+| [**BERTComparator**](#bertcomparator) | Contextual semantic similarity | Moderate | No (runs locally) | Continuous (0.0 to 1.0) |
 | [**LLMComparator**](#llmcomparator) | Complex semantic evaluation with reasoning | Slow | Yes (Bedrock) | Binary (0.0 or 1.0) |
 
 ---
@@ -202,7 +208,7 @@ class Contact(StructuredModel):
 
 ### NumericComparator
 
-Extracts numeric values from strings or numbers and compares them with configurable tolerance. Handles currency symbols, commas, and accounting notation (e.g., `(123)`, `$(123)` or `(123) USD` for negative values). A value that is exactly a number in scientific notation, such as `"1.5E+3"` or a `Decimal` that `str()` writes that way, reads as that number when its exponent has at most five digits. Returns 1.0 if the difference is at most the tolerance, 0.0 otherwise.
+Extracts numeric values from strings or numbers and compares them with configurable tolerance. Handles currency symbols, commas, and accounting notation (e.g., `(123)`, `$(123)` or `(123) USD` for negative values). The dot of a currency abbreviation is not a decimal point: `"Rs. 1,250.00"` reads 1250.00. A value that is exactly a number in scientific notation, such as `"1.5E+3"` or a `Decimal` that `str()` writes that way, reads as that number when its exponent has at most five digits. Returns 1.0 if the difference is at most the tolerance, 0.0 otherwise.
 
 String values may use decimal digits in other scripts: `"١٬٢٥٠٫٥٠"` reads 1250.50, as `"1,250.50"` does. A value whose digits are all outside ASCII reads as no number unless it holds one unambiguous number. A value that also has ASCII digits reads its ASCII number and ignores its other-script digits (`"1,250.00 (١٬٢٥٠٫٠٠)"` reads 1250.00), but a number whose digits switch script, such as `"١٢٥٠.50"`, reads as no number unless it is the same amount written twice. A minus sign such as U+2212 marks a negative when it opens the value or follows a currency symbol (`"−1250"`, `"$−1250"`), as do accounting parentheses that are fullwidth or have spaces around them (`"（1250）"`, `" (1250) "`); `"(-1250)"` reads -1250. A compact form such as `"١٫٣ ألف"` reads the number shown (1.3), as `"1.3K"` does; one with a CJK numeral (`"１２万円"`) reads as no number. A `number` or `integer` field built by `from_json_schema()`, or a `float` or `int` field built by `model_from_json()`, keeps a string it cannot read as written, so `"١٬٢٥٠٫٥٠"` reaches the comparator ([details](../../Advanced/dynamic-models.md#a-string-a-numeric-field-cannot-read)). On a class you write yourself, declare the field `str`: a `float`, `int` or `Decimal` field there rejects `"١٬٢٥٠٫٥٠"` before the comparator runs.
 
@@ -227,6 +233,11 @@ class Invoice(StructuredModel):
 | `relative_tolerance` | `0.0` | Largest relative difference that still matches (e.g., `0.1` = 10%) |
 | `absolute_tolerance` | `0.0` | Largest absolute difference that still matches (e.g., `0.01` for cents) |
 | `tolerance` | `None` | Alias for `absolute_tolerance` (backward compatibility) |
+| `strip_units` | `True` | Compare only the number and ignore what stands beside it. With `False`, a value with anything beside the number reads as no number |
+
+**Units and currencies are ignored by default:** `"10 kg"` matches `"10 lb"`, and `"100 USD"` matches `"100 EUR"`. Set `strip_units=False` when the field must hold the number alone. `"10 kg"` then scores 0.0 against anything, even `"10 kg"`. A sign, separators and accounting parentheses belong to the number, so `"(1,250.00)"` still reads -1250.00, but a space between digits does not (`"1 250"`).
+
+If you set both tolerances, a value matches when it is within either one. The relative difference is measured against the ground truth. If the ground truth is zero, `relative_tolerance` is compared with the prediction's absolute value.
 
 ---
 
@@ -307,10 +318,10 @@ class Product(StructuredModel):
 
 **Matching methods explained:**
 
-- `ratio` -- Indel similarity normalized by combined length, via RapidFuzz's `fuzz.ratio`. It differs from `LevenshteinComparator`, which also counts substitutions and normalizes by the longer string ("kitten" vs "sitting": 0.62 vs 0.57).
-- `partial_ratio` -- Finds the best partial match within the longer string. Good when one value is a substring of the other.
-- `token_sort_ratio` -- Splits strings into tokens, sorts them, then compares. Handles reordered words (e.g., "John Smith" vs "Smith John").
-- `token_set_ratio` -- Splits into token sets, comparing the intersection and remainder. Handles extra or missing words.
+- `ratio`: Indel similarity normalized by combined length, via RapidFuzz's `fuzz.ratio`. It differs from `LevenshteinComparator`, which also counts substitutions and normalizes by the longer string ("kitten" vs "sitting": 0.62 vs 0.57).
+- `partial_ratio`: Finds the best partial match within the longer string. Good when one value is a substring of the other.
+- `token_sort_ratio`: Splits strings into tokens, sorts them, then compares. Handles reordered words (e.g., "John Smith" vs "Smith John").
+- `token_set_ratio`: Splits into token sets, comparing the intersection and remainder. Handles extra or missing words.
 
 ---
 
@@ -418,7 +429,7 @@ class Review(StructuredModel):
 
 ### BERTComparator
 
-Uses the BERTScore metric (via the `evaluate` library) to calculate contextual semantic similarity. Returns the F1 score component of BERTScore as the similarity measure. Runs entirely locally -- no API calls required.
+Uses the BERTScore metric (via the `evaluate` library) to calculate contextual semantic similarity. Returns the F1 score component of BERTScore as the similarity measure. It runs on your machine and makes no API calls.
 
 **When to use:** Text fields where you need semantic understanding without cloud dependencies. See [Semantic and LLM Comparators](llm-as-a-judge.md) for a detailed guide.
 
@@ -635,12 +646,20 @@ points, [`BBoxIoUComparator`](#bboxioucomparator) for boxes, or your own. A `Tup
 the partial credit its strings would get as separate `str` fields: `("Acme Corp", "NY")` against
 `("Acme Corporation", "NY")` scores 0.0. Use two fields if each string needs it.
 
-`"comparator": "auto"` in a Stickler config picks the same `ExactComparator`. A field typed `Any` or
-`Sequence[int]` that names no comparator compares two tuples, or two sets, the same way, on a nested
+`"comparator": "auto"` in a Stickler config picks the same `ExactComparator`. A field typed `Any`
+that names no comparator compares two tuples, or two sets, the same way, on a nested
 model and in a list-of-models item too. With no comparator named, a tuple against a list or a set
 scores 0.0. A tuple or set against a list scores 0.0 from `compare()` and `compare_with()` alike,
 even with a comparator named. Inside a `List[Any]`, a tuple or set uses `ExactComparator` if no
 comparator is declared; a tuple scores 0.0 against a set or a string element.
+
+`explain()` reports when two tuples, or two sets, are compared exactly. The `why` list of an `Any` or
+`List[Any]` field that names no comparator ends with a `value:tuple|set -> ExactComparator per value` line. A field that declares a
+comparator has no such line, because its comparator scores every pair.
+
+A `Sequence[int]` field, or any other `Sequence[...]`, stores a tuple as a list, so it is scored element by
+element exactly as a `List[int]` field is. The order of the elements does not matter, and a tuple can match
+a list. If the order matters, annotate the field as a `Tuple`.
 
 Nested `BaseModel` fields and dicts default to ANLS\*; nested `StructuredModel` fields are scored field by field. A plain model in a field annotated `Any`, `object`, `List[Any]`, or a union with any member besides the model and `None` (such as `Union[LineItem, str]`), scores `0.0` (`fd=1`) and warns. Annotate the field `LineItem` or `Optional[LineItem]`, or declare `ANLSStarComparator`. See [Classification Logic](../../Advanced/classification-logic.md).
 
@@ -674,19 +693,19 @@ Pass `threshold` straight through without resolving `DEFAULT_THRESHOLD` first, o
 
 `BaseComparator` also provides:
 
-- `__call__` -- makes the comparator callable directly (delegates to `compare`).
-- `binary_compare` -- converts the continuous similarity score to a `(tp, fp)` tuple based on the threshold.
+- `__call__`: makes the comparator callable directly (delegates to `compare`).
+- `binary_compare`: converts the continuous similarity score to a `(tp, fp)` tuple based on the threshold.
 
 ### None Handling
 
 Every comparator treats `None` uniformly: two `None` values are an exact match (`1.0`); a `None` compared against a present value is a non-match (`0.0`). `None` is a *missing* value and never equals an empty string, which is a *present but empty* one.
 
-The policy lives in `BaseComparator.compare` and nowhere else. You don't write any `None`-handling code in your comparator -- by the time `_compare` runs, both arguments are guaranteed not to be `None`.
+The policy lives in `BaseComparator.compare` and nowhere else. You don't write any `None`-handling code in your comparator. By the time `_compare` runs, both arguments are guaranteed not to be `None`.
 
 !!! warning "Implement `_compare`, not `compare`"
     Overriding `compare` directly bypasses the `None` policy and reintroduces exactly the divergence this design prevents. Implement `_compare`.
 
-    A subclass of `BaseComparator` that does not implement `_compare` raises `TypeError` at construction. A subclass of a *concrete* comparator that supplies `compare` inherits `_compare` through the MRO, so it constructs — and emits a `UserWarning` at class definition, because its `compare` shadows the template method and can skip the `None` policy. If you are overriding `compare` deliberately, define `_compare` as well and the warning goes quiet.
+    A subclass of `BaseComparator` that does not implement `_compare` raises `TypeError` at construction. A subclass of a *concrete* comparator that supplies `compare` inherits `_compare` through the MRO, so it constructs, but emits a `UserWarning` at class definition, because its `compare` shadows the template method and can skip the `None` policy. If you are overriding `compare` deliberately, define `_compare` as well and the warning goes quiet.
 
 ### Example: Custom RegexComparator
 
@@ -704,7 +723,7 @@ class RegexComparator(BaseComparator):
         super().__init__(threshold=threshold)
 
     def _compare(self, pattern: Any, value: Any) -> float:
-        # pattern and value are never None here -- BaseComparator handles that.
+        # pattern and value are never None here: BaseComparator handles that.
         try:
             return 1.0 if re.fullmatch(str(pattern), str(value)) else 0.0
         except re.error:

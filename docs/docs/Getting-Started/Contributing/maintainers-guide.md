@@ -1,3 +1,7 @@
+---
+description: "How maintainers triage issues, review changes and release Stickler."
+---
+
 # Maintainer's Guide
 
 Everything a maintainer needs that isn't in the
@@ -8,22 +12,22 @@ to run the project.
 ## The job
 
 - **Review and merge PRs** into `dev` (see review bar below)
-- **Triage issues** — label, reproduce, close what's stale
-- **Cut releases** — follow
+- **Triage issues**: label, reproduce, close what's stale
+- **Cut releases**: follow
   [RELEASING.md](https://github.com/awslabs/stickler/blob/main/RELEASING.md)
   step by step; it's the single source of truth for the release process
-- **Keep CI honest** — a green build must actually mean something
+- **Keep CI honest**: a green build must actually mean something
 
 ## Review bar
 
 Hold every PR (including your own) to this:
 
-1. CI green — lint, tests, security scans. Don't merge on red.
+1. CI green: lint, tests, security scans. Don't merge on red.
 2. Tests accompany behavior changes. A fix without a regression test will
    regress.
 3. Public API changes need docs (docstrings + MkDocs page) and a
    `CHANGELOG.md` entry under `[Unreleased]`.
-4. Conventional commit titles (`feat:`, `fix:`, `chore:`, ...) — release notes
+4. Conventional commit titles (`feat:`, `fix:`, `chore:`, ...), because release notes
    are grouped by them.
 5. When in doubt about a design, ask for an issue/RFC first. Design discussion
    lives in GitHub issues, not PR threads.
@@ -37,14 +41,14 @@ PRs. Releases are `dev` → `main` squash merges.
 
 Read in this order:
 
-1. [Architecture overview](architecture.md) — component map
-2. `src/stickler/` README files — each package documents itself
+1. [Architecture overview](architecture.md): component map
+2. `src/stickler/` README files: each package documents itself
 
 ## Known landmines
 
 Things that will surprise you if nobody tells you:
 
-- **Two parallel evaluation paths exist** — `trees/` (ANLSTree) and the
+- **Two parallel evaluation paths exist**: `trees/` (ANLSTree) and the
   `ComparisonEngine`. [#135](https://github.com/awslabs/stickler/issues/135)
   is the RFC to resolve this. Don't build new features on `trees/`.
 - **Install failures on older GCC** (RHEL/Amazon Linux): see
@@ -57,7 +61,7 @@ Things that will surprise you if nobody tells you:
 
 | What | Where | Notes |
 |------|-------|-------|
-| PyPI project `stickler-eval` | pypi.org + test.pypi.org | Published via OIDC trusted publishing tied to the `release`/`testpypi` GitHub environments — no API tokens to rotate |
+| PyPI project `stickler-eval` | pypi.org + test.pypi.org | Published via OIDC trusted publishing tied to the `release`/`testpypi` GitHub environments, so there are no API tokens to rotate |
 | GitHub environments & rulesets | repo Settings | `release`, `testpypi` environments; branch protection on `main`/`dev` |
 | Docs hosting | GitHub Pages (`gh-pages` branch) | Deployed automatically by `docs.yml` on push to `main` |
 | Dependabot | `.github/dependabot.yml` | Weekly grouped updates |

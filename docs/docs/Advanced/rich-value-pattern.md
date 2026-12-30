@@ -1,5 +1,6 @@
 ---
 title: Rich Value Pattern
+description: "Attach confidence scores, bounding boxes and other metadata to field values."
 ---
 
 # Rich Value Pattern
@@ -126,7 +127,7 @@ All three fields produce the same model values. The first two are unwrapped from
 | `_bbox`, `_handwritten`, etc. | Extras store | `pred.get_field_extras("field_name")` |
 
 !!! note "Reserved namespace"
-    Underscore-prefixed keys (`_*`) inside a rich value wrapper are a reserved namespace owned by stickler, which may extract additional `_`-prefixed keys (`_confidence`, `_bbox`, `_source_span`, ...) into typed accessors as the schema grows. Don't ship `{"_value": x}` payloads where `_value` is meant to be user data — wrap once at the boundary, or use a different key name.
+    Underscore-prefixed keys (`_*`) inside a rich value wrapper are a reserved namespace owned by stickler, which may extract additional `_`-prefixed keys (`_confidence`, `_bbox`, `_source_span`, ...) into typed accessors as the schema grows. Don't ship `{"_value": x}` payloads where `_value` is meant to be user data. Wrap once at the boundary, or use a different key name.
 
 !!! note "Reserved top-level dunder names"
     The following keys cannot appear at the top level of a payload passed to `StructuredModel.from_json()`:
@@ -141,7 +142,7 @@ All three fields produce the same model values. The first two are unwrapped from
 
 The legacy `{"value": ..., "confidence": ...}` shape is deprecated and will
 be removed; use `_value`/`_confidence`. Both `value` and `confidence` keys must
-be present for the shim to fire — a plain dict like
+be present for the shim to fire. A plain dict like
 `{"currency": "USD", "value": 100}` is treated as user data, not a rich
 value. When the shim does fire, a `DeprecationWarning` names the
 offending field path and the value is unwrapped the same way as the new
@@ -159,10 +160,10 @@ When `from_json()` unwraps rich values, `compare_with()` includes `prediction_ra
 
 The pattern is designed for extensibility. Two metadata types are supported today:
 
-- `_confidence` — consumed by the [Confidence Metrics](confidence-metrics.md) module for confidence scoring.
-- `_bbox` — consumed by the [Bounding Box mAP Metrics](bbox-map-metrics.md) module for localization scoring.
+- `_confidence`: consumed by the [Confidence Metrics](confidence-metrics.md) module for confidence scoring.
+- `_bbox`: consumed by the [Bounding Box mAP Metrics](bbox-map-metrics.md) module for localization scoring.
 
-Known metadata keys are extracted into typed accessors (`_confidence` via `get_field_confidence()` / `get_all_confidences()`), while any other underscore-prefixed keys — including `_bbox` — are preserved in extras and read via `get_field_extras()` / `get_all_extras()`. The bbox metric reads boxes directly from `get_all_extras()`, so no dedicated `get_field_bbox()` accessor is needed. Future metadata types (e.g. source spans for provenance tracking) follow the same path: store them in a rich value and the relevant metric picks them up from extras.
+Known metadata keys are extracted into typed accessors (`_confidence` via `get_field_confidence()` / `get_all_confidences()`), while any other underscore-prefixed keys, including `_bbox`, are preserved in extras and read via `get_field_extras()` / `get_all_extras()`. The bbox metric reads boxes directly from `get_all_extras()`, so no dedicated `get_field_bbox()` accessor is needed. Future metadata types (e.g. source spans for provenance tracking) follow the same path: store them in a rich value and the relevant metric picks them up from extras.
 
 ## See Also
 

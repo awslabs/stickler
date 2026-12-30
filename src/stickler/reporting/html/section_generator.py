@@ -1,4 +1,5 @@
 import html
+import json
 import math
 from typing import Any, Dict, Optional, Union
 from urllib.parse import quote
@@ -64,7 +65,7 @@ class SectionGenerator:
         
         # Add performance gauge for overall F1 score
         f1_score = metrics.get('cm_f1', metrics.get('f1', 0))
-        if isinstance(f1_score, (int, float)) and f1_score > 0:
+        if (_finite(f1_score) or 0) > 0:
             html_string += f'<div class="performance-section">{self.viz_engine.generate_performance_gauge(f1_score, config)}</div>'
         
         html_string += f"""
@@ -166,6 +167,22 @@ class SectionGenerator:
             return html_string
 
         if not non_matches:
+            # A document that raised was never compared, so it has no records
+            # and is not clean (#425). A failed accumulator is not counted: its
+            # document was compared.
+            failed = sum(
+                1
+                for error in getattr(self.results, "errors", None) or []
+                if "accumulator" not in error and "jsonl" not in error
+            )
+            if failed:
+                html_string += (
+                    "<p>No non-matches in the documents that were compared. "
+                    f"{failed} could not be compared; see <code>errors</code> on "
+                    "the results.</p></div>"
+                )
+                return html_string
+
             html_string += "<p>No non-matches found.</p></div>"
             return html_string
         
@@ -194,7 +211,18 @@ class SectionGenerator:
         for nm in displayed:
             doc_id = html.escape(str(nm.get('doc_id', 'N/A')))
             field_path = html.escape(str(nm.get('field_path', 'N/A')))
-            non_match_type = html.escape(str(nm.get('non_match_type', 'N/A')).replace('NonMatchType.',''))
+            raw_non_match_type = str(nm.get('non_match_type', 'N/A')).replace('NonMatchType.','')
+            non_match_type = html.escape(raw_non_match_type)
+            required_failed = nm.get('required_match_failed')
+            if required_failed:
+                failed_list = [str(f) for f in required_failed]
+                fields_text = html.escape(', '.join(failed_list))
+                non_match_type = (
+                    f'<span data-non-match-type="{html.escape(raw_non_match_type, quote=True)}"'
+                    f' data-required-match-failed="{html.escape(json.dumps(failed_list), quote=True)}">'
+                    f'{non_match_type}</span>'
+                    f'<br><small>required_match failed: {fields_text}</small>'
+                )
             ground_truth_value = _non_match_cell_value(nm.get('ground_truth_value'))
             prediction_value = _non_match_cell_value(nm.get('prediction_value'))
             
