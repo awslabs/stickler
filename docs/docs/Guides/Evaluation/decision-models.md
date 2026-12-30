@@ -252,25 +252,25 @@ print(table.table())
 ```
 all  (n=7)
   cut-off        accepted  wrong among those  upper bound  mistakes escalated
-  0.6           85.7% (6)              33.3%        66.7%               0 / 2
-  0.9           57.1% (4)               0.0%       100.0%               2 / 2
+  0.6           85.7% (6)              33.3%        90.2%               0 / 2
+  0.9           57.1% (4)               0.0%        63.2%               2 / 2
 
 urgent  (n=4)
   cut-off        accepted  wrong among those  upper bound  mistakes escalated
-  0.6          100.0% (4)              25.0%        51.2%               0 / 1
-  0.9           75.0% (3)               0.0%       100.0%               1 / 1
+  0.6          100.0% (4)              25.0%        75.1%               0 / 1
+  0.9           75.0% (3)               0.0%        63.2%               1 / 1
 
 queue  (n=3)
   cut-off        accepted  wrong among those  upper bound  mistakes escalated
-  0.6           66.7% (2)              50.0%       100.0%               0 / 1
-  0.9           33.3% (1)               0.0%       100.0%               1 / 1
+  0.6           66.7% (2)              50.0%        97.5%               0 / 1
+  0.9           33.3% (1)               0.0%        95.0%               1 / 1
 
-upper bound: 95% one-sided, bootstrap over cases; 3 / cases accepted when there are no mistakes
+upper bound: 95% one-sided, exact binomial over cases
 ```
 
 - **`None` or NaN as a probability** means there is nothing to gate on. The row is escalated at every cut-off, and counts as a mistake only if its answer differs from gold. A missing answer (`None` or NaN) is always a mistake.
 - **Pass yes/no answers as `True` and `False`.** `cutoff_table` then refuses a `P(yes)` passed for a "no". It cannot check strings, which may be options of a longer list.
-- **The upper bound** is 95% one-sided. It resamples cases (`case_ids`), because answers about one case tend to be wrong together. When no accepted answer is wrong, it is 3 divided by the number of cases accepted, so a few right answers do not read as a 0% error rate. With one accepted case it is 100%.
+- **The upper bound** is 95% one-sided and exact (Clopper-Pearson): 1 mistake in 60 cases is an error rate of 1.7% with a bound of 7.7%, and no mistakes in 60 still leaves 4.9%. It treats cases as independent, so it is exact with one row per case, as in a table for one question. With several rows per case (`case_ids`), as in the pooled table above, it counts cases rather than rows and is an approximation.
 - **Choose a cut-off per question**, from `table.by["urgent"].rows`: a question with more errors than the rest can miss a target the pooled table meets. As above, choose on a dev run and report on a test run.
 - **Group by what you know when routing**: the question, or the answer given. Grouping by gold class shows where the mistakes are, but you cannot set a cut-off with it.
 - **When gold comes from an LLM judge**, pass `reference="judge"`. The table then says "disagree", since the judge can be wrong too. `disagreements(answers, gold, case_ids)` lists the cases to read.

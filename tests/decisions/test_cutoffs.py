@@ -1,5 +1,6 @@
 """``cutoff_table`` and ``disagreements`` on plain arrays, against hand-counted values."""
 
+import math
 import re
 from pathlib import Path
 
@@ -108,63 +109,57 @@ def test_missing_answer_is_an_escalated_mistake(nothing):
 # The upper bound
 
 
-def test_zero_errors_bound_is_three_over_cases():
-    rows = cutoff_table([0.95] * 60 + [0.6] * 40, ["a"] * 100, ["a"] * 100, cutoffs=[0.5, 0.9]).rows
-    assert [r.error_upper for r in rows] == pytest.approx([3 / 100, 3 / 60])
+def _bound(errors, n, **kwargs):
+    gold = ["b"] * errors + ["a"] * (n - errors)
+    return cutoff_table([0.9] * n, ["a"] * n, gold, cutoffs=[0.5], **kwargs).rows[0].error_upper
 
 
-def test_zero_errors_bound_counts_cases_not_rows():
-    # 60 answers about 20 cases.
-    row = cutoff_table([0.9] * 60, ["a"] * 60, ["a"] * 60, case_ids=list(range(20)) * 3, cutoffs=[0.5]).rows[0]
-    assert row.accepted == 60
-    assert row.error_upper == pytest.approx(3 / 20)
+@pytest.mark.parametrize("n", [1, 2, 20, 60, 1000])
+def test_zero_errors_bound_is_exact(n):
+    assert _bound(0, n) == pytest.approx(1 - 0.05 ** (1 / n), abs=1e-12)
 
 
-def test_zero_errors_bound_is_at_most_one_on_a_tiny_sample():
-    assert cutoff_table([0.9, 0.9], ["a", "a"], ["a", "a"], cutoffs=[0.5]).rows[0].error_upper == 1.0
+def test_one_error_in_sixty():
+    assert _bound(1, 60) == pytest.approx(0.0766, abs=5e-5)
 
 
-def test_one_accepted_case_bounds_nothing():
-    # Ten answers about one case, one wrong: every resample has the same 10%.
-    rows = cutoff_table(
-        [0.9] * 10 + [0.6], ["a"] * 11, ["b"] + ["a"] * 10, case_ids=["t1"] * 10 + ["t2"], cutoffs=[0.5, 0.9]
-    ).rows
-    assert rows[1].error_rate == pytest.approx(0.1)
-    assert rows[1].error_upper == 1.0
-    assert rows[0].error_upper < 1.0
+@pytest.mark.parametrize("n", [1, 7, 60, 5000])
+def test_bound_matches_scipy(n):
+    stats = pytest.importorskip("scipy.stats")
+    for errors in {0, min(1, n - 1), n // 3, n - 1}:
+        expected = stats.beta.ppf(0.95, errors + 1, n - errors)
+        assert _bound(errors, n) == pytest.approx(expected, abs=1e-9)
+    assert _bound(n, n) == 1.0
 
 
-def test_bound_with_errors_is_the_one_sided_case_bootstrap():
-    p, answers, gold, cases = _random()
-    cutoff = 0.7
-    row = cutoff_table(p, answers, gold, case_ids=cases, cutoffs=[cutoff], n_boot=400, seed=5).rows[0]
-
-    accepted, wrong = p.reshape(-1, 3) >= cutoff, (answers != gold).reshape(-1, 3)
-    rng = np.random.default_rng(5)
-    rates = []
-    for _ in range(400):
-        drawn = rng.integers(0, len(accepted), len(accepted))
-        rates.append(wrong[drawn][accepted[drawn]].mean())
-    assert row.error_upper == pytest.approx(np.percentile(rates, 95))
-    assert row.error_upper > row.error_rate
+def test_bound_rises_with_every_error():
+    bounds = [_bound(errors, 40) for errors in range(41)]
+    assert all(a < b for a, b in zip(bounds, bounds[1:]))
+    assert all(bound > errors / 40 for errors, bound in enumerate(bounds[:-1]))
 
 
-def test_bound_is_wider_when_a_case_is_wrong_together():
-    wrong = [True] * 10 + [False] * 90
-    answers = ["b" if w else "a" for w in wrong]
-    alone = cutoff_table([0.9] * 100, answers, ["a"] * 100, cutoffs=[0.5]).rows[0]
-    together = cutoff_table(
-        [0.9] * 100, answers, ["a"] * 100, case_ids=[i // 10 for i in range(100)], cutoffs=[0.5]
-    ).rows[0]
-    assert alone.error_rate == together.error_rate
-    assert together.error_upper > alone.error_upper
+def test_bound_covers_the_true_rate_when_mistakes_are_few():
+    # Chance, over runs of 60 cases with a true rate of 6%, that the bound is at least 6%.
+    n, rate = 60, 0.06
+    chance = [math.comb(n, k) * rate**k * (1 - rate) ** (n - k) for k in range(n + 1)]
+    assert sum(c for k, c in enumerate(chance) if _bound(k, n) >= rate) >= 0.95
 
 
-def test_same_seed_same_table():
-    p, answers, gold, cases = _random()
-    first = cutoff_table(p, answers, gold, case_ids=cases, n_boot=100, seed=1)
-    assert first == cutoff_table(p, answers, gold, case_ids=cases, n_boot=100, seed=1)
-    assert first != cutoff_table(p, answers, gold, case_ids=cases, n_boot=100, seed=2)
+def test_bound_counts_cases_not_rows():
+    # 60 answers about 20 cases; 3 wrong of 60 is the rate of 1 wrong of 20, and 4 rounds up to 2.
+    case_ids = list(range(20)) * 3
+    assert _bound(0, 60, case_ids=case_ids) == _bound(0, 20)
+    assert _bound(3, 60, case_ids=case_ids) == _bound(1, 20)
+    assert _bound(4, 60, case_ids=case_ids) == _bound(2, 20)
+
+
+def test_bound_rises_with_every_error_when_cases_repeat():
+    bounds = [_bound(errors, 60, case_ids=[i // 3 for i in range(60)]) for errors in range(61)]
+    assert bounds == sorted(bounds) and bounds[0] < bounds[1]
+
+
+def test_one_accepted_case_with_a_mistake_bounds_nothing():
+    assert _bound(1, 10, case_ids=["t1"] * 10) == 1.0
 
 
 # One table per group
@@ -173,13 +168,13 @@ def test_same_seed_same_table():
 def test_group_table_equals_the_table_of_its_rows_alone():
     p, answers, gold, cases = _random()
     questions = np.tile(["harmful", "on_topic", "polite"], 80)
-    table = cutoff_table(p, answers, gold, case_ids=cases, by=questions, n_boot=100)
+    table = cutoff_table(p, answers, gold, case_ids=cases, by=questions)
     assert list(table.by) == ["harmful", "on_topic", "polite"]
     for name, group in table.by.items():
         mine = questions == name
-        assert group == cutoff_table(p[mine], answers[mine], gold[mine], case_ids=cases[mine], n_boot=100)
+        assert group == cutoff_table(p[mine], answers[mine], gold[mine], case_ids=cases[mine])
     # The pooled table is unchanged by grouping.
-    assert table.rows == cutoff_table(p, answers, gold, case_ids=cases, n_boot=100).rows
+    assert table.rows == cutoff_table(p, answers, gold, case_ids=cases).rows
 
 
 def test_a_weak_question_shows_in_its_own_table_only():
@@ -198,7 +193,7 @@ def test_labels_wording():
     assert "wrong among those" in text and "mistakes escalated" in text
     assert "disagree" not in text
     assert "all  (n=6)" in text and "q  (n=6)" in text
-    assert "bootstrap over cases" in text
+    assert "exact binomial over cases" in text
 
 
 def test_judge_wording_changes_only_the_words():
@@ -253,7 +248,6 @@ def test_guide_range_escalates_what_the_table_does():
         (([0.9], ["a"], ["a"]), {"cutoffs": [1.5]}, "cutoffs must all be in"),
         (([0.9], ["a"], ["a"]), {"cutoffs": [float("nan")]}, "cutoffs must all be in"),
         (([0.9], ["a"], ["a"]), {"reference": "human"}, "reference must be one of"),
-        (([0.9], ["a"], ["a"]), {"n_boot": 0}, "n_boot"),
     ],
 )
 def test_invalid_input_raises(args, kwargs, message):

@@ -11,11 +11,9 @@ from typing import Any, Dict, Hashable, List, Optional, Sequence
 
 import numpy as np
 
-from .arrays import CONF_DECIMALS, DecisionArrays
+from .arrays import CONF_DECIMALS
 from .escalate import DEFAULT_TAUS, _check_unit_interval
-from .metrics import bootstrap_ci
 from .normalize import sum_tolerance
-from .primitives import spec_from_question
 
 # (column heading, what a mistake is called). A judge can be wrong too, so a
 # difference from it is a disagreement.
@@ -76,9 +74,7 @@ class CutoffTable:
                     f"{_pct(r.error_upper):>11}  {f'{r.errors_escalated} / {r.errors_total}':>{len(sent)}}"
                 )
             lines.append("")
-        lines.append(
-            f"upper bound: 95% one-sided, bootstrap over cases; 3 / cases accepted when there are no {mistakes}"
-        )
+        lines.append("upper bound: 95% one-sided, exact binomial over cases")
         return "\n".join(lines)
 
 
@@ -95,8 +91,6 @@ def cutoff_table(
     by: Optional[Sequence[Hashable]] = None,
     cutoffs: Sequence[float] = DEFAULT_TAUS,
     reference: str = "labels",
-    n_boot: int = 1000,
-    seed: int = 0,
 ) -> CutoffTable:
     """Measure accepting answers at or above each confidence cut-off.
 
@@ -118,8 +112,8 @@ def cutoff_table(
             a probability of the wrong side.
         gold: The reference answers, of the same type as ``answers``.
         case_ids: The case each answer belongs to. Answers about one case tend
-            to be wrong together, so the bound resamples cases. Default: every
-            row is its own case.
+            to be wrong together, so the bound counts cases, not rows.
+            Default: every row is its own case.
         by: A group per answer: its question id, or the answer given. Adds one
             table per group, in ``by`` on the result, each the same as calling
             this function on that group's rows alone. Grouping by gold class
@@ -128,19 +122,19 @@ def cutoff_table(
         reference: What ``gold`` holds: ``"labels"``, or ``"judge"`` for
             another model's answers. It changes only the words in
             ``table()``: a difference from a judge reads "disagree", not "wrong".
-        n_boot: Number of bootstrap resamples.
-        seed: Random seed; the same seed gives the same bounds.
 
     Returns:
         A CutoffTable. ``table.rows`` has one CutoffRow per cut-off,
         ``table.by[group].rows`` the same for a group, and ``table.table()``
         prints them.
 
-        ``error_upper`` is the 95th percentile of the error rate over
-        ``bootstrap_ci`` resamples. With no mistakes among the accepted
-        answers every resample has none either, so the bound is 3 / (cases
-        accepted), at most 1: the rule of three. One accepted case says
-        nothing about other cases, so its bound is 1.
+        ``error_upper`` is the one-sided 95% Clopper-Pearson bound: the
+        highest error rate that would still give this few mistakes 5% of the
+        time. With no mistakes in n cases it is ``1 - 0.05 ** (1 / n)``. It
+        treats cases as independent and is exact with one row per case, as in
+        a table for one question. With several rows per case it is an
+        approximation: the same error rate over the number of cases, with the
+        mistakes rounded up.
 
     Raises:
         ValueError: If the sequences differ in length, a probability or
@@ -148,7 +142,7 @@ def cutoff_table(
             NaN, an answer and its gold have different types, a missing answer
             has a probability, a True or False answer has a probability below
             0.495 (0.5, less the rounding allowed in the two probabilities),
-            ``reference`` is unknown, or ``n_boot`` is below 1.
+            or ``reference`` is unknown.
     """
     if reference not in _WORDS:
         raise ValueError(f"reference must be one of {sorted(_WORDS)}, got {reference!r}")
@@ -163,19 +157,16 @@ def cutoff_table(
     _check_probabilities(p, answers)
     cutoffs = tuple(cutoffs)  # read once: a generator would be used up by the check
     _check_unit_interval(cutoffs, "cutoffs")
-    cutoffs = tuple(round(float(c), CONF_DECIMALS) for c in cutoffs)  # as DecisionArrays.conf is
+    cutoffs = tuple(round(float(c), CONF_DECIMALS) for c in cutoffs)
 
     # Case ids can be any hashable, so number them in order of appearance.
     numbers: Dict[Hashable, int] = {}
-    docs = np.array([numbers.setdefault(c, len(numbers)) for c in ids], dtype=int)
-    # Two options: the answer given, and anything else. No probability gives a NaN row.
-    P = np.column_stack([p, np.where(np.isnan(p), np.nan, 0.0)])
-    spec = spec_from_question("choice", ["given", "other"])
-    arrays = DecisionArrays(spec, P, np.where(correct, 0, 1), docs)
+    cases = np.array([numbers.setdefault(c, len(numbers)) for c in ids], dtype=int)
+    conf = np.round(p, CONF_DECIMALS)
 
     def build(rows: Sequence[int], **kw: Any) -> CutoffTable:
         idx = np.array(rows, dtype=int)
-        table_rows = _rows_with_bounds(arrays.subset(idx), ~correct[idx], cutoffs, n_boot, seed)
+        table_rows = [_row(c, conf[idx], ~correct[idx], cases[idx]) for c in cutoffs]
         return CutoffTable(table_rows, len(idx), reference, **kw)
 
     groups: Dict[Hashable, List[int]] = {}
@@ -249,39 +240,40 @@ def _check_probabilities(p: np.ndarray, answers: Sequence[Any]) -> None:
             )
 
 
-def _rows_with_bounds(
-    a: DecisionArrays, wrong: np.ndarray, cutoffs: Sequence[float], n_boot: int, seed: int
-) -> List[CutoffRow]:
-    # ``wrong`` is passed in because ``a.correct`` is False for a row with no
-    # probability, even when its answer is right.
-    def error_rates(sample: DecisionArrays) -> Dict[str, float]:
-        conf, incorrect = sample.conf, ~sample.correct
-        accepted = [conf >= c for c in cutoffs]  # False for NaN
-        return {str(i): float(incorrect[acc].mean()) for i, acc in enumerate(accepted) if acc.any()}
+def _row(cutoff: float, conf: np.ndarray, wrong: np.ndarray, cases: np.ndarray) -> CutoffRow:
+    accept = conf >= cutoff  # False for NaN
+    accepted, errors = int(accept.sum()), int(wrong[accept].sum())
+    error_upper = None
+    if accepted:
+        n = np.unique(cases[accept]).size
+        error_upper = _binomial_upper(-(-errors * n // accepted), n)  # rounded up; errors itself when n == accepted
+    return CutoffRow(
+        cutoff=cutoff,
+        coverage=accepted / len(conf) if len(conf) else None,
+        accepted=accepted,
+        escalated=len(conf) - accepted,
+        error_rate=errors / accepted if accepted else None,
+        error_upper=error_upper,
+        errors_escalated=int(wrong.sum()) - errors,
+        errors_total=int(wrong.sum()),
+    )
 
-    # The high end of a 90% two-sided interval is a 95% one-sided bound.
-    bounds = bootstrap_ci(a, error_rates, n_boot=n_boot, seed=seed, alpha=0.1)
 
-    rows = []
-    n_total, errors_total, conf = a.n_total, int(wrong.sum()), a.conf
-    for i, c in enumerate(cutoffs):
-        accept = conf >= c
-        accepted, errors = int(accept.sum()), int(wrong[accept].sum())
-        error_rate = error_upper = None
-        if accepted:
-            cases = np.unique(a.groups[accept]).size
-            error_rate = errors / accepted
-            error_upper = bounds[str(i)]["high"] if errors and cases > 1 else min(1.0, 3 / cases)
-        rows.append(
-            CutoffRow(
-                cutoff=c,
-                coverage=accepted / n_total if n_total else None,
-                accepted=accepted,
-                escalated=n_total - accepted,
-                error_rate=error_rate,
-                error_upper=error_upper,
-                errors_escalated=errors_total - errors,
-                errors_total=errors_total,
-            )
-        )
-    return rows
+def _binomial_upper(k: int, n: int) -> float:
+    """One-sided 95% Clopper-Pearson upper bound for k mistakes in n: the rate p where P(X <= k) is 0.05.
+
+    Found by bisection, because scipy is not a runtime dependency.
+    """
+    if k == n:
+        return 1.0
+    i = np.arange(1, k + 1)
+    log_choose = np.concatenate([[0.0], np.cumsum(np.log((n - i + 1) / i))])
+    i = np.arange(k + 1)
+    low, high = k / n, 1.0
+    for _ in range(50):
+        p = (low + high) / 2
+        if np.exp(log_choose + i * np.log(p) + (n - i) * np.log1p(-p)).sum() > 0.05:
+            low = p
+        else:
+            high = p
+    return high
