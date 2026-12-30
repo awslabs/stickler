@@ -152,6 +152,17 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **A scalar beside a `StructuredModel` in one list scores pair by pair, in
+  any element order.** A `List[Union[str, Model]]` whose first element was a
+  model raised `AttributeError`; with the string first it scored, but the
+  models were scored by their string form. Now a model pair is held to its
+  class's bar, a scalar pair to the field's, and a model against anything
+  else is one false discovery, as a list mixing plain models and
+  `StructuredModel`s already was. Upgrade note: a list that scored today with
+  a scalar first can change score and counts: a differing model that counted
+  as a true positive by its string form is now a false discovery, and
+  `compare()` and `compare_with()` now agree on such a list
+  ([#685](https://github.com/awslabs/stickler/issues/685)).
 - **`examples/notebooks/fixtures/systemone/record_systemone.py` no longer leaks
   `TYPESAFE_API_KEY` in plaintext.** With a key set, the script now refuses to
   start unless `--url` is `https://` or a loopback host (exit code 4), never

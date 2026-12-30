@@ -77,8 +77,8 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   Two elements that can never match, such as models of different classes, are
   named by `is_refused_pair` (`hungarian_helper.py`): the matcher scores them 0.0
   and every reader counts one FD, whatever the threshold. A list holding plain
-  models beside `StructuredModel`s (`mixes_model_kinds`) goes to
-  `structured_list_comparator.py` in any element order.
+  models or scalars beside `StructuredModel`s (`mixes_model_kinds`, #685) goes
+  to `structured_list_comparator.py` in any element order.
   A new pair-level warning must go through `warn_if_kept()`
   (`stickler/utils/pair_warnings.py`), so the matcher emits it only for a pair it
   keeps.

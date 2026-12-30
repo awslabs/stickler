@@ -146,7 +146,8 @@ def model_list_helper(
     """The matcher for a list of models held in ``field_name``.
 
     ``comparator`` and ``threshold`` are the field's own. They are read only
-    when the lists hold plain models beside ``StructuredModel`` ones.
+    when the lists hold a plain model or a scalar beside ``StructuredModel``
+    ones.
     """
     if not mixes_model_kinds(gt_list, pred_list):
         return HungarianHelper(model_cls, field_name)
@@ -160,7 +161,8 @@ def is_model_list_pair(gt_list: List[Any], pred_list: List[Any]) -> bool:
     """Whether two lists are compared as lists of models.
 
     They are when the first present element is a ``StructuredModel`` (#386), or
-    when they hold plain models beside ``StructuredModel`` ones, in any order.
+    when they hold a plain model or a scalar beside ``StructuredModel`` ones,
+    in any order (#685).
     """
     from .structured_model import StructuredModel
 

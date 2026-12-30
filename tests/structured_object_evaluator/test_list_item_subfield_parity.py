@@ -993,10 +993,10 @@ class AnyOrListField(StructuredModel):
 @pytest.mark.parametrize(
     "pred, overall",
     [
-        pytest.param(["a"], _expect(tp=1), id="str"),
-        pytest.param([1, 2], _expect(tp=1, fa=1), id="numbers"),
-        pytest.param([{"a": "x"}], _expect(tp=1), id="dict"),
-        pytest.param([["a"]], _expect(tp=1), id="list"),
+        pytest.param(["a"], _expect(fd=1), id="str"),
+        pytest.param([1, 2], _expect(fd=1, fa=1), id="numbers"),
+        pytest.param([{"a": "x"}], _expect(fd=1), id="dict"),
+        pytest.param([["a"]], _expect(fd=1), id="list"),
     ],
 )
 def test_a_list_of_models_in_an_open_field_against_non_models_does_not_raise(
@@ -1007,15 +1007,17 @@ def test_a_list_of_models_in_an_open_field_against_non_models_does_not_raise(
     )
 
     node = result["confusion_matrix"]["fields"]["value"]
+    # A model against a value that is not one is a refused pair (#685): one
+    # FD, with no leaves under it.
     assert _counts(node) == overall
-    assert _counts(node, "aggregate") == _expect(fn=1, tn=1)
+    assert _counts(node, "aggregate") == overall
 
 
 def test_a_list_of_models_in_an_any_sub_field_against_non_models_does_not_raise():
     node = _value_node(_in_list([Inner(a="x")], ["a"]))
 
-    assert _counts(node) == _expect(tp=1)
-    assert _counts(node, "aggregate") == _expect(fn=1, tn=1)
+    assert _counts(node) == _expect(fd=1)
+    assert _counts(node, "aggregate") == _expect(fd=1)
 
 
 class ListAnyField(StructuredModel):
@@ -1036,15 +1038,15 @@ class ListAnyHolder(StructuredModel):
 @pytest.mark.parametrize(
     "field, holder, element, pred, overall, aggregate",
     [
-        # A string lacks `a` and `b`, which read as missing. Pairing uses
-        # compare(), which skips them, so the pair is a TP (#685).
+        # A model against a string is a refused pair (#685): one FD, with
+        # no leaves under it.
         pytest.param(
             ListAnyField,
             ListAnyHolder,
             ListAnyElement,
             ["a"],
-            _expect(tp=1),
-            _expect(fn=1, tn=1),
+            _expect(fd=1),
+            _expect(fd=1),
             id="list-of-any-str",
         ),
         pytest.param(
@@ -1112,14 +1114,14 @@ WHERE = [
 
 @pytest.mark.parametrize("compare", WHERE)
 @pytest.mark.parametrize("value", ["b", 1, {"a": "x"}], ids=["str", "int", "dict"])
-def test_a_ground_truth_list_of_a_model_and_a_non_model_still_raises(compare, value):
-    # The first GT element is a model, so the list is scored as a list of
-    # models, which calls each matched GT item's compare_with(). A value
-    # without one raises, so field classification never sees such a pair. This
-    # raised before #400 too: only the prediction side's crash is fixed.
+def test_a_ground_truth_list_of_a_model_and_a_non_model_scores(compare, value):
+    # Each pair is scored by what it holds (#685), so a matched GT value
+    # without compare_with() no longer raises.
     values = [Inner(a="x"), value]
-    with pytest.raises(AttributeError, match="compare_with"):
-        compare(values, list(values))
+    result, node = compare(values, list(values))
+
+    assert result["overall_score"] == 1.0
+    assert _counts(node) == _expect(tp=2)
 
 
 @pytest.mark.parametrize("compare", WHERE)
@@ -1143,8 +1145,7 @@ def test_a_ground_truth_list_of_a_model_and_a_non_model_still_raises(compare, va
 def test_a_ground_truth_list_of_a_model_and_a_non_model_runs_otherwise(
     compare, gt, pred, expected
 ):
-    # The raise needs both a model as the first GT element and a matched GT
-    # element without compare_with(). Either alone runs.
+    # Neither order nor an unmatched non-model changes the pair scoring.
     _, node = compare(gt, pred)
     assert _counts(node) == expected
 
@@ -1226,11 +1227,11 @@ def test_a_dict_against_a_model_in_a_sub_field_list_does_not_raise():
     )
 
     node = _value_node(result)
-    # compare() skips a field the prediction lacks, so the pair is a TP, as
-    # at top level (#327). The leaves report the miss. The same pair under a
-    # fixed-score compare_with() is pinned below.
-    assert _counts(node) == _expect(tp=1)
-    assert _counts(node, "aggregate") == _expect(fn=1, tn=1)
+    # A model against a dict is a refused pair (#685): one FD, with no
+    # leaves under it. The same pair under a fixed-score compare_with() is
+    # pinned below.
+    assert _counts(node) == _expect(fd=1)
+    assert _counts(node, "aggregate") == _expect(fd=1)
 
 
 @pytest.mark.parametrize(
@@ -1257,13 +1258,13 @@ def test_a_fixed_score_element_counts_a_list_of_models_as_without_it(
 ):
     # The element's compare_with() returns a score without recursing. The
     # pair still counts what it does without the override and at top level:
-    # a TP, with the leaves reporting the miss.
+    # a refused pair (#685), one FD with no leaves under it.
     result = _in_list([Inner(a="x")], pred, holder=holder, element=element)
 
     node = _value_node(result)
     assert result["overall_score"] == 1.0
-    assert _counts(node) == _expect(tp=1)
-    assert _counts(node, "aggregate") == _expect(fn=1, tn=1)
+    assert _counts(node) == _expect(fd=1)
+    assert _counts(node, "aggregate") == _expect(fd=1)
 
 
 FIXED_SCORE = [
@@ -1283,21 +1284,35 @@ def _assert_one_comparator_fd(result):
     assert not node.get("fields")
 
 
+def _assert_counts(result, expected):
+    node = _value_node(result)
+    assert result["overall_score"] == 1.0
+    assert _counts(node) == expected
+    assert _counts(node, "aggregate") == expected
+    assert not node.get("fields")
+
+
 @pytest.mark.parametrize("holder, element", FIXED_SCORE)
 @pytest.mark.parametrize(
-    "value",
-    ["b", 1, {"a": "x"}, ["a"]],
-    ids=["str", "int", "dict", "list"],
+    "value, expected",
+    [
+        pytest.param("b", _expect(tp=1, fd=1), id="str"),
+        pytest.param(1, _expect(fd=2), id="int"),
+        pytest.param({"a": "x"}, _expect(fd=2), id="dict"),
+        pytest.param(["a"], _expect(fd=2), id="list"),
+    ],
 )
-def test_a_fixed_score_element_counts_a_ground_truth_list_it_cannot_score_as_before(
-    holder, element, value
+def test_a_fixed_score_element_counts_a_ground_truth_mixed_list_by_pair(
+    holder, element, value, expected
 ):
-    # Scoring the list as a list of models raises on the matched GT value,
-    # which has no compare_with(), as at top level. This element's
-    # compare_with() never scores the field, so the pair counts as it did
-    # before #400: one FD from the field's comparator.
+    # Each pair is scored by what it holds (#685), as at top level, even
+    # though this element's compare_with() never scores the field: the model
+    # against a string is a refused pair, and the other GT value is held to
+    # the field's comparator.
     gt = [Inner(a="x"), value]
-    _assert_one_comparator_fd(_in_list(gt, ["a", "b"], holder=holder, element=element))
+    _assert_counts(
+        _in_list(gt, ["a", "b"], holder=holder, element=element), expected
+    )
 
 
 @pytest.mark.parametrize("holder, element", FIXED_SCORE)
@@ -1378,8 +1393,7 @@ class FixedScoreLeafOptionalHolder(StructuredModel):
     items: List[FixedScoreLeafOptionalElement] = ComparableField()
 
 
-# Two models of one class whose own fields the dispatcher raises on:
-# AttributeError, from a GT value without compare_with().
+# Two models of one class holding a mixed list in their own field (#685).
 UNSCORABLE_LEAVES = [
     pytest.param(
         FixedScoreLeaf(d=[Inner(a="x"), "b"]),
@@ -1399,12 +1413,13 @@ FIXED_SCORE_BY_VALUE = FIXED_SCORE + [
 @pytest.mark.parametrize("include_confusion_matrix", [False, True])
 @pytest.mark.parametrize("holder, element", FIXED_SCORE_BY_VALUE)
 @pytest.mark.parametrize("gt, pred", UNSCORABLE_LEAVES)
-def test_a_fixed_score_element_counts_a_fixed_score_model_it_cannot_score_as_before(
+def test_a_fixed_score_element_counts_a_fixed_score_model_by_pair(
     holder, element, gt, pred, include_confusion_matrix
 ):
     # Neither compare_with() recurses, so scoring never reaches the lists in
-    # `d`. The dispatcher does, and raises as at top level. The pair counts
-    # as it did before #400: one TP from the GT model's compare_with().
+    # `d`. Field classification does, and each pair there is scored by what
+    # it holds (#685): the identical mixed list is two TPs, with the model's
+    # absent field a TN under aggregate.
     result = holder(items=[element(key="k", value=gt)]).compare_with(
         holder(items=[element(key="k", value=pred)]),
         include_confusion_matrix=include_confusion_matrix,
@@ -1415,31 +1430,22 @@ def test_a_fixed_score_element_counts_a_fixed_score_model_it_cannot_score_as_bef
     if include_confusion_matrix:
         node = _value_node(result)
         assert _counts(node) == _expect(tp=1)
-        assert _counts(node, "aggregate") == _expect(tp=1)
-        assert not node.get("fields")
+        assert _counts(node, "aggregate") == _expect(tp=2, tn=1)
 
 
-@pytest.mark.parametrize(
-    "gt, pred, error",
-    [
-        pytest.param(
-            FixedScoreLeaf(d=[Inner(a="x"), "b"]),
-            FixedScoreLeaf(d=[Inner(a="x"), "b"]),
-            AttributeError,
-            id="no-compare-with",
-        ),
-    ],
-)
-def test_a_fixed_score_model_in_a_nested_model_sub_field_still_raises(gt, pred, error):
+@pytest.mark.parametrize("gt, pred", UNSCORABLE_LEAVES)
+def test_a_fixed_score_model_in_a_nested_model_sub_field_scores(gt, pred):
     # An Optional[FixedScoreLeaf] sub-field goes to the dispatcher directly,
-    # not read by value, so it raised before #400 too.
-    with pytest.raises(error):
+    # not read by value. The mixed list in `d` scores pair by pair (#685).
+    node = _value_node(
         _in_list(
             gt,
             pred,
             holder=FixedScoreLeafOptionalHolder,
             element=FixedScoreLeafOptionalElement,
         )
+    )
+    assert _counts(node) == _expect(tp=1)
 
 
 class FixedScoreWrap(StructuredModel):
@@ -1516,8 +1522,8 @@ TAGGED = [
     pytest.param(FixedScoreOptionalTagged, id="optional-list"),
 ]
 
-# Two lists the dispatcher raises on, as in UNSCORABLE_LEAVES: a GT value
-# without compare_with().
+# A mixed GT list against scalars, as in UNSCORABLE_LEAVES (#685): the model
+# against a string is a refused pair and "b" against "b" is a TP.
 UNSCORABLE_LISTS = [
     pytest.param([Inner(a="x"), "b"], ["a", "b"], AttributeError, id="no-compare-with"),
 ]
@@ -1531,13 +1537,13 @@ def _tagged(sub, tags, base_first=True):
 @pytest.mark.parametrize("include_confusion_matrix", [False, True])
 @pytest.mark.parametrize("sub", TAGGED)
 @pytest.mark.parametrize("gt, pred, error", UNSCORABLE_LISTS)
-def test_a_fixed_score_subclass_list_field_after_its_base_counts_from_the_comparator(
+def test_a_fixed_score_subclass_list_field_after_its_base_counts_by_pair(
     sub, gt, pred, error, include_confusion_matrix
 ):
     # Before #400 only the first element's class was read, so `tags`, which
-    # TaggedBase does not declare, was never classified. It now is, and the
-    # dispatcher raises on these lists. The subclass's compare_with() never
-    # scores the field, so the pair counts one FD from the comparator.
+    # TaggedBase does not declare, was never classified. It now is, and each
+    # pair is scored by what it holds (#685), even though the subclass's
+    # compare_with() never scores the field.
     result = _tagged(sub, gt).compare_with(
         _tagged(sub, pred), include_confusion_matrix=include_confusion_matrix
     )
@@ -1546,23 +1552,24 @@ def test_a_fixed_score_subclass_list_field_after_its_base_counts_from_the_compar
     assert result["field_scores"] == {"items": 1.0}
     if include_confusion_matrix:
         node = result["confusion_matrix"]["fields"]["items"]["fields"]["tags"]
-        assert _counts(node) == _expect(fd=1)
-        assert _counts(node, "aggregate") == _expect(fd=1)
+        assert _counts(node) == _expect(tp=1, fd=1)
+        assert _counts(node, "aggregate") == _expect(tp=1, fd=1)
         assert not node.get("fields")
         assert _list_fields(result, "items")["key"] == _expect(tp=2)
 
 
 @pytest.mark.parametrize("sub", TAGGED)
 @pytest.mark.parametrize("gt, pred, error", UNSCORABLE_LISTS)
-def test_a_fixed_score_subclass_list_field_before_its_base_still_raises(
+def test_a_fixed_score_subclass_list_field_before_its_base_counts_by_pair(
     sub, gt, pred, error
 ):
     # The first element's class declares `tags` as a list, so it went to the
-    # dispatcher before #400 too.
-    with pytest.raises(error):
-        _tagged(sub, gt, base_first=False).compare_with(
-            _tagged(sub, pred, base_first=False)
-        )
+    # dispatcher before #400 too. Each pair is scored by what it holds (#685).
+    result = _tagged(sub, gt, base_first=False).compare_with(
+        _tagged(sub, pred, base_first=False), include_confusion_matrix=True
+    )
+    node = result["confusion_matrix"]["fields"]["items"]["fields"]["tags"]
+    assert _counts(node) == _expect(tp=1, fd=1)
 
 
 class TaggedWrap(StructuredModel):
@@ -1579,7 +1586,7 @@ def test_a_fixed_score_subclass_list_field_one_list_level_down_counts_too(
     gt, pred, error
 ):
     # TaggedWrap recurses, so scoring its `docs` list classifies `tags`, and
-    # plain compare() reached the raise too.
+    # each pair there is scored by what it holds (#685).
     def wrap(tags):
         docs = _tagged(FixedScoreTagged, tags).items
         return TaggedWrapHolder(items=[TaggedWrap(key="w", docs=docs)])
@@ -1590,7 +1597,7 @@ def test_a_fixed_score_subclass_list_field_one_list_level_down_counts_too(
     result = gt_model.compare_with(pred_model, include_confusion_matrix=True)
     assert result["overall_score"] == 1.0
     docs = result["confusion_matrix"]["fields"]["items"]["fields"]["docs"]
-    assert _counts(docs["fields"]["tags"]) == _expect(fd=1)
+    assert _counts(docs["fields"]["tags"]) == _expect(tp=1, fd=1)
 
 
 @pytest.mark.parametrize("gt, pred, error", UNSCORABLE_LISTS)
@@ -1670,13 +1677,12 @@ def _note_then_tags(holder, note, tags, first_matches=True):
     ],
 )
 @pytest.mark.parametrize("gt, pred, error", UNSCORABLE_LISTS)
-def test_a_list_field_after_a_failed_first_pair_of_another_class_counts_as_before(
+def test_a_list_field_after_a_failed_first_pair_of_another_class_counts_by_pair(
     holder, note, score, gt, pred, error, include_confusion_matrix
 ):
     # The first pair's Note does not match, so the Tags pair is the only one
-    # with `v`. Note does not declare `v` as a list, so before #400 the pair
-    # counted from the comparator. Tags declares it as a list, and the
-    # dispatcher raises on these lists, so the pair counts that way still.
+    # with `v`. Tags declares it as a list, and each pair there is scored by
+    # what it holds (#685).
     result = _note_then_tags(holder, note, gt).compare_with(
         _note_then_tags(holder, note, pred, first_matches=False),
         include_confusion_matrix=include_confusion_matrix,
@@ -1687,7 +1693,7 @@ def test_a_list_field_after_a_failed_first_pair_of_another_class_counts_as_befor
         assert _list_fields(result, "items") == {
             "key": _expect(tp=1),
             "name": _expect(tp=1),
-            "v": _expect(fd=1),
+            "v": _expect(tp=1, fd=1),
         }
 
 

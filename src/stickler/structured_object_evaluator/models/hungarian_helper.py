@@ -32,26 +32,31 @@ def is_plain_model(value: Any) -> bool:
 
 
 def mixes_model_kinds(gt_list: List[Any], pred_list: List[Any]) -> bool:
-    """Whether two lists hold both a plain model and a ``StructuredModel``.
+    """Whether two lists hold a ``StructuredModel`` beside anything else.
 
-    Read over every element of both, so neither the order of the elements nor
-    the side they are on decides how the lists are compared.
+    Anything else is a plain model or a value that is not a model at all, such
+    as a string or another scalar (#685). Read over every element of both, so
+    neither the order of the elements nor the side they are on decides how the
+    lists are compared. A ``None`` element is absent, not a scalar.
     """
     from .structured_model import StructuredModel
 
     # By type: a long list holds few, and an isinstance test on a pydantic class
     # is slow enough to show in a cost matrix.
-    models = [t for t in {*map(type, gt_list), *map(type, pred_list)} if issubclass(t, BaseModel)]
+    types = {*map(type, gt_list), *map(type, pred_list)} - {type(None)}
+    models = [t for t in types if issubclass(t, BaseModel)]
     structured = sum(issubclass(t, StructuredModel) for t in models)
-    return 0 < structured < len(models)
+    if not structured:
+        return False
+    return structured < len(models) or len(types) > len(models)
 
 
 def is_refused_pair(gt_item: Any, pred_item: Any, *, mixed: bool) -> bool:
     """Whether two list elements can never match, whatever they hold.
 
     Two models of different classes never do. In a list that
-    :func:`mixes_model_kinds`, neither does a model and a value that is not one.
-    A list of ``StructuredModel`` and scalars does not settle that pair yet.
+    :func:`mixes_model_kinds`, neither does a model and a value that is not one,
+    such as a scalar beside a ``StructuredModel`` (#685).
     """
     if type(gt_item) is type(pred_item):
         return False
@@ -67,7 +72,8 @@ class _ModelPairComparator(StructuredModelComparator):
 
     Two ``StructuredModel`` of one class score by ``compare()``, and a refused
     pair 0.0. ``elements`` is the comparator for a pair with no
-    ``StructuredModel``, given only for a list that :func:`mixes_model_kinds`.
+    ``StructuredModel`` (a plain model or a scalar), given only for a list that
+    :func:`mixes_model_kinds`.
     """
 
     def __init__(
@@ -114,8 +120,8 @@ class HungarianHelper:
             model_cls: The model that owns the field, named in a warning.
             field_name: The field. Without it, a pair of different classes
                 still scores 0.0 but does not warn.
-            elements: Scores a pair with no ``StructuredModel``, for a list that
-                :func:`mixes_model_kinds`.
+            elements: Scores a pair with no ``StructuredModel`` (a plain model
+                or a scalar), for a list that :func:`mixes_model_kinds`.
             threshold: The bar for a ground truth whose class sets no
                 ``match_threshold``. It only breaks ties between pairings.
         """
