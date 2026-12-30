@@ -265,12 +265,12 @@ queue  (n=3)
   0.6           66.7% (2)              50.0%        97.5%               0 / 1
   0.9           33.3% (1)               0.0%        95.0%               1 / 1
 
-upper bound: 95% one-sided, exact binomial over cases
+upper bound: 95% one-sided, approximate: some cases have several rows
 ```
 
-- **`None` or NaN as a probability** means there is nothing to gate on. The row is escalated at every cut-off, and counts as a mistake only if its answer differs from gold. A missing answer (`None` or NaN) is always a mistake.
+- **`None` or NaN as a probability** means there is nothing to gate on. The row is escalated at every cut-off, and counts as a mistake only if its answer differs from gold. A missing answer (`None`, NaN or `pd.NA`) is always a mistake.
 - **Pass yes/no answers as `True` and `False`.** `cutoff_table` then refuses a `P(yes)` passed for a "no". It cannot check strings, which may be options of a longer list.
-- **The upper bound** is 95% one-sided and exact (Clopper-Pearson): 1 mistake in 60 cases is an error rate of 1.7% with a bound of 7.7%, and no mistakes in 60 still leaves 4.9%. It treats cases as independent, so it is exact with one row per case, as in a table for one question. With several rows per case (`case_ids`), as in the pooled table above, it counts cases rather than rows and is an approximation.
+- **The upper bound** is 95% one-sided and exact (Clopper-Pearson): 1 mistake in 60 cases is an error rate of 1.7% with a bound of 7.7%, and no mistakes in 60 still leaves 4.9%. It treats cases as independent, so it is exact with one row per case, as in a table for one question. With several rows per case (`case_ids`), as in the pooled table above, it counts cases rather than rows and is an approximation. The bound can then be too low when a few cases hold most of the rows.
 - **Choose a cut-off per question**, from `table.by["urgent"].rows`: a question with more errors than the rest can miss a target the pooled table meets. As above, choose on a dev run and report on a test run.
 - **Group by what you know when routing**: the question, or the answer given. Grouping by gold class shows where the mistakes are, but you cannot set a cut-off with it.
 - **When gold comes from an LLM judge**, pass `reference="judge"`. The table then says "disagree", since the judge can be wrong too. `disagreements(answers, gold, case_ids)` lists the cases to read.
@@ -286,6 +286,8 @@ Some routers take a range of probabilities to escalate instead of a cut-off. A S
 | `Noul`, accepting a pass/fail verdict (below) | `1 - c_low + 5e-13` | `c_high - 5e-13` |
 
 The `5e-13` keeps a probability equal to the cut-off accepted. `cutoff_table` rounds to 12 decimals and a `Band` does not round.
+
+A `Noul` accepting its most likely answer needs no range at a cut-off of 0.5 or lower: that answer always has a probability of at least 0.5, so the range is empty (`low` is above `high`).
 
 **Pass/fail verdicts.** A pass line away from 0.5 makes the verdict differ from the most likely answer. Say "harmful?" passes only when P(true) is at most 0.14: a case at 0.35 fails, though "not harmful" is more likely. Pass the verdicts as strings, each with the probability of its own side, and group by verdict. Each verdict then gets its own cut-off, `c_low` for the one given when P(true) is low and `c_high` for the other:
 

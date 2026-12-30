@@ -106,6 +106,15 @@ def test_missing_answer_is_an_escalated_mistake(nothing):
     assert (row.accepted, row.escalated, row.errors_escalated, row.errors_total) == (1, 1, 1, 1)
 
 
+def test_pandas_na_is_missing():
+    pd = pytest.importorskip("pandas")
+    answers = pd.Series(["a", pd.NA], dtype="string")
+    row = cutoff_table([0.9, None], answers, ["a", "a"], cutoffs=[0.5]).rows[0]
+    assert (row.accepted, row.escalated, row.errors_escalated, row.errors_total) == (1, 1, 1, 1)
+    with pytest.raises(ValueError, match="Row 1 has no case id"):
+        cutoff_table([0.9, 0.9], ["a", "a"], ["a", "a"], case_ids=pd.Series([1, pd.NA], dtype="Int64"))
+
+
 # The upper bound
 
 
@@ -193,7 +202,19 @@ def test_labels_wording():
     assert "wrong among those" in text and "mistakes escalated" in text
     assert "disagree" not in text
     assert "all  (n=6)" in text and "q  (n=6)" in text
-    assert "exact binomial over cases" in text
+    assert text.endswith("upper bound: 95% one-sided, exact")
+
+
+def test_bound_is_called_approximate_when_a_case_has_several_rows():
+    # t1 has a row in each group, so only the pooled table is approximate.
+    table = cutoff_table([0.9] * 3, ["a"] * 3, ["a"] * 3, case_ids=["t1", "t2", "t1"], by=["q", "q", "r"])
+    assert (table.exact, table.by["q"].exact, table.by["r"].exact) == (False, True, True)
+    assert table.table().endswith("upper bound: 95% one-sided, approximate: some cases have several rows")
+
+
+def test_close_cutoffs_print_differently():
+    text = cutoff_table(P, ANSWERS, GOLD, cutoffs=[0.99995, 0.99999]).table()
+    assert "  0.99995  " in text and "  0.99999  " in text
 
 
 def test_judge_wording_changes_only_the_words():
@@ -209,7 +230,7 @@ def test_guide_example_prints_what_the_guide_shows(capsys):
     guide = Path(__file__).parents[2] / "docs/docs/Guides/Evaluation/decision-models.md"
     section = guide.read_text(encoding="utf-8").split("## Cut-off tables from plain arrays")[1]
     code, shown = re.search(r"```python\n(.*?)```\s+```\n(.*?)```", section, re.S).groups()
-    exec(code, {})
+    exec(code, {})  # nosec B102
     assert capsys.readouterr().out.strip() == shown.strip()
 
 
@@ -217,7 +238,7 @@ def test_guide_range_escalates_what_the_table_does():
     guide = Path(__file__).parents[2] / "docs/docs/Guides/Evaluation/decision-models.md"
     section = guide.read_text(encoding="utf-8").split("### Turning a cut-off into a range to escalate")[1]
     ns = {"cutoff_table": cutoff_table}
-    exec(re.search(r"```python\n(.*?)```", section, re.S).group(1), ns)
+    exec(re.search(r"```python\n(.*?)```", section, re.S).group(1), ns)  # nosec B102
     by, escalated = ns["table"].by, [p for p in ns["p_true"] if ns["low"] <= p <= ns["high"]]
     assert escalated == [0.11, 0.17]
     assert (by["pass"].rows[1].escalated, by["fail"].rows[0].escalated) == (1, 1)

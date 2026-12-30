@@ -52,12 +52,17 @@ class CutoffRow:
 
 @dataclass(frozen=True)
 class CutoffTable:
-    """A cut-off table over every row, and one per group in ``by``."""
+    """A cut-off table over every row, and one per group in ``by``.
+
+    ``exact`` is False when some case has several rows, which makes
+    ``error_upper`` an approximation.
+    """
 
     rows: List[CutoffRow]
     n_total: int
     reference: str = "labels"
     by: Dict[Hashable, "CutoffTable"] = field(default_factory=dict)
+    exact: bool = True
 
     def table(self) -> str:
         """A plain-text table: every row first, then one block per group."""
@@ -70,11 +75,12 @@ class CutoffTable:
             for r in t.rows:
                 accepted = f"{_pct(r.coverage)} ({r.accepted})"
                 lines.append(
-                    f"  {r.cutoff:<7.4g}  {accepted:>14}  {_pct(r.error_rate):>{len(among)}}  "
+                    f"  {r.cutoff:<7.12g}  {accepted:>14}  {_pct(r.error_rate):>{len(among)}}  "
                     f"{_pct(r.error_upper):>11}  {f'{r.errors_escalated} / {r.errors_total}':>{len(sent)}}"
                 )
             lines.append("")
-        lines.append("upper bound: 95% one-sided, exact binomial over cases")
+        kind = "exact" if self.exact else "approximate: some cases have several rows"
+        lines.append(f"upper bound: 95% one-sided, {kind}")
         return "\n".join(lines)
 
 
@@ -106,8 +112,8 @@ def cutoff_table(
         probabilities: Probability of the answer given. For a "no" that is
             ``1 - P(yes)``. None or NaN means there is nothing to gate on, so
             the row is escalated at every cut-off, even 0.
-        answers: The model's answers. None or NaN means it gave none, which
-            counts as a mistake; its probability must be None or NaN. Pass
+        answers: The model's answers. None, NaN or ``pd.NA`` means it gave none,
+            which counts as a mistake; its probability must be None or NaN. Pass
             yes/no answers as True and False: only those are checked against
             a probability of the wrong side.
         gold: The reference answers, of the same type as ``answers``.
@@ -134,7 +140,8 @@ def cutoff_table(
         treats cases as independent and is exact with one row per case, as in
         a table for one question. With several rows per case it is an
         approximation: the same error rate over the number of cases, with the
-        mistakes rounded up.
+        mistakes rounded up. That can be too low when a few cases hold most
+        of the rows.
 
     Raises:
         ValueError: If the sequences differ in length, a probability or
@@ -167,7 +174,8 @@ def cutoff_table(
     def build(rows: Sequence[int], **kw: Any) -> CutoffTable:
         idx = np.array(rows, dtype=int)
         table_rows = [_row(c, conf[idx], ~correct[idx], cases[idx]) for c in cutoffs]
-        return CutoffTable(table_rows, len(idx), reference, **kw)
+        exact = np.unique(cases[idx]).size == len(idx)
+        return CutoffTable(table_rows, len(idx), reference, exact=exact, **kw)
 
     groups: Dict[Hashable, List[int]] = {}
     for i, name in enumerate(() if by is None else by):
@@ -198,8 +206,10 @@ def _check_lengths(**columns: Sequence[Any]) -> None:
 
 
 def _missing(value: Any) -> bool:
-    """None, or NaN as pandas writes a missing value."""
-    return value is None or (isinstance(value, (float, np.floating)) and bool(np.isnan(value)))
+    """None, NaN or ``pd.NA``. pandas is optional, so ``pd.NA`` is known by its type name."""
+    if value is None or type(value).__name__ == "NAType":
+        return True
+    return isinstance(value, (float, np.floating)) and bool(np.isnan(value))
 
 
 def _check_case_ids(case_ids: Sequence[Hashable]) -> None:
