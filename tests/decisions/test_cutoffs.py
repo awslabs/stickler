@@ -194,6 +194,30 @@ def test_a_weak_question_shows_in_its_own_table_only():
     assert table.by["weak"].rows[0].error_rate == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize("nothing", [None, float("nan"), np.float64("nan")])
+def test_missing_groups_are_one_group(nothing):
+    answers = ["a", nothing, float("nan"), None]
+    table = cutoff_table([0.9, None, None, None], answers, ["a"] * 4, by=answers, cutoffs=[0.5])
+    assert {name: group.n_total for name, group in table.by.items()} == {"a": 1, None: 3}
+
+
+def test_pandas_na_groups_with_none():
+    pd = pytest.importorskip("pandas")
+    table = cutoff_table([0.9] * 3, ["a"] * 3, ["a"] * 3, by=[pd.NA, None, float("nan")])
+    assert {name: group.n_total for name, group in table.by.items()} == {None: 3}
+
+
+@pytest.mark.parametrize("by", [[True, 1], [0, False], [np.True_, np.int64(1)], [True, 1.0]])
+def test_groups_may_not_mix_bools_and_numbers(by):
+    with pytest.raises(ValueError, match="by mixes True or False with numbers"):
+        cutoff_table([0.9] * 2, ["a"] * 2, ["a"] * 2, by=by)
+
+
+def test_bool_groups_may_have_missing_values():
+    table = cutoff_table([0.9] * 3, ["a"] * 3, ["a"] * 3, by=[True, False, float("nan")])
+    assert list(table.by) == [True, False, None]
+
+
 # Wording
 
 
@@ -243,6 +267,32 @@ def test_guide_range_escalates_what_the_table_does():
     assert escalated == [0.11, 0.17]
     assert (by["pass"].rows[1].escalated, by["fail"].rows[0].escalated) == (1, 1)
     assert (by["pass"].rows[1].errors_escalated, by["fail"].rows[0].errors_escalated) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "c_low, c_high, expected",
+    [
+        (0.92, 0.20, [0.11, 0.14, 0.17]),  # each end on its own side of the line
+        (0.5, 0.6, [0.17, 0.30, 0.35]),  # 1 - c_low is above the line
+        (0.92, 0.05, [0.11, 0.14]),  # c_high is below the line
+        (0.5, 0.05, []),  # both cross it, so nothing is escalated
+    ],
+)
+def test_guide_range_stays_on_each_side_of_the_pass_line(c_low, c_high, expected):
+    guide = Path(__file__).parents[2] / "docs/docs/Guides/Evaluation/decision-models.md"
+    section = guide.read_text(encoding="utf-8").split("### Turning a cut-off into a range to escalate")[1]
+    row = re.search(r"pass/fail verdict \(below\) \| `(.*?)` \| `(.*?)` \|", section).groups()
+    example = re.search(r"^low = (.*)\nhigh = (.*)$", section, re.M).groups()
+    assert row == example
+    line = 0.14
+    low, high = (eval(end, {"line": line, "c_low": c_low, "c_high": c_high}) for end in row)  # nosec B307
+
+    p_true = [0.02, 0.08, 0.11, line, 0.17, 0.30, 0.35, 0.6, 0.93]
+    verdicts = ["pass" if p <= line else "fail" for p in p_true]
+    own_side = [1 - p if v == "pass" else p for p, v in zip(p_true, verdicts)]
+    table = cutoff_table(own_side, verdicts, verdicts, by=p_true, cutoffs=[c_low, c_high])
+    by_table = [p for p, v in zip(p_true, verdicts) if table.by[p].rows[v == "fail"].escalated]
+    assert [p for p in p_true if low <= p <= high] == by_table == expected
 
 
 # Invalid input

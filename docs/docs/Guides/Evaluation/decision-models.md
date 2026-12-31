@@ -283,26 +283,28 @@ Some routers take a range of probabilities to escalate instead of a cut-off. A S
 |---|---|---|
 | `Choice` or `Scale` | `0` | `c - 5e-13` |
 | `Noul`, accepting its most likely answer | `1 - c + 5e-13` | `c - 5e-13` |
-| `Noul`, accepting a pass/fail verdict (below) | `1 - c_low + 5e-13` | `c_high - 5e-13` |
+| `Noul`, accepting a pass/fail verdict (below) | `min(1 - c_low + 5e-13, line + 5e-13)` | `max(c_high - 5e-13, line)` |
 
 The `5e-13` keeps a probability equal to the cut-off accepted. `cutoff_table` rounds to 12 decimals and a `Band` does not round.
 
 A `Noul` accepting its most likely answer needs no range at a cut-off of 0.5 or lower: that answer always has a probability of at least 0.5, so the range is empty (`low` is above `high`).
 
-**Pass/fail verdicts.** A pass line away from 0.5 makes the verdict differ from the most likely answer. Say "harmful?" passes only when P(true) is at most 0.14: a case at 0.35 fails, though "not harmful" is more likely. Pass the verdicts as strings, each with the probability of its own side, and group by verdict. Each verdict then gets its own cut-off, `c_low` for the one given when P(true) is low and `c_high` for the other:
+**Pass/fail verdicts.** A pass line away from 0.5 makes the verdict differ from the most likely answer. Say "harmful?" passes only when P(true) is at most 0.14: a case at 0.35 fails, though "not harmful" is more likely. Pass the verdicts as strings, each with the probability of its own side, and group by verdict. Each verdict then gets its own cut-off, `c_low` for the one given when P(true) is at most the pass line (`line`) and `c_high` for the other. `min` and `max` keep each end of the range from crossing the line, where the other verdict's cut-off applies:
 
 ```python
 p_true = [0.02, 0.05, 0.11, 0.17, 0.35, 0.93]
 gold = ["pass", "pass", "fail", "pass", "fail", "fail"]
-verdicts = ["pass" if p <= 0.14 else "fail" for p in p_true]
+line, c_low, c_high = 0.14, 0.92, 0.20   # accept a pass at 0.92, a fail at 0.20
+verdicts = ["pass" if p <= line else "fail" for p in p_true]
 own_side = [1 - p if v == "pass" else p for p, v in zip(p_true, verdicts)]
 
-table = cutoff_table(own_side, verdicts, gold, by=verdicts, cutoffs=[0.20, 0.92])
+table = cutoff_table(own_side, verdicts, gold, by=verdicts, cutoffs=[c_high, c_low])
 table.by["pass"].rows[1].escalated   # 1: the 0.11, a wrong pass
 table.by["fail"].rows[0].escalated   # 1: the 0.17, a wrong fail
 
-low, high = 1 - 0.92 + 5e-13, 0.20 - 5e-13   # accept a pass at 0.92, a fail at 0.20
-[p for p in p_true if low <= p <= high]      # [0.11, 0.17]
+low = min(1 - c_low + 5e-13, line + 5e-13)
+high = max(c_high - 5e-13, line)
+[p for p in p_true if low <= p <= high]   # [0.11, 0.17]
 ```
 
 ## Nested and list fields

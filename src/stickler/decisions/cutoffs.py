@@ -7,6 +7,7 @@ It adds an upper bound on the error rate and one table per group.
 """
 
 from dataclasses import dataclass, field
+from numbers import Number
 from typing import Any, Dict, Hashable, List, Optional, Sequence
 
 import numpy as np
@@ -122,8 +123,9 @@ def cutoff_table(
             Default: every row is its own case.
         by: A group per answer: its question id, or the answer given. Adds one
             table per group, in ``by`` on the result, each the same as calling
-            this function on that group's rows alone. Grouping by gold class
-            is a diagnosis only: gold is unknown when an answer is routed.
+            this function on that group's rows alone. None, NaN and ``pd.NA``
+            are one group, ``None``. Grouping by gold class is a diagnosis
+            only: gold is unknown when an answer is routed.
         cutoffs: Cut-offs to report, each in [0, 1].
         reference: What ``gold`` holds: ``"labels"``, or ``"judge"`` for
             another model's answers. It changes only the words in
@@ -149,7 +151,8 @@ def cutoff_table(
             NaN, an answer and its gold have different types, a missing answer
             has a probability, a True or False answer has a probability below
             0.495 (0.5, less the rounding allowed in the two probabilities),
-            or ``reference`` is unknown.
+            ``by`` mixes True or False with numbers, or ``reference`` is
+            unknown.
     """
     if reference not in _WORDS:
         raise ValueError(f"reference must be one of {sorted(_WORDS)}, got {reference!r}")
@@ -178,7 +181,7 @@ def cutoff_table(
         return CutoffTable(table_rows, len(idx), reference, exact=exact, **kw)
 
     groups: Dict[Hashable, List[int]] = {}
-    for i, name in enumerate(() if by is None else by):
+    for i, name in enumerate(() if by is None else _group_names(by)):
         groups.setdefault(name, []).append(i)
     return build(range(n), by={name: build(rows) for name, rows in groups.items()})
 
@@ -216,6 +219,15 @@ def _check_case_ids(case_ids: Sequence[Hashable]) -> None:
     for i, c in enumerate(case_ids):
         if _missing(c):
             raise ValueError(f"Row {i} has no case id; rows without one would count as a single case")
+
+
+def _group_names(by: Sequence[Hashable]) -> List[Hashable]:
+    """``by`` with every missing value as None: NaN never equals NaN, so each would be its own group."""
+    names = [None if _missing(name) else name for name in by]
+    flags = [isinstance(name, (bool, np.bool_)) for name in names]
+    if any(flags) and any(isinstance(name, Number) and not flag for name, flag in zip(names, flags)):
+        raise ValueError("by mixes True or False with numbers; True equals 1, so they would share a group")
+    return names
 
 
 def _kind(value: Any) -> str:
