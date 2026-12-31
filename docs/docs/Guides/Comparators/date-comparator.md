@@ -148,7 +148,7 @@ Dates can be written at different resolutions: `2024` (year), `Jan 2024` (month)
 
 ## Range comparisons
 
-A range is any string with `' to '`, `' through '`, or `' - '` (with spaces) splitting two parsable dates.
+A range is any string with `' to '`, `' through '`, or `' - '` (with spaces) splitting two parsable dates. When both endpoints specify a month but only one specifies a year, as in `Jan 15 - Jan 20, 2024`, the other date takes that year (or the adjacent year if the range crosses New Year). Ranges that omit a month from one endpoint as well, such as `10 - 20 March 2024`, are not supported by this year-sharing rule. For ambiguous numeric ranges that write the year once, set `dayfirst` explicitly to select the intended date order.
 
 ### Modes at a glance
 

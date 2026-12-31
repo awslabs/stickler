@@ -371,14 +371,8 @@ class DateComparator(BaseComparator):
         self, a: _ParsedRange, b: _ParsedRange
     ) -> float:
         """Tier 4b: range vs range under the configured range_mode."""
-        # Year-presence consistency on both endpoints of both sides.
-        # If endpoints disagree on year-presence within a side it's
-        # malformed; we treat that as a 0.0 rather than try to repair.
-        if a.start.has_year != a.end.has_year:
-            return 0.0
-        if b.start.has_year != b.end.has_year:
-            return 0.0
-
+        # Parsing gives both endpoints of a range the same year presence,
+        # so each side's start speaks for it.
         # Month/day resolution gate, per endpoint (precision_mode).
         if not self._resolution_ok(a.start, b.start):
             return 0.0
@@ -446,10 +440,8 @@ class DateComparator(BaseComparator):
         if not resolution_ok:
             return 0.0
 
-        # Year-presence consistency: the range's endpoints must agree
-        # internally, and we compare against the single's claim.
-        if rng.start.has_year != rng.end.has_year:
-            return 0.0
+        # Parsing gives both endpoints the same year presence, so the
+        # start speaks for the range.
         year_match = rng.start.has_year == single.has_year
         partial_year_multiplier = self._partial_year_multiplier(year_match)
         if partial_year_multiplier == 0.0:
@@ -743,6 +735,17 @@ class DateComparator(BaseComparator):
             right_p = self._try_parse_single(right.strip(), dayfirst=dayfirst)
             if left_p is None or right_p is None:
                 continue
+            # Sharing only a year must not turn a bare day into a date with
+            # the parser's default month (e.g. "10 - 20 March 2024").
+            if left_p.has_year != right_p.has_year and not (
+                left_p.has_month and right_p.has_month
+            ):
+                continue
+            try:
+                left_p, right_p = self._share_year(left_p, right_p)
+            except ValueError:
+                # February 29 in a year that has none.
+                continue
             # Year-less ranges keep the non-leap 1900 placeholder unless an
             # endpoint names February 29: the leap-year parse defaults would
             # otherwise add a phantom February 29 to every day-count that
@@ -763,6 +766,30 @@ class DateComparator(BaseComparator):
                 return None
             return _ParsedRange(start=left_p, end=right_p)
         return None
+
+    @staticmethod
+    def _share_year(
+        left: _ParsedSingle, right: _ParsedSingle
+    ) -> Tuple[_ParsedSingle, _ParsedSingle]:
+        """Give a year-less endpoint the year written on the other one.
+
+        ``"Jan 15 - Jan 20, 2024"`` writes the year once. Without this the
+        bare endpoint keeps the parser's default year, so the range spans
+        decades and scores 0.0 even against itself. A range that crosses New
+        Year (``"Dec 28 - Jan 3, 2024"``) puts the bare endpoint in the
+        adjacent year.
+        """
+        if left.has_year == right.has_year:
+            return left, right
+        if right.has_year:
+            year = right.dt.year
+            if (left.dt.month, left.dt.day) > (right.dt.month, right.dt.day):
+                year -= 1
+            return replace(left, dt=left.dt.replace(year=year), has_year=True), right
+        year = left.dt.year
+        if (right.dt.month, right.dt.day) < (left.dt.month, left.dt.day):
+            year += 1
+        return left, replace(right, dt=right.dt.replace(year=year), has_year=True)
 
     def _try_parse_single(
         self, s: str, dayfirst: bool

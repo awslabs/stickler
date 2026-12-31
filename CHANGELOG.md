@@ -191,6 +191,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`DateComparator` reads a range that writes its year once.** Both endpoints
+  must specify a month. In
+  `"Jan 15 - Jan 20, 2024"` the first date now takes the year of the second
+  (or the year before, for a range across New Year such as
+  `"Dec 28 - Jan 3, 2024"`), and the same for a year written only on the start.
+  Before, the bare endpoint fell back to the parser's default year 2000, so such
+  a range scored 0.0 against every value, itself included.
 - **Bounding box mAP counts the boxes of extra and below-threshold list items.**
   The boxes of a predicted item with no ground truth were left out, so invented
   items never lowered `mean_ap`. So were both sides' boxes when an item was
