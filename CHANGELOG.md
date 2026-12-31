@@ -220,6 +220,14 @@ Each release links to full notes on the
   Upgrade note: scores rise for date fields that hold text, including
   `format: date` fields in a JSON Schema
   ([#916](https://github.com/awslabs/stickler/issues/916)).
+- **`field_comparisons` reads an empty string or dict as absent, as the counts
+  do.** A field that was `""` on one side and `None` on the other counted as a
+  true negative, but its row said `false negative` or `false alarm`. That row now
+  matches, so `failures` and the printed report leave it out. A value against
+  `""` now says `false negative` or `false alarm` instead of `below threshold`.
+  Upgrade note: confidence metrics read these rows, so a correctly empty field
+  now counts as right, which moves AUROC, Brier score, calibration error and
+  error capture. Scores and counts do not change.
 - **Bounding box mAP no longer depends on the order of the documents.** Boxes
   with the same `_confidence`, or with none, were ranked in the order they came
   in. With three right boxes and one wrong one, `mean_ap` was 0.752 with the
