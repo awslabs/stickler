@@ -14,6 +14,10 @@ Each release links to full notes on the
 
 ### Added
 
+- **`cutoff_table` and `disagreements` in `stickler.decisions`** measure answers
+  scored outside Stickler, from plain arrays. `cutoff_table` reports what each
+  confidence cut-off accepts, with a 95% upper bound on its error rate;
+  `disagreements` lists the cases whose answer differs from the reference.
 - **Unmatched list items vetoed by `required_match` now name the failing field(s).**
   `non_matches` records carry `required_match_failed` (deduplicated list of
   failing field names across candidate pairs) and append it to `reason`; the
