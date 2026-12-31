@@ -797,6 +797,11 @@ Each release links to full notes on the
   reads `LevenshteinComparator (tuples and sets compared exactly)`. A comparator
   the field declared is still reported by its name alone. Scores do not change
   ([#718](https://github.com/awslabs/stickler/issues/718)).
+- **`PointDistanceComparator` accepts a NumPy number or a `Fraction` as
+  `max_distance`.** Only a Python `int` or `float` was accepted, so
+  `max_distance=np.float32(10)` or `np.int64(10)` raised `ValueError` ("must be
+  a finite number greater than 0"). It now takes any real number the
+  coordinates take, except a boolean, and still stores it as a `float`.
 
 ### Documentation
 
