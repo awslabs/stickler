@@ -20,12 +20,17 @@ def test_yearless_february_29_without_partial_year_is_zero():
 
 def test_explicit_february_29_in_non_leap_year_is_zero():
     cmp = DateComparator()
-    assert cmp.compare("February 29, 2023", "February 29, 2023") == 0.0
+    for real in ("February 28, 2023", "March 1, 2023", "February 29, 2024"):
+        assert cmp.compare("February 29, 2023", real) == 0.0
+    # Not a date, so an exact copy matches as text (#916).
+    assert cmp.compare("February 29, 2023", "February 29, 2023") == 1.0
 
 
 def test_february_30_is_still_rejected():
     cmp = DateComparator()
-    assert cmp.compare("February 30", "February 30") == 0.0
+    for real in ("February 28", "February 29", "March 1", "March 2"):
+        assert cmp.compare("February 30", real) == 0.0
+    assert cmp.compare("February 30", "February 30") == 1.0
 
 
 def test_yearless_range_across_february_matches_year_bearing_non_leap_year():

@@ -28,7 +28,7 @@ Set the threshold on the field or on the comparator; the field wins if both are 
 DateComparator().compare("2025-01-01", "Jan 1, 2025")   # 1.0
 ```
 
-By default, surface-form differences score `1.0`, while missing years, reduced-precision mismatches (`Jan 2024` vs `Jan 1, 2024`), and unparseable inputs score `0.0`.
+By default, surface-form differences score `1.0`, while missing years, reduced-precision mismatches (`Jan 2024` vs `Jan 1, 2024`), and a date against text that isn't a date score `0.0`. If neither side is a date, the same text on both sides scores `1.0`, so copying `VARIOUS` or `ASAP` correctly counts as a match.
 
 ---
 
@@ -228,10 +228,11 @@ DateComparator(tolerance=1.5).compare("2025-01-01 00:00", "2025-01-02 12:00")  #
 |---|---|
 | `None` vs `None` | `1.0`; `None` vs present date → `0.0` |
 | `''` or `'   '` vs date | `0.0` (whitespace-only is empty) |
-| Time-only (`12:30 PM`, `10/45AM`) | `0.0` (lacks month/day specificity) |
-| Corrupted / >256 chars (`'07/17/ 6'`, `'11/0316'`) | `0.0`. Unparseable input scores `0.0`; validate upstream if you need to detect it. |
-| Malformed / reversed range (`'10/24/16 to '`, `' - 10/24/16'`, `'10/30/16 to 10/24/16'`) | `0.0` (not re-read as a single date) |
-| Unspaced range (`'10/24/16-10/30/16'`) | `0.0` (bare `-` needs surrounding spaces; ISO `2025-01-01` is safe) |
+| The same text on both sides, not a date (`VARIOUS` vs `Various`) | `1.0`, ignoring case and extra spaces. Different text scores `0.0`. |
+| Time-only (`12:30 PM`, `10/45AM`) vs date | `0.0` (lacks month/day specificity) |
+| Corrupted / >256 chars (`'07/17/ 6'`, `'11/0316'`) vs date | `0.0`; validate upstream if you need to detect it. |
+| Malformed / reversed range (`'10/24/16 to '`, `' - 10/24/16'`, `'10/30/16 to 10/24/16'`) vs date | `0.0` (not re-read as a single date) |
+| Unspaced range (`'10/24/16-10/30/16'`) vs date | `0.0` (bare `-` needs surrounding spaces; ISO `2025-01-01` is safe) |
 | Degenerate range (`'10/24/16 - 10/24/16'`) | Collapses to single date (except under `range_mode="reject"`) |
 | Native `date` / `datetime` objects | Accepted on either side; always treated as year-bearing |
 | Timezones | Both aware → normalized to UTC; one naive + one aware → naive read on aware side's calendar |

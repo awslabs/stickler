@@ -182,6 +182,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`DateComparator` matches the same text on both sides when it isn't a date.**
+  Two identical values such as `"VARIOUS"` or `"ASAP"` scored `0.0`, so a correct
+  copy counted as a wrong value. They now score `1.0`, ignoring case and extra
+  spaces. Text against a date, and two different texts, still score `0.0`.
+  Upgrade note: scores rise for date fields that hold text, including
+  `format: date` fields in a JSON Schema
+  ([#916](https://github.com/awslabs/stickler/issues/916)).
 - **`NormalizedComparator` now matches equivalent accented letters across case.**
   Upgrade note: With the default settings, `"Μαΐου"` and its uppercase spelling
   now score `1.0` instead of `0.0`. Removing the acute accent still changes the score.
