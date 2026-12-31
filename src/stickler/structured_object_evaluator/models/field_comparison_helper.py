@@ -11,11 +11,11 @@ from .threshold_helper import ThresholdHelper
 def _missing_side_reason(gt_val: Any, pred_val: Any) -> Optional[str]:
     """Reason text when exactly one side is missing, otherwise None.
 
-    A float NaN counts as missing, as it does in scoring; the displayed values
-    are not changed.
+    ``""``, ``{}`` and a float NaN count as missing, as they do in scoring; the
+    displayed values are not changed.
     """
-    gt_missing = gt_val is None or NullHelper.is_nan(gt_val)
-    pred_missing = pred_val is None or NullHelper.is_nan(pred_val)
+    gt_missing = NullHelper.is_effectively_null_for_primitives(gt_val)
+    pred_missing = NullHelper.is_effectively_null_for_primitives(pred_val)
     if pred_missing and not gt_missing:
         return "false negative (unmatched ground truth)"
     if gt_missing and not pred_missing:
@@ -149,7 +149,7 @@ class FieldComparisonHelper(ComparisonHelperBase):
                         field_is_match, field_score, info.threshold
                     )
 
-                    # Keep the scored NaN-as-missing decision when formatting child fields.
+                    # Keep scoring's decision on a missing value when formatting child fields.
                     missing_reason = _missing_side_reason(gt_nested_val, pred_nested_val)
                     if missing_reason is not None:
                         field_reason = missing_reason

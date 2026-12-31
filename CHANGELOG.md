@@ -208,6 +208,14 @@ Each release links to full notes on the
   Upgrade note: scores rise for date fields that hold text, including
   `format: date` fields in a JSON Schema
   ([#916](https://github.com/awslabs/stickler/issues/916)).
+- **`field_comparisons` reads an empty string or dict as absent, as the counts
+  do.** A field that was `""` on one side and `None` on the other counted as a
+  true negative, but its row said `false negative` or `false alarm`. That row now
+  matches, so `failures` and the printed report leave it out. A value against
+  `""` now says `false negative` or `false alarm` instead of `below threshold`.
+  Upgrade note: confidence metrics read these rows, so a correctly empty field
+  now counts as right, which moves AUROC, Brier score, calibration error and
+  error capture. Scores and counts do not change.
 - **`NormalizedComparator` now matches equivalent accented letters across case.**
   Upgrade note: With the default settings, `"Μαΐου"` and its uppercase spelling
   now score `1.0` instead of `0.0`. Removing the acute accent still changes the score.
