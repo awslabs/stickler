@@ -189,6 +189,13 @@ Each release links to full notes on the
   Upgrade note: scores rise for date fields that hold text, including
   `format: date` fields in a JSON Schema
   ([#916](https://github.com/awslabs/stickler/issues/916)).
+- **Bounding box mAP no longer depends on the order of the documents.** Boxes
+  with the same `_confidence`, or with none, were ranked in the order they came
+  in. With three right boxes and one wrong one, `mean_ap` was 0.752 with the
+  wrong box last and 0.564 with it first. Tied boxes now share one point of the
+  precision-recall curve, as they already do in `ece_mass` and AURC. Upgrade
+  note: `mean_ap`, `map_50` and `map_75` can be lower, never higher, when
+  confidences are missing or repeat. With distinct ones they do not change.
 - **`NormalizedComparator` now matches equivalent accented letters across case.**
   Upgrade note: With the default settings, `"Μαΐου"` and its uppercase spelling
   now score `1.0` instead of `0.0`. Removing the acute accent still changes the score.

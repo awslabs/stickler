@@ -48,7 +48,9 @@ field-type, not per list slot.
 pycocotools / torchmetrics): predicted boxes are ranked by `_confidence`, each
 labelled TP/FP at an IoU threshold (recall denominator = number of GT boxes),
 the precision envelope is applied ("zig-zags removed"), and precision is sampled
-at 101 fixed recall points. AP is computed at each IoU threshold in the
+at 101 fixed recall points. Boxes with the same confidence share one point of
+the curve, so AP does not depend on document order (pycocotools ranks them by
+input order). AP is computed at each IoU threshold in the
 configured range (COCO `[0.50:0.95]` by default); `mean_ap` averages over those
 thresholds and over field-type classes (with `map_50` / `map_75` exposed
 separately). Missing `_confidence` defaults to 1.0, so real confidence scores

@@ -351,6 +351,10 @@ class MAPCalculator:
         remove zig-zags (precision envelope), then average precision sampled at
         101 fixed recall points (0.00, 0.01, ..., 1.00).
 
+        Detections with the same confidence share one point of the curve.
+        pycocotools ranks them by input order instead, so there the AP changes
+        with the order of the documents.
+
         Args:
             detections: List of ``(confidence, iou)`` tuples for predicted boxes.
             num_gt: Number of ground-truth boxes (recall denominator).
@@ -369,11 +373,13 @@ class MAPCalculator:
         fp = 0
         recalls: List[float] = []
         precisions: List[float] = []
-        for _conf, iou in ranked:
+        for i, (conf, iou) in enumerate(ranked, start=1):
             if iou >= threshold:
                 tp += 1
             else:
                 fp += 1
+            if i < len(ranked) and ranked[i][0] == conf:
+                continue  # a cutoff can't separate tied detections
             recalls.append(tp / num_gt)
             precisions.append(tp / (tp + fp))
 
