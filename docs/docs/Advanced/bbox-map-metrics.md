@@ -203,11 +203,11 @@ The text of a field does not decide whether its box is right. A list item paired
 AP is computed COCO-style, matching the [pycocotools](https://github.com/cocodataset/cocoapi) / [torchmetrics](https://lightning.ai/docs/torchmetrics/stable/detection/mean_average_precision.html) implementation:
 
 1. Rank a field's predicted boxes by `_confidence` (descending).
-2. Walk the ranking, labelling each detection TP or FP at the IoU threshold and tracking cumulative precision and recall (recall denominator = number of ground-truth boxes).
+2. Walk the ranking, labelling each detection TP or FP at the IoU threshold and tracking cumulative precision and recall (recall denominator = number of ground-truth boxes). Boxes with the same `_confidence` are added together, so the order of the documents does not change AP. pycocotools ranks tied boxes by input order.
 3. Apply the precision envelope (make precision monotonically non-increasing from the right: "remove zig-zags").
 4. Sample precision at 101 fixed recall points (0.00, 0.01, ..., 1.00) and average them.
 
-Predicted boxes are ranked by `_confidence`, which rides the same rich-value pattern (`{"_value": ..., "_confidence": ..., "_bbox": ...}`). When a prediction has no `_confidence` it defaults to `1.0`; without real confidence scores the ranking is uninformative, so providing `_confidence` is recommended for meaningful AP.
+Predicted boxes are ranked by `_confidence`, which rides the same rich-value pattern (`{"_value": ..., "_confidence": ..., "_bbox": ...}`). When a prediction has no `_confidence` it defaults to `1.0`; without real confidence scores all boxes tie and AP reads one point of the curve, so providing `_confidence` is recommended for meaningful AP.
 
 The raw IoU and confidence are kept per observation, so the same accumulated data is re-scored at every IoU threshold in the configured range.
 

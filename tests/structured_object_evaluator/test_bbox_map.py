@@ -16,6 +16,7 @@ Bounding boxes ride on the underscore rich-value keys (_value / _bbox /
 _confidence).
 """
 
+import itertools
 import json
 import warnings
 from fractions import Fraction
@@ -273,6 +274,23 @@ class TestAveragePrecision:
             [(0.9, 0.9), (0.8, 0.0), (0.7, 0.9), (0.6, 0.0), (0.5, 0.9)], 3, 0.5
         )
         assert ap == pytest.approx((34 + 33 * (2 / 3) + 34 * 0.6) / 101)
+
+    def test_tied_confidences_share_one_point(self):
+        """Three hits and one miss at one confidence: P = R = 3/4 in any order."""
+        calc = MAPCalculator(0.5)
+        detections = [(0.9, 0.9), (0.9, 0.9), (0.9, 0.9), (0.9, 0.0)]
+        for order in itertools.permutations(detections):
+            ap = calc._average_precision(list(order), 4, 0.5)
+            assert ap == pytest.approx(0.75 * 76 / 101)
+
+    def test_ties_below_a_distinct_confidence(self):
+        """A miss tied with a hit counts against it, not against the hit above."""
+        calc = MAPCalculator(0.5)
+        hit_first = [(0.9, 0.9), (0.5, 0.9), (0.5, 0.0)]
+        miss_first = [(0.9, 0.9), (0.5, 0.0), (0.5, 0.9)]
+        expected = pytest.approx((51 + 50 * (2 / 3)) / 101)
+        assert calc._average_precision(hit_first, 2, 0.5) == expected
+        assert calc._average_precision(miss_first, 2, 0.5) == expected
 
 
 class TestMAPCalculator:
@@ -771,6 +789,27 @@ class TestBulkIntegration:
         bm = proc.accumulator_metrics["bbox_map_metrics"]
         assert bm["mean_ap"] == 0.5
         assert bm["coverage"]["fields_total"] == 9
+
+    @pytest.mark.parametrize("confidence", [{}, {"_confidence": 0.9}])
+    def test_document_order_does_not_change_map(self, confidence):
+        """Boxes with no confidence, or one shared by all, have no ranking."""
+        right, wrong = [[10, 20], [200, 50]], [[400, 400], [500, 420]]
+
+        def item(box, **extra):
+            value = {"_value": "Widget", "_bbox": box, **extra}
+            return LineItem.from_json({"description": value})
+
+        def score(boxes):
+            evaluator = BulkStructuredModelEvaluator(
+                accumulators=[BBoxMAPAccumulator()]
+            )
+            for box in boxes:
+                evaluator.update(item(right), item(box, **confidence))
+            return evaluator.compute().accumulator_metrics["bbox_map_metrics"]
+
+        wrong_first = score([wrong, right, right, right])
+        assert wrong_first["mean_ap"] == pytest.approx(0.75 * 76 / 101)
+        assert score([right, right, right, wrong]) == wrong_first
 
     def test_bbox_and_confidence_accumulators_coexist(self):
         gt, pred = _gt_pred_pair()
