@@ -1,178 +1,303 @@
 ---
 title: Understanding Results
+description: "Read a Stickler result: whether the document passed, what went wrong, and what each number means."
 ---
 
 # Understanding Results
 
-This guide explains how to read and interpret the output of Stickler evaluations -- from single-document comparisons to bulk evaluation aggregates.
+This page explains what each part of a result means, using one invoice as the example. For a list of every attribute, see [Result Objects](../../API-Reference/results.md).
 
----
-
-## Result Structure
-
-`stickler.evaluate()` returns a typed [`EvalResult`](../../API-Reference/results.md), the easiest way to read one document:
+The AI made three mistakes on this invoice. It invented a purchase order number, got one quantity wrong and missed the keyboard:
 
 ```python
-result = stickler.evaluate(ground_truth, prediction)
+from typing import List, Optional
 
-print(result)                         # verdict, what failed, every field
-result.failures                       # rows with expected, actual and reason
-result["billing.city"].f1             # one field, by path
+import stickler
+from pydantic import BaseModel
+
+
+class LineItem(BaseModel):
+    sku: str
+    description: str
+    quantity: int
+    unit_price: float
+
+
+class Invoice(BaseModel):
+    invoice_id: str
+    vendor: str
+    po_number: Optional[str] = None
+    line_items: List[LineItem]
+
+
+def item(sku, description, quantity, unit_price):
+    return LineItem(
+        sku=sku, description=description, quantity=quantity, unit_price=unit_price
+    )
+
+
+mouse = item("WM-100", "Mouse", 2, 29.99)
+cable = item("UC-050", "Cable", 5, 12.99)
+keyboard = item("KB-200", "Keyboard", 1, 49.0)
+
+expected = Invoice(
+    invoice_id="INV-001",
+    vendor="Acme Corp",
+    line_items=[mouse, cable, keyboard],
+)
+predicted = Invoice(
+    invoice_id="INV-001",
+    vendor="Acme Corp",
+    po_number="PO-77",  # invented
+    line_items=[mouse, item("UC-050", "Cable", 6, 12.99)],  # 6, and no keyboard
+)
+
+result = stickler.evaluate(expected, predicted)
+print(result)
 ```
 
-`compare_with()` returns the same numbers as a dictionary, whose keys depend on the arguments ([key by key](../../API-Reference/results.md#coming-from-compare_with)). The rest of this page explains those numbers and shows the dictionary form.
+```text
+EvalResult: not matched
+  overall_score 0.646 (match_threshold 0.7)
+  precision 0.800  recall 0.800  f1 0.800  (tp 4, fd 0, fa 1, fn 1, tn 0)
+  every value: precision 0.818  recall 0.692  f1 0.750  (tp 9, fd 1, fa 1, fn 4, tn 0)
 
-A default call returns two keys:
+  failures: 3
+    po_number: false alarm (unmatched prediction)
+      expected None
+      got      'PO-77'
+    line_items[1].quantity: below threshold (0.000 < 1.0)
+      expected 5
+      got      6
+    line_items[2]: false negative (unmatched ground truth)
+      expected {'sku': 'KB-200', 'description': 'Keyboard', 'quantity': ...
+      got      None
 
-```python
-result = ground_truth.compare_with(prediction)
+  field          score     f1   tp  fd  fa  fn  tn
+  invoice_id     1.000  1.000    1   0   0   0   0
+  vendor         1.000  1.000    1   0   0   0   0
+  po_number      0.000  0.000    0   0   1   0   0
+  line_items     0.583  0.800    2   0   0   1   0
+    sku              -  1.000    2   0   0   0   0
+    description      -  1.000    2   0   0   0   0
+    quantity         -  0.667    1   1   0   0   0
+    unit_price       -  1.000    2   0   0   0   0
 ```
 
-```json
-{
-  "field_scores": {
-    "invoice_id": 1.0,
-    "customer_name": 0.85,
-    "total_amount": 1.0,
-    "notes": 0.62
-  },
-  "overall_score": 0.92
-}
-```
+## Did the document pass?
 
-### `overall_score` (float)
+`overall_score` is the average of the field scores, from 0 to 1. Fields with a higher weight count for more:
 
-A weighted average of all field scores, ranging from 0.0 to 1.0. Calculated as:
-
-```
+```text
 overall_score = sum(field_score * field_weight) / sum(field_weights)
 ```
 
-Fields with `clip_under_threshold=True` contribute 0.0 if they score below their threshold, rather than their partial similarity. On a `StructuredModel` declared in Python that is the default, except on dict and plain-model fields. JSON Schema and the zero-config path have their own defaults ([JSON Schema](README.md#extension-reference), [zero-config](../../API-Reference/auto.md#inference)). A list field follows the [Score](../../Advanced/classification-logic.md#list-contract) rule of the list contract instead.
+If no field could be scored, as when the ground truth answers none of the questions in a [decision model](decision-models.md), `overall_score` is `1.0` and `result.unscored` is `True`. Bulk evaluation leaves that document out of its average score.
 
-A field absent on both sides scores `1.0` and carries its full weight: a value the model correctly left blank is a value it got right. On a schema where most fields are usually empty this makes `overall_score` behave more like accuracy than like a hit rate. See [Sparse Objects](../Best-Practices/README.md#sparse-objects) for which metric answers which question.
+`matched` is true when `overall_score` is at least `match_threshold`, which is 0.7 unless you change it. This invoice scored 0.646, so it didn't pass. A document can also pass and still have mistakes in it, so check `failures` too.
 
-### `field_scores` (dict)
+`field_scores` holds the score of each field:
 
-Maps each field name to its similarity score (0.0 to 1.0). For nested objects, the value is the weighted average of the sub-fields, clipped to 0.0 when it falls below the field's threshold. For lists, it is the sum of the Hungarian pair scores divided by the longer list's length ([Score](../../Advanced/classification-logic.md#list-contract)): the [Transaction example](../../Advanced/hungarian-matching.md#step-4-list-score) scores (0.667 + 0.5 + 0.0) / 3 = 0.3889.
+- **A single value** scores how similar it is to the right answer. If it misses its threshold, it usually scores 0.
+- **A nested object** scores the average of its own fields.
+- **A list** scores the total of its paired items divided by the length of the longer list. Here the mouse scores 1, the cable 0.75 and the missing keyboard 0, so `line_items` scores 1.75 / 3 = 0.583.
 
----
+Whether a value that misses its threshold keeps part of its score depends on `clip_under_threshold`. The defaults are different for [`StructuredModel`](README.md#how-each-parameter-affects-scoring), [JSON Schema](README.md#extension-reference), [plain Pydantic models](../../API-Reference/auto.md#inference) and [lists](../../Advanced/classification-logic.md#list-contract).
 
-## Confusion Matrix
+A field that is empty on both sides scores 1, because leaving it empty was correct. If most of your fields are usually empty, this makes `overall_score` look high. See [Sparse Objects](../Best-Practices/README.md#sparse-objects).
 
-When you pass `include_confusion_matrix=True`, the result gains a `confusion_matrix` key with detailed classification counts.
+## What went wrong?
 
-```python
-result = ground_truth.compare_with(prediction, include_confusion_matrix=True)
-cm = result['confusion_matrix']
-```
-
-### Classification Categories
-
-Stickler uses five categories -- not the standard four. The False Positive category is split into two subcategories to distinguish between fundamentally different error types:
-
-| Category | Abbreviation | When It Applies |
-|----------|--------------|-----------------|
-| True Positive | TP | Ground truth has a value, prediction has a value, and they match (similarity >= threshold). |
-| False Alarm | FA | Ground truth is null/empty, but prediction has a value. The model hallucinated a field. |
-| False Discovery | FD | Both ground truth and prediction have values, but they do not match (similarity < threshold). The model found the field but got the value wrong. |
-| False Negative | FN | Ground truth has a value, but prediction is null/empty. The model missed the field entirely. |
-| True Negative | TN | Both ground truth and prediction are null/empty. Correctly identified absence. |
-
-False Positive (FP) is computed as the sum of FA and FD:
-
-```
-FP = FA + FD
-```
-
-The distinction between FA and FD is important for debugging:
-
-- **FA (False Alarm)** points to hallucination problems -- the model is producing values where none should exist.
-- **FD (False Discovery)** points to accuracy problems -- the model found the right field but extracted the wrong value.
-
-### Confusion Matrix Structure
-
-The `confusion_matrix` object has four keys:
-
-- **`overall`** -- Metrics for this node's direct children. Where the field is a list, those children are item pairings rather than leaves.
-- **`fields`** -- Field-by-field breakdown, with nested structure for objects and lists.
-- **`non_matches`** -- Always `[]`, a placeholder, also in evaluator-format output. With `document_non_matches=True` the records are in the result's top-level `non_matches`.
-- **`aggregate`** -- Leaf classifications summed recursively below this node. See [`overall` vs `aggregate`](#overall-vs-aggregate).
-
-### `overall` vs `aggregate`
-
-Every node in `confusion_matrix` has two counts. `overall` classifies the node's direct children: each field, and each list element. `aggregate` sums the leaf classifications below the node.
-
-In a `List[StructuredModel]`, only accepted (TP) items contribute leaves to `aggregate`. An item below the element class's `match_threshold`, or one with no partner, shows only on `overall`. If no item in a list was accepted, that list's `aggregate` repeats its `overall`, so it counts items, not leaves. A single nested `StructuredModel` field is never gated: its leaves are always in `aggregate`. To get leaf detail for a marginal list item, lower `match_threshold`.
-
-#### Worked examples
-
-On a document with header fields beside a list, the root `overall` counts the root's own fields, mixing header leaves and item pairings in one number. Read the list field's own `overall` for an item count:
+`failures` has one row for each mistake, with the expected value, the value the AI returned and the reason:
 
 ```python
-class Doc(StructuredModel):
-    invoice_id: str = ComparableField(...)
-    vendor: str = ComparableField(...)
-    date: str = ComparableField(...)
-    lines: List[Line] = ComparableField(...)      # Line has 6 leaves
+for failure in result.failures:
+    key = failure.expected_key or failure.actual_key
+    print(f"{key}: {failure.reason}")
 ```
 
-Five items, everything correct:
-
-```
-cm['overall']                    tp=8     3 header leaves + 5 item pairings
-cm['fields']['lines']['overall'] tp=5     the item count
-```
-
-Drop the header fields so `cm['overall']` at the root is the list's own count. Five line items of six fields each, one field of one item wrong. That item scores 5/6, clears a 0.7 `match_threshold`, and is accepted:
-
-```
-overall_score   0.9667
-
-cm['overall']     tp=5   fd=0   P=1.0000  R=1.0000  F1=1.0000
-cm['aggregate']   tp=29  fd=1   P=0.9667  R=1.0000  F1=0.9831
+```text
+po_number: false alarm (unmatched prediction)
+line_items[1].quantity: below threshold (0.000 < 1.0)
+line_items[2]: false negative (unmatched ground truth)
 ```
 
-`overall` reports five accepted items and no spurious matches; `aggregate` shows the one wrong leaf out of 30.
+A number in brackets is the item's position in the list, starting at 0. `line_items[1].quantity` is the quantity of the cable.
 
-!!! note "`EvalResult.precision` comes from the root `overall`"
+`field_comparisons` has the same kind of row for every value, including the correct ones.
 
-    `EvalResult.precision`, `.recall`, `.f1`, and `.accuracy` from `stickler.evaluate()` read `cm['overall']['derived']` at the root, so they classify the root's direct children. Every other example on this page calls `compare_with()`, which returns a plain `dict`. For the five-item, one-wrong-leaf example above:
+## How each value is counted
 
-    ```python
-    import stickler
+Stickler puts each value into one of five groups:
 
-    result = stickler.evaluate(ground_truth, prediction)
+| Count | Right answer | AI's answer | What it tells you |
+|---|---|---|---|
+| `tp`, true positive | Has a value | Close enough | The AI got it right. |
+| `fd`, false discovery | Has a value | Not close enough | The AI found the field but got the value wrong. |
+| `fa`, false alarm | Empty | Has a value | The AI made something up. |
+| `fn`, false negative | Has a value | Empty | The AI missed it. |
+| `tn`, true negative | Empty | Empty | The AI was right to leave it empty. |
 
-    result.precision                                                 # 1.0
-    result.overall_score                                             # 0.9667
-    result.aggregate.precision                                       # 0.9667, per leaf
-    ```
+Many tools count `fd` and `fa` together as false positives. Stickler keeps them apart because they need different fixes: one is a reading mistake, and the other is an invented value. If you need the combined number, `fp` is `fd + fa`.
 
-#### Which node answers which question
+## Precision, recall, F1 and accuracy {: #derived-metrics }
 
-| Question | Node |
+These four numbers summarize the counts:
+
+| Metric | Question it answers | Formula |
+|---|---|---|
+| Precision | Of the values the AI returned, how many were right? | `tp / (tp + fp)` |
+| Recall | Of the values it should have found, how many did it get? | `tp / (tp + fn)` |
+| F1 | How good are precision and recall together? | `2 * precision * recall / (precision + recall)` |
+| Accuracy | How many values were right, including the ones left empty? | `(tp + tn) / (tp + tn + fp + fn)` |
+
+You can read them for the document or for one field:
+
+```python
+# The document
+print(f"{result.f1:.3f}")
+
+# One field, across every matched item
+print(f"{result['line_items.quantity'].f1:.3f}")
+```
+
+```text
+0.800
+0.667
+```
+
+None of these numbers use your weights. `overall_score` does.
+
+Recall doesn't go down when the AI returns a wrong value instead of an empty one, because a wrong value is an `fd` and not an `fn`. So recall can go up when an empty answer becomes a wrong one. To count wrong values as missed too, call [`compare_with()`](#the-compare_with-dictionary) with `recall_with_fd=True`. [Hungarian Matching](../../Advanced/hungarian-matching.md#two-moves-that-push-recall-in-opposite-directions) has an example.
+
+## `overall` vs `aggregate`
+
+When your data has lists or nested objects, there are two ways to count it:
+
+- **`overall`** counts the fields of the document itself. Each item in a list counts once, as a whole.
+- **`aggregate`** counts every single value in the document, including the values inside those items.
+
+```python
+for name in ("overall", "aggregate"):
+    c = getattr(result, name)
+    print(f"{name:10} tp {c.tp}  fd {c.fd}  fa {c.fa}  fn {c.fn}")
+```
+
+```text
+overall    tp 4  fd 0  fa 1  fn 1
+aggregate  tp 9  fd 1  fa 1  fn 4
+```
+
+The three mistakes count differently:
+
+- **The invented PO number** is an `fa` in both, because it's a single value on the document.
+- **The wrong quantity** is only in `aggregate`. Three of the cable's four fields are right, so the item as a whole passes, and `overall` counts it as correct.
+- **The missing keyboard** is one `fn` in `overall`, because it's one item. It's four in `aggregate`, because it has four values.
+
+`result.precision`, `result.recall`, `result.f1` and `result.accuracy` all come from `overall`. For the same numbers per value, use `result.aggregate.f1` and so on. `print(result)` shows them on the `every value` line when the two differ.
+
+### How `aggregate` counts values
+
+`aggregate` counts every value once. A list of text or numbers has one value per element, and a field that's empty on both sides isn't a mistake.
+
+How the values in a list item are counted depends on whether the item found a match:
+
+| List item | How its values count |
 |---|---|
-| Were the objects comparable, and how many were spurious? | that list field's own `overall`, e.g. `cm['fields']['lines']['overall']` -- not the root's, which also counts the root's own fields |
-| Among comparable objects, which leaves landed? | that same field's `aggregate`, e.g. `cm['fields']['lines']['aggregate']` |
-| How many list items did the model find? | the list field's `overall` again, `cm['fields']['lines']['overall']` |
-| Did anything at all fail? | both `overall` and `aggregate`, on whichever node you are reading, see below |
+| Matched | Each field is compared: right is a `tp`, wrong is an `fd`, missing is an `fn`, invented is an `fa` |
+| Paired, but below `match_threshold` | None are right, including values in its own lists. Each is an `fd`, and if one side has more values, the extras are `fn` or `fa` |
+| Missing from the prediction | Each expected value is an `fn` |
+| Extra in the prediction | Each predicted value is an `fa` |
 
-#### Getting leaf detail for a marginal list item
+**Why does a rejected item get no credit?** Below the threshold, Stickler treats the two as different items. Two different products can both have a quantity of 1, but that doesn't mean the AI read the quantity correctly.
 
-Lowering `match_threshold` on the element class lets a marginal **list item** qualify as comparable so its leaves appear in `aggregate` (it has no effect on a single nested `StructuredModel` field, whose leaves are always reported and whose `overall` verdict comes from the field's own `threshold`). On two items of six fields where one item has two wrong fields (4/6):
+!!! note "If too many items are being rejected"
 
+    There are two settings to adjust:
+
+    - **`match_threshold`:** lower it to accept looser matches. On a `StructuredModel`, set it on the item's class. On a plain Pydantic model, pass it to `evaluate()`, which also lowers the score the whole document needs: at 0.6, this invoice would match. If you set it too low, items that really are different start to match, and values that agree by chance earn credit.
+    - **Field weights:** give more weight to the fields that identify an item, such as `sku`, and less to the ones that don't, such as `quantity`. Items then match when their key fields agree, even if other details are wrong. On a `StructuredModel`, set `weight` on each field. On a plain Pydantic model, pass `weight_hints=True` to `evaluate()`, and Stickler picks the weights from the field names.
+
+    Weights also change `overall_score`, because the same weights are used to score the document.
+
+A nested object that isn't in a list is different. There's only one it could be compared with, so its fields are always compared, whatever the object scores. If one side is missing the object, its values are all `fn` or all `fa`.
+
+The invoice shows how this adds up. You can check the totals yourself:
+
+- `tp + fd + fn` is the number of values you expected: 9 + 1 + 4 = 14.
+- `tp + fd + fa` is the number of values the AI returned: 9 + 1 + 1 = 11.
+
+By default, recall leaves out `fd`, so it doesn't count a rejected item's wrong values as missed. It can still drop, because none of the item's values count as right. To count them as missed too, use `compare_with()` with `recall_with_fd=True`.
+
+### Which node answers which question
+
+Every field has its own `overall` and `aggregate`:
+
+| Question | Where to look |
+|---|---|
+| How many list items did the AI find? | `result["line_items"].overall` |
+| How many values in the list are right? | `result["line_items"].aggregate` |
+| How often is one field right, across all matched items? | `result["line_items.quantity"].f1` |
+| Is anything wrong anywhere? | Both `result.overall` and `result.aggregate` |
+
+To count list items, use the list's own `overall`. The document's `overall` also includes its other fields.
+
+A field inside a list, such as `line_items.quantity`, only counts matched items. The values of missing, extra and rejected items are added to the list as a whole, so its fields can add up to less than its `aggregate`.
+
+### Asking whether anything failed
+
+Check both. `overall` misses a wrong value inside an item that matched, and `aggregate` misses an object that fails as a whole while each of its fields passes:
+
+```python
+mistakes = (
+    result.overall.fp + result.overall.fn
+    + result.aggregate.fp + result.aggregate.fn
+)
+print("clean" if mistakes == 0 else "has mistakes")
 ```
-match_threshold   comparable?   overall            aggregate
-0.70              no            tp=1 fd=1          tp=6  fd=0
-0.66              yes           tp=2 fd=0          tp=10 fd=2
+
+```text
+has mistakes
 ```
 
-At `0.66`, the marginal item qualifies as comparable and its six leaves join the first item's in `aggregate`.
+Use this as a yes or no answer. A mistake that shows up in both is counted twice. An item with every field empty has no values to count, so if one goes missing from a list inside another list, only that inner list's `overall` shows it.
 
-#### Asking whether anything failed
+## The `compare_with()` dictionary
 
-Because the two nodes scope different things, a complete "did anything fail" check reads both:
+`expected.compare_with(predicted)` is the older way to score a `StructuredModel`. It returns the same numbers as a dictionary. You need it for a few options, such as `recall_with_fd` and confidence metrics. [Which call do I use?](README.md#which-call-do-i-use) lists them, and [Coming from `compare_with()`](../../API-Reference/results.md#coming-from-compare_with) shows where each key went in `evaluate()`.
+
+By default, the dictionary has `overall_score` and `field_scores`. If the prediction was built with `from_json()`, it also has `prediction_raw`, the JSON you passed in. Each of these arguments adds a key:
+
+| Argument | Adds |
+|---|---|
+| `include_confusion_matrix=True` | [`confusion_matrix`](#confusion_matrix), with the counts and metrics |
+| `document_non_matches=True` | [`non_matches`](#non_matches), with a record of each mistake |
+| `document_field_comparisons=True` | [`field_comparisons`](#field_comparisons), with a row for every value |
+
+### `confusion_matrix`
+
+```python
+Model = stickler.StructuredModel.from_pydantic(Invoice)
+gt = Model.from_json(expected.model_dump())
+pred = Model.from_json(predicted.model_dump())
+
+raw = gt.compare_with(pred, include_confusion_matrix=True)
+cm = raw["confusion_matrix"]
+
+print(f"{cm['overall']['derived']['cm_f1']:.3f}")
+print(cm["fields"]["line_items"]["overall"]["fn"])
+```
+
+```text
+0.800
+1
+```
+
+- **`overall`** and **`aggregate`** hold the counts [described above](#overall-vs-aggregate). Each has a `derived` key with `cm_precision`, `cm_recall`, `cm_f1` and `cm_accuracy`.
+- **`fields`** holds the same structure for each field.
+- **`non_matches`** is always an empty list. The records are in the top-level `non_matches`.
+
+This is the check for whether anything failed, using the dictionary:
 
 ```python
 clean = (
@@ -181,121 +306,31 @@ clean = (
 )
 ```
 
-Sum `fp` rather than `fa + fd`, since `FP = FA + FD` by construction and `fp` cannot go stale if a class is ever added. Both nodes carry `fa` for different kinds of invention: a leaf invented inside a paired item (`total=None` vs `total="INVENTED"`) rolls into `aggregate` while `overall` stays clean, whereas an item invented wholesale is `fa` on `overall`.
+#### Rank fields by errors
 
-#### When a list's items are all rejected {: #aggregate-counts-objects-for-an-all-rejected-list }
-
-When no item in a `List[StructuredModel]` is accepted, the list node has no child field entries, so its `aggregate` repeats its `overall` and counts object rows rather than leaves. This propagates upward: even with correct header fields beside the list, the list contributes object rows to the root's `aggregate`.
-
-The unit cannot be derived from the confusion matrix, because the matrix does not record which fields are `List[StructuredModel]`: a list of primitives with one wrong element and an object list whose only item was rejected both have `fields == {}` with non-zero `aggregate` counts. Supply the object-list field names from your model, and treat `overall['tp'] == 0` as meaning every item was rejected:
+This prints the F1 and the number of wrong values for each field:
 
 ```python
-result = ground_truth.compare_with(prediction, include_confusion_matrix=True)
-cm = result['confusion_matrix']
-
-OBJECT_LISTS = {'lines'}
-
 print(f"Total F1: {cm['aggregate']['derived']['cm_f1']:.3f}")
 
 for section, data in cm['fields'].items():
     if 'aggregate' in data:
         f1 = data['aggregate']['derived']['cm_f1']
         errors = data['aggregate']['fp'] + data['aggregate']['fn']
-        counts_objects = section in OBJECT_LISTS and data['overall']['tp'] == 0
-        unit = 'object rows' if counts_objects else 'leaves'
-        print(f"  {section}: F1={f1:.3f}, Errors={errors} ({unit})")
+        print(f"  {section}: F1={f1:.3f}, Errors={errors}")
 ```
 
----
-
-## Derived Metrics
-
-When the confusion matrix is included, each node automatically contains a `derived` object with four computed metrics:
-
-### Precision
-
-```
-Precision = TP / (TP + FP)
+```text
+Total F1: 0.750
+  invoice_id: F1=1.000, Errors=0
+  vendor: F1=1.000, Errors=0
+  po_number: F1=0.000, Errors=1
+  line_items: F1=0.737, Errors=5
 ```
 
-Of all the values the model predicted, what fraction were correct? High precision means few false alarms and false discoveries.
+### `non_matches`
 
-### Recall
-
-```
-Recall = TP / (TP + FN)
-```
-
-Of all the values that should have been found, what fraction did the model find correctly? High recall means few missed fields.
-
-Note: When `recall_with_fd=True` is passed to `compare_with()`, the formula changes to `TP / (TP + FN + FD)`, penalizing incorrect values in addition to missing ones.
-
-Under the default (`recall_with_fd=False`), be aware that a pair *becoming* an FD moves recall in opposite directions depending on what it was before: a TP that becomes an FD lowers recall, while an FN that becomes an FD **raises** it. See [Two moves that push recall in opposite directions](../../Advanced/hungarian-matching.md#two-moves-that-push-recall-in-opposite-directions) before comparing recall across releases or threshold changes.
-
-### F1 Score
-
-```
-F1 = 2 * (Precision * Recall) / (Precision + Recall)
-```
-
-The harmonic mean of precision and recall. This is typically the single best metric for overall extraction quality.
-
-### Accuracy
-
-```
-Accuracy = (TP + TN) / (TP + TN + FP + FN)
-```
-
-Overall correctness, including correct identification of absent fields.
-
-### Accessing Derived Metrics
-
-From `stickler.evaluate()`:
-
-```python
-result = stickler.evaluate(ground_truth, prediction)
-
-print(result.f1)                       # overall
-print(result.aggregate.f1)             # aggregate
-print(result["line_items.price"].f1)   # one field
-```
-
-From `compare_with()`:
-
-```python
-result = ground_truth.compare_with(prediction, include_confusion_matrix=True)
-
-# Aggregate derived metrics
-overall = result['confusion_matrix']['aggregate']['derived']
-print(f"Precision: {overall['cm_precision']:.3f}")
-print(f"Recall:    {overall['cm_recall']:.3f}")
-print(f"F1:        {overall['cm_f1']:.3f}")
-print(f"Accuracy:  {overall['cm_accuracy']:.3f}")
-
-# Field-level derived metrics
-for field_name, field_data in result['confusion_matrix']['fields'].items():
-    if 'aggregate' in field_data and 'derived' in field_data['aggregate']:
-        f1 = field_data['aggregate']['derived']['cm_f1']
-        print(f"  {field_name}: F1 = {f1:.3f}")
-```
-
-For dataset-level weighted aggregation across many documents (`weighted_overall_score` and `mean_score`), see [Bulk Evaluation](bulk-evaluation.md#weighted-overall-score).
-
----
-
-## Non-Match Analysis
-
-From `stickler.evaluate()`, start with `result.failures`: typed rows with the same keys for every failure. This section covers the `compare_with()` records, which `result.non_matches` also returns.
-
-When you pass `document_non_matches=True`, the result includes a `non_matches` list containing detailed information about every field that failed to match. This is the primary tool for debugging extraction errors.
-
-```python
-result = ground_truth.compare_with(prediction, document_non_matches=True)
-```
-
-### Non-Match Entry Structure
-
-Which keys an entry has depends on the field and the non-match type:
+Each mistake has a record. Which keys it has depends on the kind of field and the kind of mistake:
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -311,57 +346,11 @@ Which keys an entry has depends on the field and the non-match type:
 
 A list item that matches overall but has a sub-field below its threshold produces a record at the sub-field (`"products[0].name"`), not at the item. That record has `reason` (currently always `"field mismatch"`) and `similarity_score`, with no `similarity` and no `details`.
 
-### Non-Match Types
+### `field_comparisons`
 
-- **`false_discovery`** -- Both values exist but the similarity is below threshold. The most common type; indicates the model found something but got the value wrong.
-- **`false_alarm`** -- The prediction has a value but the ground truth is null. Indicates hallucination.
-- **`false_negative`** -- The ground truth has a value but the prediction is null. Indicates the model missed the field.
+For a list of simple values, dicts or plain models, there's one row for each item. For a list of `StructuredModel` objects, there's one row for each field of an item that matched, and one row for the whole item if it didn't. The [list contract](../../Advanced/classification-logic.md#list-contract) has the exact rules.
 
-### Debugging with Non-Matches
-
-```python
-result = ground_truth.compare_with(prediction, document_non_matches=True)
-
-non_matches = result.get('non_matches', [])
-
-# Group by type
-false_discoveries = [nm for nm in non_matches if nm['non_match_type'] == 'false_discovery']
-false_alarms = [nm for nm in non_matches if nm['non_match_type'] == 'false_alarm']
-false_negatives = [nm for nm in non_matches if nm['non_match_type'] == 'false_negative']
-
-print(f"False Discoveries: {len(false_discoveries)} (wrong values)")
-print(f"False Alarms:      {len(false_alarms)} (hallucinated fields)")
-print(f"False Negatives:   {len(false_negatives)} (missed fields)")
-
-# Inspect the worst false discoveries
-for nm in sorted(false_discoveries, key=lambda x: x['similarity_score']):
-    reason = nm.get('details', {}).get('reason') or nm.get('reason')
-    print(f"  {nm['field_path']}: "
-          f"expected={nm['ground_truth_value']!r}, "
-          f"got={nm['prediction_value']!r}, "
-          f"similarity={nm['similarity_score']:.3f}, "
-          f"reason={reason}")
-```
-
-For list fields (e.g., products, line items), non-match entries can be at the object level. The `ground_truth_value` and `prediction_value` will be dictionaries representing the full object, allowing you to inspect which specific sub-fields caused the mismatch.
-
----
-
-## Field Comparisons
-
-`stickler.evaluate()` always includes these as typed rows in `result.field_comparisons`, with `schema_path` added.
-
-When you pass `document_field_comparisons=True`, the result includes a `field_comparisons` list documenting every individual field comparison -- both matches and non-matches. For a list there is one row per element of a primitive, dict or plain-model list, one row per leaf of a TP `StructuredModel` item, and one object row per FD, FN or FA item ([Reports](../../Advanced/classification-logic.md#list-contract)).
-
-```python
-result = ground_truth.compare_with(prediction, document_field_comparisons=True)
-
-for fc in result['field_comparisons']:
-    status = "MATCH" if fc['match'] else "MISS"
-    print(f"  [{status}] {fc['expected_key']}: {fc['score']:.3f} ({fc['reason']})")
-```
-
-Each entry contains:
+Each row has these keys:
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -373,5 +362,3 @@ Each entry contains:
 | `score` | float | Raw similarity score. |
 | `weighted_score` | float | For a value row, the clipped score multiplied by the field's weight. A list element row ignores the list field's weight: a primitive element row carries its raw, unclipped similarity, an object row carries its score, and a leaf of a TP item uses the leaf's own weight. |
 | `reason` | string | Human-readable explanation. |
-
-This is useful for comprehensive auditing of all comparisons, not just failures.

@@ -11,9 +11,11 @@ DOCS = Path(__file__).resolve().parents[1] / "docs" / "docs"
 
 # Ultra Quick Start opens with a sketch that uses the reader's own objects.
 PAGES = [
+    ("../../README.md", 0),
     ("index.md", 0),
     ("Getting-Started/README.md", 0),
     ("Getting-Started/ultra-quick-start.md", 1),
+    ("Guides/Evaluation/understanding-results.md", 0),
 ]
 
 

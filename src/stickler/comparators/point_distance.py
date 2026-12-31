@@ -41,7 +41,9 @@ class PointDistanceComparator(BaseComparator):
 
     Args:
         max_distance: Distance at which the score reaches 0.0, in the units of
-            the coordinates. Must be a finite number greater than 0.
+            the coordinates. Must be a finite number greater than 0: any
+            ``numbers.Real`` the coordinates accept, such as a NumPy scalar or
+            a ``Fraction``, except a boolean.
         threshold: Score threshold for binary match classification
             (default: 0.5, a match within half of ``max_distance``).
 
@@ -67,8 +69,9 @@ class PointDistanceComparator(BaseComparator):
         threshold: Optional[float] = None,
     ):
         # A bool, NaN, inf or non-positive max_distance would make every score
-        # 0.0, 1.0 or undefined, so reject it instead of scoring with it.
-        is_number = isinstance(max_distance, (int, float)) and not isinstance(
+        # 0.0, 1.0 or undefined, so reject it instead of scoring with it. Any
+        # other real number is accepted, as for the coordinates.
+        is_number = isinstance(max_distance, numbers.Real) and not isinstance(
             max_distance, bool
         )
         try:

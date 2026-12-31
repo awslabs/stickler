@@ -577,6 +577,39 @@ class TestRangeWithYearWrittenOnce:
         assert cmp.compare("Dec 28, 2023 - Jan 3, 2024", "Dec 28 - Jan 3, 2024") == 1.0
         assert cmp.compare("Dec 28, 2024 - Jan 3, 2025", "Dec 28, 2024 - Jan 3") == 1.0
 
+    @pytest.mark.parametrize(
+        "left, right",
+        [
+            ("1 - 5 December 2024", "20 - 25 December 2024"),
+            ("1 - 5 November 2024", "20 - 25 December 2024"),
+            ("10 to 20 March 2024", "5 to 25 March 2024"),
+            ("20 March 2024 - 25", "20 March 2024 - 25 March 2024"),
+            ("10 - 20 March 2024", "10 January 2024 - 20 March 2024"),
+        ],
+    )
+    @pytest.mark.parametrize("precision_mode", ["exact", "gt_loose"])
+    def test_missing_month_does_not_inherit_parser_default(
+        self, left, right, precision_mode
+    ):
+        cmp = DateComparator(precision_mode=precision_mode)
+        assert cmp.compare(left, right) == 0.0
+        assert cmp.compare(right, left) == 0.0
+
+    @pytest.mark.parametrize(
+        "value", ["Jan 15 - Jan 15, 2024", "Jan 15, 2024 - Jan 15"]
+    )
+    def test_equal_month_day_does_not_wrap(self, value):
+        cmp = DateComparator(range_mode="contains")
+        assert cmp.compare("Jan 15, 2024", value) == 1.0
+        assert cmp.compare("Jan 14, 2024", value) == 0.0
+        assert cmp.compare("Jan 16, 2024", value) == 0.0
+
+    def test_ambiguous_numeric_range_uses_explicit_dayfirst(self):
+        value = "01/10 - 02/05/2024"
+        cmp = DateComparator(dayfirst=False, range_mode="contains")
+        assert cmp.compare("2024-01-15", value) == 1.0
+        assert cmp.compare("2023-11-15", value) == 0.0
+
     def test_february_29_in_a_common_year_is_no_date(self):
         assert DateComparator().compare("Feb 29 - Mar 2, 2023", "2023-03-01") == 0.0
 
@@ -1000,6 +1033,50 @@ class TestTier5Unparseable:
         cmp = DateComparator()
         assert cmp.compare("garbage", "nonsense") == 0.0
         assert cmp.compare("", "") == 0.0
+        assert cmp.compare("  ", "\t") == 0.0
+
+
+class TestSameTextThatIsNotADate:
+    """The same non-date text on both sides is a correct answer (#916)."""
+
+    @pytest.mark.parametrize("dayfirst", [None, True, False])
+    @pytest.mark.parametrize(
+        "text", ["VARIOUS", "ASAP", "8-44,420 9/26/60", "07/17/ 6", "12:30 PM", "x" * 300]
+    )
+    def test_identical_text_matches(self, text, dayfirst):
+        assert DateComparator(dayfirst=dayfirst).compare(text, text) == 1.0
+
+    def test_case_and_spacing_are_ignored(self):
+        cmp = DateComparator()
+        assert cmp.compare("VARIOUS", "Various") == 1.0
+        assert cmp.compare("See  attached", " see attached ") == 1.0
+
+    def test_punctuation_is_not_ignored(self):
+        # Two different malformed dates must not become the same digits.
+        assert DateComparator().compare("13/45/2020", "1/345/2020") == 0.0
+
+    def test_text_against_a_date_does_not_match(self):
+        cmp = DateComparator()
+        assert cmp.compare("VARIOUS", "2025-01-01") == 0.0
+        assert cmp.compare("2025-01-01", "VARIOUS") == 0.0
+
+    def test_reject_still_scores_a_range_zero(self):
+        cmp = DateComparator(range_mode="reject")
+        for text in ("10/24/16 - 10/30/16", "25/12/2024 to 30/12/2024"):
+            assert cmp.compare(text, text) == 0.0
+        assert cmp.compare("VARIOUS", "VARIOUS") == 1.0
+
+    def test_a_date_field_in_a_schema_counts_it_as_correct(self):
+        from stickler import StructuredModel
+
+        model = StructuredModel.from_json_schema(
+            {"type": "object", "properties": {"d": {"type": "string", "format": "date"}}}
+        )
+        result = model(d="VARIOUS").compare_with(
+            model(d="VARIOUS"), include_confusion_matrix=True
+        )
+        overall = result["confusion_matrix"]["overall"]
+        assert (result["overall_score"], overall["tp"], overall["fd"]) == (1.0, 1, 0)
 
 
 # ---------------------------------------------------------------------------

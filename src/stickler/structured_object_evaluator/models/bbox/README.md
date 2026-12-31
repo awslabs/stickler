@@ -34,9 +34,15 @@ accumulator (bulk/streaming aggregation through `PostComparisonAccumulator`).
 
 These two keys diverge once Hungarian matching reorders list items
 (`LineItems[0].StartDate` vs `LineItems[2].StartDate`), so joining the wrong side
-silently mis-scores reordered lists. FN rows (`actual_key is None`, often reported
-at the object level like `items[1]`) record a localization miss for every GT box at
-or under that prefix.
+silently mis-scores reordered lists.
+
+A row for an unmatched list item, a pair below the item's `match_threshold`, or an
+object missing on one side is reported at the object level (`items[1]`), above the
+fields that hold the boxes. It contributes every box below it: a GT box alone is a
+miss, a predicted box alone is a false positive, and boxes of the same field within
+a pair are compared by IoU. A nested list has several boxes for one field
+(`.lines[0].sku`, `.lines[1].sku`). Those are paired by highest IoU, not by index,
+so the order of the list does not matter.
 
 Observations are grouped by a **list-index-normalized class key**
 (`LineItems[2].StartDate` -> `LineItems[].StartDate`) so AP is measured per
@@ -48,7 +54,9 @@ field-type, not per list slot.
 pycocotools / torchmetrics): predicted boxes are ranked by `_confidence`, each
 labelled TP/FP at an IoU threshold (recall denominator = number of GT boxes),
 the precision envelope is applied ("zig-zags removed"), and precision is sampled
-at 101 fixed recall points. AP is computed at each IoU threshold in the
+at 101 fixed recall points. Boxes with the same confidence share one point of
+the curve, so AP does not depend on document order (pycocotools ranks them by
+input order). AP is computed at each IoU threshold in the
 configured range (COCO `[0.50:0.95]` by default); `mean_ap` averages over those
 thresholds and over field-type classes (with `map_50` / `map_75` exposed
 separately). Missing `_confidence` defaults to 1.0, so real confidence scores

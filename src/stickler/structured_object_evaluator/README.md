@@ -273,7 +273,8 @@ not the rest of the entry.
 
 Comparator names accepted by `x-aws-stickler-comparator` are the registered class names:
 `LevenshteinComparator`, `ExactComparator`, `NormalizedComparator`, `PhoneComparator`,
-`NumericComparator`, `DateComparator`, `FuzzyComparator`, `StructuredModelComparator`,
+`NumericComparator`, `CurrencyComparator`, `DateComparator`, `FuzzyComparator`,
+`StructuredModelComparator`,
 `ANLSStarComparator`, `AngleComparator`, `BBoxIoUComparator`, `PointDistanceComparator`,
 `SemanticComparator`, plus `BERTComparator` and `LLMComparator`, which need the `[bert]` and `[llm]`
 extras. Without the extra those two are not registered, so naming one raises `ValueError: Invalid
@@ -323,7 +324,7 @@ non-primitive with its own entry, at `NumericComparator` `0.5`.
 - JSON Schema Draft 7 compatibility
 
 See `examples/scripts/json_schema_demo.py` for complete examples, and the
-[extension reference](../../../README.md#json-schema-extensions-x-aws-stickler--complete-reference)
+[extension reference](../../../docs/docs/Advanced/dynamic-models.md#json-schema-extension-reference)
 in the top-level README for per-extension detail.
 
 ## Field Comparison Configuration
@@ -383,6 +384,7 @@ Available comparators:
 - `NormalizedComparator`: Equality after ignoring case, whitespace and punctuation
 - `ANLSStarComparator`: ANLS* score for dicts and nesting whose keys are not declared
 - `NumericComparator`: Numeric comparison with tolerance
+- `CurrencyComparator`: Amount and currency comparison, with tolerance on the amount
 - `AngleComparator`: Angle comparison with wraparound, such as heading or yaw
 - `DateComparator`: Date comparison across formats
 - `PhoneComparator`: Phone-number comparison, normalizing formatting

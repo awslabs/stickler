@@ -153,9 +153,9 @@ pred = Invoice(
 | `notes` ("Net 30" vs null) | none | 0.6 | **FN** |
 | `line_items[0]` (SKU-A) | 1.0 | 0.7 | **TP** → recurse (2 field TPs) |
 | `line_items[1]` (SKU-B) | ~0.97 | 0.7 | **TP** → recurse (2 field TPs) |
-| `line_items[2]` (SKU-C vs SKU-X) | 0.083 | 0.7 | **FD** → atomic (no field breakdown) |
+| `line_items[2]` (SKU-C vs SKU-X) | 0.083 | 0.7 | **FD** → fields not compared (2 values wrong) |
 
-In `result.aggregate` (`confusion_matrix["aggregate"]` in the dictionary, leaf fields): `TP=5`, `TN=0`, `FN=1`, `FA=0`, `FD=1`, `Total=7` → `Precision=0.833`, `Recall=0.833`, `F1=0.833`, `Accuracy=0.714`, `Recall (with FD)=0.714`. `result.f1` and bulk `cm_f1` read `overall` (top-level fields and list pairs: `TP=3`, `FD=2`, `FN=1`, `F1=0.667`). See [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate).
+In `result.aggregate` (`confusion_matrix["aggregate"]` in the dictionary, single values): `TP=5`, `TN=0`, `FN=1`, `FA=0`, `FD=3`, `Total=9` → `Precision=0.625`, `Recall=0.833`, `F1=0.714`, `Accuracy=0.556`, `Recall (with FD)=0.556`. Both values of the rejected SKU-C pair count as `FD`. `result.f1` and bulk `cm_f1` read `overall` (top-level fields and list pairs: `TP=3`, `FD=2`, `FN=1`, `F1=0.667`). See [`overall` vs `aggregate`](../Guides/Evaluation/understanding-results.md#overall-vs-aggregate).
 
 ## See Also
 

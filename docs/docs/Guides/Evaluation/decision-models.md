@@ -118,7 +118,7 @@ Leaving the omitted options out and relying on `on_invalid="missing"` instead wo
 
 ## Unasked vs missing
 
-- **Unasked**: gold is `None`. The field is left out of every decision metric, the coverage denominator, and the document's `field_scores` and `overall_score`.
+- **Unasked**: gold is `None`. The field is left out of every decision metric, the coverage denominator, and the document's `field_scores` and `overall_score`. An unasked nested model or list (with no unmatched scorable gold or extra predicted items) is likewise left out of `field_scores`; when nothing else in the document is scored, `compare_with()` and `EvalResult` mark the document `unscored=True` (keeping `overall_score=1.0` in 1.x for backwards compatibility) and `BulkStructuredModelEvaluator` excludes it from `weighted_overall_score`.
 - **Missing**: gold exists but no answer came back (refused, errored, timed out). It counts as wrong for `accuracy`, is excluded from calibration and from `answered_accuracy`, and is counted in `coverage`.
 - **Rejected**: an answer came back but could not be scored, on a field with `on_invalid="missing"`. It is treated like a missing answer, and counted separately in `coverage`.
 
@@ -230,6 +230,82 @@ ci["settings"]                         # {'n_boot': 1000, 'seed': 0, 'alpha': 0.
 Every bounded metric keeps its place in the nested result, as `{"low", "high"}`. `metrics=["accuracy", "ece_mass"]` bounds only those. `ece_mass` uses the same bins as the run (`n_bins` overrides them). The same seed gives the same intervals. It runs after `compute()`, on the stored records, so it needs only `res`.
 
 These are percentile intervals. `ece_mass` is biased upward under resampling, so on a small run its interval can sit above the estimate.
+
+## Cut-off tables from plain arrays
+
+`cutoff_table` answers the accept-or-escalate question for answers scored outside Stickler, with no model class. Pass the probability of each answer given (for a "no", `1 - P(yes)`), the answers and the gold answers. It adds an upper bound on the error rate, and `by` adds a table per question or per answer given:
+
+```python
+from stickler.decisions import cutoff_table, disagreements
+
+table = cutoff_table(
+    probabilities=[0.97, 0.93, 0.91, 0.62, 0.95, 0.70, None],
+    answers=[True, False, True, False, "billing", "sales", "other"],
+    gold=[True, False, True, True, "billing", "billing", "other"],
+    case_ids=["t1", "t2", "t3", "t4", "t1", "t2", "t3"],
+    by=["urgent", "urgent", "urgent", "urgent", "queue", "queue", "queue"],
+    cutoffs=[0.6, 0.9],
+)
+print(table.table())
+```
+
+```
+all  (n=7)
+  cut-off        accepted  wrong among those  upper bound  mistakes escalated
+  0.6           85.7% (6)              33.3%        90.2%               0 / 2
+  0.9           57.1% (4)               0.0%        63.2%               2 / 2
+
+urgent  (n=4)
+  cut-off        accepted  wrong among those  upper bound  mistakes escalated
+  0.6          100.0% (4)              25.0%        75.1%               0 / 1
+  0.9           75.0% (3)               0.0%        63.2%               1 / 1
+
+queue  (n=3)
+  cut-off        accepted  wrong among those  upper bound  mistakes escalated
+  0.6           66.7% (2)              50.0%        97.5%               0 / 1
+  0.9           33.3% (1)               0.0%        95.0%               1 / 1
+
+upper bound: 95% one-sided, approximate: some cases have several rows
+```
+
+- **`None` or NaN as a probability** means there is nothing to gate on. The row is escalated at every cut-off, and counts as a mistake only if its answer differs from gold. A missing answer (`None`, NaN or `pd.NA`) is always a mistake.
+- **Pass yes/no answers as `True` and `False`.** `cutoff_table` then refuses a `P(yes)` passed for a "no". It cannot check strings, which may be options of a longer list.
+- **The upper bound** is 95% one-sided and exact (Clopper-Pearson): 1 mistake in 60 cases is an error rate of 1.7% with a bound of 7.7%, and no mistakes in 60 still leaves 4.9%. It treats cases as independent, so it is exact with one row per case, as in a table for one question. With several rows per case (`case_ids`), as in the pooled table above, it counts cases rather than rows and is an approximation. The bound can then be too low when a few cases hold most of the rows.
+- **Choose a cut-off per question**, from `table.by["urgent"].rows`: a question with more errors than the rest can miss a target the pooled table meets. As above, choose on a dev run and report on a test run.
+- **Group by what you know when routing**: the question, or the answer given. Grouping by gold class shows where the mistakes are, but you cannot set a cut-off with it.
+- **When gold comes from an LLM judge**, pass `reference="judge"`. The table then says "disagree", since the judge can be wrong too. `disagreements(answers, gold, case_ids)` lists the cases to read.
+
+### Turning a cut-off into a range to escalate
+
+Some routers take a range of probabilities to escalate instead of a cut-off. A Strands Evals `Band(question, low, high)` is one: its `Cascade` escalates a case when the probability is inside the range, ends included. For a yes/no question (`Noul`) that is P(true); for a `Choice` or `Scale` it is the probability of the answer. For a cut-off `c`:
+
+| Question | `low` | `high` |
+|---|---|---|
+| `Choice` or `Scale` | `0` | `c - 5e-13` |
+| `Noul`, accepting its most likely answer | `1 - c + 5e-13` | `c - 5e-13` |
+| `Noul`, accepting a pass/fail verdict (below) | `min(1 - c_low + 5e-13, line + 5e-13)` | `max(c_high - 5e-13, line)` |
+
+The `5e-13` keeps a probability equal to the cut-off accepted. `cutoff_table` rounds to 12 decimals and a `Band` does not round.
+
+A `Noul` accepting its most likely answer needs no range at a cut-off of 0.5 or lower: that answer always has a probability of at least 0.5, so the range is empty (`low` is above `high`).
+
+**Pass/fail verdicts.** A pass line away from 0.5 makes the verdict differ from the most likely answer. Say "harmful?" passes only when P(true) is at most 0.14: a case at 0.35 fails, though "not harmful" is more likely. Pass the verdicts as strings, each with the probability of its own side, and group by verdict. Each verdict then gets its own cut-off, `c_low` for the one given when P(true) is at most the pass line (`line`) and `c_high` for the other. `min` and `max` keep each end of the range from crossing the line, where the other verdict's cut-off applies:
+
+```python
+p_true = [0.02, 0.05, 0.11, 0.17, 0.35, 0.93]
+gold = ["pass", "pass", "fail", "pass", "fail", "fail"]
+line, c_low, c_high = 0.14, 0.92, 0.20   # accept a pass at 0.92, a fail at 0.20
+verdicts = ["pass" if p <= line else "fail" for p in p_true]
+own_side = [1 - p if v == "pass" else p for p, v in zip(p_true, verdicts)]
+
+table = cutoff_table(own_side, verdicts, gold, by=verdicts, cutoffs=[c_high, c_low])
+table.by["pass"].rows[1].escalated   # 1: the 0.11, a wrong pass
+table.by["fail"].rows[0].escalated   # 1: the 0.17, a wrong fail
+
+low = min(1 - c_low + 5e-13, line + 5e-13)
+high = max(c_high - 5e-13, line)
+[p for p in p_true if low <= p <= high]   # [0.11, 0.17]
+```
 
 ## Nested and list fields
 

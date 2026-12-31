@@ -64,7 +64,8 @@ class NormalizedComparator(BaseComparator):
         """Convert a value to text and apply the configured transforms."""
         text = unicodedata.normalize("NFC", str(value))
         if not self.case_sensitive:
-            text = text.casefold()
+            # Case folding can decompose accents even when the input is NFC.
+            text = unicodedata.normalize("NFC", text.casefold())
         if self.ignore_whitespace or self.ignore_punctuation:
             text = "".join(
                 character

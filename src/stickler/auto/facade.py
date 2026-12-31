@@ -102,12 +102,16 @@ class EvalResult(_ByPath, BaseModel):
     doc_id: Optional[Union[str, int]] = None
     """The id passed to ``evaluate()``, if any."""
     overall_score: float
-    """Weighted mean of ``field_scores``, from 0.0 to 1.0."""
+    """Weighted mean of ``field_scores``, from 0.0 to 1.0 (``1.0`` when ``unscored`` is ``True``)."""
     match_threshold: float
     """The ``overall_score`` at or above which the document matches."""
     matched: bool
     """Whether ``overall_score`` meets ``match_threshold``. Not a promise about every
     field: check ``failures`` for that."""
+    unscored: bool = False
+    """``True`` when no field was scored (for example, all decision fields were unasked).
+    ``overall_score`` stays ``1.0`` in 1.x for backwards compatibility, and bulk evaluation
+    excludes unscored documents from ``weighted_overall_score``."""
     precision: float = 0.0
     """``tp / (tp + fp)`` over ``overall``."""
     recall: float = 0.0
@@ -124,8 +128,8 @@ class EvalResult(_ByPath, BaseModel):
     """Counts over the top-level fields, where a list counts its items. Also counts
     one ``fa`` for each predicted key the model does not declare."""
     aggregate: Counts = Counts()
-    """Counts over the individual values at every depth. Inside a list, covers matched
-    items only."""
+    """Counts every value in the document once. Those of a list item that is missing,
+    extra or rejected all count as wrong."""
     fields: Dict[str, FieldResult] = {}
     """Dotted path to that field's result. Holds every path the model declares, even
     when this document has no data there, plus any path found only in the data."""
@@ -175,6 +179,7 @@ class EvalResult(_ByPath, BaseModel):
             matched=bool(
                 ThresholdHelper.is_above_threshold(overall_score, spec._match_threshold)
             ),
+            unscored=bool(raw.get("unscored", False)),
             precision=derived.get("cm_precision", 0.0),
             recall=derived.get("cm_recall", 0.0),
             f1=derived.get("cm_f1", 0.0),

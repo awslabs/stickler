@@ -14,11 +14,20 @@ Each release links to full notes on the
 
 ### Added
 
+- **`cutoff_table` and `disagreements` in `stickler.decisions`** measure answers
+  scored outside Stickler, from plain arrays. `cutoff_table` reports what each
+  confidence cut-off accepts, with a 95% upper bound on its error rate;
+  `disagreements` lists the cases whose answer differs from the reference.
 - **Unmatched list items vetoed by `required_match` now name the failing field(s).**
   `non_matches` records carry `required_match_failed` (deduplicated list of
   failing field names across candidate pairs) and append it to `reason`; the
   static and interactive HTML reports display it inside the Type column
   ([#883](https://github.com/awslabs/stickler/issues/883)).
+- **`CurrencyComparator` compares an amount and its currency.** `"$1,250.00"`
+  matches `"USD 1250"` but neither `"€1,250.00"` nor `"1250.00"`, and
+  `"1.250,00 €"` and `"1 250,00 kr"` read as 1250.00. `NumericComparator` reads
+  what it did before
+  ([#890](https://github.com/awslabs/stickler/issues/890)).
 - **`NumericComparator(strip_units=False)` reads a value only when it is a
   number and nothing else.** `"10 kg"` then matches neither `"10 lb"` nor `"10"`.
   The default, `True`, compares only the number and keeps every score
@@ -182,12 +191,52 @@ Each release links to full notes on the
 
 ### Fixed
 
-- **`DateComparator` reads a range that writes its year once.** In
+- **`DateComparator` reads a range that writes its year once.** Both endpoints
+  must specify a month. In
   `"Jan 15 - Jan 20, 2024"` the first date now takes the year of the second
   (or the year before, for a range across New Year such as
   `"Dec 28 - Jan 3, 2024"`), and the same for a year written only on the start.
   Before, the bare endpoint fell back to the parser's default year 2000, so such
   a range scored 0.0 against every value, itself included.
+- **Bounding box mAP counts the boxes of extra and below-threshold list items.**
+  The boxes of a predicted item with no ground truth were left out, so invented
+  items never lowered `mean_ap`. So were both sides' boxes when an item was
+  paired below its `match_threshold`, or a nested object was missing on one side.
+  They now count as false positives, misses, or a pair compared by IoU. Upgrade
+  note: `mean_ap`, `map_50` and `map_75` change, and usually drop, for documents
+  with such items, and `coverage` counts each of their boxes.
+- **`aggregate` counts every value in the document once.** It skipped the values
+  of a list item that was missing, extra or below its `match_threshold`, unless
+  no item in the list matched, when it counted items instead. Dropping rows could
+  leave `aggregate` F1 at 1.0, and rows dropped from a list inside a list item
+  showed in neither `overall` nor `aggregate`, so the documented check for
+  mistakes passed. Each value of a missing item is now an FN and of an extra item
+  an FA. None in a rejected item is right: each is an FD, and the longer side's
+  extras are FN or FA. A nested object missing on one side counts its values the
+  same way. Upgrade note: `aggregate` counts, and the precision, recall and F1
+  derived from them, change for documents with such items, usually downward.
+  `overall`, `overall_score`, `matched` and bulk metrics do not change. To compare
+  the fields of an item that is rejected, lower its `match_threshold`.
+  `print(result)` now shows the `aggregate` rates on a second line when they
+  differ from `overall`
+  ([#917](https://github.com/awslabs/stickler/issues/917)).
+- **`DateComparator` matches the same text on both sides when it isn't a date.**
+  Two identical values such as `"VARIOUS"` or `"ASAP"` scored `0.0`, so a correct
+  copy counted as a wrong value. They now score `1.0`, ignoring case and extra
+  spaces. Text against a date, and two different texts, still score `0.0`.
+  Upgrade note: scores rise for date fields that hold text, including
+  `format: date` fields in a JSON Schema
+  ([#916](https://github.com/awslabs/stickler/issues/916)).
+- **Bounding box mAP no longer depends on the order of the documents.** Boxes
+  with the same `_confidence`, or with none, were ranked in the order they came
+  in. With three right boxes and one wrong one, `mean_ap` was 0.752 with the
+  wrong box last and 0.564 with it first. Tied boxes now share one point of the
+  precision-recall curve, as they already do in `ece_mass` and AURC. Upgrade
+  note: `mean_ap`, `map_50` and `map_75` can be lower, never higher, when
+  confidences are missing or repeat. With distinct ones they do not change.
+- **`NormalizedComparator` now matches equivalent accented letters across case.**
+  Upgrade note: With the default settings, `"Μαΐου"` and its uppercase spelling
+  now score `1.0` instead of `0.0`. Removing the acute accent still changes the score.
 - **Catch forward-referenced nested `required_match` models built via a parent list and warn through nested containers.**
   Direct forward-referenced nested models holding `required_match` fields now
   raise `ValueError` even when instantiated only through a parent's list (where
@@ -209,6 +258,10 @@ Each release links to full notes on the
   left part of its counts and non-matches behind; now it adds only its error.
   Upgrade note: totals from a run with such failures change
   ([#507](https://github.com/awslabs/stickler/issues/507)).
+- **The HTML report fills the summary and field sections for an `EvalResult`.**
+  The summary had no F1, precision, recall or accuracy, and the field section
+  said "No field data available". Both now show what a bulk report of the same
+  document shows ([#884](https://github.com/awslabs/stickler/issues/884)).
 - **`EvaluationHTMLReporter.generate_report()` accepts an `EvalResult`.**
   Passing the result of `stickler.evaluate()` failed with `'EvalResult' object
   has no attribute 'get'`. The report now lists the same non-matches as one
@@ -267,6 +320,12 @@ Each release links to full notes on the
   ([#851](https://github.com/awslabs/stickler/issues/851)). Upgrade note: a
   frame with bad rows now reports a higher `fn` and lower recall and F1; pass
   `elide_errors=True` to keep the old counts.
+- **`ErrorCaptureAtBudgetMetric` keeps every review budget it is given.** Results
+  were keyed by the budget rounded to two decimals, so 0.001, 0.002 and 0.004 all
+  landed under `"0.00"`: only the last one was kept, and `value` read its gain
+  instead of the middle budget's. Upgrade note: a budget with more than two
+  decimals gets a longer key, such as `"0.005"` instead of `"0.01"` and
+  `"0.333333"` instead of `"0.33"` for 1/3. Other keys do not change.
 - **`stickler.evaluate()` accepts `None` inside a `List[Any]`.** `["x", None]`
   raised a `ValidationError` ("Input should be a valid string") when the field
   was annotated `List[Any]`, `List[object]` or bare `List`, and so did `None` in
@@ -327,6 +386,12 @@ Each release links to full notes on the
   Nested set defaults (`Dict[str, Set[int]]`, `List[Set[int]]`) also serialize
   recursively in `to_stickler_config()` and `to_json_schema()`
   ([#714](https://github.com/awslabs/stickler/issues/714)).
+- **The HTML report no longer scores a bool or NaN `cm_f1` or `f1`.** A `True`
+  was drawn as `1.000`. The report now draws no Overall gauge and no field bar
+  for such a value, and the field table shows it as it is, without a colour, as
+  the Executive Summary card already did. NumPy numbers are formatted and
+  coloured like any other score
+  ([#654](https://github.com/awslabs/stickler/issues/654)).
 - **Packet ordering counts only documents present in the data.** Upgrade note:
   scores can decrease when a categorical `group_id` retains unused categories
   after filtering. Each absent document previously earned a perfect ordering
@@ -605,6 +670,14 @@ Each release links to full notes on the
   `"default": {}`, and `Set[str] = ComparableField(default={"a"})` exported a
   list default on a `"str"` field; both now export no default and re-import as
   `None` ([#435](https://github.com/awslabs/stickler/issues/435)).
+- **`NumericComparator` applies `absolute_tolerance` when the reference is
+  zero.** With both tolerances set, a reference of `0` was judged by
+  `relative_tolerance` alone, so `0` against `4` failed with
+  `absolute_tolerance=5`. It now matches if it is within either tolerance, as
+  other references do. Upgrade note: these pairs score `1.0` instead of `0.0`.
+  This includes a float field with `"comparator": "auto"` and an
+  `absolute_tolerance`, because `auto` adds a relative tolerance of `0.001`
+  ([#857](https://github.com/awslabs/stickler/issues/857)).
 - **`NumericComparator` reads a number in scientific notation.** Upgrade note:
   scores move for values in scientific notation: `"1.5e3"` against `"1500"`
   goes from 0.0 to 1.0, and against `"1.53"` from 1.0 to 0.0. The `E` was
@@ -746,6 +819,17 @@ Each release links to full notes on the
   `pct_errors_random` and `gain` can move by one field for budgets such as
   `0.7`, `0.35` or `0.29` at some field counts. The default budgets (`0.1`,
   `0.3`, `0.5`) give the same counts as before for up to a million fields.
+- **Documents with no asked decision fields are now marked `unscored=True` and
+  excluded from `weighted_overall_score`.** Upgrade note: in 1.2.0,
+  `compare_with()` and `EvalResult` keep `overall_score=1.0` (and numeric
+  count-derived rates) for backwards compatibility with the Strands Evals 1.x
+  contract, while setting `unscored=True` and leaving these documents out of
+  `BulkStructuredModelEvaluator`'s `weighted_overall_score`. Returning
+  `overall_score=None` is planned for a future release once announced and
+  supported by Strands Evals. Nested unscored models and lists are omitted from
+  `field_scores`, and list matching prioritizes scorable gold items over
+  unasked-only gold items so list scores are independent of item order
+  ([#706](https://github.com/awslabs/stickler/issues/706)).
 - **`mean_score` no longer depends on the order of list elements.** For an object
   or list inside a list element, such as `items.addr`, the bulk evaluator reported
   the first matched pair's score. It now reports the mean over each document's
@@ -763,6 +847,19 @@ Each release links to full notes on the
   list. Annotate it as `Tuple[...]` to keep the old behaviour. `Tuple`, `Any`,
   bare `Sequence` and a union that names a tuple type are unchanged
   ([#664](https://github.com/awslabs/stickler/issues/664)).
+- **`explain()` now says when an inferred comparator compares two tuples, or two
+  sets, exactly.** A field typed `Any` or `List[Any]` with no `comparator=` was
+  reported as `LevenshteinComparator` alone, although a pair of tuples or sets in
+  it is scored by `ExactComparator`. The field's `why` trail now adds a
+  `value:tuple|set -> ExactComparator per value` line, and its comparison info
+  reads `LevenshteinComparator (tuples and sets compared exactly)`. A comparator
+  the field declared is still reported by its name alone. Scores do not change
+  ([#718](https://github.com/awslabs/stickler/issues/718)).
+- **`PointDistanceComparator` accepts a NumPy number or a `Fraction` as
+  `max_distance`.** Only a Python `int` or `float` was accepted, so
+  `max_distance=np.float32(10)` or `np.int64(10)` raised `ValueError` ("must be
+  a finite number greater than 0"). It now takes any real number the
+  coordinates take, except a boolean, and still stores it as a `float`.
 
 ### Documentation
 

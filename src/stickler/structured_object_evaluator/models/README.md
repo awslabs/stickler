@@ -99,6 +99,9 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
 - `derived_metrics_calculator.py`, `aggregate_metrics_calculator.py`,
   `metrics_helper.py`, `threshold_helper.py` — confusion-matrix and derived/
   aggregate metric rollups.
+- `unopened_counts.py`: the values of list items and objects whose fields were
+  not compared (missing, extra or rejected). A node carries them as `unopened`
+  until `AggregateMetricsCalculator` adds them to `aggregate` and drops the key.
 - `rich_value_helper.py` — unwraps the Rich Value Pattern
   (`{"_value": ..., "_confidence": ..., "_bbox": ...}`) during `from_json()`,
   returning `(data, confidences, extras)`.

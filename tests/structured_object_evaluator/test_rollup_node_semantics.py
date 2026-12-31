@@ -4,43 +4,20 @@
 those children are the item pairings, so it reads as an object verdict: was this
 pairing genuine, or spurious. At the root they are the root's own fields, so the
 two units can mix in one count, which `TestTheRootMixesHeaderLeavesWithItemPairings`
-pins. `confusion_matrix.aggregate` gives leaf detail for the objects that were
-comparable.
+pins. `confusion_matrix.aggregate` counts every
+value in the document once.
 
-`match_threshold` is the line between them, and the gating is deliberate. An
-object scoring below it is classified as a single FD, a spurious non-match, and
-is not descended into: reporting the leaves of an object already rejected as a
-whole would be scoring something declared not comparable. A caller who wants
-those leaves counted lowers `match_threshold` so the object qualifies, which
-`test_lowering_match_threshold_exposes_the_leaves` pins.
-
-The two nodes coincide whenever every child contributes the same number of rows to
-each: a model with no nesting, a list whose items were all rejected, and also a
-nested object holding exactly one leaf, where the object is one row and its leaf is
-one row. That last case is an ACCEPTED, EXPANDED subtree, so "they coincide only
-where there is nothing left to expand" is not the rule --
-`test_an_accepted_single_leaf_subtree_also_coincides` pins it. One rejected subtree
-among several usually makes them diverge further rather than converge, since
-`aggregate` then reports a flawless precision over the accepted items only, which
-`test_a_rejected_subtree_separates_the_two_numbers` pins.
-
-Coinciding does not mean nothing was hidden, which is the separate and more useful
-point. With header fields beside a list whose items were all rejected, both root
-nodes read the same numbers while leaves exist that neither counted --
-`TestCoincidingNodesAreNotEvidenceOfAgreement` pins that shape. Note what it does
-NOT show: that shape has no accepted subtree either (the header fields are leaves
-and the list is childless), so it is evidence about hiding, not a counter-example to
-the coincidence rule. Conflating the two is what put a false claim on the page.
+`match_threshold` decides which list items are compared field by field. The values
+of an item below it all count as wrong, because it is treated as a different item,
+so any that agree do so by chance. A caller who wants them compared lowers
+`match_threshold`, which `test_lowering_match_threshold_compares_the_fields` pins.
+`test_aggregate_counts_every_value.py` pins the counting rule itself.
 
 These tests pin the numbers and the snippet the documentation publishes, so
 neither can go stale:
 
     docs/docs/Guides/Evaluation/understanding-results.md#overall-vs-aggregate
     docs/docs/Advanced/threshold-gated-evaluation.md
-
-Whether aggregates should also count the leaves of below-threshold objects is a
-deliberately deferred question, not a defect. See
-https://github.com/awslabs/stickler/issues/288
 """
 
 import re
@@ -240,35 +217,6 @@ def _phrase_hits(repo_root: Path, banned) -> list:
     return sorted(set(offenders))
 
 
-def _documented_unit_label(node: dict, *, is_object_list: bool) -> str:
-    """Is this node's `aggregate` a count of leaves? The check the pages publish.
-
-    The unit CANNOT be derived from the confusion matrix. Measured:
-
-        prims      (List[str], one element wrong)   fields={}  aggregate tp=1 fd=1
-        items_bad  (List[Model], item rejected)     fields={}  aggregate tp=0 fd=1
-
-    The first is two element comparisons, which are leaves; the second is one
-    rejected object. Both are childless structured nodes with non-zero counts, so
-    `"fields" in node and not node["fields"]` -- the form this replaces -- called the
-    primitive list's leaf counts "object rows". It also mislabelled a scalar that was
-    null on both sides, which carries `fields == {}` as well.
-
-    The earlier form before that, `node["overall"]["tp"] == 0`, was wrong in the
-    other direction: true of a primitive field that simply failed.
-
-    So the caller has to supply what only the schema knows -- whether the field is a
-    `List[StructuredModel]` -- and `overall["tp"] == 0` then means every item was
-    rejected.
-
-    Published in:
-
-        docs/docs/Guides/Evaluation/understanding-results.md#aggregate-counts-objects-for-an-all-rejected-list
-    """
-    counts_objects = is_object_list and node["overall"]["tp"] == 0
-    return "object rows" if counts_objects else "leaves"
-
-
 def _documented_clean_check(cm: dict) -> bool:
     """The "did anything fail" check the doc pages publish, verbatim.
 
@@ -276,10 +224,10 @@ def _documented_clean_check(cm: dict) -> bool:
     rather than `fa + fd` because `FP = FA + FD` by construction, so the two are
     equivalent today and `fp` cannot go stale if a class is ever added.
 
-    Both nodes are read because each is blind to the other's failures: a
-    below-threshold item is one `fd` on `overall` and contributes no leaf rows,
-    while a value invented on a null leaf is `fa` under `aggregate` and leaves
-    `overall` untouched.
+    Both nodes are read because each is blind to the other's failures: an object
+    can fail as a whole while each of its fields passes, which only `overall`
+    shows, while a value invented on a null leaf is `fa` under `aggregate` and
+    leaves `overall` untouched.
 
     Published in:
 
@@ -305,15 +253,14 @@ def one_bad_leaf_of_thirty():
     )
 
 
-class TestRejectedObjectsReportNoLeafDetail:
-    """An object below `match_threshold` is one FD and is not descended into.
+class TestRejectedItemsEarnNoCredit:
+    """The values of a list item below `match_threshold` all count as wrong.
 
-    This is the intended semantics, not an oversight: the leaves of an object
-    rejected as a whole are not reported. `match_threshold` is therefore the
-    knob controlling how much leaf detail a caller gets.
+    It is treated as a different item, so values that agree do so by chance.
+    `match_threshold` is therefore the knob for comparing its fields.
     """
 
-    def test_leaf_rows_stop_when_the_object_is_not_comparable(self):
+    def test_every_value_is_counted_whether_or_not_the_item_matched(self):
         good = {name: f"{name}0" for name in FIELDS}
         ground_truth = Invoice(lines=[Line(**good), Line(**good)])
 
@@ -328,14 +275,14 @@ class TestRejectedObjectsReportNoLeafDetail:
                 add_derived_metrics=True,
             )["confusion_matrix"]
             aggregate = cm["aggregate"]
-            rows.append((n_wrong, aggregate["tp"] + aggregate["fd"] + aggregate["fn"]))
+            rows.append((n_wrong, aggregate["tp"], aggregate["fd"]))
 
-        # 12 leaves exist in every case, but only comparable objects report
-        # them. The second item drops below match_threshold (0.7) at 2 of 6
-        # wrong, from which point only the first item's 6 leaves are scored.
-        assert rows == [(0, 12), (1, 12), (2, 6), (3, 6)]
+        # 12 values exist in every case. The second item drops below
+        # match_threshold (0.7) at 2 of 6 wrong, from which point none of its
+        # values earns credit.
+        assert rows == [(0, 12, 0), (1, 11, 1), (2, 6, 6), (3, 6, 6)]
 
-    def test_a_rejected_object_reports_itself_and_not_its_leaves(self):
+    def test_a_rejected_item_is_one_object_and_six_values(self):
         good = {name: f"{name}0" for name in FIELDS}
         bad = {**good, "sku": "WRONG", "desc": "WRONG"}  # 4/6 = 0.6667
 
@@ -345,18 +292,12 @@ class TestRejectedObjectsReportNoLeafDetail:
             add_derived_metrics=True,
         )["confusion_matrix"]
 
-        # The object is the unit of report here, not its six leaves.
-        assert cm["aggregate"]["fd"] == 1
+        assert cm["aggregate"]["fd"] == 6
         assert cm["aggregate"]["tp"] == 0
         assert cm["overall"]["fd"] == 1
 
-    def test_lowering_match_threshold_exposes_the_leaves(self):
-        """The documented remedy: make the object comparable and leaves follow.
-
-        `match_threshold` decides what counts as the same object, and leaf
-        reporting follows from that. This is the answer for a caller who wants
-        below-threshold detail, rather than a change to what `aggregate` counts.
-        """
+    def test_lowering_match_threshold_compares_the_fields(self):
+        """The documented remedy: let the item match, and its fields are compared."""
         good = {name: f"{name}0" for name in FIELDS}
         bad = {**good, "sku": "WRONG", "desc": "WRONG"}  # scores 4/6 = 0.6667
 
@@ -370,24 +311,13 @@ class TestRejectedObjectsReportNoLeafDetail:
             )["confusion_matrix"]
             return cm["aggregate"]["tp"], cm["aggregate"]["fd"]
 
-        # Above the object's score: rejected, so one FD and no leaf rows.
-        assert counts(0.70) == (0, 1)
+        # Above the item's score: rejected, so none of its values is right.
+        assert counts(0.70) == (0, 6)
 
-        # Below it: comparable, so all six leaves are scored and the two bad
-        # ones are reported individually.
+        # Below it: matched, so only the two bad values are wrong.
         assert counts(0.66) == (4, 2)
 
-    def test_the_two_documented_threshold_tables(self):
-        """Pins the `match_threshold` table on Understanding Results (and a 5-item variant).
-
-        These were the only published figures no test covered, and had
-        drifted to the numbers of a one-item document while the prose described
-        a two-item (and previously a five-item) one. The counts depend on the
-        document, so the document has to be part of the assertion.
-
-            understanding-results.md   two items, second at 4/6
-            5-item regression check    five items, third at 4/6
-        """
+    def test_lowering_match_threshold_beside_matched_items(self):
 
         def counts(match_threshold, items, bad_index):
             line_type = _line_type(match_threshold)
@@ -411,12 +341,12 @@ class TestRejectedObjectsReportNoLeafDetail:
                 cm["aggregate"]["fd"],
             )
 
-        # understanding-results.md: two items, the second at 4/6.
-        assert counts(0.70, items=2, bad_index=1) == (1, 1, 6, 0)
+        # Two items, the second at 4/6.
+        assert counts(0.70, items=2, bad_index=1) == (1, 1, 6, 6)
         assert counts(0.66, items=2, bad_index=1) == (2, 0, 10, 2)
 
-        # 5-item regression check: five items, the third at 4/6.
-        assert counts(0.70, items=5, bad_index=2) == (4, 1, 24, 0)
+        # Five items, the third at 4/6.
+        assert counts(0.70, items=5, bad_index=2) == (4, 1, 24, 6)
         assert counts(0.66, items=5, bad_index=2) == (5, 0, 28, 2)
 
 
@@ -483,9 +413,8 @@ class TestRollupNodesCountDifferentThings:
     def test_a_rejected_subtree_separates_the_two_numbers(self):
         """The equality above is a property of the fixture, not of the engine.
 
-        With one item of five rejected, `aggregate` sees only the 24 leaves of
-        the four accepted items, all correct, so its precision is a flawless
-        1.0 while `overall_score` carries the rejection.
+        With one item of five rejected, none of its six values earns credit in
+        `aggregate`, while `overall_score` keeps the item's partial score.
         """
 
         def rejected(index: int) -> Line:
@@ -505,35 +434,27 @@ class TestRollupNodesCountDifferentThings:
         cm = result["confusion_matrix"]
 
         assert result["overall_score"] == pytest.approx(0.9333, abs=1e-4)
-        assert cm["aggregate"]["derived"]["cm_precision"] == pytest.approx(1.0)
+        assert cm["aggregate"]["derived"]["cm_precision"] == pytest.approx(0.8)
         assert result["overall_score"] != pytest.approx(
             cm["aggregate"]["derived"]["cm_precision"]
         )
 
     def test_a_complete_failure_check_reads_both_nodes(self):
-        """The two nodes scope different things, so a full check needs both.
+        """An object can fail as a whole while each of its fields passes."""
 
-        `aggregate.fp + fn == 0` alone answers only "did every leaf of every
-        comparable object land". It says nothing about objects that were not
-        comparable, which land on `overall`.
-        """
-        good = {name: f"{name}0" for name in FIELDS}
-        two_wrong = {**good, "sku": "WRONG", "desc": "WRONG"}  # 4/6, does not pair
+        class Name(StructuredModel):
+            first: str = ComparableField(threshold=0.5)
+            last: str = ComparableField(threshold=0.5)
 
-        ground_truth = Invoice(lines=[Line(**good), Line(**good)])
-        prediction = Invoice(lines=[Line(**good), Line(**two_wrong)])
-        cm = ground_truth.compare_with(
-            prediction, include_confusion_matrix=True, add_derived_metrics=True
+        class Doc(StructuredModel):
+            name: Name = ComparableField(threshold=0.9)
+
+        cm = Doc(name=Name(first="abcd", last="abcd")).compare_with(
+            Doc(name=Name(first="abcx", last="abcx")), include_confusion_matrix=True
         )["confusion_matrix"]
 
-        aggregate, overall = cm["aggregate"], cm["overall"]
-
-        # Every leaf of the one comparable object landed, so the leaf view is
-        # clean. The rejected object contributes no leaf rows.
-        assert aggregate["fp"] + aggregate["fn"] == 0
-
-        # Its rejection is recorded here, which is why a full check reads both.
-        assert overall["fd"] == 1
+        assert cm["aggregate"]["fp"] + cm["aggregate"]["fn"] == 0
+        assert cm["overall"]["fd"] == 1
         assert _documented_clean_check(cm) is False
 
     def test_the_clean_check_catches_a_value_invented_on_a_null_leaf(self):
@@ -730,20 +651,7 @@ class TestTheDocsAndTheEngineCannotDrift:
         assert (Path("CHANGELOG.md"), len(changelog)) not in scanned
 
     def test_no_file_states_the_retired_all_zero_fallback_mechanism(self):
-        """`aggregate` does not fall back to summing children's `overall`.
-
-        Round four wrote that story into the warning, the `Calculation Logic` step
-        beneath it and the release note, and it is not the mechanism. A rejected item
-        is not descended into, so an all-rejected list has *no* child fields;
-        `AggregateMetricsCalculator` then classes the node as a leaf and copies its
-        own `overall`. Read literally, the retired rule sums over an empty set and
-        predicts `tp=0 fd=0` where the engine reports `fd=2`, so it contradicted the
-        worked output printed beside it.
-
-        `TestAllRejectedAggregateCountsObjects` pins the real behaviour. This guard
-        exists because the observable claim was right, which is what let the wrong
-        causal story survive review.
-        """
+        """`aggregate` never falls back to summing its children's `overall`."""
         repo_root = Path(__file__).resolve().parents[2]
         banned = (
             "falls back to summing",
@@ -757,8 +665,7 @@ class TestTheDocsAndTheEngineCannotDrift:
 
         assert not offenders, (
             "these state that `aggregate` sums its children's `overall` when the "
-            "leaf sum is all-zero. The engine instead treats a node with no child "
-            f"fields as a leaf and copies its own `overall`: {offenders}"
+            f"leaf sum is all-zero, which it does not do: {offenders}"
         )
 
     def test_no_page_reads_an_evalresult_attribute_off_a_compare_with_result(self):
@@ -958,92 +865,12 @@ class TestANestedObjectIsNotThresholdGated:
         assert (cm["aggregate"]["tp"], cm["aggregate"]["fd"]) == (3, 1)
 
 
-class TestAllRejectedAggregateCountsObjects:
-    """`aggregate` stops being a leaf count when every item of a list is rejected.
-
-    The mechanism, which an earlier round of this file got wrong: a rejected item is
-    not descended into, so a list with every item rejected has *no child fields at
-    all*. `AggregateMetricsCalculator` splits leaf from parent on exactly that test
-    (`aggregate_metrics_calculator.py`, `is_leaf_node`), so the node is treated as a
-    leaf and its `aggregate` is a copy of its own `overall` -- one row per rejected
-    item. Nothing sums the children's `overall`; there are no children to sum, and
-    `test_the_rejected_list_node_has_no_children_to_sum` pins that.
-
-    So the unit of the count changes with the data. The page promised "the unit is
-    the leaf" and "primitive field metrics", so dividing an `aggregate` count by a
-    leaf total, or calling its `derived` block leaf-level precision, is wrong here.
-    """
-
-    @staticmethod
-    def _two_items(rejected: int):
-        def item(index: int, wrong: bool) -> Line:
-            values = {name: f"{name}{index}" for name in FIELDS}
-            if wrong:
-                values["tax"] = "WRONG"
-                values["total"] = "WRONG"
-            return Line(**values)
-
-        class Doc(StructuredModel):
-            items: Optional[List[Line]] = ComparableField(default=None)
-
-        gt = [item(i, False) for i in range(2)]
-        pred = [item(i, i < rejected) for i in range(2)]
-        return Doc(items=gt).compare_with(
-            Doc(items=pred), include_confusion_matrix=True
-        )["confusion_matrix"]
-
-    def test_one_rejected_still_counts_leaves(self):
-        aggregate = self._two_items(rejected=1)["aggregate"]
-        assert (aggregate["tp"], aggregate["fd"]) == (6, 0)
-
-    def test_both_rejected_counts_objects_instead(self):
-        """Twelve leaves exist; `aggregate` reports two rows."""
-        cm = self._two_items(rejected=2)
-        assert (cm["aggregate"]["tp"], cm["aggregate"]["fd"]) == (0, 2)
-        assert (cm["overall"]["tp"], cm["overall"]["fd"]) == (0, 2)
-
-    def test_so_the_two_nodes_agree_only_because_the_unit_changed(self):
-        cm = self._two_items(rejected=2)
-        assert cm["aggregate"]["fd"] == cm["overall"]["fd"] == 2
-
-    def test_the_rejected_list_node_has_no_children_to_sum(self):
-        """The actual mechanism, in both directions.
-
-        A rejected item is not descended into, so the `fields` dict of the list node
-        empties out entirely. That, and not any fallback that sums children's
-        `overall`, is why the node reports object rows: with no children it is a leaf,
-        and a leaf's `aggregate` is a copy of its `overall`. Read the retired rule
-        literally and it sums over an empty set, predicting `tp=0 fd=0` where the
-        engine reports `fd=2`.
-        """
-        partly = self._two_items(rejected=1)["fields"]["items"]
-        wholly = self._two_items(rejected=2)["fields"]["items"]
-
-        assert set(partly["fields"]) == set(FIELDS)  # six leaf children to sum
-        assert wholly["fields"] == {}  # nothing to sum
-
-        # A leaf's `aggregate` is its own `overall`, which is where `fd=2` comes from.
-        metrics = ("tp", "fa", "fd", "fp", "tn", "fn")
-        assert [wholly["aggregate"][m] for m in metrics] == [
-            wholly["overall"][m] for m in metrics
-        ]
-
-        # What the retired rule predicted instead, for the record.
-        summed_child_overall = sum(
-            child["overall"]["fd"] for child in wholly["fields"].values()
-        )
-        assert summed_child_overall == 0
-        assert wholly["aggregate"]["fd"] == 2
-
-
 class _Header(StructuredModel):
     """A document with fields BESIDE the list, which is the ordinary shape.
 
     Every other fixture in this file is a model whose only field is the list, and
-    that shape hides two things: `overall` at the root sums the node's direct
-    children, so header leaves and item pairings land in one count; and the list's
-    `aggregate` can switch to object rows while the document as a whole is plainly
-    not all-rejected.
+    that shape hides that `overall` at the root sums the node's direct children, so
+    header leaves and item pairings land in one count.
     """
 
     invoice_id: Optional[str] = ComparableField(
@@ -1086,23 +913,6 @@ def _header_doc(item_count: int, rejected: int, vendor_wrong: bool = False):
     return gt.compare_with(pred, include_confusion_matrix=True)["confusion_matrix"]
 
 
-def _primitive_list_doc():
-    """A `List[str]` with one of two elements wrong.
-
-    Childless with non-zero `aggregate` counts, exactly like an all-rejected object
-    list, and yet its rows are element comparisons, which are leaves. The pair of
-    shapes the published unit condition has to tell apart without help from the
-    matrix, because the matrix cannot tell them apart.
-    """
-
-    class Doc(StructuredModel):
-        tags: Optional[List[str]] = ComparableField(default=None)
-
-    return Doc(tags=["a", "b"]).compare_with(
-        Doc(tags=["a", "Z"]), include_confusion_matrix=True
-    )["confusion_matrix"]
-
-
 class TestTheRootMixesHeaderLeavesWithItemPairings:
     """`overall` at the root is not a count of list items.
 
@@ -1123,295 +933,6 @@ class TestTheRootMixesHeaderLeavesWithItemPairings:
     def test_so_the_two_disagree_and_only_one_answers_the_question(self):
         cm = _header_doc(item_count=5, rejected=0)
         assert cm["overall"]["tp"] != cm["fields"]["lines"]["overall"]["tp"]
-
-
-class TestCoincidingNodesAreNotEvidenceOfAgreement:
-    """The two nodes reading alike does not mean nothing was hidden.
-
-    With correct header fields beside a list whose items were all rejected, both
-    root nodes read the same numbers while leaves exist that neither counted.
-
-    What this shape does NOT show is that an accepted subtree can be present while
-    the nodes coincide. It has no accepted subtree: the header fields are primitive
-    leaves with no `fields` key, and the list is childless because every item was
-    rejected. An earlier revision claimed otherwise, and named a test
-    `test_and_an_accepted_subtree_is_present` whose only assertion was
-    `overall['tp'] == 3` -- three matched LEAVES, which is not what the name says.
-    That case is `test_an_accepted_single_leaf_subtree_also_coincides` below.
-    """
-
-    def test_both_root_nodes_read_alike(self):
-        cm = _header_doc(item_count=2, rejected=2)
-        assert (cm["overall"]["tp"], cm["overall"]["fd"]) == (3, 2)
-        assert (cm["aggregate"]["tp"], cm["aggregate"]["fd"]) == (3, 2)
-
-    def test_no_accepted_subtree_is_present_here(self):
-        """States the shape honestly, rather than asserting its own name away.
-
-        Three primitive leaves (no `fields` key at all) and one childless list. So
-        this is evidence about hiding, not a counter-example to the coincidence rule.
-        """
-        cm = _header_doc(item_count=2, rejected=2)
-        assert cm["overall"]["tp"] == 3  # the three header leaves matched
-        headers = ["invoice_id", "vendor", "date"]
-        assert all("fields" not in cm["fields"][name] for name in headers)
-        assert cm["fields"]["lines"]["fields"] == {}
-
-    def test_while_leaves_neither_node_counted_exist(self):
-        """Two items of six fields is twelve leaves; `aggregate` reports five rows."""
-        cm = _header_doc(item_count=2, rejected=2)
-        assert cm["aggregate"]["tp"] + cm["aggregate"]["fd"] == 5
-
-    def test_the_document_is_not_all_rejected(self):
-        """So a reader checking the document-level condition is not protected."""
-        cm = _header_doc(item_count=2, rejected=2)
-        assert cm["overall"]["tp"] > 0
-
-    def test_the_list_field_is_where_the_condition_shows(self):
-        """It is the list node, not the root, that lost its children.
-
-        `overall['tp'] == 0` also holds here, and was published as the check for a
-        while, but it is not the condition: a primitive field that merely failed has
-        `tp == 0` too. `_documented_unit_label` is the discriminator, and it needs
-        the schema's answer for the field, which is why `is_object_list` is passed
-        explicitly on both calls -- `lines` is a `List[StructuredModel]`, the root
-        document is not a list at all.
-        """
-        cm = _header_doc(item_count=2, rejected=2)
-        lines = cm["fields"]["lines"]
-
-        assert lines["fields"] == {}
-        assert _documented_unit_label(lines, is_object_list=True) == "object rows"
-        assert _documented_unit_label(cm, is_object_list=False) == "leaves"
-
-    def test_root_precision_reads_as_a_leaf_rate_and_is_not_one(self):
-        cm = _header_doc(item_count=2, rejected=2)
-        assert cm["aggregate"]["derived"]["cm_precision"] == pytest.approx(0.6)
-
-
-class TestTheUnitLabelPublishedForRankingSections:
-    """The ranking snippet annotates each section with the unit of its counts.
-
-    Two earlier forms of that annotation were wrong in opposite directions:
-
-        node["overall"]["tp"] == 0            also true of a FAILING PRIMITIVE
-        "fields" in node and not node["fields"]   also true of a PRIMITIVE LIST
-
-    The second is the subtler one and is why the annotation now needs the schema. A
-    `List[str]` with one element wrong and a `List[Model]` with its only item
-    rejected are indistinguishable in the confusion matrix -- both `fields == {}`
-    with non-zero counts -- yet the first is element comparisons, which are leaves,
-    and the second is one row per rejected object. A scalar null on both sides also
-    carries `fields == {}`.
-
-    So `_documented_unit_label` takes `is_object_list` from the caller, which is what
-    only the model knows, and these pin it in both directions.
-    """
-
-    @staticmethod
-    def _sections(**kwargs):
-        return _header_doc(**kwargs)["fields"]
-
-    def test_a_failing_primitive_is_still_one_leaf(self):
-        """The row the first retired check mislabelled."""
-
-        def item(index):
-            return Line(**{name: f"{name}{index}" for name in FIELDS})
-
-        common = {"invoice_id": "i", "date": "d"}
-        gt = _Header(**common, vendor="v", lines=[item(i) for i in range(5)])
-        pred = _Header(**common, vendor="WRONG", lines=[item(i) for i in range(5)])
-        sections = gt.compare_with(pred, include_confusion_matrix=True)[
-            "confusion_matrix"
-        ]["fields"]
-
-        assert sections["vendor"]["overall"]["tp"] == 0  # what the first check saw
-        assert "fields" not in sections["vendor"]  # a leaf has no `fields` key
-        assert (
-            _documented_unit_label(sections["vendor"], is_object_list=False) == "leaves"
-        )
-
-    def test_a_primitive_list_is_a_leaf_count(self):
-        """The row the second retired check mislabelled.
-
-        Two elements, one wrong: `aggregate tp=1 fd=1` really is two ELEMENT
-        comparisons, and an element of a primitive list is a leaf. The node is
-        childless all the same, so a check keyed on that called it object rows.
-        """
-
-        class Doc(StructuredModel):
-            tags: Optional[List[str]] = ComparableField(default=None)
-
-        cm = Doc(tags=["a", "b"]).compare_with(
-            Doc(tags=["a", "Z"]), include_confusion_matrix=True
-        )["confusion_matrix"]
-        tags = cm["fields"]["tags"]
-
-        assert tags["fields"] == {}  # childless, like an all-rejected object list
-        assert (tags["aggregate"]["tp"], tags["aggregate"]["fd"]) == (1, 1)
-        assert _documented_unit_label(tags, is_object_list=False) == "leaves"
-
-    def test_the_two_shapes_are_indistinguishable_in_the_matrix(self):
-        """Why the schema has to supply the answer, stated as an assertion.
-
-        If these two ever became distinguishable, the annotation could be derived
-        again and this whole parameter could go.
-        """
-
-        class Doc(StructuredModel):
-            tags: Optional[List[str]] = ComparableField(default=None)
-            rows: Optional[List[Line]] = ComparableField(default=None)
-
-        wrong = Line(**{**{n: f"{n}0" for n in FIELDS}, "tax": "X", "total": "X"})
-        cm = Doc(
-            tags=["a", "b"], rows=[Line(**{n: f"{n}0" for n in FIELDS})]
-        ).compare_with(
-            Doc(tags=["a", "Z"], rows=[wrong]), include_confusion_matrix=True
-        )["confusion_matrix"]
-
-        tags, rows = cm["fields"]["tags"], cm["fields"]["rows"]
-        assert tags["fields"] == rows["fields"] == {}
-        assert tags["aggregate"]["tp"] + tags["aggregate"]["fd"] > 0
-        assert rows["aggregate"]["tp"] + rows["aggregate"]["fd"] > 0
-        # Same shape, different unit. Only the annotation tells them apart.
-        assert _documented_unit_label(tags, is_object_list=False) == "leaves"
-        assert _documented_unit_label(rows, is_object_list=True) == "object rows"
-
-    def test_an_all_rejected_list_is_not_a_leaf_count(self):
-        sections = self._sections(item_count=2, rejected=2)
-        assert _documented_unit_label(sections["lines"], is_object_list=True) == (
-            "object rows"
-        )
-
-    def test_a_partly_rejected_list_is_still_a_leaf_count(self):
-        sections = self._sections(item_count=2, rejected=1)
-        assert (
-            _documented_unit_label(sections["lines"], is_object_list=True) == "leaves"
-        )
-
-    def test_a_clean_list_is_a_leaf_count(self):
-        sections = self._sections(item_count=5, rejected=0)
-        assert (
-            _documented_unit_label(sections["lines"], is_object_list=True) == "leaves"
-        )
-
-    def test_a_list_null_on_both_sides_reports_no_rows_at_all(self):
-        """`tn=1` and no children. Calling it either unit is vacuous, but it must
-        not be reported as a leaf rate, since there are no leaves."""
-        common = {"invoice_id": "i", "vendor": "v", "date": "d"}
-        cm = _Header(**common, lines=None).compare_with(
-            _Header(**common, lines=None), include_confusion_matrix=True
-        )["confusion_matrix"]
-        lines = cm["fields"]["lines"]
-
-        assert (lines["overall"]["tn"], lines["overall"]["tp"]) == (1, 0)
-        assert lines["fields"] == {}
-        assert lines["aggregate"]["tp"] + lines["aggregate"]["fd"] == 0
-        assert _documented_unit_label(lines, is_object_list=True) == "object rows"
-
-    def test_a_nested_object_is_a_leaf_count(self):
-        """It is never gated, so it always still has its children."""
-
-        class Doc(StructuredModel):
-            contact: Optional[_Contact] = ComparableField(default=None, threshold=0.9)
-
-        cm = Doc(contact=_Contact(a="1", b="2", c="3")).compare_with(
-            Doc(contact=_Contact(a="1", b="2", c="WRONG")),
-            include_confusion_matrix=True,
-        )["confusion_matrix"]
-        contact = cm["fields"]["contact"]
-
-        assert contact["overall"]["fd"] == 1  # rejected at the field's own threshold
-        assert set(contact["fields"]) == {"a", "b", "c"}  # and still expanded
-        assert _documented_unit_label(contact, is_object_list=False) == "leaves"
-
-    def test_both_pages_say_the_unit_cannot_be_derived_from_the_matrix(self):
-        """Both claims, matched on their full phrases rather than on substrings.
-
-        An earlier version of this guard tested for `"cannot be"`, which
-        `aggregate-metrics.md` also contains in an unrelated sentence about the
-        all-zero fallback, so deleting the actual claim left the guard passing.
-        Whitespace is collapsed first so a reflow across a line break still matches.
-        """
-        repo_root = Path(__file__).resolve().parents[2]
-        required = (
-            "cannot be derived from the confusion matrix",
-            "list of primitives",
-        )
-        for relative in (
-            "docs/docs/Guides/Evaluation/understanding-results.md",
-        ):
-            page = repo_root / relative
-            assert page.exists(), page
-            text = " ".join(page.read_text(encoding="utf-8").split()).lower()
-            for phrase in required:
-                assert phrase in text, (
-                    f"{relative} no longer says '{phrase}'. The unit cannot be read "
-                    f"off the matrix, and both derived conditions published before "
-                    f"this were wrong, in opposite directions."
-                )
-
-    def test_the_published_snippet_agrees_with_this_helper(self):
-        """Execute the page's own lines rather than matching on their text.
-
-        Both wrong annotations reached review because they were written into a page
-        that nothing ran. This lifts the published condition out of the snippet and
-        checks it against `_documented_unit_label` on every node shape.
-        """
-        repo_root = Path(__file__).resolve().parents[2]
-        page = (
-            repo_root / "docs/docs/Guides/Evaluation/understanding-results.md"
-        ).read_text(encoding="utf-8")
-        cond = re.search(r"^\s*counts_objects = (.+)$", page, re.M)
-        unit = re.search(r"^\s*unit = (.+)$", page, re.M)
-        assert cond and unit, "the ranking snippet lost its unit label"
-
-        def published_label(node: dict, section: str, object_lists: set) -> str:
-            # Evaluates expressions lifted from this repo's own docs page. Empty
-            # globals are not a sandbox; the trust comes from the source being ours.
-            counts_objects = eval(  # noqa: S307 # nosec B307
-                cond.group(1),
-                {},
-                {"data": node, "section": section, "OBJECT_LISTS": object_lists},
-            )
-            return eval(unit.group(1), {}, {"counts_objects": counts_objects})  # noqa: S307 # nosec B307
-
-        header = _header_doc(item_count=2, rejected=2)
-        clean = _header_doc(item_count=2, rejected=0)
-        partial = _header_doc(item_count=2, rejected=1)
-        # A header field that FAILED. This is the discriminating case: it is the only
-        # node where the published condition and the retired `overall['tp'] == 0`
-        # form disagree, so without it the snippet could drop `section in
-        # OBJECT_LISTS` and every assertion here would still pass. Verified: with
-        # that guard removed, this case is what fails.
-        failed_leaf = _header_doc(item_count=2, rejected=0, vendor_wrong=True)
-        # A list of PRIMITIVES that is childless with non-zero counts, which is the
-        # shape the other retired form (`'fields' in data and not data['fields']`)
-        # mislabelled.
-        primitive_list = _primitive_list_doc()
-        cases = [
-            (header["fields"]["lines"], "lines", {"lines"}),
-            (clean["fields"]["lines"], "lines", {"lines"}),
-            (partial["fields"]["lines"], "lines", {"lines"}),
-            (header["fields"]["vendor"], "vendor", {"lines"}),
-            (failed_leaf["fields"]["vendor"], "vendor", {"lines"}),
-            (primitive_list["fields"]["tags"], "tags", {"lines"}),
-            (header, "root", {"lines"}),
-        ]
-        assert failed_leaf["fields"]["vendor"]["overall"]["tp"] == 0, (
-            "the discriminating case must actually have tp == 0, or it discriminates "
-            "nothing"
-        )
-        assert primitive_list["fields"]["tags"]["fields"] == {}, (
-            "the primitive-list case must actually be childless"
-        )
-        for node, section, object_lists in cases:
-            assert published_label(node, section, object_lists) == (
-                _documented_unit_label(node, is_object_list=section in object_lists)
-            ), section
-
-        labels = {published_label(n, s, o) for n, s, o in cases}
-        assert labels == {"leaves", "object rows"}
 
 
 class TestAnAcceptedSubtreeCanCoincideToo:
