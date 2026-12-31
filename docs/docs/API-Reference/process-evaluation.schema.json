@@ -240,6 +240,18 @@
       },
       "description": "Counts over the top-level fields of every document, plus one ``fn`` for each\ndocument that raised unless ``elide_errors`` is set."
     },
+    "aggregate": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Counts"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Counts over every value in every document, including those inside lists and\nnested objects. A document that raised adds one ``fn``, as in ``overall``.\n``None`` when not known: a loaded state or a saved comparison came without it."
+    },
     "fields": {
       "additionalProperties": {
         "$ref": "#/$defs/FieldMetrics"

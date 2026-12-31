@@ -36,6 +36,7 @@ from pydantic import BaseModel
 from stickler.results import (
     Counts,
     DocumentSummary,
+    _rates_lines,
     build_field_metrics,
     counts_from_metrics,
     derived_metrics,
@@ -212,6 +213,8 @@ class _DocumentDelta:
 
     def __init__(self) -> None:
         self.overall: Dict[str, float] = defaultdict(int)
+        # None when the document's comparison came without it.
+        self.aggregate: Optional[Dict[str, float]] = None
         self.fields: Dict[str, Dict[str, float]] = defaultdict(lambda: defaultdict(int))
         self.score_sums: Dict[str, float] = defaultdict(float)
         self.score_counts: Dict[str, int] = defaultdict(int)
@@ -373,6 +376,7 @@ class BulkStructuredModelEvaluator:
         # Accumulated confusion matrix state using nested defaultdicts
         self._confusion_matrix = {
             "overall": defaultdict(int),
+            "aggregate": defaultdict(int),
             "fields": defaultdict(lambda: defaultdict(int)),
         }
 
@@ -734,6 +738,7 @@ class BulkStructuredModelEvaluator:
         """Add one document's counts and scores to the totals."""
         for metric_name, value in delta.overall.items():
             self._confusion_matrix["overall"][metric_name] += value
+        self._add_aggregate(delta.aggregate)
         for path, counts in delta.fields.items():
             totals = self._confusion_matrix["fields"][path]
             for metric_name, value in counts.items():
@@ -741,6 +746,15 @@ class BulkStructuredModelEvaluator:
         for path, score in delta.score_sums.items():
             self._field_score_sums[path] += score
             self._field_score_counts[path] += delta.score_counts[path]
+
+    def _add_aggregate(self, counts: Optional[Dict[str, float]]) -> None:
+        """Add to ``aggregate``. One unknown part leaves the total unknown."""
+        totals = self._confusion_matrix["aggregate"]
+        if counts is None or totals is None:
+            self._confusion_matrix["aggregate"] = None
+            return
+        for metric_name, value in counts.items():
+            totals[metric_name] += value
 
     def _summarize(
         self, comparison_result: Dict[str, Any], doc_id: Any
@@ -788,6 +802,7 @@ class BulkStructuredModelEvaluator:
         if not self.elide_errors:
             self._errors.append(error_record)
             self._confusion_matrix["overall"]["fn"] += 1
+            self._add_aggregate({"fn": 1})
 
         if self.verbose:
             print(f"Error processing document {doc_id}: {str(exc)}")
@@ -900,6 +915,14 @@ class BulkStructuredModelEvaluator:
             for metric_name, value in cm_result["overall"].items():
                 if isinstance(value, (int, float)) and metric_name in _CM_COUNT_KEYS:
                     delta.overall[metric_name] += value
+
+        aggregate = cm_result.get("aggregate")
+        if isinstance(aggregate, dict):
+            delta.aggregate = {
+                metric_name: value
+                for metric_name, value in aggregate.items()
+                if isinstance(value, (int, float)) and metric_name in _CM_COUNT_KEYS
+            }
 
         # Accumulate field-level metrics with proper path handling
         if "fields" in cm_result:
@@ -1025,6 +1048,8 @@ class BulkStructuredModelEvaluator:
             else 0.0
         )
 
+        aggregate = self._confusion_matrix["aggregate"]
+
         field_metrics = {}
         field_paths = dict.fromkeys(
             (*self._confusion_matrix["fields"], *self._field_score_sums)
@@ -1078,6 +1103,7 @@ class BulkStructuredModelEvaluator:
             document_count=self._processed_count,
             weighted_overall_score=overall_metrics["weighted_overall_score"],
             overall=counts_from_metrics(overall_metrics),
+            aggregate=None if aggregate is None else counts_from_metrics(aggregate),
             fields=fields,
             documents=[
                 DocumentSummary(
@@ -1119,10 +1145,16 @@ class BulkStructuredModelEvaluator:
             filepath: Path where metrics will be saved as JSON
         """
         process_eval = self._build_process_evaluation()
+        aggregate = self._confusion_matrix["aggregate"]
 
         # Build comprehensive metrics dictionary
         metrics_data = {
             "overall_metrics": process_eval.metrics,
+            "aggregate_metrics": (
+                None
+                if aggregate is None
+                else {**aggregate, **self._calculate_derived_metrics(aggregate)}
+            ),
             "field_metrics": process_eval.field_metrics,
             "documents": (
                 [doc.model_dump() for doc in process_eval.documents]
@@ -1219,6 +1251,8 @@ class BulkStructuredModelEvaluator:
             f"  Weighted Overall Score: "
             f"{overall_metrics.get('weighted_overall_score', 0.0):.4f}"
         )
+        for every_value in _rates_lines(process_eval)[1:]:
+            print(every_value)
 
         # Field-level metrics
         if process_eval.field_metrics:
@@ -1314,9 +1348,11 @@ class BulkStructuredModelEvaluator:
         Returns:
             Dictionary containing serializable evaluator state
         """
+        aggregate = self._confusion_matrix["aggregate"]
         return {
             "confusion_matrix": {
                 "overall": dict(self._confusion_matrix["overall"]),
+                "aggregate": None if aggregate is None else dict(aggregate),
                 "fields": {
                     path: dict(metrics)
                     for path, metrics in self._confusion_matrix["fields"].items()
@@ -1443,8 +1479,12 @@ class BulkStructuredModelEvaluator:
         cm_state = state["confusion_matrix"]
         self._confusion_matrix = {
             "overall": defaultdict(int, cm_state["overall"]),
+            "aggregate": defaultdict(int),
             "fields": defaultdict(lambda: defaultdict(int)),
         }
+        if self._brings_documents(state):
+            # .get(): a state saved without it has an unknown one.
+            self._add_aggregate(cm_state.get("aggregate"))
 
         for field_path, field_metrics in cm_state["fields"].items():
             self._confusion_matrix["fields"][field_path] = defaultdict(
@@ -1504,6 +1544,8 @@ class BulkStructuredModelEvaluator:
         other_cm = other_state["confusion_matrix"]
         for metric, value in other_cm["overall"].items():
             self._confusion_matrix["overall"][metric] += value
+        if self._brings_documents(other_state):
+            self._add_aggregate(other_cm.get("aggregate"))
 
         # Merge field-level metrics
         for field_path, field_metrics in other_cm["fields"].items():

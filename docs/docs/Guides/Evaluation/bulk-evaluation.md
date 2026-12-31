@@ -106,11 +106,14 @@ ProcessEvaluation: 2 documents
 
 `mean` is the field's average score, or `-` where it has none. The counts are summed over the documents.
 
+If your documents have lists or nested objects, an `every value` line can follow the first. Read it too: the first line's F1 can be 1.000 with rows missing inside a list item. See [`overall` vs `aggregate`](understanding-results.md#overall-vs-aggregate).
+
 ### Use the result in code
 
 ```python
 result.weighted_overall_score   # average document score, respecting field weights
 result.f1                       # also precision, recall and accuracy
+result.aggregate.f1             # the same rates, over every value
 result["vendor"].f1             # one field across every document; a typo suggests the closest
 result["vendor"].mean_score
 saved = result.model_dump_json()  # stickler.ProcessEvaluation.model_validate_json(saved) loads it
@@ -282,6 +285,7 @@ final = evaluator.compute()
 |-----------|-------------|
 | `document_count` | Documents counted. |
 | `overall` | Counts over the top-level fields. `precision`, `recall`, `f1` and `accuracy` read it. |
+| `aggregate` | Counts over [every value](understanding-results.md#overall-vs-aggregate), including those inside lists and nested objects. `None` if a loaded state or a saved comparison came without it. |
 | `weighted_overall_score` | See [below](#weighted-overall-score). |
 | `fields` | Dotted path to that field's `overall` counts and `mean_score`. |
 | `documents` | One summary per document, with `keep_documents=True`. |
@@ -336,7 +340,7 @@ Save aggregate metrics to JSON for reporting or later analysis:
 evaluator.save_metrics("evaluation_metrics.json")
 ```
 
-The output file includes overall metrics, field-level metrics, processing statistics, error summaries, evaluator configuration, and the `stickler_version` that computed the scores (under `metadata`).
+The output file includes overall metrics, the same metrics over every value (`aggregate_metrics`), field-level metrics, processing statistics, error summaries, evaluator configuration, and the `stickler_version` that computed the scores (under `metadata`).
 
 ---
 

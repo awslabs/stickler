@@ -194,7 +194,7 @@ The three mistakes count differently:
 - **The wrong quantity** is only in `aggregate`. Three of the cable's four fields are right, so the item as a whole passes, and `overall` counts it as correct.
 - **The missing keyboard** is one `fn` in `overall`, because it's one item. It's four in `aggregate`, because it has four values.
 
-`result.precision`, `result.recall`, `result.f1` and `result.accuracy` all come from `overall`. For the same numbers per value, use `result.aggregate.f1` and so on. `print(result)` shows them on the `every value` line when the two differ.
+`result.precision`, `result.recall`, `result.f1` and `result.accuracy` all come from `overall`. For the same numbers per value, use `result.aggregate.f1` and so on. `print(result)` shows them on the `every value` line when the two differ. A [bulk result](bulk-evaluation.md#output) has both too, summed over its documents.
 
 ### How `aggregate` counts values
 

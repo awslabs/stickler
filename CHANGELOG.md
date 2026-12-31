@@ -93,7 +93,8 @@ Each release links to full notes on the
   is `overall.f1` in the JSON and `result["vendor"].f1` is
   `fields.vendor.overall.f1`. Loading recomputes them. Upgrade note: a dumped
   `ProcessEvaluation` gains `schema_version`, `weighted_overall_score`,
-  `overall`, `fields` and `documents` keys; the keys it had keep their values
+  `overall`, `aggregate`, `fields` and `documents` keys; the keys it had keep
+  their values
   ([#728](https://github.com/awslabs/stickler/issues/728)).
 
 - **Saved results record the stickler release that scored them.** `EvalResult`
@@ -310,6 +311,16 @@ Each release links to full notes on the
   score higher, 1.0 instead of 0.0 when both sides are equal.
   `numpy.datetime64` and `numpy.timedelta64` still warn and score 0.0
   ([#765](https://github.com/awslabs/stickler/pull/765)).
+- **Bulk results show rows that are missing inside a list item.** A bulk run
+  counted each list item once, as a whole, so its F1 could be 1.0 with half of
+  the nested rows missing. `ProcessEvaluation.aggregate` now sums the documents'
+  `aggregate` counts, and `print(result)` and `pretty_print_metrics()` show its
+  rates on an `every value` line when they differ from `overall`. `save_metrics()`
+  writes them as `aggregate_metrics`, and `get_state()` carries the counts.
+  `overall`, `precision`, `recall`, `f1`, `metrics` and `field_metrics` do not
+  change. Files saved by an earlier release cannot show those rows: `aggregate` is
+  `None` once such a state is loaded or merged, and a saved `compare_with()` result
+  keeps its old counts, so compare those documents again.
 - **`ProcessEvaluation.non_matches` is `None`, not `[]`, after state is loaded
   or merged.** `get_state()` does not carry the non-match rows, so after
   `load_state()` or `merge_state()` brought in documents, `non_matches` read as

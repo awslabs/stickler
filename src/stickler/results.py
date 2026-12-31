@@ -398,11 +398,20 @@ def _partly_wrong(result: Any) -> List[str]:
     ]
 
 
-def _rates_line(rates: Any, c: Any, label: str = "") -> str:
-    return (
-        f"  {label}precision {rates.precision:.3f}  recall {rates.recall:.3f}  "
-        f"f1 {rates.f1:.3f}  (tp {c.tp}, fd {c.fd}, fa {c.fa}, fn {c.fn}, tn {c.tn})"
-    )
+def _rates_lines(result: Any) -> List[str]:
+    """The rates of ``overall``, and of ``aggregate`` where it says something else."""
+
+    def line(c: Counts, label: str = "") -> str:
+        return (
+            f"  {label}precision {c.precision:.3f}  recall {c.recall:.3f}  "
+            f"f1 {c.f1:.3f}  (tp {c.tp}, fd {c.fd}, fa {c.fa}, fn {c.fn}, tn {c.tn})"
+        )
+
+    lines = [line(result.overall)]
+    if result.aggregate is not None and result.aggregate != result.overall:
+        # `overall` counts a list item once, so it can miss a wrong value in one.
+        lines.append(line(result.aggregate, "every value: "))
+    return lines
 
 
 def _field_table(fields: Mapping[str, Any], heading: str, score: str) -> List[str]:
@@ -432,7 +441,7 @@ def render_bulk(result: Any, max_documents: int = 5) -> str:
     lines = [
         title,
         f"  weighted_overall_score {result.weighted_overall_score:.3f}",
-        _rates_line(result, result.overall),
+        *_rates_lines(result),
     ]
     worst = sorted(
         (d for d in result.documents or () if d.overall_score is not None and d.overall_score < 1),
@@ -460,12 +469,9 @@ def render(result: Any, max_failures: int = 10) -> str:
         f"{title}: {'matched' if result.matched else 'not matched'}",
         f"  overall_score {result.overall_score:.3f} "
         f"(match_threshold {result.match_threshold:g})",
-        _rates_line(result, result.overall),
+        *_rates_lines(result),
+        "",
     ]
-    if result.aggregate != result.overall:
-        # `overall` counts a list item once, so it can miss a wrong value in one.
-        lines.append(_rates_line(result.aggregate, result.aggregate, "every value: "))
-    lines.append("")
     failures = result.failures
     lines.append(f"  failures: {len(failures)}")
     for row in failures[:max_failures]:

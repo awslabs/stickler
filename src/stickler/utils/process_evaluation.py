@@ -46,6 +46,10 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
     overall: Counts = Counts()
     """Counts over the top-level fields of every document, plus one ``fn`` for each
     document that raised unless ``elide_errors`` is set."""
+    aggregate: Optional[Counts] = None
+    """Counts over every value in every document, including those inside lists and
+    nested objects. A document that raised adds one ``fn``, as in ``overall``.
+    ``None`` when not known: a loaded state or a saved comparison came without it."""
     fields: Dict[str, FieldMetrics] = {}
     """Dotted path to that field's totals. With a ``target_schema``, holds every path it
     declares, even when no document had data there."""
@@ -112,6 +116,8 @@ class ProcessEvaluation(_ByPath, _Rates, BaseModel):
             metrics = copy.metrics or {}
             if "overall" not in update:
                 copy.overall = counts_from_metrics(metrics)
+            if "aggregate" not in update:
+                copy.aggregate = None  # the dicts do not hold it
             if "weighted_overall_score" not in update:
                 score = metrics.get("weighted_overall_score")
                 copy.weighted_overall_score = (
