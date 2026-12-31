@@ -257,6 +257,11 @@ Each release links to full notes on the
   mapping such as `List[List[Dict[str, Card]]]` (which rebuilds as plain
   `dict`s and can score differently). The Model Export table matches both
   ([#891](https://github.com/awslabs/stickler/issues/891)).
+- **Stickler now requires json-schema-to-pydantic 0.4.13.** On 0.4.11 and 0.4.12,
+  `from_json_schema()` failed when two fields shared a definition that isn't a
+  plain object, such as an enum, a date or a list. The error said `Recursive JSON
+  Schema models are not supported`, though nothing was recursive. Upgrade note: a
+  project that pins one of those versions has to move to 0.4.13.
 - **The bulk evaluator no longer counts one document twice after a failure.** If
   writing its `individual_results_jsonl` row failed, a counted document also added
   a false negative. It now counts once, and `errors` gets a record with the path

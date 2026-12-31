@@ -45,7 +45,9 @@ dependencies = [
     # 2.11.0 to 2.11.3 reject how json-schema-to-pydantic builds a model, so
     # from_json_schema() failed on them.
     "pydantic>=2.11.4,<3.0.0",
-    "json-schema-to-pydantic>=0.4.11,<0.5.0",
+    # Before 0.4.13, a definition two fields share, such as an enum, loaded only
+    # if it was an object.
+    "json-schema-to-pydantic>=0.4.13,<0.5.0",
     "rapidfuzz>=3.4.0,<4.0.0",
     "numpy>=1.26.0,<3.0.0",
     "jsonschema>=4.17.3,<5.0.0",
