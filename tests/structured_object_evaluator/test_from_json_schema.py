@@ -3,8 +3,11 @@
 This module tests the JSON Schema to StructuredModel conversion functionality.
 """
 
+from typing import get_args
+
 import pytest
 
+from stickler import evaluate
 from stickler.structured_object_evaluator.models.structured_model import StructuredModel
 
 
@@ -1305,3 +1308,196 @@ class TestFromJsonSchemaEdgeCases:
         instance = Model(person={"name": "Alice"})
         assert instance.person.name == "Alice"
         assert instance.person.age is None
+
+
+def _nested_names(Model):
+    """The class names of the nested models a model's fields hold."""
+
+    def names(annotation):
+        if isinstance(annotation, type) and issubclass(annotation, StructuredModel):
+            return [annotation.__name__]
+        return [name for arg in get_args(annotation) for name in names(arg)]
+
+    return [
+        name
+        for field in Model.model_fields.values()
+        for name in names(field.annotation)
+    ]
+
+
+class TestFromJsonSchemaNestedModelNames:
+    """A nested object is named after its title, made a valid class name."""
+
+    @staticmethod
+    def _titled(title):
+        return {
+            "type": "object",
+            "title": title,
+            "properties": {"code": {"type": "string"}},
+        }
+
+    @pytest.mark.parametrize(
+        "title, expected",
+        [
+            ("Address", "Address"),
+            ("mailing_address", "mailing_address"),
+            ("Box 12 entry", "Box12Entry"),
+            ("IRS form 1040 (2021)", "IRSForm10402021"),
+            ("line_item-total", "LineItemTotal"),
+            ("1099-B transaction", "_1099BTransaction"),
+            ("Größe (m²)", "GrößeM"),
+            ("住所 一覧", "住所一覧"),
+            ("---", "DynamicModel"),
+            ("", "DynamicModel"),
+        ],
+    )
+    def test_any_title_loads(self, title, expected):
+        """A title is free text, so one that is no class name is made into one."""
+        schema = {"type": "object", "properties": {"a": self._titled(title)}}
+
+        assert _nested_names(StructuredModel.from_json_schema(schema)) == [expected]
+
+    def test_list_items_definitions_and_union_arms(self):
+        """Every way of nesting an object names it by the same rule."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "items": {"type": "array", "items": self._titled("Line item")},
+                "home": {"$ref": "#/$defs/mailing-address"},
+                "payment": {"anyOf": [self._titled("Bank transfer"), {"type": "null"}]},
+            },
+            "$defs": {
+                "mailing-address": {
+                    "type": "object",
+                    "properties": {"city": {"type": "string"}},
+                }
+            },
+        }
+
+        assert _nested_names(StructuredModel.from_json_schema(schema)) == [
+            "LineItem",
+            "MailingAddress",
+            "BankTransfer",
+        ]
+
+    def test_an_invalid_model_name_still_raises(self):
+        """The author wrote the key as a class name, so a bad one is a mistake."""
+        nested = {
+            **self._titled("Address"),
+            "x-aws-stickler-model-name": "Mailing address",
+        }
+
+        with pytest.raises(
+            ValueError,
+            match="x-aws-stickler-model-name must be a valid Python identifier at 'a'",
+        ):
+            StructuredModel.from_json_schema(
+                {"type": "object", "properties": {"a": nested}}
+            )
+
+    def test_the_object_is_scored_and_keeps_its_name_when_exported(self):
+        """`to_json_schema()` writes the class name, which the import then checks."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "box_12": {"type": "array", "items": self._titled("12 entries")}
+            },
+        }
+        Model = StructuredModel.from_json_schema(schema)
+        Rebuilt = StructuredModel.from_json_schema(Model.to_json_schema())
+
+        for Built in (Model, Rebuilt):
+            assert _nested_names(Built) == ["_12Entries"]
+            expected = Built.from_json({"box_12": [{"code": "DD"}, {"code": "W"}]})
+            predicted = Built.from_json({"box_12": [{"code": "DD"}, {"code": "E"}]})
+            assert evaluate(expected, predicted).overall_score == 0.5
+
+
+class TestFromJsonSchemaFieldsNamedLikeKeywords:
+    """Inside `properties` every key is a field's name, whatever the word."""
+
+    @pytest.mark.parametrize(
+        "place", ["root", "nested", "list item", "$defs", "components"]
+    )
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "properties",
+            "examples",
+            "type",
+            "title",
+            "default",
+            "enum",
+            "const",
+            "items",
+            "prefixItems",
+            "required",
+            "additionalProperties",
+            "patternProperties",
+            "anyOf",
+            "allOf",
+            "$ref",
+            "$defs",
+            "definitions",
+        ],
+    )
+    def test_it_is_a_field_like_any_other(self, name, place):
+        """One of four fields is wrong, and the import invents no fifth."""
+        doc = {
+            "type": "object",
+            "properties": {
+                field: {"type": "string"} for field in (name, "a", "b", "c")
+            },
+        }
+        ref = {"properties": {"doc": {"$ref": f"#/{place}/Doc"}}, place: {"Doc": doc}}
+        schema = {
+            "root": doc,
+            "nested": {"properties": {"doc": doc}},
+            "list item": {"properties": {"doc": {"type": "array", "items": doc}}},
+        }.get(place, ref)
+        Model = StructuredModel.from_json_schema({"type": "object", **schema})
+
+        def build(value):
+            fields = {name: value, "a": "same", "b": "same", "c": "same"}
+            return Model.from_json(
+                {"root": fields, "list item": {"doc": [fields]}}.get(
+                    place, {"doc": fields}
+                )
+            )
+
+        assert evaluate(build("right"), build("right")).overall_score == 1.0
+        values = evaluate(build("right"), build("wrong")).aggregate
+        assert (values.tp, values.fd, values.tn) == (3, 1, 0)
+
+    def test_values_that_look_like_schemas_are_left_as_they_are(self):
+        """A default and an example are data, whatever keys they hold."""
+        value = {"properties": {"a": 1}, "examples": [1]}
+        meta = {"type": "object", "default": value, "examples": [value]}
+        Model = StructuredModel.from_json_schema(
+            {"type": "object", "properties": {"meta": meta}}
+        )
+
+        assert Model().meta == value
+        assert Model.model_fields["meta"].examples == [value]
+
+    @pytest.mark.parametrize(
+        "pointer",
+        ["components/schemas/Address", "components/properties", "x-models/Address"],
+    )
+    def test_a_ref_target_outside_definitions_is_a_schema(self, pointer):
+        """`["object", "null"]` has to be rewritten there too to build a class."""
+        *holders, name = pointer.split("/")
+        target = {
+            name: {
+                "type": ["object", "null"],
+                "properties": {"city": {"type": "string"}},
+            }
+        }
+        for holder in reversed(holders):
+            target = {holder: target}
+        home = {"anyOf": [{"$ref": f"#/{pointer}"}, {"type": "null"}]}
+        schema = {"type": "object", "properties": {"home": home}, **target}
+
+        assert _nested_names(StructuredModel.from_json_schema(schema)) == [
+            "DynamicModel"
+        ]

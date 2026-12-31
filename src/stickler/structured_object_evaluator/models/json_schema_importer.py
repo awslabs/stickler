@@ -14,6 +14,7 @@ from typing import (
     Any,
     Dict,
     FrozenSet,
+    Iterator,
     List,
     Literal,
     Optional,
@@ -70,6 +71,22 @@ def schema_model_label(schema: Any) -> Optional[str]:
         if isinstance(name, str) and name:
             return name
     return None
+
+
+def _class_name(title: str) -> str:
+    """A valid class name from a title: ``Box 12 entry`` gives ``Box12Entry``.
+
+    A title that is already one is kept.
+    """
+    if title.isidentifier():
+        return title
+    # Not `isalnum`: that keeps `²`, which no identifier may hold.
+    kept = (char if f"a{char}".isidentifier() else " " for char in title)
+    words = "".join(kept).replace("_", " ").split()
+    name = "".join(word[0].upper() + word[1:] for word in words)
+    if not name:
+        return "DynamicModel"
+    return name if name.isidentifier() else f"_{name}"
 
 
 _JSON_DEFAULTS = {
@@ -450,6 +467,16 @@ def _resolve_local_ref(
         position = _position_after(position, part)
         node = node[part]
     return node, parts, entry, entry_body
+
+
+def _refs(node: Any) -> Iterator[Any]:
+    """The value of every `$ref` key under a node, wherever it sits."""
+    if isinstance(node, dict):
+        yield node.get("$ref")
+        node = list(node.values())
+    if isinstance(node, list):
+        for value in node:
+            yield from _refs(value)
 
 
 def _ref_label(target: Tuple[str, ...], entry: Optional[Tuple[str, ...]]) -> str:
@@ -1207,7 +1234,10 @@ class JsonSchemaImporter:
         model_extra = source_model.model_config.get("json_schema_extra") or {}
         if not isinstance(model_extra, dict):
             model_extra = {}
-        model_name = model_extra.get("x-aws-stickler-model-name", source_model.__name__)
+        # The parser names the class after its title, or the definition it is from.
+        model_name = model_extra.get(
+            "x-aws-stickler-model-name", _class_name(source_model.__name__)
+        )
         match_threshold = model_extra.get("x-aws-stickler-match-threshold", 0.7)
         # A nested object may opt its own subtree in or out. Reading the key only
         # at the root meant writing it on a nested object was accepted and then
@@ -1592,15 +1622,30 @@ class JsonSchemaImporter:
 
     @classmethod
     def _prepare_schema(cls, schema: Dict[str, Any]) -> Dict[str, Any]:
-        """Normalize library gaps without taking ownership of schema parsing."""
+        """Normalize library gaps without taking ownership of schema parsing.
 
-        def prepare(node: Any) -> Any:
+        Only schemas are rewritten: a node `_position_after` reads as one, or a
+        value a `$ref` names, such as one under `components`. A map of fields is
+        not a schema, so a field may be called `properties` or `examples`, and
+        neither is any other value, such as a default or a comparator's config.
+        """
+        targets = {id(_resolve_local_ref(schema, ref)[0]) for ref in _refs(schema)}
+
+        def prepare(node: Any, position: str = "schema") -> Any:
             if isinstance(node, list):
-                return [prepare(value) for value in node]
+                item = "value" if position == "value" else "schema"
+                return [prepare(value, item) for value in node]
             if not isinstance(node, dict):
                 return node
 
-            prepared = {key: prepare(value) for key, value in node.items()}
+            if position == "value" and id(node) in targets:
+                position = "schema"
+            prepared = {
+                key: prepare(value, _position_after(position, key))
+                for key, value in node.items()
+            }
+            if position != "schema":
+                return prepared
             if "examples" in prepared:
                 prepared[_PRESERVED_EXAMPLES_KEY] = deepcopy(prepared["examples"])
 
