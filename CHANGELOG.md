@@ -191,6 +191,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Bounding box mAP counts the boxes of extra and below-threshold list items.**
+  The boxes of a predicted item with no ground truth were left out, so invented
+  items never lowered `mean_ap`. So were both sides' boxes when an item was
+  paired below its `match_threshold`, or a nested object was missing on one side.
+  They now count as false positives, misses, or a pair compared by IoU. Upgrade
+  note: `mean_ap`, `map_50` and `map_75` change, and usually drop, for documents
+  with such items, and `coverage` counts each of their boxes.
 - **`aggregate` counts every value in the document once.** It skipped the values
   of a list item that was missing, extra or below its `match_threshold`, unless
   no item in the list matched, when it counted items instead. Dropping rows could
