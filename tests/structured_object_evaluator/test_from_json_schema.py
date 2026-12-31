@@ -1006,6 +1006,31 @@ class TestFromJsonSchemaWithReferences:
         assert instance.employees[0].name == "Alice"
         assert instance.employees[1].role == "Manager"
 
+    @pytest.mark.parametrize(
+        "definition, value",
+        [
+            ({"enum": ["USD", "EUR"]}, "USD"),
+            ({"type": "string", "format": "date"}, "2026-01-31"),
+            ({"type": "array", "items": {"type": "string"}}, ["a", "b"]),
+            (
+                {"type": ["object", "null"], "properties": {"city": {"type": "string"}}},
+                {"city": "Oslo"},
+            ),
+        ],
+    )
+    def test_two_fields_share_a_definition(self, definition, value):
+        """Before json-schema-to-pydantic 0.4.13, only an object could be shared."""
+        ref = {"$ref": "#/$defs/Shared"}
+        schema = {
+            "type": "object",
+            "properties": {"first": ref, "second": ref},
+            "$defs": {"Shared": definition},
+        }
+
+        Model = StructuredModel.from_json_schema(schema)
+        document = Model.from_json({"first": value, "second": value})
+        assert document.compare_with(document)["overall_score"] == 1.0
+
     def test_refs_with_extensions(self):
         """Test $ref with x-aws-stickler-* extensions."""
         schema = {
