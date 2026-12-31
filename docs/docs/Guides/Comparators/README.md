@@ -24,6 +24,7 @@ flowchart LR
 
     start -->|"Number"| num{"Is it an angle?"}
     num -->|No| Numeric["NumericComparator"]
+    num -->|"No, money with<br/>its currency"| Currency["CurrencyComparator"]
     num -->|Yes| Angle["AngleComparator"]
 
     start -->|"Date"| Date["DateComparator"]
@@ -53,6 +54,7 @@ The same choices as a table:
 | ID, code, category, true or false | [`ExactComparator`](#exactcomparator) |
 | The same, ignoring case, spaces and punctuation | [`NormalizedComparator`](#normalizedcomparator) |
 | Amount, count or measurement | [`NumericComparator`](#numericcomparator), with a tolerance if close is good enough |
+| Amount of money written with its currency | [`CurrencyComparator`](#currencycomparator) |
 | Angle | [`AngleComparator`](#anglecomparator) |
 | Date | [`DateComparator`](date-comparator.md) |
 | Phone number | [`PhoneComparator`](#phonecomparator) |
@@ -77,6 +79,7 @@ If you have a Pydantic model, [`stickler.evaluate()`](../../Getting-Started/ultr
 | [**NormalizedComparator**](#normalizedcomparator) | Text where formatting differences are noise | Instant | No | Binary (0.0 or 1.0) |
 | [**LevenshteinComparator**](#levenshteincomparator) | Names, addresses, text with typos | Instant | No | Continuous (0.0 to 1.0) |
 | [**NumericComparator**](#numericcomparator) | Prices, quantities, measurements | Instant | No | Binary (0.0 or 1.0) |
+| [**CurrencyComparator**](#currencycomparator) | Amounts of money with their currency | Instant | No | Binary (0.0 or 1.0) |
 | [**AngleComparator**](#anglecomparator) | Heading, yaw, orientation | Instant | No | Binary (0.0 or 1.0) |
 | [**DateComparator**](date-comparator.md) | Date fields with mixed formats, partial dates, ranges | Instant | No | Continuous (0.0 to 1.0) |
 | [**PhoneComparator**](#phonecomparator) | Phone numbers in any format | Instant | No | Binary (0.0 or 1.0) |
@@ -235,7 +238,46 @@ class Invoice(StructuredModel):
 | `tolerance` | `None` | Alias for `absolute_tolerance` (backward compatibility) |
 | `strip_units` | `True` | Compare only the number and ignore what stands beside it. With `False`, a value with anything beside the number reads as no number |
 
-**Units and currencies are ignored by default:** `"10 kg"` matches `"10 lb"`, and `"100 USD"` matches `"100 EUR"`. Set `strip_units=False` when the field must hold the number alone. `"10 kg"` then scores 0.0 against anything, even `"10 kg"`. A sign, separators and accounting parentheses belong to the number, so `"(1,250.00)"` still reads -1250.00, but a space between digits does not (`"1 250"`).
+**Units and currencies are ignored by default:** `"10 kg"` matches `"10 lb"`, and `"100 USD"` matches `"100 EUR"`. Set `strip_units=False` when the field must hold the number alone. `"10 kg"` then scores 0.0 against anything, even `"10 kg"`. A sign, separators and accounting parentheses belong to the number, so `"(1,250.00)"` still reads -1250.00, but a space between digits does not (`"1 250"`). To compare an amount together with its currency, use [`CurrencyComparator`](#currencycomparator).
+
+---
+
+### CurrencyComparator
+
+Compares an amount of money and its currency. Returns 1.0 if the amounts are within the tolerance and the currencies can be the same one, 0.0 otherwise. The currency is an ISO 4217 code or a symbol, before or after the amount.
+
+**Which of the two to use:**
+
+| Comparison | `NumericComparator` | `CurrencyComparator` |
+|---|---|---|
+| `"$1,250.00"` and `"€1,250.00"` | 1.0 | 0.0 |
+| `"$1,250.00"` and `"1250.00"` | 1.0 | 0.0 |
+| `"$100"` and `"100 CAD"` | 1.0 | 1.0: `$` is also the Canadian dollar |
+| `"1.250,00 €"` and `"EUR 1250"` | 0.0 | 1.0 |
+| `"Total: $100"` and `"$100"` | 1.0 | 0.0: other text beside the amount |
+
+- Use `CurrencyComparator` for a `str` field that holds the amount as printed, with its currency.
+- Use `NumericComparator` for a `float` or `Decimal` field, for an amount whose currency is in another field, and for counts and measurements. To score amount and currency separately, use a nested model with two fields.
+
+```python
+from stickler import ComparableField, CurrencyComparator, StructuredModel
+
+class Invoice(StructuredModel):
+    total: str = ComparableField(
+        comparator=CurrencyComparator(absolute_tolerance=0.01)
+    )
+```
+
+**Key parameters:**
+
+| Parameter | Default | Description |
+|---|---|---|
+| `threshold` | `None` | The field's cutoff when the field sets none. The class default is used only by `binary_compare()`. |
+| `relative_tolerance` | `0.0` | Largest relative difference of the amounts that still matches |
+| `absolute_tolerance` | `0.0` | Largest absolute difference of the amounts that still matches |
+| `decimal_separator` | `"."` | `"."` or `","`: how to read a point or comma that could be either. `"1.250"` is 1.25 by default and 1250 with `","`. `"1.250,00"` needs no setting |
+
+Nothing is converted between currencies. A label, a second number or the `M` of `"$5M"` makes a value unreadable, and so does a minus sign after the number. An unreadable value scores 0.0 against a readable one, and two unreadable strings match only when they are the same text.
 
 If you set both tolerances, a value matches when it is within either one. The relative difference is measured against the ground truth. If the ground truth is zero, `relative_tolerance` is compared with the prediction's absolute value.
 
@@ -592,8 +634,8 @@ accepts digits that switch script: `"١٢٥٠.50"` becomes `1250.50` and matches
 - **IDs and codes:** `ExactComparator` or `NormalizedComparator` when both sides
   use the same digits. Neither matches `"١٢٥٠"` with `"1250"`, so if your
   documents mix digit scripts in IDs, convert the digits before evaluation.
-- **Amounts, dates and phone numbers:** `NumericComparator`, `DateComparator`
-  and `PhoneComparator` read digits in other scripts. Dates need English month
+- **Amounts, dates and phone numbers:** `NumericComparator`,
+  `CurrencyComparator`, `DateComparator` and `PhoneComparator` read digits in other scripts. Dates need English month
   names and the Gregorian calendar, and score `0.0` written with `年`, `月` and
   `日`. Remove direction marks (U+200E, U+200F and U+061C) from dates and phone
   numbers before evaluation. One such mark anywhere in a date makes it score

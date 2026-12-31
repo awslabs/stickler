@@ -11,6 +11,7 @@ from stickler.comparators.angle import AngleComparator
 from stickler.comparators.anls import ANLSStarComparator
 from stickler.comparators.base import BaseComparator
 from stickler.comparators.bbox import BBoxIoUComparator
+from stickler.comparators.currency import CurrencyComparator
 from stickler.comparators.date import DateComparator
 from stickler.comparators.exact import ExactComparator
 from stickler.comparators.fuzzy import RAPIDFUZZ_AVAILABLE as RAPIDFUZZ_AVAILABLE
@@ -93,6 +94,7 @@ __all__ = [
     "ExactComparator",
     "ANLSStarComparator",
     "AngleComparator",
+    "CurrencyComparator",
     "PhoneComparator",
     "DateComparator",
     "StructuredModelComparator",
