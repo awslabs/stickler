@@ -107,6 +107,9 @@ Each release links to full notes on the
   scores 0 on every field instead of dropping out of the means.
   In-process only; `.register()` needs an upstream MLflow allowlist
   change.
+- The separate [Promptfoo integration](docs/docs/Guides/Integrations/promptfoo.md)
+  scores JSON output against a reference and reports a weighted metric for
+  each top-level field (#375).
 
 ### Changed
 

@@ -1,3 +1,5 @@
 nav:
+  - README.md
   - strands-evals.md
+  - promptfoo.md
   - mlflow.md
