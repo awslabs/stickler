@@ -1,7 +1,7 @@
 [project]
 name = "stickler-eval"
 version = "1.1.0"
-description = "Structured object comparison and evaluation library"
+description = "Check structured AI output against the right answer, field by field"
 authors = [
     {name = "Spencer Romo", email = "sromo@amazon.com"},
     {name = "Ayushi Haria", email = "ayuharia@amazon.com"},
@@ -10,8 +10,18 @@ authors = [
 ]
 readme = "README.md"
 license = "Apache-2.0"
+keywords = [
+    "llm-evaluation",
+    "evals",
+    "structured-output",
+    "document-extraction",
+    "information-extraction",
+    "data-extraction",
+    "json-schema",
+    "pydantic",
+]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
@@ -21,6 +31,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 requires-python = ">=3.10"
@@ -31,7 +42,9 @@ requires-python = ">=3.10"
 # Genuinely peripheral modules (document splitting, HTML reporting) declare
 # their own extras below.
 dependencies = [
-    "pydantic>=2.11.0,<3.0.0",
+    # 2.11.0 to 2.11.3 reject how json-schema-to-pydantic builds a model, so
+    # from_json_schema() failed on them.
+    "pydantic>=2.11.4,<3.0.0",
     "json-schema-to-pydantic>=0.4.11,<0.5.0",
     "rapidfuzz>=3.4.0,<4.0.0",
     "numpy>=1.26.0,<3.0.0",
@@ -136,6 +149,7 @@ Homepage = "https://github.com/awslabs/stickler"
 Repository = "https://github.com/awslabs/stickler"
 Documentation = "https://awslabs.github.io/stickler/"
 Issues = "https://github.com/awslabs/stickler/issues"
+Changelog = "https://github.com/awslabs/stickler/blob/main/CHANGELOG.md"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
