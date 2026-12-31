@@ -106,6 +106,7 @@ print(result)
 EvalResult: matched
   overall_score 0.857 (match_threshold 0.7)
   precision 0.875  recall 1.000  f1 0.933  (tp 7, fd 1, fa 0, fn 0, tn 0)
+  every value: precision 0.929  recall 1.000  f1 0.963  (tp 13, fd 1, fa 0, fn 0, tn 0)
 
   failures: 1
     vendor_name: below threshold (0.562 < 0.85)

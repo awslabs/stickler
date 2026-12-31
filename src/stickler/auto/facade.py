@@ -128,8 +128,8 @@ class EvalResult(_ByPath, BaseModel):
     """Counts over the top-level fields, where a list counts its items. Also counts
     one ``fa`` for each predicted key the model does not declare."""
     aggregate: Counts = Counts()
-    """Counts over the individual values at every depth. Inside a list, covers matched
-    items only."""
+    """Counts every value in the document once. Those of a list item that is missing,
+    extra or rejected all count as wrong."""
     fields: Dict[str, FieldResult] = {}
     """Dotted path to that field's result. Holds every path the model declares, even
     when this document has no data there, plus any path found only in the data."""

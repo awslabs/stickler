@@ -337,11 +337,11 @@ class TestVetRecordsMetricsCalculation:
         assert cm["overall"]["fp"] == 3
         assert cm["overall"]["fn"] == 0
 
-        # Aggregate: TP=3, FD=3, FA=1, FN=0, TN=0.
+        # Aggregate counts each pet's values: TP=3, FD=8, FA=2, FN=1, TN=0.
         derived_metrics = cm["aggregate"]["derived"]
-        assert derived_metrics["cm_precision"] == pytest.approx(3 / 7)
-        assert derived_metrics["cm_recall"] == 1.0
-        assert derived_metrics["cm_f1"] == pytest.approx(0.6)
+        assert derived_metrics["cm_precision"] == pytest.approx(3 / 13)
+        assert derived_metrics["cm_recall"] == pytest.approx(3 / 4)
+        assert derived_metrics["cm_f1"] == pytest.approx(6 / 17)
 
         results_alt = gold_record.compare_with(
             pred_record, include_confusion_matrix=True, recall_with_fd=True
@@ -350,8 +350,8 @@ class TestVetRecordsMetricsCalculation:
 
         cm_alt = results_alt["confusion_matrix"]
         assert cm_alt["aggregate"]["tp"] == 3
-        assert cm_alt["aggregate"]["fn"] == 0
-        assert cm_alt["aggregate"]["fd"] == 3
-        assert derived_metrics_alt["cm_precision"] == pytest.approx(3 / 7)
-        assert derived_metrics_alt["cm_recall"] == pytest.approx(0.5)
-        assert derived_metrics_alt["cm_f1"] == pytest.approx(6 / 13)
+        assert cm_alt["aggregate"]["fn"] == 1
+        assert cm_alt["aggregate"]["fd"] == 8
+        assert derived_metrics_alt["cm_precision"] == pytest.approx(3 / 13)
+        assert derived_metrics_alt["cm_recall"] == pytest.approx(3 / 12)
+        assert derived_metrics_alt["cm_f1"] == pytest.approx(6 / 25)

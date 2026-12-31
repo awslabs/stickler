@@ -175,14 +175,24 @@ class StructuredListComparator:
             "threshold_applied_score": list_score,
             "weight": weight,
         }
-        # In a mixed list, an accepted plain model is one leaf with no fields,
-        # which `aggregate` would lose beside a StructuredModel's fields.
-        fieldless_items = sum(
-            is_match and not isinstance(gt_list[i], StructuredModel)
+        # What no field above holds: items that are missing, extra or rejected,
+        # and, in a mixed list, an accepted plain model, which is one value.
+        paired_gt = {i for i, _, _ in matched_pairs}
+        paired_pred = {j for _, j, _ in matched_pairs}
+        unopened = unopened_counts(
+            [
+                (gt_list[i], pred_list[j])
+                for (i, j, _), is_match in zip(matched_pairs, verdicts)
+                if not is_match
+            ]
+            + [(gt, None) for i, gt in enumerate(gt_list) if i not in paired_gt]
+            + [(None, pred) for j, pred in enumerate(pred_list) if j not in paired_pred]
+        )
+        unopened["tp"] = sum(
+            bool(is_match) and not isinstance(gt_list[i], StructuredModel)
             for (i, _, _), is_match in zip(matched_pairs, verdicts)
         )
-        if mixed and fieldless_items:
-            final_result["fieldless_items"] = fieldless_items
+        final_result["unopened"] = unopened
 
         return final_result
 
@@ -744,11 +754,7 @@ class StructuredListComparator:
                         metric, 0
                     )
 
-            if "fieldless_items" in pair_result:
-                aggregated["fieldless_items"] = (
-                    aggregated.get("fieldless_items", 0)
-                    + pair_result["fieldless_items"]
-                )
+            add_unopened(aggregated, pair_result)
 
             # Recursively aggregate fields
             if "fields" in pair_result:
@@ -797,11 +803,7 @@ class StructuredListComparator:
                         "overall"
                     ].get(metric, 0)
 
-                if "fieldless_items" in field_metrics:
-                    target_fields[field_name]["fieldless_items"] = (
-                        target_fields[field_name].get("fieldless_items", 0)
-                        + field_metrics["fieldless_items"]
-                    )
+                add_unopened(target_fields[field_name], field_metrics)
 
                 # RECURSIVE CALL: Handle nested fields at arbitrary depth
                 if "fields" in field_metrics:
@@ -857,9 +859,8 @@ class StructuredListComparator:
         _dispatch_field_comparison, as at top level, so a simple list field uses
         PrimitiveListComparator for element-level comparison, and keeps its
         nested ``fields``. In any other field, such as ``Any`` or
-        ``Union[A, B]``, a model keeps its nested ``fields`` for ``aggregate``
-        when every pair has them. A model of another class than the GT value is
-        an FD, with none.
+        ``Union[A, B]``, a model keeps its nested ``fields``, and a pair with
+        none, such as a model of another class, is counted beside them.
 
         Args:
             owner: The model class that declares ``sub_field_name``, whose
@@ -881,15 +882,13 @@ class StructuredListComparator:
         )
         aggregated_result = self._recursive_aggregate_metrics(pair_results)
 
-        # `aggregate` sums a node's children when it has any, so keep the
-        # subtree only if every pair has one. Otherwise a pair with flat
-        # counts, such as a model against `None`, would drop out of it.
-        every_pair_has_fields = bool(pair_results) and all(
-            result.get("fields") for result in pair_results
-        )
-        if not is_simple_list and not every_pair_has_fields:
-            # A leaf: counts only, as before.
-            return {"overall": aggregated_result["overall"]}
+        if not is_simple_list and not aggregated_result["fields"]:
+            # A leaf: counts only.
+            return {
+                key: aggregated_result[key]
+                for key in ("overall", "unopened")
+                if key in aggregated_result
+            }
 
         self._add_derived_metrics_recursively(aggregated_result)
         return aggregated_result
@@ -966,3 +965,4 @@ def _tp_or_fd(score: float, threshold: float) -> Dict[str, Any]:
 
 # Import needed at bottom to avoid circular imports
 from .structured_model import StructuredModel, _annotation_is_list  # noqa: E402
+from .unopened_counts import add_unopened, unopened_counts  # noqa: E402

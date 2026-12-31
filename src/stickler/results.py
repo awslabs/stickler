@@ -191,7 +191,8 @@ class FieldResult(_Rates, BaseModel):
     and a list counts its items. Inside a list, counts cover matched items only.
     All zero when the field was not compared."""
     aggregate: Counts = Counts()
-    """Counts of the values underneath this field. Same as ``overall`` for a value."""
+    """Counts of the values underneath this field. Same as ``overall`` for a value.
+    On a list, includes the values of missing, extra and rejected items."""
 
     def _rate_counts(self) -> Counts:
         return self.overall
@@ -397,11 +398,10 @@ def _partly_wrong(result: Any) -> List[str]:
     ]
 
 
-def _rates_line(result: Any) -> str:
-    c = result.overall
+def _rates_line(rates: Any, c: Any, label: str = "") -> str:
     return (
-        f"  precision {result.precision:.3f}  recall {result.recall:.3f}  "
-        f"f1 {result.f1:.3f}  (tp {c.tp}, fd {c.fd}, fa {c.fa}, fn {c.fn}, tn {c.tn})"
+        f"  {label}precision {rates.precision:.3f}  recall {rates.recall:.3f}  "
+        f"f1 {rates.f1:.3f}  (tp {c.tp}, fd {c.fd}, fa {c.fa}, fn {c.fn}, tn {c.tn})"
     )
 
 
@@ -432,7 +432,7 @@ def render_bulk(result: Any, max_documents: int = 5) -> str:
     lines = [
         title,
         f"  weighted_overall_score {result.weighted_overall_score:.3f}",
-        _rates_line(result),
+        _rates_line(result, result.overall),
     ]
     worst = sorted(
         (d for d in result.documents or () if d.overall_score is not None and d.overall_score < 1),
@@ -460,9 +460,12 @@ def render(result: Any, max_failures: int = 10) -> str:
         f"{title}: {'matched' if result.matched else 'not matched'}",
         f"  overall_score {result.overall_score:.3f} "
         f"(match_threshold {result.match_threshold:g})",
-        _rates_line(result),
-        "",
+        _rates_line(result, result.overall),
     ]
+    if result.aggregate != result.overall:
+        # `overall` counts a list item once, so it can miss a wrong value in one.
+        lines.append(_rates_line(result.aggregate, result.aggregate, "every value: "))
+    lines.append("")
     failures = result.failures
     lines.append(f"  failures: {len(failures)}")
     for row in failures[:max_failures]:

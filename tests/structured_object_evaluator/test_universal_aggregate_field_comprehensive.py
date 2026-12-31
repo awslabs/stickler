@@ -277,10 +277,10 @@ class TestUniversalAggregateField:
         # owner.address.street: FD=1, FP=1 (mismatch)
         # owner.address.city: TP=1 (matches)
         # owner.address.zip_code: FD=1, FP=1 (mismatch)
-        # pets: FD=2, FP=2 (list comparison fails at object level)
+        # pets: FD=9, FP=9 (both pets rejected, so none of their values is right)
 
-        # Total actual: TP=5, FD=5, FP=5
-        expected_top_aggregate = {"tp": 5, "fd": 5, "fp": 5, "fn": 0, "fa": 0, "tn": 0}
+        # Total actual: TP=5, FD=12, FP=12
+        expected_top_aggregate = {"tp": 5, "fd": 12, "fp": 12, "fn": 0, "fa": 0, "tn": 0}
 
         top_aggregate = cm["aggregate"]
         for metric, expected in expected_top_aggregate.items():
@@ -331,11 +331,11 @@ class TestUniversalAggregateField:
 
         # Test pets aggregate - based on actual behavior, the list comparison
         # fails at the object level due to match_threshold=1.0, so we get:
-        # pets: FD=2, FP=2 (2 objects fail comparison)
+        # pets: FD=9, FP=9 (2 objects rejected, holding 9 values)
         pets_aggregate = cm["fields"]["pets"]["aggregate"]
         assert pets_aggregate["tp"] == 0, "Pets aggregate TP incorrect"
-        assert pets_aggregate["fd"] == 2, "Pets aggregate FD incorrect"
-        assert pets_aggregate["fp"] == 2, "Pets aggregate FP incorrect"
+        assert pets_aggregate["fd"] == 9, "Pets aggregate FD incorrect"
+        assert pets_aggregate["fp"] == 9, "Pets aggregate FP incorrect"
         assert pets_aggregate["fn"] == 0, "Pets aggregate FN incorrect"
         assert pets_aggregate["fa"] == 0, "Pets aggregate FA incorrect"
 

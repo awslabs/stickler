@@ -96,7 +96,7 @@ print("recall", strict.recall)
 
 ```text
 overall   {'tp': 1, 'fd': 0, 'fn': 1, 'fa': 1}
-aggregate {'tp': 4, 'fd': 0, 'fn': 0, 'fa': 0}
+aggregate {'tp': 4, 'fd': 0, 'fn': 4, 'fa': 4}
 recall 0.5
 ```
 
@@ -111,7 +111,7 @@ show(StrictFrame, truth, missed_and_extra)
 
 ```text
 overall   {'tp': 1, 'fd': 0, 'fn': 1, 'fa': 1}
-aggregate {'tp': 4, 'fd': 0, 'fn': 0, 'fa': 0}
+aggregate {'tp': 4, 'fd': 0, 'fn': 4, 'fa': 4}
 ```
 
 ## 2D boxes
@@ -183,23 +183,23 @@ overall   {'tp': 1, 'fd': 0, 'fn': 0, 'fa': 0}
 aggregate {'tp': 2, 'fd': 0, 'fn': 0, 'fa': 0}
 Person IoU 0.43
 overall   {'tp': 0, 'fd': 1, 'fn': 0, 'fa': 0}
-aggregate {'tp': 0, 'fd': 1, 'fn': 0, 'fa': 0}
+aggregate {'tp': 0, 'fd': 2, 'fn': 0, 'fa': 0}
 Person IoU 0.50
 overall   {'tp': 1, 'fd': 0, 'fn': 0, 'fa': 0}
 aggregate {'tp': 2, 'fd': 0, 'fn': 0, 'fa': 0}
 Person IoU 0.48
 overall   {'tp': 0, 'fd': 1, 'fn': 0, 'fa': 0}
-aggregate {'tp': 0, 'fd': 1, 'fn': 0, 'fa': 0}
+aggregate {'tp': 0, 'fd': 2, 'fn': 0, 'fa': 0}
 Pallet IoU 1.00
 overall   {'tp': 0, 'fd': 0, 'fn': 1, 'fa': 1}
-aggregate {'tp': 0, 'fd': 0, 'fn': 1, 'fa': 1}
+aggregate {'tp': 0, 'fd': 0, 'fn': 2, 'fa': 2}
 ```
 
 For other fields or weights, set `match_threshold` to the pair score of the weakest match you accept. With weight `1.0` on `cls` and `3.0` on `box`, the right class at IoU `0.5` scores `(1 + 3 × 0.5) / 4 = 0.625`. A wrong class at IoU `1.0` would score `0.75`, but the required `cls` keeps it an FN plus an FA. This sets the bar for each pair, not the pairing: Hungarian maximizes the summed pair score, so in a crowded frame an object can pair with a weaker candidate and count as an FD even when another prediction meets the bar. [Bounding Box mAP Metrics](../../Advanced/bbox-map-metrics.md#scope) covers one box per document field, not many boxes of one class per frame.
 
 ## Read the results
 
-On the list field, `overall` counts objects and `aggregate` counts field values inside the paired objects. Read `overall` for detection precision and recall. `aggregate` covers only the fields of TP pairs, so an FD, FN or FA object adds nothing to it, unless no pair in the list was accepted, including a frame where one side is empty. Then `aggregate` counts objects, as in the rejected boxes above ([why](../Evaluation/understanding-results.md#aggregate-counts-objects-for-an-all-rejected-list)). Summed over frames, those object counts mix with field counts. See [`overall` vs `aggregate`](../Evaluation/understanding-results.md#overall-vs-aggregate). To see what failed, read `failures`: a field that fails inside a TP pair gets its own row, and an FD, FN or FA object gets one row with the objects. `expected_key` holds the truth position and `actual_key` the prediction position.
+On the list field, `overall` counts objects and `aggregate` counts field values. Read `overall` for detection precision and recall. An FD, FN or FA object is one row in `overall`, and each of its values is wrong in `aggregate` ([how](../Evaluation/understanding-results.md#how-aggregate-counts-values)). To see what failed, read `failures`: a field that fails inside a TP pair gets its own row, and an FD, FN or FA object gets one row with the objects. `expected_key` holds the truth position and `actual_key` the prediction position.
 
 ```python
 x_off = [pred[0], {**pred[1], "x": 3.1}]

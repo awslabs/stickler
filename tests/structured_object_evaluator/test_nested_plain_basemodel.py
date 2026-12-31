@@ -1846,7 +1846,7 @@ class TestAListMixingPlainAndStructuredModels:
             ("Doc", 1.0, (3, 0), (3, 0)),
             ("AnyDoc", 1.0, (3, 0), (3, 0)),
             # Nothing gave the field a comparator that can score a plain model.
-            ("Bare", 2 / 3, (2, 1), (2, 0)),
+            ("Bare", 2 / 3, (2, 1), (2, 1)),
         ],
     )
     def test_every_order_gives_one_answer(self, model, score, counts, aggregate):

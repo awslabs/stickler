@@ -2322,13 +2322,13 @@ class StructuredModel(BaseModel):
                 children (for a list field, whether each pairing was genuine or
                 spurious; at the root, its own fields, so the two units can mix
                 in one count -- read a list field's own `overall` for a count of
-                items), while `aggregate` gives leaf
-                detail for the objects that were comparable. A LIST ITEM below
-                the element class's `match_threshold` is one FD and is not
-                descended into, so lowering `match_threshold` is how you get
-                leaf detail for a marginal list item. A single nested
-                `StructuredModel` field is not gated this way: its leaves are
-                always reported on `aggregate`, and its `overall` verdict comes
+                items), while `aggregate` counts every value once. The values
+                of a LIST ITEM that is missing, extra or below the element
+                class's `match_threshold` all count as wrong, without comparing
+                its fields, so lowering `match_threshold` is how you get credit
+                for the right values in a marginal list item. A single nested
+                `StructuredModel` field is not gated this way: its fields are
+                always compared for `aggregate`, and its `overall` verdict comes
                 from the field's own `threshold`, not from `match_threshold`.
                 See
                 https://awslabs.github.io/stickler/Guides/Evaluation/understanding-results/#overall-vs-aggregate

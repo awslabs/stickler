@@ -14,6 +14,10 @@ Each release links to full notes on the
 
 ### Added
 
+- **`cutoff_table` and `disagreements` in `stickler.decisions`** measure answers
+  scored outside Stickler, from plain arrays. `cutoff_table` reports what each
+  confidence cut-off accepts, with a 95% upper bound on its error rate;
+  `disagreements` lists the cases whose answer differs from the reference.
 - **Unmatched list items vetoed by `required_match` now name the failing field(s).**
   `non_matches` records carry `required_match_failed` (deduplicated list of
   failing field names across candidate pairs) and append it to `reason`; the
@@ -189,6 +193,28 @@ Each release links to full notes on the
   They now count as false positives, misses, or a pair compared by IoU. Upgrade
   note: `mean_ap`, `map_50` and `map_75` change, and usually drop, for documents
   with such items, and `coverage` counts each of their boxes.
+- **`aggregate` counts every value in the document once.** It skipped the values
+  of a list item that was missing, extra or below its `match_threshold`, unless
+  no item in the list matched, when it counted items instead. Dropping rows could
+  leave `aggregate` F1 at 1.0, and rows dropped from a list inside a list item
+  showed in neither `overall` nor `aggregate`, so the documented check for
+  mistakes passed. Each value of a missing item is now an FN and of an extra item
+  an FA. None in a rejected item is right: each is an FD, and the longer side's
+  extras are FN or FA. A nested object missing on one side counts its values the
+  same way. Upgrade note: `aggregate` counts, and the precision, recall and F1
+  derived from them, change for documents with such items, usually downward.
+  `overall`, `overall_score`, `matched` and bulk metrics do not change. To compare
+  the fields of an item that is rejected, lower its `match_threshold`.
+  `print(result)` now shows the `aggregate` rates on a second line when they
+  differ from `overall`
+  ([#917](https://github.com/awslabs/stickler/issues/917)).
+- **`DateComparator` matches the same text on both sides when it isn't a date.**
+  Two identical values such as `"VARIOUS"` or `"ASAP"` scored `0.0`, so a correct
+  copy counted as a wrong value. They now score `1.0`, ignoring case and extra
+  spaces. Text against a date, and two different texts, still score `0.0`.
+  Upgrade note: scores rise for date fields that hold text, including
+  `format: date` fields in a JSON Schema
+  ([#916](https://github.com/awslabs/stickler/issues/916)).
 - **`NormalizedComparator` now matches equivalent accented letters across case.**
   Upgrade note: With the default settings, `"Μαΐου"` and its uppercase spelling
   now score `1.0` instead of `0.0`. Removing the acute accent still changes the score.
