@@ -261,6 +261,16 @@ Each release links to full notes on the
   built from `compare_with(document_non_matches=True)`, with the result's
   `doc_id` in the Document column when it has one
   ([#425](https://github.com/awslabs/stickler/issues/425)).
+- **`from_json_schema()` loads a schema with any `title`, and with a field called
+  `properties`.** A nested object or list item titled `Box 12 entry` raised
+  `x-aws-stickler-model-name must be a valid Python identifier`, though the schema
+  never set that key, and so did a definition called `mailing-address`. Such a
+  name is now made a valid class name, `Box12Entry`. A field called `properties`
+  raised `'str' object has no attribute 'get'`. A default or an example that holds
+  a key called `properties` or `examples` is now kept as written. Upgrade note: a
+  field called `examples` came with an invented extra field that always counted as
+  right. It is gone, so for those schemas `overall_score` and accuracy can be lower
+  ([#927](https://github.com/awslabs/stickler/issues/927)).
 - **Three deprecation warnings no longer promise removal "in 0.5.0".** The
   `process_confidence` argument, the `{"value", "confidence"}` rich-value shape
   and the `auroc_confidence_metric` result key still work. Their warnings now say

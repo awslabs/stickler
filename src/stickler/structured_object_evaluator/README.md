@@ -239,7 +239,7 @@ An object with `properties` is scored field by field, so `x-aws-stickler-compara
 
 **Object-level extensions**, valid on the root schema or on any object-typed property that builds its own class (see below):
 
-- `x-aws-stickler-model-name`: the generated class name (default: `DynamicModel`)
+- `x-aws-stickler-model-name`: the generated class name (default: `DynamicModel`). A nested object typed `"object"` that does not set it takes its `title` or definition name, made a valid class name: `Box 12 entry` gives `Box12Entry`
 - `x-aws-stickler-match-threshold`: the score at which two objects count as the same object (default: 0.7)
 
 The two sets are not interchangeable, and position matters. A field-level key on
