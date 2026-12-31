@@ -16,6 +16,7 @@ ALWAYS_AVAILABLE_EXPORTS = {
     "AngleComparator": "stickler.comparators.angle",
     "BaseComparator": "stickler.comparators.base",
     "BBoxIoUComparator": "stickler.comparators.bbox",
+    "CurrencyComparator": "stickler.comparators.currency",
     "DateComparator": "stickler.comparators.date",
     "ExactComparator": "stickler.comparators.exact",
     "FuzzyComparator": "stickler.comparators.fuzzy",

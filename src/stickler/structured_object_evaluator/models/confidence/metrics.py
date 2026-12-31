@@ -215,7 +215,7 @@ class ErrorCaptureAtBudgetMetric(ConfidenceMetric):
         {
             "value": float,              # headline gain at the middle budget
             "budgets": {
-                # String keys (e.g. "0.10") so the dict round-trips
+                # String keys (e.g. "0.10", "0.005") so the dict round-trips
                 # through JSONL — json.dumps stringifies float keys but
                 # json.loads doesn't reverse it.
                 "<budget>": {
@@ -338,7 +338,10 @@ class ErrorCaptureAtBudgetMetric(ConfidenceMetric):
 
     @staticmethod
     def _budget_key(budget: float) -> str:
-        return f"{budget:.2f}"
+        # At least two decimals ("0.10"), more when the budget has them ("0.005"),
+        # so small budgets don't share "0.00". Six at most, to drop float noise.
+        whole, decimals = f"{budget:.6f}".split(".")
+        return f"{whole}.{decimals.rstrip('0').ljust(2, '0')}"
 
 
 def default_metrics() -> List[ConfidenceMetric]:

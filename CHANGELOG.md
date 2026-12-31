@@ -23,6 +23,11 @@ Each release links to full notes on the
   failing field names across candidate pairs) and append it to `reason`; the
   static and interactive HTML reports display it inside the Type column
   ([#883](https://github.com/awslabs/stickler/issues/883)).
+- **`CurrencyComparator` compares an amount and its currency.** `"$1,250.00"`
+  matches `"USD 1250"` but neither `"€1,250.00"` nor `"1250.00"`, and
+  `"1.250,00 €"` and `"1 250,00 kr"` read as 1250.00. `NumericComparator` reads
+  what it did before
+  ([#890](https://github.com/awslabs/stickler/issues/890)).
 - **`NumericComparator(strip_units=False)` reads a value only when it is a
   number and nothing else.** `"10 kg"` then matches neither `"10 lb"` nor `"10"`.
   The default, `True`, compares only the number and keeps every score
@@ -186,6 +191,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Bounding box mAP counts the boxes of extra and below-threshold list items.**
+  The boxes of a predicted item with no ground truth were left out, so invented
+  items never lowered `mean_ap`. So were both sides' boxes when an item was
+  paired below its `match_threshold`, or a nested object was missing on one side.
+  They now count as false positives, misses, or a pair compared by IoU. Upgrade
+  note: `mean_ap`, `map_50` and `map_75` change, and usually drop, for documents
+  with such items, and `coverage` counts each of their boxes.
 - **`aggregate` counts every value in the document once.** It skipped the values
   of a list item that was missing, extra or below its `match_threshold`, unless
   no item in the list matched, when it counted items instead. Dropping rows could
@@ -216,6 +228,13 @@ Each release links to full notes on the
   Upgrade note: confidence metrics read these rows, so a correctly empty field
   now counts as right, which moves AUROC, Brier score, calibration error and
   error capture. Scores and counts do not change.
+- **Bounding box mAP no longer depends on the order of the documents.** Boxes
+  with the same `_confidence`, or with none, were ranked in the order they came
+  in. With three right boxes and one wrong one, `mean_ap` was 0.752 with the
+  wrong box last and 0.564 with it first. Tied boxes now share one point of the
+  precision-recall curve, as they already do in `ece_mass` and AURC. Upgrade
+  note: `mean_ap`, `map_50` and `map_75` can be lower, never higher, when
+  confidences are missing or repeat. With distinct ones they do not change.
 - **`NormalizedComparator` now matches equivalent accented letters across case.**
   Upgrade note: With the default settings, `"Μαΐου"` and its uppercase spelling
   now score `1.0` instead of `0.0`. Removing the acute accent still changes the score.
@@ -302,6 +321,12 @@ Each release links to full notes on the
   ([#851](https://github.com/awslabs/stickler/issues/851)). Upgrade note: a
   frame with bad rows now reports a higher `fn` and lower recall and F1; pass
   `elide_errors=True` to keep the old counts.
+- **`ErrorCaptureAtBudgetMetric` keeps every review budget it is given.** Results
+  were keyed by the budget rounded to two decimals, so 0.001, 0.002 and 0.004 all
+  landed under `"0.00"`: only the last one was kept, and `value` read its gain
+  instead of the middle budget's. Upgrade note: a budget with more than two
+  decimals gets a longer key, such as `"0.005"` instead of `"0.01"` and
+  `"0.333333"` instead of `"0.33"` for 1/3. Other keys do not change.
 - **`stickler.evaluate()` accepts `None` inside a `List[Any]`.** `["x", None]`
   raised a `ValidationError` ("Input should be a valid string") when the field
   was annotated `List[Any]`, `List[object]` or bare `List`, and so did `None` in
@@ -831,6 +856,11 @@ Each release links to full notes on the
   reads `LevenshteinComparator (tuples and sets compared exactly)`. A comparator
   the field declared is still reported by its name alone. Scores do not change
   ([#718](https://github.com/awslabs/stickler/issues/718)).
+- **`PointDistanceComparator` accepts a NumPy number or a `Fraction` as
+  `max_distance`.** Only a Python `int` or `float` was accepted, so
+  `max_distance=np.float32(10)` or `np.int64(10)` raised `ValueError` ("must be
+  a finite number greater than 0"). It now takes any real number the
+  coordinates take, except a boolean, and still stores it as a `float`.
 
 ### Documentation
 

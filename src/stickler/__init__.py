@@ -16,6 +16,7 @@ from .comparators.anls import ANLSStarComparator
 # Always-available comparators (core deps)
 from .comparators.base import BaseComparator
 from .comparators.bbox import BBoxIoUComparator
+from .comparators.currency import CurrencyComparator
 from .comparators.date import DateComparator
 from .comparators.exact import ExactComparator
 from .comparators.fuzzy import FuzzyComparator
@@ -156,6 +157,7 @@ __all__ = [
     "BaseComparator",
     "ANLSStarComparator",
     "AngleComparator",
+    "CurrencyComparator",
     "ExactComparator",
     "PhoneComparator",
     "DateComparator",
