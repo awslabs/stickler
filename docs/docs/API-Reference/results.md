@@ -167,7 +167,7 @@ rows = pd.DataFrame([row.model_dump() for row in result.field_comparisons])
 ```text
 ProcessEvaluation
 ├── weighted_overall_score, precision, recall, f1, accuracy, document_count
-├── overall                 Counts
+├── overall, aggregate      Counts
 ├── fields                  path -> FieldMetrics  (Counts, mean_score)
 └── documents               DocumentSummary rows, with keep_documents=True
 ```

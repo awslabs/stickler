@@ -24,7 +24,7 @@ from stickler import (
     StructuredModel,
     aggregate_from_comparisons,
 )
-from stickler.results import DocumentSummary, FieldMetrics
+from stickler.results import Counts, DocumentSummary, FieldMetrics
 from stickler.structured_object_evaluator.models.post_comparison_accumulator import (
     DocumentRejected,
 )
@@ -110,6 +110,160 @@ def test_update_returns_what_evaluate_returns():
         assert ours.model_dump() == theirs.model_dump()
         assert ours.non_matches == theirs.non_matches
         assert "field_comparisons" not in ours.raw
+
+
+# --- every value -------------------------------------------------------------
+
+
+class Service(StructuredModel):
+    code: str = ComparableField(threshold=1.0)
+    charge: str = ComparableField(threshold=1.0)
+
+
+class Claim(StructuredModel):
+    claim_id: str = ComparableField(threshold=1.0)
+    paid: str = ComparableField(threshold=1.0)
+    services: List[Service] = ComparableField(default_factory=list)
+
+
+class Remittance(StructuredModel):
+    claims: List[Claim] = ComparableField(default_factory=list)
+
+
+def remittance(services=4):
+    return Remittance(
+        claims=[
+            Claim(
+                claim_id=f"C{i}",
+                paid=str(70 + i),
+                services=[Service(code=f"P{i}{j}", charge=str(j)) for j in range(services)],
+            )
+            for i in range(5)
+        ]
+    )
+
+
+def lost_rows(documents=2, **kwargs):
+    """Half of the services are missing from every claim."""
+    evaluator = BulkStructuredModelEvaluator(target_schema=Remittance, **kwargs)
+    for i in range(documents):
+        evaluator.update(remittance(), remittance(services=2), doc_id=f"d{i}")
+    return evaluator
+
+
+# One document: 5 claims x (2 values + 2 services x 2 values) found, and
+# 5 claims x 2 services x 2 values missing.
+ONE = Counts(tp=30, fn=20)
+TWO = Counts(tp=60, fn=40)
+
+
+def test_aggregate_is_the_sum_over_the_documents():
+    evaluator = BulkStructuredModelEvaluator(target_schema=Invoice)
+    documents = [evaluator.update(gt, pred).aggregate for _, gt, pred in PAIRS]
+    result = evaluator.compute()
+    for key in ("tp", "fd", "fa", "fn", "tn"):
+        assert getattr(result.aggregate, key) == sum(getattr(d, key) for d in documents)
+    assert result.aggregate != result.overall
+
+    raws = [g.compare_with(p, include_confusion_matrix=True) for _, g, p in PAIRS]
+    assert aggregate_from_comparisons(raws).aggregate == result.aggregate
+    assert BulkStructuredModelEvaluator(target_schema=Invoice).compute().aggregate == Counts()
+
+
+def test_rows_missing_inside_a_list_item_show_in_aggregate(capsys):
+    evaluator = lost_rows()
+    result = evaluator.compute()
+    assert result.f1 == 1.0 and result.overall == Counts(tp=10)  # what hid them
+    assert result.aggregate == TWO
+
+    line = "every value: precision 1.000  recall 0.600  f1 0.750  (tp 60, fd 0, fa 0, fn 40, tn 0)"
+    assert str(result).splitlines()[3] == f"  {line}"
+    evaluator.pretty_print_metrics()
+    assert line in capsys.readouterr().out
+
+
+def test_every_value_is_printed_only_where_it_differs(capsys):
+    evaluator = BulkStructuredModelEvaluator(target_schema=Address)
+    evaluator.update(Address(street="a", city="b"), Address(street="a", city="z"))
+    evaluator.update(None, Address(street="a", city="b"))  # raises: one fn in both
+    result = evaluator.compute()
+    assert result.aggregate == result.overall == Counts(tp=1, fd=1, fn=1)
+    evaluator.pretty_print_metrics()
+    assert "every value" not in str(result) + capsys.readouterr().out
+
+
+@pytest.mark.parametrize("elide_errors, fn", [(False, 1), (True, 0)])
+def test_a_document_that_raised_counts_the_same_in_both(elide_errors, fn):
+    evaluator = lost_rows(documents=1, elide_errors=elide_errors)
+    evaluator.update(None, remittance())
+    result = evaluator.compute()
+    assert result.overall == Counts(tp=5, fn=fn)
+    assert result.aggregate == Counts(tp=30, fn=20 + fn)
+
+
+def test_save_metrics_writes_aggregate(tmp_path):
+    lost_rows().save_metrics(str(tmp_path / "m.json"))
+    saved = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    assert saved["overall_metrics"]["cm_f1"] == 1.0
+    assert saved["aggregate_metrics"]["fn"] == 40
+    assert saved["aggregate_metrics"]["cm_f1"] == TWO.f1
+
+
+def _without_aggregate(state):
+    """As an earlier release saved it."""
+    state = json.loads(json.dumps(state))
+    del state["confusion_matrix"]["aggregate"]
+    return state
+
+
+def _load(evaluator, state):
+    evaluator.load_state(state)
+
+
+def _merge(evaluator, state):
+    evaluator.merge_state(state)
+
+
+def _add_comparison(evaluator, _):
+    comparison = remittance().compare_with(remittance(), include_confusion_matrix=True)
+    del comparison["confusion_matrix"]["aggregate"]
+    evaluator.update_from_comparison_result(comparison)
+
+
+@pytest.mark.parametrize("add", [_load, _merge, _add_comparison])
+def test_aggregate_is_none_once_a_part_came_without_it(add, tmp_path, capsys):
+    evaluator = lost_rows()
+    add(evaluator, _without_aggregate(lost_rows().get_state()))
+    evaluator.update(remittance(), remittance())  # a known document changes nothing
+    evaluator.update(None, remittance())
+    result = evaluator.compute()
+    assert result.aggregate is None  # not a total that leaves some documents out
+    assert result.overall.tp >= 15 and result.overall.fn == 1  # these still count
+    evaluator.pretty_print_metrics()
+    assert "every value" not in str(result) + capsys.readouterr().out
+    assert ProcessEvaluation.model_validate_json(result.model_dump_json()).aggregate is None
+    evaluator.save_metrics(str(tmp_path / "m.json"))
+    saved = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    assert saved["aggregate_metrics"] is None
+
+    peer = lost_rows()
+    peer.merge_state(json.loads(json.dumps(evaluator.get_state())))
+    assert peer.compute().aggregate is None
+
+    evaluator.reset()
+    evaluator.update(remittance(), remittance(services=2))
+    assert evaluator.compute().aggregate == ONE
+
+
+def test_an_empty_state_without_aggregate_leaves_it_known():
+    empty = _without_aggregate(
+        BulkStructuredModelEvaluator(target_schema=Remittance).get_state()
+    )
+    evaluator = lost_rows()
+    evaluator.merge_state(empty)
+    assert evaluator.compute().aggregate == TWO
+    evaluator.load_state(empty)  # replaces the totals
+    assert evaluator.compute().aggregate == Counts()
 
 
 # --- fixed shape -------------------------------------------------------------
@@ -327,6 +481,7 @@ def test_uneven_merge_equals_a_single_run(split, flip):
     merged, single = merged.compute(), run().compute()
 
     assert merged.overall == single.overall
+    assert merged.aggregate == single.aggregate != single.overall
     assert merged.weighted_overall_score == pytest.approx(single.weighted_overall_score)
     for path, field in single.fields.items():
         assert merged[path].overall == field.overall
@@ -433,6 +588,7 @@ def test_json_round_trip():
     assert sku["overall"]["f1"] == result["items.sku"].f1
     assert "f1" not in sku  # once per row, in its counts
     assert loaded.f1 == result.f1
+    assert loaded.aggregate == result.aggregate != result.overall
     assert loaded["items.sku"] == result["items.sku"]
 
 
@@ -621,6 +777,10 @@ def test_process_evaluation_model_copy_syncs_typed_view():
     assert explicit.overall.tp == 9
     assert explicit.weighted_overall_score == 0.99
     assert explicit.fields == {}
+
+    counted = base.model_copy(update={"aggregate": Counts(tp=7)})
+    assert counted.model_copy(update={"document_count": 2}).aggregate == Counts(tp=7)
+    assert counted.model_copy(update={"metrics": {"tp": 2}}).aggregate is None  # stale
 
     unrelated = base.model_copy(update={"document_count": 99})
     assert unrelated.fields == base.fields
