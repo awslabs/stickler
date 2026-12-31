@@ -576,6 +576,63 @@ class TestListFieldJoin:
         assert metrics["mean_ap"] == pytest.approx(mean_ap)
         assert metrics["coverage"]["fields_total"] == 2
 
+    @pytest.mark.parametrize("recipient", ["Jane Smith", "Warehouse 9"])
+    @pytest.mark.parametrize(
+        ("rows", "ap"),
+        [
+            ([1, 2, 3, 4], 1.0),
+            ([4, 3, 2, 1], 1.0),
+            # Three of the four boxes are found, so recall stops at 0.75.
+            ([2, 3, 4], 76 / 101),
+        ],
+    )
+    def test_nested_list_order_does_not_matter(self, recipient, rows, ap):
+        """Exact boxes are hits in any order, also when their item is misread."""
+
+        class Line(StructuredModel):
+            sku: str = ComparableField()
+
+        class Shipment(StructuredModel):
+            match_threshold = 0.7
+            recipient: str = ComparableField(threshold=0.7, weight=5)
+            lines: List[Line] = ComparableField()
+
+        class Order(StructuredModel):
+            shipments: List[Shipment] = ComparableField()
+
+        def cell(text, row, confidence):
+            return {
+                "_value": text,
+                "_bbox": [[0, 20 * row], [50, 20 * row + 10]],
+                "_confidence": confidence,
+            }
+
+        def order(recipient, rows):
+            lines = [{"sku": cell(f"{row}" * 4, row, row / 10)} for row in rows]
+            shipment = {"recipient": cell(recipient, 0, 0.9), "lines": lines}
+            return Order.from_json({"shipments": [shipment]})
+
+        evaluator = BulkStructuredModelEvaluator(accumulators=[BBoxMAPAccumulator()])
+        evaluator.update(order("Jane Smith", [1, 2, 3, 4]), order(recipient, rows))
+        metrics = evaluator.compute().accumulator_metrics["bbox_map_metrics"]
+        field = metrics["fields"]["shipments[].lines[].sku"]
+        assert (field["num_gt"], field["num_detections"]) == (4, len(rows))
+        assert field["ap"] == pytest.approx(ap)
+
+    def test_nested_boxes_keep_their_own_confidence(self):
+        """A box is ranked by its own confidence, not by that of its GT's index."""
+        near, far = [0, 0, 10, 10], [0, 50, 10, 60]
+        wrong = [0, 90, 10, 100]
+        result = MAPCalculator().extract_from_dicts(
+            [{"expected_key": "items[0]", "actual_key": "items[2]"}],
+            {"items[0].subs[0].x": near, "items[0].subs[1].x": far},
+            {"items[2].subs[0].x": wrong, "items[2].subs[1].x": near},
+            {"items[2].subs[0].x": 0.2, "items[2].subs[1].x": 0.8},
+        )
+        pairs = result.keyed_pairs["items[].subs[].x"]
+        assert [(o.iou, o.confidence) for o in pairs] == [(1.0, 0.8), (0.0, 0.2)]
+        assert (result.fields_with_bbox, result.fields_total) == (2, 2)
+
     def test_nested_object_missing_on_one_side(self):
         class Order(StructuredModel):
             item: Optional[LineItem] = ComparableField(default=None)

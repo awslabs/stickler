@@ -41,7 +41,17 @@ Bounding boxes ride on the rich value pattern under the ``_bbox`` key, e.g.::
 import numbers
 import re
 from bisect import bisect_left
-from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Union
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Optional,
+    Tuple,
+    Union,
+)
 
 from pydantic import BaseModel
 
@@ -237,7 +247,8 @@ class MAPCalculator:
         A row above the fields that hold the boxes contributes every box below
         it: an unmatched list item (``items[1]``), a pair below the item's
         ``match_threshold``, or an object missing on one side. The boxes of such
-        a pair are compared field by field, by their path within the item.
+        a pair are compared field by field. A nested list has several boxes for
+        one field, and those are paired by highest IoU, whatever their order.
 
         Observations are keyed by a list-index-normalized class key.
 
@@ -276,29 +287,26 @@ class MAPCalculator:
             # field-type coalesce ("items[]" is the GT path of an FA row).
             group_path = expected_key if isinstance(expected_key, str) else actual_key
 
-            # A leaf row has one box, at the path "" below it. Each box of an
-            # object-level row counts as one field occurrence, so the coverage
-            # ratio cannot exceed 1.0.
-            for subpath in dict.fromkeys((*gt_boxes, *pred_boxes)):
-                has_gt = subpath in gt_boxes
-                has_pred = subpath in pred_boxes
+            # A leaf row has one box, at the path "" below it. Each pair or lone
+            # box of an object-level row counts as one field occurrence, so the
+            # coverage ratio cannot exceed 1.0.
+            for gt_path, pred_path, iou in self._pair_boxes(gt_boxes, pred_boxes):
+                has_gt = gt_path is not None
+                has_pred = pred_path is not None
                 fields_total += 1
                 if has_gt:
                     fields_with_bbox += 1
 
+                subpath = gt_path if has_gt else pred_path
                 keyed.setdefault(class_key(group_path + subpath), []).append(
                     BBoxObservation(
                         has_gt=has_gt,
                         has_pred=has_pred,
-                        iou=(
-                            self._comparator.compare(
-                                pred_boxes[subpath], gt_boxes[subpath]
-                            )
-                            if has_gt and has_pred
-                            else 0.0
-                        ),
+                        iou=iou,
                         confidence=(
-                            confidences.get(actual_key + subpath) if has_pred else None
+                            confidences.get(actual_key + pred_path)
+                            if has_pred
+                            else None
                         ),
                     )
                 )
@@ -308,6 +316,40 @@ class MAPCalculator:
             fields_with_bbox=fields_with_bbox,
             fields_total=fields_total,
         )
+
+    def _pair_boxes(
+        self, gt_boxes: Dict[str, Any], pred_boxes: Dict[str, Any]
+    ) -> Iterator[Tuple[Optional[str], Optional[str], float]]:
+        """Pair the boxes of one row, as ``(gt path, prediction path, IoU)``.
+
+        Only boxes of the same field are paired. A field inside a nested list
+        has several boxes (``.lines[0].sku``, ``.lines[1].sku``). They are paired
+        greedily by highest IoU rather than by index, because the order of the
+        list does not matter. A box left without a partner has None on the other
+        side.
+        """
+        fields: Dict[str, Tuple[List[str], List[str]]] = {}
+        for side, boxes in enumerate((gt_boxes, pred_boxes)):
+            for path in boxes:
+                fields.setdefault(class_key(path), ([], []))[side].append(path)
+
+        for gt_paths, pred_paths in fields.values():
+            candidates = [
+                (self._comparator.compare(pred_boxes[p], gt_boxes[g]), g, p)
+                for g in gt_paths
+                for p in pred_paths
+            ]
+            candidates.sort(key=lambda candidate: candidate[0], reverse=True)
+            unpaired_gt = dict.fromkeys(gt_paths)
+            unpaired_pred = dict.fromkeys(pred_paths)
+            for iou, gt_path, pred_path in candidates:
+                if gt_path in unpaired_gt and pred_path in unpaired_pred:
+                    del unpaired_gt[gt_path], unpaired_pred[pred_path]
+                    yield gt_path, pred_path, iou
+            for gt_path in unpaired_gt:
+                yield gt_path, None, 0.0
+            for pred_path in unpaired_pred:
+                yield None, pred_path, 0.0
 
     @staticmethod
     def _boxes_by_row(bboxes: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
