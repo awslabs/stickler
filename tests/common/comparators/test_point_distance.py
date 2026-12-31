@@ -64,6 +64,34 @@ class TestInvalidConfig:
         assert type(comparator.max_distance) is float
         assert comparator.config == {"max_distance": 5.0}
 
+    @pytest.mark.parametrize(
+        "max_distance",
+        [np.float32(10), np.float64(10), np.int64(10), np.uint8(10), Fraction(10)],
+        ids=lambda value: type(value).__name__,
+    )
+    def test_max_distance_accepts_the_numbers_coordinates_accept(self, max_distance):
+        """A NumPy scalar or a Fraction is a number like the coordinates are."""
+        comparator = PointDistanceComparator(max_distance=max_distance)
+        assert type(comparator.max_distance) is float
+        assert comparator.config == {"max_distance": 10.0}
+        assert comparator.compare([0, 0], [3, 4]) == 0.5
+
+    @pytest.mark.parametrize(
+        "max_distance",
+        [
+            np.float32(0),
+            np.int64(-1),
+            np.float64(math.nan),
+            np.float32(math.inf),
+            np.bool_(True),
+            Fraction(-1, 2),
+        ],
+        ids=repr,
+    )
+    def test_invalid_numpy_or_fraction_max_distance_raises(self, max_distance):
+        with pytest.raises(ValueError, match="max_distance"):
+            PointDistanceComparator(max_distance=max_distance)
+
     def test_max_distance_is_required(self):
         with pytest.raises(TypeError):
             PointDistanceComparator()
