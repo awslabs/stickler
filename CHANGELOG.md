@@ -182,6 +182,13 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Bounding box mAP counts the boxes of extra and below-threshold list items.**
+  The boxes of a predicted item with no ground truth were left out, so invented
+  items never lowered `mean_ap`. So were both sides' boxes when an item was
+  paired below its `match_threshold`, or a nested object was missing on one side.
+  They now count as false positives, misses, or a pair compared by IoU. Upgrade
+  note: `mean_ap`, `map_50` and `map_75` change, and usually drop, for documents
+  with such items, and `coverage` counts each of their boxes.
 - **`NormalizedComparator` now matches equivalent accented letters across case.**
   Upgrade note: With the default settings, `"Μαΐου"` and its uppercase spelling
   now score `1.0` instead of `0.0`. Removing the acute accent still changes the score.

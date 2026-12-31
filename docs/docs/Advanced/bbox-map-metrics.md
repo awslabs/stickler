@@ -194,7 +194,9 @@ For each field that has bounding box data on both ground truth and prediction, t
 IoU = Area of Intersection / Area of Union
 ```
 
-A predicted box is a **true positive** when its IoU with the matched ground-truth box meets or exceeds the threshold. A below-threshold detection counts as **both a false positive and a false negative** (the prediction is in the wrong place, and the ground-truth box is left unmatched). A ground-truth box with no prediction is a **false negative** (a localization miss).
+A predicted box is a **true positive** when its IoU with the matched ground-truth box meets or exceeds the threshold. A below-threshold detection counts as **both a false positive and a false negative** (the prediction is in the wrong place, and the ground-truth box is left unmatched). A ground-truth box with no prediction is a **false negative** (a localization miss). A predicted box with no ground truth, such as one in an extra list item, is a **false positive**.
+
+The text of a field does not decide whether its box is right. A list item paired below its `match_threshold` is still scored on where its boxes are.
 
 ### Average Precision
 

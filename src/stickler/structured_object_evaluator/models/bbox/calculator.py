@@ -66,6 +66,8 @@ DEFAULT_IOU_THRESHOLDS = tuple(round(0.5 + 0.05 * i, 2) for i in range(10))
 _RECALL_THRESHOLDS = tuple(round(0.01 * i, 2) for i in range(101))
 
 _LIST_INDEX_RE = re.compile(r"\[\d+\]")
+# Where a path steps into a nested field or a list item.
+_PATH_STEP_RE = re.compile(r"[.\[]")
 
 
 def class_key(field_path: str) -> str:
@@ -227,10 +229,15 @@ class MAPCalculator:
         for reordered list items). A row contributes to the per-field metrics
         when it carries a ground-truth box, a prediction box, or both:
 
-        - GT box + matching prediction -> a detection (TP if IoU >= threshold).
-        - GT box, no prediction (FN row, ``actual_key`` is None) -> an unmatched
-          ground truth (recall denominator, no detection).
-        - Prediction, no GT box (spurious detection) -> a false positive.
+        - GT box + prediction box -> a detection (TP if IoU >= threshold).
+        - GT box, no prediction box -> an unmatched ground truth (recall
+          denominator, no detection).
+        - Prediction box, no GT box (spurious detection) -> a false positive.
+
+        A row above the fields that hold the boxes contributes every box below
+        it: an unmatched list item (``items[1]``), a pair below the item's
+        ``match_threshold``, or an object missing on one side. The boxes of such
+        a pair are compared field by field, by their path within the item.
 
         Observations are keyed by a list-index-normalized class key.
 
@@ -245,6 +252,8 @@ class MAPCalculator:
             BBoxExtractionResult with keyed observations and coverage counts.
         """
         confidences = confidences or {}
+        gt_by_row = self._boxes_by_row(gt_bboxes)
+        pred_by_row = self._boxes_by_row(pred_bboxes)
         keyed: KeyedBBoxPairs = {}
         fields_with_bbox = 0
         fields_total = 0
@@ -252,70 +261,47 @@ class MAPCalculator:
         for fc in field_comparisons:
             expected_key = fc.get("expected_key")
             actual_key = fc.get("actual_key")
-
-            # FN row: an unmatched ground-truth entry (no prediction). The row
-            # may be reported at the object level (e.g. "items[1]") while the
-            # GT boxes live on nested fields ("items[1].description"), so record
-            # a localization miss for every GT bbox at or under expected_key.
-            if actual_key is None and isinstance(expected_key, str):
-                gt_keys = self._gt_keys_under(expected_key, gt_bboxes)
-                if gt_keys:
-                    # Count each missed GT box as one (field) occurrence that
-                    # carried a bbox, so coverage stays consistent with the
-                    # matched path (and the ratio cannot exceed 1.0 when one
-                    # object-level FN row hides several nested boxes).
-                    for gt_key in gt_keys:
-                        fields_total += 1
-                        fields_with_bbox += 1
-                        keyed.setdefault(class_key(gt_key), []).append(
-                            BBoxObservation(
-                                has_gt=True, has_pred=False, iou=0.0, confidence=None
-                            )
-                        )
-                else:
-                    # No GT bbox under this row, but it is still a real
-                    # comparison row, so it counts toward the total.
-                    fields_total += 1
+            if not isinstance(expected_key, str) and not isinstance(actual_key, str):
                 continue
 
-            gt_bbox = (
-                gt_bboxes.get(expected_key) if isinstance(expected_key, str) else None
-            )
-            pred_bbox = (
-                pred_bboxes.get(actual_key) if isinstance(actual_key, str) else None
-            )
-
-            has_gt = gt_bbox is not None
-            has_pred = pred_bbox is not None
-            if not has_gt and not has_pred:
-                # Field carried no bounding box on either side. Count toward
-                # the total when it is a real comparison row.
-                if isinstance(expected_key, str) or isinstance(actual_key, str):
-                    fields_total += 1
+            gt_boxes = gt_by_row.get(expected_key, {})
+            pred_boxes = pred_by_row.get(actual_key, {})
+            if not gt_boxes and not pred_boxes:
+                # No box on either side, but still a real comparison row, so
+                # it counts toward the total.
+                fields_total += 1
                 continue
 
-            fields_total += 1
-            if has_gt:
-                fields_with_bbox += 1
-
-            iou = self._comparator.compare(pred_bbox, gt_bbox) if has_pred else 0.0
-            confidence = (
-                confidences.get(actual_key) if isinstance(actual_key, str) else None
-            )
-
-            # Group by field-type (list indices normalized away). Prefer the GT
-            # path so matched/FN rows for the same field-type coalesce.
+            # Prefer the GT path so matched, FN and FA rows for the same
+            # field-type coalesce ("items[]" is the GT path of an FA row).
             group_path = expected_key if isinstance(expected_key, str) else actual_key
-            key = class_key(group_path)
 
-            keyed.setdefault(key, []).append(
-                BBoxObservation(
-                    has_gt=has_gt,
-                    has_pred=has_pred,
-                    iou=iou,
-                    confidence=confidence,
+            # A leaf row has one box, at the path "" below it. Each box of an
+            # object-level row counts as one field occurrence, so the coverage
+            # ratio cannot exceed 1.0.
+            for subpath in dict.fromkeys((*gt_boxes, *pred_boxes)):
+                has_gt = subpath in gt_boxes
+                has_pred = subpath in pred_boxes
+                fields_total += 1
+                if has_gt:
+                    fields_with_bbox += 1
+
+                keyed.setdefault(class_key(group_path + subpath), []).append(
+                    BBoxObservation(
+                        has_gt=has_gt,
+                        has_pred=has_pred,
+                        iou=(
+                            self._comparator.compare(
+                                pred_boxes[subpath], gt_boxes[subpath]
+                            )
+                            if has_gt and has_pred
+                            else 0.0
+                        ),
+                        confidence=(
+                            confidences.get(actual_key + subpath) if has_pred else None
+                        ),
+                    )
                 )
-            )
 
         return BBoxExtractionResult(
             keyed_pairs=keyed,
@@ -324,17 +310,22 @@ class MAPCalculator:
         )
 
     @staticmethod
-    def _gt_keys_under(prefix: str, gt_bboxes: Dict[str, Any]) -> List[str]:
-        """GT bbox keys equal to ``prefix`` or nested under it.
+    def _boxes_by_row(bboxes: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+        """Index boxes by the key of every row that can stand for them.
 
-        Handles object-level FN rows (``items[1]``) whose ground-truth boxes
-        live on nested fields (``items[1].description``).
+        A row is reported at the leaf that holds the box
+        (``items[1].description``) or, for an unmatched or below-threshold list
+        item and an object missing on one side, at a path above it
+        (``items[1]``). Maps each such key to ``{path below the key: box}``,
+        where the leaf's own box is at ``""``.
         """
-        keys = []
-        for k in gt_bboxes:
-            if k == prefix or k.startswith(prefix + ".") or k.startswith(prefix + "["):
-                keys.append(k)
-        return keys
+        by_row: Dict[str, Dict[str, Any]] = {}
+        for path, bbox in bboxes.items():
+            if bbox is None:
+                continue
+            for end in (*(m.start() for m in _PATH_STEP_RE.finditer(path)), len(path)):
+                by_row.setdefault(path[:end], {})[path[end:]] = bbox
+        return by_row
 
     # ------------------------------------------------------------------
     # Metrics

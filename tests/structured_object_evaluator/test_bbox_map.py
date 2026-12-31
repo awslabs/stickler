@@ -521,6 +521,75 @@ class TestListFieldJoin:
         # averaged mean_ap is 51/101 ≈ 0.505 rather than an exact 0.5.
         assert result["bbox_metrics"]["mean_ap"] == pytest.approx(51 / 101)
 
+    @staticmethod
+    def _cells(*cells):
+        """An ItemizedInvoice from ``(text, row on the page, confidence)`` cells."""
+        return ItemizedInvoice.from_json(
+            {
+                "items": [
+                    {
+                        "description": {
+                            "_value": text,
+                            "_bbox": [[0, 20 * row], [10, 20 * row + 10]],
+                            "_confidence": confidence,
+                        }
+                    }
+                    for text, row, confidence in cells
+                ]
+            }
+        )
+
+    @staticmethod
+    def _bulk(gt, pred):
+        evaluator = BulkStructuredModelEvaluator(accumulators=[BBoxMAPAccumulator()])
+        evaluator.update(gt, pred)
+        return evaluator.compute().accumulator_metrics["bbox_map_metrics"]
+
+    def test_extra_items_are_false_positives(self):
+        """An invented item's boxes are ranked with the rest, at their confidence."""
+        gt = self._cells(("Apple", 0, 1.0), ("Banana", 1, 1.0))
+        pred = self._cells(
+            ("Apple", 0, 0.5),
+            ("Banana", 1, 0.5),
+            ("zzzz", 7, 0.9),
+            ("qqqq", 8, 0.9),
+        )
+        metrics = self._bulk(gt, pred)
+        field = metrics["fields"]["items[].description"]
+        assert (field["num_gt"], field["num_detections"]) == (2, 4)
+        # Both false positives rank first, so precision reaches 2/4 at best.
+        assert metrics["mean_ap"] == pytest.approx(0.5)
+
+    def test_items_predicted_for_an_empty_list_are_false_positives(self):
+        metrics = self._bulk(self._cells(), self._cells(("zzzz", 7, 0.9)))
+        field = metrics["fields"]["items[].description"]
+        assert (field["num_gt"], field["num_detections"]) == (0, 1)
+
+    @pytest.mark.parametrize(("row", "mean_ap"), [(1, 1.0), (7, 51 / 101)])
+    def test_pair_below_match_threshold_is_scored_on_its_boxes(self, row, mean_ap):
+        """A misread item counts, as a hit only where its box is."""
+        gt = self._cells(("Apple", 0, 1.0), ("Banana", 1, 1.0))
+        pred = self._cells(("Apple", 0, 0.9), ("zzzz", row, 0.8))
+        metrics = self._bulk(gt, pred)
+        field = metrics["fields"]["items[].description"]
+        assert (field["num_gt"], field["num_detections"]) == (2, 2)
+        assert metrics["mean_ap"] == pytest.approx(mean_ap)
+        assert metrics["coverage"]["fields_total"] == 2
+
+    def test_nested_object_missing_on_one_side(self):
+        class Order(StructuredModel):
+            item: Optional[LineItem] = ComparableField(default=None)
+
+        with_item = Order.from_json(
+            {"item": {"description": {"_value": "Apple", "_bbox": [0, 0, 10, 10]}}}
+        )
+        without = Order.from_json({"item": None})
+
+        missed = self._bulk(with_item, without)["fields"]["item.description"]
+        invented = self._bulk(without, with_item)["fields"]["item.description"]
+        assert (missed["num_gt"], missed["num_detections"]) == (1, 0)
+        assert (invented["num_gt"], invented["num_detections"]) == (0, 1)
+
 
 # ══════════════════════════════════════════════════════════════════════
 # BBoxMAPAccumulator

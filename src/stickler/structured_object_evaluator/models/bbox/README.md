@@ -34,9 +34,13 @@ accumulator (bulk/streaming aggregation through `PostComparisonAccumulator`).
 
 These two keys diverge once Hungarian matching reorders list items
 (`LineItems[0].StartDate` vs `LineItems[2].StartDate`), so joining the wrong side
-silently mis-scores reordered lists. FN rows (`actual_key is None`, often reported
-at the object level like `items[1]`) record a localization miss for every GT box at
-or under that prefix.
+silently mis-scores reordered lists.
+
+A row for an unmatched list item, a pair below the item's `match_threshold`, or an
+object missing on one side is reported at the object level (`items[1]`), above the
+fields that hold the boxes. It contributes every box below it: a GT box alone is a
+miss, a predicted box alone is a false positive, and boxes at the same path within
+a pair are compared by IoU.
 
 Observations are grouped by a **list-index-normalized class key**
 (`LineItems[2].StartDate` -> `LineItems[].StartDate`) so AP is measured per
