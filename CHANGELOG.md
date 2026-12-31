@@ -182,6 +182,21 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`aggregate` counts every value in the document once.** It skipped the values
+  of a list item that was missing, extra or below its `match_threshold`, unless
+  no item in the list matched, when it counted items instead. Dropping rows could
+  leave `aggregate` F1 at 1.0, and rows dropped from a list inside a list item
+  showed in neither `overall` nor `aggregate`, so the documented check for
+  mistakes passed. Each value of a missing item is now an FN and of an extra item
+  an FA. None in a rejected item is right: each is an FD, and the longer side's
+  extras are FN or FA. A nested object missing on one side counts its values the
+  same way. Upgrade note: `aggregate` counts, and the precision, recall and F1
+  derived from them, change for documents with such items, usually downward.
+  `overall`, `overall_score`, `matched` and bulk metrics do not change. To compare
+  the fields of an item that is rejected, lower its `match_threshold`.
+  `print(result)` now shows the `aggregate` rates on a second line when they
+  differ from `overall`
+  ([#917](https://github.com/awslabs/stickler/issues/917)).
 - **`DateComparator` matches the same text on both sides when it isn't a date.**
   Two identical values such as `"VARIOUS"` or `"ASAP"` scored `0.0`, so a correct
   copy counted as a wrong value. They now score `1.0`, ignoring case and extra

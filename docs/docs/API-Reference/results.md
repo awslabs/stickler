@@ -63,6 +63,7 @@ print(result)
 EvalResult inv-001: not matched
   overall_score 0.694 (match_threshold 0.7)
   precision 0.667  recall 0.667  f1 0.667  (tp 2, fd 1, fa 0, fn 1, tn 0)
+  every value: precision 0.800  recall 0.667  f1 0.727  (tp 4, fd 1, fa 0, fn 2, tn 0)
 
   failures: 2
     billing.city: below threshold (0.167 < 0.8)
