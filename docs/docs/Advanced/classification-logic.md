@@ -178,7 +178,7 @@ raises `TypeError` for a plain `BaseModel`.
     anything is compared: a `Pet` field holding a `Cat` that has the same `name`
     scores `1.0`. Declare the class as a `StructuredModel` if you need the rule.
 
-#### Lists that mix plain models and `StructuredModel`s {: #mixed-model-lists }
+#### Lists that mix plain models or scalars with `StructuredModel`s {: #mixed-model-lists }
 
 Each pair is scored by what it holds, so the order of the elements does not
 matter:
@@ -189,19 +189,6 @@ matter:
 | Two plain models of one class | By the field's comparator, against the field's `threshold`, as one value |
 | Two values that are not models | By the field's comparator, against the field's `threshold` |
 | Any other pair | FD, `0.0` |
-
-!!! warning "A `StructuredModel` against a value that is not a model"
-
-    In a list with no plain model, a `StructuredModel` paired with a string, dict
-    or list counts a TP even when it scores `0.0`. Pairing uses `compare()`,
-    which skips the fields the prediction lacks, so in an `Any`, `object` or
-    `List[Any]` field, `[Inner(a="x", b=None)]` against `["a"]` counts a TP, with
-    `a` an FN and `b` a TN under `aggregate`. When the ground-truth list starts
-    with a `StructuredModel` and a value that is not one is matched, such as
-    `[Inner(a="x", b=None), "b"]` against `["a", "b"]`, the comparison raises. The
-    exception is a list element whose class overrides `compare_with()` to return a
-    fixed score: a field of it that is read by value (see **List of models** below)
-    then counts one TP or FD from its comparator.
 
 ## Derived Metrics
 

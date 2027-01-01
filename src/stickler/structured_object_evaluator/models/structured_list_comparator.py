@@ -88,10 +88,11 @@ class StructuredListComparator:
                 self.parent_model.__class__, "match_threshold", 0.7
             )
 
-        # A list may hold more than one class, and plain models beside
-        # StructuredModels. Each pair is then held to the bar of its own ground
-        # truth, so the order of the elements does not decide it: the class's
-        # `match_threshold`, or the field's threshold for a plain model.
+        # A list may hold more than one class, and plain models or scalars
+        # beside StructuredModels. Each pair is then held to the bar of its own
+        # ground truth, so the order of the elements does not decide it: the
+        # class's `match_threshold`, or the field's threshold for a plain model
+        # or a scalar.
         mixed = mixes_model_kinds(gt_list, pred_list)
         fallback_bar = info.threshold if mixed else match_threshold
 
