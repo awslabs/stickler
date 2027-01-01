@@ -288,6 +288,37 @@ class TestCurrency:
     def test_reads(self, value, codes):
         assert read(value) == (100, codes)
 
+    @pytest.mark.parametrize(
+        "symbol, codes",
+        [
+            ("SR", {"SAR", "SCR"}),
+            ("LE", {"EGP", "SLE"}),
+            ("P", {"PHP", "BWP"}),
+            ("Dhs", {"AED", "MAD"}),
+            ("Tk", {"BDT"}),
+            ("AR$", {"ARS"}),
+            ("BB$", {"BBD"}),
+            ("BN$", {"BND"}),
+            ("CL$", {"CLP"}),
+            ("CO$", {"COP"}),
+            ("CU$", {"CUP"}),
+            ("DO$", {"DOP"}),
+            ("GY$", {"GYD"}),
+            ("SB$", {"SBD"}),
+            ("SR$", {"SRD"}),
+            ("UY$", {"UYU"}),
+        ],
+    )
+    def test_a_symbol_means_exactly_these_currencies(self, symbol, codes):
+        assert read(f"{symbol} 100") == (100, codes)
+        assert read(f"{symbol}100") == (100, codes)
+        for code in codes:
+            assert CurrencyComparator().compare(f"{symbol} 100", f"{code} 100") == 1.0
+        assert CurrencyComparator().compare(f"{symbol} 100", "EUR 100") == 0.0
+
+    def test_p_counts_only_before_the_number(self):
+        assert read("100 P") is None
+
     @pytest.mark.parametrize("value, amount", [("Rs.75", 75), ("Rs. .75", "0.75")])
     def test_the_dot_of_an_abbreviation_is_no_decimal_point(self, value, amount):
         assert read(value)[0] == Decimal(amount)
