@@ -424,3 +424,5 @@ def test_two_arabic_decimal_separators_are_no_amount():
     comparator = CurrencyComparator()
     assert comparator.compare("$1\u066b000\u066b50", "$1000.50") == 0.0
     assert comparator.compare("$1000\u066b50", "$1000.50") == 1.0
+    assert comparator.compare("$1\u066b000\u066b500", "$1000500") == 0.0
+    assert comparator.compare("$1\u066b000.50", "$1000.50") == 0.0

@@ -288,6 +288,7 @@ def _read_number(digits: str, decimal_separator: str) -> Optional[Decimal]:
     separators = set(re.sub("[0-9]", "", integer))
     if separators and not (
         len(separators) == 1
+        and _DECIMAL not in separators
         and (
             _GROUPED.fullmatch(integer)
             or (separators == {","} and _is_grouped(integer))
