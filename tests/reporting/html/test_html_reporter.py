@@ -267,6 +267,32 @@ class TestEvaluationHTMLReporter:
         assert "document_gallery" not in result.sections_included
         assert "<h2>Document Gallery</h2>" not in output_path.read_text(encoding="utf-8")
 
+    def test_copy_files_to_report_dir_same_basename_keeps_both(self):
+        """Files with the same basename in different folders must not overwrite each other."""
+        source_dir = tempfile.mkdtemp()
+        paths = {}
+        for doc_id, content in (("doc1", "DOC1"), ("doc2", "DOC2"), ("doc3", "DOC1")):
+            folder = os.path.join(source_dir, doc_id)
+            os.makedirs(folder)
+            paths[doc_id] = os.path.join(folder, "page.png")
+            with open(paths[doc_id], "w") as f:
+                f.write(content)
+        # doc4 reuses doc1's file: it should share the same copy
+        paths["doc4"] = paths["doc1"]
+
+        try:
+            result = self.reporter._copy_files_to_report_dir(paths, self.output_path)
+
+            assert result["doc1"] == "images/page.png"
+            assert result["doc4"] == result["doc1"]
+            assert len({result["doc1"], result["doc2"], result["doc3"]}) == 3
+            report_dir = os.path.dirname(self.output_path)
+            for doc_id, expected in (("doc1", "DOC1"), ("doc2", "DOC2"), ("doc3", "DOC1")):
+                with open(os.path.join(report_dir, result[doc_id])) as f:
+                    assert f.read() == expected
+        finally:
+            shutil.rmtree(source_dir, ignore_errors=True)
+
     def test_copy_files_to_report_dir_success(self):
         """Test successful file copying to report directory."""
         # Create temporary source files
