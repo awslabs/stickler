@@ -1,15 +1,3 @@
-
-## Building documentation with pip and venv
-
-The Makefile uses `uv`. If you chose pip and venv, activate the environment and run these commands from the repository root instead.
-
-```bash
-pip install -e ".[dev]"
-cd docs
-python -m mkdocs serve --livereload
-```
-
-To build the static site, run `python -m mkdocs build` from `docs/`.
 ---
 description: "Set up a development environment for working on Stickler."
 ---
@@ -331,3 +319,15 @@ Once your environment is set up:
 1. Read the [Testing Guide](testing-guide.md) to understand testing conventions
 2. Review the [Code Style Guide](code-style.md) for coding standards
 3. Check the [Pull Request Guide](pull-request-guide.md) when ready to contribute
+
+## Building documentation with pip and venv
+
+The Makefile uses `uv`. If you chose pip and venv, activate the environment and run these commands from the repository root instead.
+
+```bash
+pip install -e ".[dev]"
+cd docs
+python -m mkdocs serve --livereload
+```
+
+To build the static site, run `python -m mkdocs build` from `docs/`.
