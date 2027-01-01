@@ -11,6 +11,7 @@ from stickler.reporting.html.visualization_engine import (
     _esc,
     _finite,
     _fmt,
+    _nothing_to_score,
 )
 from stickler.utils.process_evaluation import ProcessEvaluation
 
@@ -81,6 +82,8 @@ class SectionGenerator:
         for metric in key_metrics:
             if metric in metrics:
                 value = metrics[metric]
+                if 'accuracy' not in metric and _nothing_to_score(metrics):
+                    value = "-"
                 # JSON and caller-provided results may represent an exact score
                 # as an int (for example, ``1``). Treat every real built-in
                 # numeric score consistently with the gauge and field views.

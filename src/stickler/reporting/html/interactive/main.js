@@ -42,6 +42,10 @@ const escapeHtml = (text) => {
 const getPerformanceColor = (value) => value >= 0.8 ? '#28a745' : value >= 0.6 ? '#ffc107' : '#dc3545';
 const calculatePercentage = (value, total) => Math.round((value / Math.max(1, total)) * 100);
 const formatMetricValue = (value) => typeof value === 'number' ? value.toFixed(3) : value;
+// A precision, recall or F1 with nothing to measure (#915) is NaN here, and "-" on the page.
+const formatScore = (value) => Number.isNaN(value) ? '-' : formatMetricValue(value);
+const nothingToScore = (counts) => ['tp', 'fd', 'fa', 'fn'].every(count => counts[count] === 0);
+const getScore = (counts, metric) => nothingToScore(counts) ? NaN : safeGet(counts, `derived.${metric}`, 0);
 const detectFileType = (filePath) => filePath.split('.').pop().toLowerCase() === 'pdf' ? 'pdf' : 'image';
 const safeGet = (obj, path, defaultValue = null) => 
     path.split('.').reduce((current, key) => current && current[key] !== undefined ? current[key] : defaultValue, obj);
@@ -261,24 +265,24 @@ const extractDocumentMetrics = (doc) => {
     
     return {
         executiveSummary: {
-            gaugeValue: safeGet(overallMetrics, 'derived.cm_f1', 0),
+            gaugeValue: getScore(overallMetrics, 'cm_f1'),
             metrics: {
-                precision: safeGet(overallMetrics, 'derived.cm_precision', 0),
-                recall: safeGet(overallMetrics, 'derived.cm_recall', 0),
-                f1: safeGet(overallMetrics, 'derived.cm_f1', 0),
+                precision: getScore(overallMetrics, 'cm_precision'),
+                recall: getScore(overallMetrics, 'cm_recall'),
+                f1: getScore(overallMetrics, 'cm_f1'),
                 accuracy: safeGet(overallMetrics, 'derived.cm_accuracy', 0)
             }
         },
         fieldAnalysis: {
             chart: Object.entries(fieldsData).map(([field, data]) => {
-                const f1Value = safeGet(data, 'overall.derived.cm_f1', 0);
-                return { field, value: f1Value, width: `${Math.round(f1Value * 100)}%`, color: getPerformanceColor(f1Value) };
+                const f1Value = getScore(data.overall || {}, 'cm_f1');
+                return { field, value: f1Value, width: `${Math.round((f1Value || 0) * 100)}%`, color: getPerformanceColor(f1Value) };
             }),
             table: Object.entries(fieldsData).map(([field, data]) => ({
                 field,
-                precision: safeGet(data, 'overall.derived.cm_precision', 0),
-                recall: safeGet(data, 'overall.derived.cm_recall', 0),
-                f1: safeGet(data, 'overall.derived.cm_f1', 0),
+                precision: getScore(data.overall || {}, 'cm_precision'),
+                recall: getScore(data.overall || {}, 'cm_recall'),
+                f1: getScore(data.overall || {}, 'cm_f1'),
                 tp: safeGet(data, 'overall.tp', 0),
                 fd: safeGet(data, 'overall.fd', 0),
                 fa: safeGet(data, 'overall.fa', 0),
@@ -315,10 +319,10 @@ const updateAllSections = (data, title) => {
 
 const updateExecutiveSummary = (data) => {
     if (data.gaugeValue !== undefined) {
-        const percentage = Math.round(data.gaugeValue * 100);
+        const percentage = Math.round((data.gaugeValue || 0) * 100);
         const color = getPerformanceColor(data.gaugeValue);
         setStyle('.gauge-circle', { background: `conic-gradient(${color} ${percentage}%, #e9ecef ${percentage}%)` });
-        setText('.gauge-value', `${percentage}%`);
+        setText('.gauge-value', Number.isNaN(data.gaugeValue) ? '-' : `${percentage}%`);
     }
     
     if (data.metrics) {
@@ -327,8 +331,8 @@ const updateExecutiveSummary = (data) => {
             const valueElement = card.querySelector('.metric-value');
             if (label && data.metrics[label] !== undefined && valueElement) {
                 const value = data.metrics[label];
-                valueElement.textContent = formatMetricValue(value);
-                valueElement.style.color = getPerformanceColor(parseFloat(value) || 0);
+                valueElement.textContent = formatScore(value);
+                valueElement.style.color = Number.isNaN(value) ? '#010101' : getPerformanceColor(parseFloat(value) || 0);
             }
         });
     }
@@ -346,7 +350,7 @@ const updateFieldAnalysis = (data) => {
                     barFill.style.width = fieldData.width;
                     barFill.style.backgroundColor = fieldData.color;
                 }
-                if (barValue) barValue.textContent = formatMetricValue(fieldData.value);
+                if (barValue) barValue.textContent = formatScore(fieldData.value);
             }
         });
     }
@@ -358,10 +362,13 @@ const updateFieldAnalysis = (data) => {
                 const fieldName = cells[0].textContent;
                 const rowData = data.table.find(item => item.field === fieldName);
                 if (rowData) {
-                    cells[1].textContent = formatMetricValue(rowData.precision);
-                    cells[2].textContent = formatMetricValue(rowData.recall);
-                    cells[3].textContent = formatMetricValue(rowData.f1);
-                    cells[3].style.backgroundColor = getPerformanceColor(rowData.f1);
+                    cells[1].textContent = formatScore(rowData.precision);
+                    cells[2].textContent = formatScore(rowData.recall);
+                    cells[3].textContent = formatScore(rowData.f1);
+                    const scored = !Number.isNaN(rowData.f1);
+                    cells[3].style.backgroundColor = scored ? getPerformanceColor(rowData.f1) : '';
+                    cells[3].style.color = scored ? 'white' : '';
+                    cells[3].style.fontWeight = scored ? 'bold' : '';
                     cells[4].textContent = rowData.tp;
                     cells[5].textContent = rowData.fd;
                     cells[6].textContent = rowData.fa;

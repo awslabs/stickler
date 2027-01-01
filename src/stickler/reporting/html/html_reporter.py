@@ -121,6 +121,9 @@ class EvaluationHTMLReporter:
                 # that was never compared, which would read as a 0.000 (#884).
                 overall = evaluation_results.overall
                 results["overall"] = {
+                    count: getattr(overall, count)
+                    for count in ("tp", "fd", "fa", "fn", "tn")
+                } | {
                     f"cm_{rate}": getattr(overall, rate)
                     for rate in ("precision", "recall", "f1", "accuracy")
                 }
