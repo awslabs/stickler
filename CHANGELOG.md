@@ -191,6 +191,11 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **The HTML report keeps both files when two documents share a file name.**
+  Documents in different folders with the same name, such as `doc1/page.png` and
+  `doc2/page.png`, were both copied to `images/page.png`, so one overwrote the
+  other and the gallery and viewer showed the wrong file. The first keeps its
+  name; later ones get `-2`, `-3`, and so on.
 - **Bounding box mAP counts the boxes of extra and below-threshold list items.**
   The boxes of a predicted item with no ground truth were left out, so invented
   items never lowered `mean_ap`. So were both sides' boxes when an item was

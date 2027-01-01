@@ -299,10 +299,21 @@ class EvaluationHTMLReporter:
         # Create images directory if it doesn't exist
         os.makedirs(images_dir, exist_ok=True)
         
+        # Files from different folders can share a basename; give each distinct
+        # source its own name so one does not overwrite the other.
+        used_names = {}
+        
         for doc_id, image_path in document_files.items():
             try:
                 if os.path.exists(image_path):
+                    source = os.path.abspath(image_path)
                     filename = os.path.basename(image_path)
+                    stem, ext = os.path.splitext(filename)
+                    counter = 1
+                    while used_names.get(filename, source) != source:
+                        counter += 1
+                        filename = f"{stem}-{counter}{ext}"
+                    used_names[filename] = source
                     dest_path = os.path.join(images_dir, filename)
                     shutil.copy2(image_path, dest_path)
                     
