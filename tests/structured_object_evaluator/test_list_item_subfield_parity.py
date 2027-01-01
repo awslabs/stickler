@@ -551,6 +551,14 @@ def test_an_annotated_optional_model_sub_field_counts_as_optional_model(
     assert _field_names(top) == {"a", "b"}
 
 
+def _n_values(model):
+    return sum(
+        getattr(model, name) is not None
+        for name in type(model).model_fields
+        if name != "extra_fields"
+    )
+
+
 class Pet(StructuredModel):
     name: str = ComparableField()
 
@@ -612,7 +620,11 @@ def test_a_model_of_another_class_in_a_sub_field_is_a_false_discovery(
 ):
     node = _value_node(_in_list(gt, pred, holder=holder, element=element))
     assert _counts(node) == _expect(fd=1)
-    assert _counts(node, "aggregate") == _expect(fd=1)
+    # One FD per value both sides have; the longer side's extra is an FN or FA.
+    n_gt, n_pred = _n_values(gt), _n_values(pred)
+    assert _counts(node, "aggregate") == _expect(
+        fd=1, fn=max(n_gt - n_pred, 0), fa=max(n_pred - n_gt, 0)
+    )
     assert not node.get("fields")
 
 
@@ -676,8 +688,9 @@ def test_another_class_in_a_nested_or_list_sub_field_counts_as_top_level(
     holder, element, gt, pred
 ):
     node = _value_node(_in_list(gt, pred, holder=holder, element=element))
+    expected = _expect(fd=1, fn=_n_values(gt) - _n_values(pred))
     assert _counts(node) == _expect(fd=1)
-    assert _counts(node, "aggregate") == _expect(fd=1)
+    assert _counts(node, "aggregate") == expected
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -686,7 +699,7 @@ def test_another_class_in_a_nested_or_list_sub_field_counts_as_top_level(
         )
     top = alone["confusion_matrix"]["fields"]["value"]
     assert _counts(top) == _expect(fd=1)
-    assert _counts(top, "aggregate") == _expect(fd=1)
+    assert _counts(top, "aggregate") == expected
 
 
 def _pairs_in_list(gts, preds, holder=Holder, element=Element):
@@ -700,7 +713,7 @@ def _pairs_in_list(gts, preds, holder=Holder, element=Element):
 
 
 @pytest.mark.parametrize(
-    "holder, element, gts, preds, value, root",
+    "holder, element, gts, preds, value, values, root",
     [
         pytest.param(
             Holder,
@@ -708,7 +721,8 @@ def _pairs_in_list(gts, preds, holder=Holder, element=Element):
             [Inner(a="x"), Inner(a="y")],
             [Inner(a="x"), None],
             _expect(tp=1, fn=1),
-            _expect(tp=3, fn=1),
+            _expect(tp=1, tn=1, fn=1),
+            _expect(tp=3, tn=1, fn=1),
             id="model-and-none",
         ),
         pytest.param(
@@ -717,7 +731,8 @@ def _pairs_in_list(gts, preds, holder=Holder, element=Element):
             [Inner(a="x"), Inner(a="y")],
             [Inner(a="x"), None],
             _expect(tp=1, fn=1),
-            _expect(tp=3, fn=1),
+            _expect(tp=1, tn=1, fn=1),
+            _expect(tp=3, tn=1, fn=1),
             id="object-model-and-none",
         ),
         pytest.param(
@@ -726,7 +741,8 @@ def _pairs_in_list(gts, preds, holder=Holder, element=Element):
             ["abc", Inner(a="x")],
             ["abc", Inner(a="x")],
             _expect(tp=2),
-            _expect(tp=4),
+            _expect(tp=2, tn=1),
+            _expect(tp=4, tn=1),
             id="primitive-and-model",
         ),
         pytest.param(
@@ -735,20 +751,20 @@ def _pairs_in_list(gts, preds, holder=Holder, element=Element):
             [Inner(a="x", b="y"), Inner(a="p", b="q")],
             [Inner(a="x", b="y"), Other(c="z")],
             _expect(tp=1, fd=1),
-            _expect(tp=3, fd=1),
+            _expect(tp=2, fd=1, fn=1),
+            _expect(tp=4, fd=1, fn=1),
             id="same-and-other-class",
         ),
     ],
 )
 def test_a_sub_field_of_mixed_shapes_counts_every_pair(
-    holder, element, gts, preds, value, root
+    holder, element, gts, preds, value, values, root
 ):
-    # `aggregate` sums a node's children when it has any. If one pair kept a
-    # model's fields, the other pair's flat counts would drop out of it.
+    # A pair with no fields is counted beside the fields of the other pair.
     matrix = _pairs_in_list(gts, preds, holder=holder, element=element)
     node = matrix["fields"]["items"]["fields"]["value"]
     assert _counts(node) == value
-    assert _counts(node, "aggregate") == value
+    assert _counts(node, "aggregate") == values
     assert _counts(matrix, "aggregate") == root
 
 
@@ -817,16 +833,14 @@ class ModelListHolder(StructuredModel):
         ),
     ],
 )
-def test_a_dispatched_sub_field_of_mixed_shapes_leaves_the_other_pairs_out(
+def test_a_dispatched_sub_field_of_mixed_shapes_counts_every_pair(
     holder, element, gts, preds
 ):
-    # A sub-field that goes to the dispatcher directly keeps the model pair's
-    # fields, so the `None` pair's FN drops out of `aggregate`, as before #400.
-    # The same pairs at top level sum to 1 TP, 1 TN and 1 FN.
+    # The `None` pair's FN counts beside the model pair's fields, as at top level.
     matrix = _pairs_in_list(gts, preds, holder=holder, element=element)
     node = matrix["fields"]["items"]["fields"]["value"]
     assert _counts(node) == _expect(tp=1, fn=1)
-    assert _counts(node, "aggregate") == _expect(tp=1, tn=1)
+    assert _counts(node, "aggregate") == _expect(tp=1, tn=1, fn=1)
 
     top = {k: 0 for k in COUNTS}
     for gt, pred in zip(gts, preds):

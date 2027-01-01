@@ -6,6 +6,7 @@ models" guide for usage.
 
 from .accumulator import DecisionAccumulator
 from .arrays import DecisionArrays
+from .cutoffs import CutoffRow, CutoffTable, cutoff_table, disagreements
 from .escalate import EscalationReport, accept_or_escalate
 from .intervals import confidence_intervals
 from .normalize import AnswerError, Distribution, normalize_answer
@@ -25,4 +26,8 @@ __all__ = [
     "accept_or_escalate",
     "EscalationReport",
     "confidence_intervals",
+    "cutoff_table",
+    "CutoffTable",
+    "CutoffRow",
+    "disagreements",
 ]

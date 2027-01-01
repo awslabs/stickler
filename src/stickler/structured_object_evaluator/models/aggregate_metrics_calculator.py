@@ -9,9 +9,10 @@ aggregate confusion matrix metrics by rolling up child field metrics to parent n
 class AggregateMetricsCalculator:
     """Calculates aggregate metrics by rolling up child field metrics.
     
-    The aggregate field contains the sum of all primitive field confusion matrices
-    below that node in the tree. This provides universal field-level granularity
-    for analyzing model comparison results.
+    The aggregate field counts every value below that node once: the sum of its
+    fields' aggregates, plus the values of list items and objects whose fields
+    were not compared because they are missing, extra or below the item class's
+    ``match_threshold``. None of those values counts as right.
     
     Architecture:
     -------------
@@ -47,14 +48,14 @@ class AggregateMetricsCalculator:
         calculating aggregate metrics at each level by summing child field metrics.
         
         The aggregate field is added as a sibling to 'overall' and 'fields' at each
-        level, containing the sum of all primitive field confusion matrices below
-        that node in the tree.
+        level, counting every value below that node once.
         
         Algorithm:
         ----------
         1. Recursively process all child fields first (depth-first traversal)
         2. Sum child aggregate metrics to calculate parent aggregate
-        3. For leaf nodes, use overall metrics as aggregate
+        3. For leaf nodes, use overall metrics as aggregate, or the values the
+           node says it did not open
         4. Handle both hierarchical (with 'overall') and legacy flat structures
         5. Add aggregate field at each level
         
@@ -122,9 +123,9 @@ class AggregateMetricsCalculator:
         # public matrix, so it is dropped here, on the copy: the collector reads
         # the original result (#509).
         result_copy.pop("not_comparable", None)
-        # Accepted list elements with no fields of their own; see
-        # StructuredListComparator. Internal in the same way.
-        fieldless_items = result_copy.pop("fieldless_items", 0)
+        # Values no field below holds, such as those of a missing list item; see
+        # unopened_counts.py. Internal in the same way.
+        unopened = result_copy.pop("unopened", None)
 
         # Calculate aggregate for this node
         aggregate_metrics = {"tp": 0, "fa": 0, "fd": 0, "fp": 0, "tn": 0, "fn": 0}
@@ -166,7 +167,7 @@ class AggregateMetricsCalculator:
                 result_copy["overall"]
             ):
                 # Hierarchical leaf node: aggregate = overall metrics
-                overall = result_copy["overall"]
+                overall = unopened or result_copy["overall"]
                 for metric in ["tp", "fa", "fd", "fp", "tn", "fn"]:
                     aggregate_metrics[metric] = overall.get(metric, 0)
             elif self._has_basic_metrics(result_copy):
@@ -188,8 +189,8 @@ class AggregateMetricsCalculator:
                     # Preserve other keys like derived, raw_similarity_score, etc.
 
         else:
-            # Each is one leaf, beside the leaves of the other elements.
-            aggregate_metrics["tp"] += fieldless_items
+            for metric, count in (unopened or {}).items():
+                aggregate_metrics[metric] += count
 
         # Always sum child field metrics if no child aggregates were found
         # This handles the deep nesting case where leaf nodes have overall metrics but empty fields

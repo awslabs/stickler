@@ -19,6 +19,7 @@ from stickler import ComparableField, StructuredModel
 from stickler.comparators import (
     AngleComparator,
     BBoxIoUComparator,
+    CurrencyComparator,
     DateComparator,
     ExactComparator,
     FuzzyComparator,
@@ -151,6 +152,14 @@ CASES = [
         [[0, 0, 10, 10]],
         [[0, 0, 10, 5]],
         0.5,
+    ),
+    (
+        "currency",
+        str,
+        {"comparator": CurrencyComparator(decimal_separator=",")},
+        "1.250 €",
+        "EUR 1250",
+        1.0,
     ),
     (
         "angle",

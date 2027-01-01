@@ -273,7 +273,7 @@ The `x-aws-stickler-*` extensions control comparison behavior on each property:
 | `x-aws-stickler-weight` | number (> 0.0) | 1.0 | Field importance weight | `2.0` |
 | `x-aws-stickler-clip-under-threshold` | boolean | `true`; `false` on a free-form object, an array of them, or an array of models | Zero out scores below threshold. Defaults to `false` on a free-form object or an array of them, so a comparator such as `ANLSStarComparator` keeps its partial credit; the default `ExactComparator` scores each object `0.0` or `1.0`, so clipping does not change them. Also defaults to `false` on an array of models, where `true` scores an item below the element class's `x-aws-stickler-match-threshold` `0.0` | `true` |
 | `x-aws-stickler-required-match` | boolean | `false` | Veto the pair when objects in an array are matched and this property does not meet its threshold. See [`required_match`](../Guides/Evaluation/README.md#how-each-parameter-affects-scoring) | `true` |
-| `x-aws-stickler-model-name` | string | `"DynamicModel"` | Class name (object-level) | `"Invoice"` |
+| `x-aws-stickler-model-name` | string | `"DynamicModel"` | Class name (object-level). A nested object typed `"object"` that does not set it takes its `title` or definition name, made a valid class name: `Box 12 entry` gives `Box12Entry` | `"Invoice"` |
 | `x-aws-stickler-match-threshold` | number (0.0--1.0) | 0.7 | Hungarian match threshold (object-level) | `0.75` |
 | `x-aws-stickler-infer-unspecified` | boolean | `false` | Infer comparators for properties that name none (object-level). See [Inferring unspecified fields](#inferring-unspecified-fields) | `true` |
 

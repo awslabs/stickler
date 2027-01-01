@@ -186,7 +186,7 @@ class FieldComparisonCollector:
                             is_match, raw_score, info.threshold
                         )
                     
-                    # Use scoring's float-NaN-as-missing rule without changing the displayed values.
+                    # Use scoring's rule for a missing value without changing the displayed values.
                     missing_reason = _missing_side_reason(gt_val, pred_val)
                     if scored_as_one_value:
                         # A list with no present element (`[]`, `[None]`) is a

@@ -29,15 +29,17 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
   all ask that function.
 - `json_schema_importer.py`, `json_schema_field_converter.py` — two-stage JSON
   Schema import. The maintained `json-schema-to-pydantic` library resolves
-  standard schema types, references, combiners, and constraints;
-  `JsonSchemaImporter` then uses those parsed types to choose comparators and
-  adapts nested models to `StructuredModel`. Evaluation annotations stay
-  permissive so malformed predictions reach the comparator instead of raising
-  during model construction. The converter retains the public compatibility
-  entry point and the inverse field-export helpers. A field type those helpers
-  cannot map is written as a string, with a `UserWarning` naming the model,
-  field and type when a string field rejects some of its values
-  (`string_accepts_every_value`).
+  standard schema types, references, combiners, and constraints.
+  `_prepare_schema` first rewrites what that library cannot read, such as
+  `["object", "null"]`. It rewrites schemas only, never a map of fields or a
+  value such as a default. `JsonSchemaImporter` then uses the parsed types to
+  choose comparators and adapts nested models to `StructuredModel`. Evaluation
+  annotations stay permissive so malformed predictions reach the comparator
+  instead of raising during model construction. The converter retains the
+  public compatibility entry point and the inverse field-export helpers. A
+  field type those helpers cannot map is written as a string, with a
+  `UserWarning` naming the model, field and type when a string field rejects
+  some of its values (`string_accepts_every_value`).
 - `scoreable_number.py`: the validator that keeps a non-numeric string in a
   numeric field of a schema- or config-built class, so `"N/A"` is scored rather
   than rejected, and the serializer that dumps it as a string.
@@ -99,6 +101,9 @@ its `from_json()` ingestion and `compare_with()` comparison pipeline.
 - `derived_metrics_calculator.py`, `aggregate_metrics_calculator.py`,
   `metrics_helper.py`, `threshold_helper.py` — confusion-matrix and derived/
   aggregate metric rollups.
+- `unopened_counts.py`: the values of list items and objects whose fields were
+  not compared (missing, extra or rejected). A node carries them as `unopened`
+  until `AggregateMetricsCalculator` adds them to `aggregate` and drops the key.
 - `rich_value_helper.py` — unwraps the Rich Value Pattern
   (`{"_value": ..., "_confidence": ..., "_bbox": ...}`) during `from_json()`,
   returning `(data, confidences, extras)`.

@@ -80,14 +80,14 @@ def test_one_veto_is_a_false_negative_and_a_false_alarm_in_non_matches():
     }
 
 
-def test_vetoed_objects_are_absent_from_the_aggregate_but_counted_in_the_list():
+def test_vetoed_objects_count_each_value_in_the_aggregate():
     gt, pred = frames()
 
     matrix = gt.compare_with(pred, include_confusion_matrix=True)["confusion_matrix"]
 
     list_overall = matrix["fields"]["detections"]["overall"]
     assert (list_overall["tp"], list_overall["fn"], list_overall["fa"]) == (1, 1, 1)
-    assert (matrix["aggregate"]["fn"], matrix["aggregate"]["fa"]) == (0, 0)
+    assert (matrix["aggregate"]["fn"], matrix["aggregate"]["fa"]) == (4, 4)
 
 
 def test_evaluator_format_reports_the_list_precision_and_recall_of_one_half():

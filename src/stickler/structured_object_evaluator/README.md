@@ -239,7 +239,7 @@ An object with `properties` is scored field by field, so `x-aws-stickler-compara
 
 **Object-level extensions**, valid on the root schema or on any object-typed property that builds its own class (see below):
 
-- `x-aws-stickler-model-name`: the generated class name (default: `DynamicModel`)
+- `x-aws-stickler-model-name`: the generated class name (default: `DynamicModel`). A nested object typed `"object"` that does not set it takes its `title` or definition name, made a valid class name: `Box 12 entry` gives `Box12Entry`
 - `x-aws-stickler-match-threshold`: the score at which two objects count as the same object (default: 0.7)
 
 The two sets are not interchangeable, and position matters. A field-level key on
@@ -273,7 +273,8 @@ not the rest of the entry.
 
 Comparator names accepted by `x-aws-stickler-comparator` are the registered class names:
 `LevenshteinComparator`, `ExactComparator`, `NormalizedComparator`, `PhoneComparator`,
-`NumericComparator`, `DateComparator`, `FuzzyComparator`, `StructuredModelComparator`,
+`NumericComparator`, `CurrencyComparator`, `DateComparator`, `FuzzyComparator`,
+`StructuredModelComparator`,
 `ANLSStarComparator`, `AngleComparator`, `BBoxIoUComparator`, `PointDistanceComparator`,
 `SemanticComparator`, plus `BERTComparator` and `LLMComparator`, which need the `[bert]` and `[llm]`
 extras. Without the extra those two are not registered, so naming one raises `ValueError: Invalid
@@ -383,6 +384,7 @@ Available comparators:
 - `NormalizedComparator`: Equality after ignoring case, whitespace and punctuation
 - `ANLSStarComparator`: ANLS* score for dicts and nesting whose keys are not declared
 - `NumericComparator`: Numeric comparison with tolerance
+- `CurrencyComparator`: Amount and currency comparison, with tolerance on the amount
 - `AngleComparator`: Angle comparison with wraparound, such as heading or yaw
 - `DateComparator`: Date comparison across formats
 - `PhoneComparator`: Phone-number comparison, normalizing formatting

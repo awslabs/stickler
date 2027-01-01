@@ -253,6 +253,7 @@ class ComparisonEngine:
                         for metric in ("tp", "fa", "fd", "fp", "tn", "fn"):
                             if metric in counts:
                                 counts[metric] = 0
+                field_result.pop("unopened", None)
                 result["fields"][field_name] = field_result
                 continue
 
@@ -348,11 +349,11 @@ class ComparisonEngine:
                 calculations. `overall` classifies this node's direct children,
                 which at the root are its own fields, so read a list field's own
                 `overall` for a count of items;
-                `aggregate` gives leaf detail, and for a LIST ITEM that means
-                only the items that were comparable, since an item below the
-                element class's `match_threshold` is a single FD and is not
-                descended into. A single nested `StructuredModel` field is not
-                gated: its leaves are always reported. See
+                `aggregate` counts every value once. The values of a LIST ITEM
+                that is missing, extra or below the element class's
+                `match_threshold` all count as wrong, without comparing its
+                fields. A single nested `StructuredModel` field is not gated:
+                its fields are always compared. See
                 https://awslabs.github.io/stickler/Guides/Evaluation/understanding-results/#overall-vs-aggregate
             document_non_matches: Whether to document non-matches for analysis
             evaluator_format: Whether to format results for the evaluator. The

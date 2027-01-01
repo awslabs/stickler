@@ -31,7 +31,9 @@ Two orthogonal "missing field" axes govern partial-precision comparisons:
       0; range-vs-range = endpoints exact, else 0.
     - ``"graded"`` (default) – range-vs-single = 0.5 if inside, else 0;
       range-vs-range = Jaccard (overlap days / union days).
-* Tier 5: anything else → 0.0
+* Tier 5: neither side is a date and both hold the same text, ignoring case
+  and extra spaces (``"VARIOUS"`` vs ``"Various"``) → 1.0
+* Tier 6: anything else → 0.0
 
 Year-presence mismatch in range comparisons multiplies the base range score
 by ``_PARTIAL_YEAR_MULTIPLIER`` when ``allow_partial_year=True``, or by
@@ -47,6 +49,7 @@ Built on ``python-dateutil`` for parsing.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, Optional, Tuple, Union
@@ -286,16 +289,46 @@ class DateComparator(BaseComparator):
         # which parses but which arithmetic rejects) degrades to 0.0 like every
         # other parse failure. The range/single paths align timezones inline;
         # this is a backstop, not the primary defense.
+        orders = (False, True) if self.dayfirst is None else (self.dayfirst,)
         try:
-            if self.dayfirst is not None:
-                return self._compare_with_dayfirst(str1, str2, self.dayfirst)
-
-            return max(
-                self._compare_with_dayfirst(str1, str2, False),
-                self._compare_with_dayfirst(str1, str2, True),
+            score = max(
+                self._compare_with_dayfirst(str1, str2, order) for order in orders
             )
+            if score == 0.0 and self._same_non_date(str1, str2, orders):
+                return 1.0
+            return score
         except (TypeError, ValueError, OverflowError):
             return 0.0
+
+    def _same_non_date(
+        self, str1: Any, str2: Any, orders: Tuple[bool, ...]
+    ) -> bool:
+        """Whether both values hold the same text and neither reads as a date.
+
+        A date field can hold text such as ``"VARIOUS"`` or ``"ASAP"``, and
+        copying it is a correct answer. Punctuation counts, so two different
+        malformed dates do not match. Blank text never matches, and neither
+        does text shaped like a range under ``range_mode="reject"``, which
+        scores every range 0.0.
+        """
+        text = self._plain_text(str1)
+        if not text or text != self._plain_text(str2):
+            return False
+        if self.range_mode == "reject" and any(
+            self._has_range_delim_signal(str(value).strip()) for value in (str1, str2)
+        ):
+            return False
+        return all(
+            self._parse(value, dayfirst=order) is None
+            for value in (str1, str2)
+            for order in orders
+        )
+
+    @staticmethod
+    def _plain_text(value: Any) -> str:
+        """``value`` as text, ignoring case, extra spaces and accent encoding."""
+        text = unicodedata.normalize("NFC", str(value)).casefold()
+        return " ".join(unicodedata.normalize("NFC", text).split())
 
     def _compare_with_dayfirst(
         self, str1: Any, str2: Any, dayfirst: bool

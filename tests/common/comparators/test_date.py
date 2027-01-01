@@ -965,6 +965,50 @@ class TestTier5Unparseable:
         cmp = DateComparator()
         assert cmp.compare("garbage", "nonsense") == 0.0
         assert cmp.compare("", "") == 0.0
+        assert cmp.compare("  ", "\t") == 0.0
+
+
+class TestSameTextThatIsNotADate:
+    """The same non-date text on both sides is a correct answer (#916)."""
+
+    @pytest.mark.parametrize("dayfirst", [None, True, False])
+    @pytest.mark.parametrize(
+        "text", ["VARIOUS", "ASAP", "8-44,420 9/26/60", "07/17/ 6", "12:30 PM", "x" * 300]
+    )
+    def test_identical_text_matches(self, text, dayfirst):
+        assert DateComparator(dayfirst=dayfirst).compare(text, text) == 1.0
+
+    def test_case_and_spacing_are_ignored(self):
+        cmp = DateComparator()
+        assert cmp.compare("VARIOUS", "Various") == 1.0
+        assert cmp.compare("See  attached", " see attached ") == 1.0
+
+    def test_punctuation_is_not_ignored(self):
+        # Two different malformed dates must not become the same digits.
+        assert DateComparator().compare("13/45/2020", "1/345/2020") == 0.0
+
+    def test_text_against_a_date_does_not_match(self):
+        cmp = DateComparator()
+        assert cmp.compare("VARIOUS", "2025-01-01") == 0.0
+        assert cmp.compare("2025-01-01", "VARIOUS") == 0.0
+
+    def test_reject_still_scores_a_range_zero(self):
+        cmp = DateComparator(range_mode="reject")
+        for text in ("10/24/16 - 10/30/16", "25/12/2024 to 30/12/2024"):
+            assert cmp.compare(text, text) == 0.0
+        assert cmp.compare("VARIOUS", "VARIOUS") == 1.0
+
+    def test_a_date_field_in_a_schema_counts_it_as_correct(self):
+        from stickler import StructuredModel
+
+        model = StructuredModel.from_json_schema(
+            {"type": "object", "properties": {"d": {"type": "string", "format": "date"}}}
+        )
+        result = model(d="VARIOUS").compare_with(
+            model(d="VARIOUS"), include_confusion_matrix=True
+        )
+        overall = result["confusion_matrix"]["overall"]
+        assert (result["overall_score"], overall["tp"], overall["fd"]) == (1.0, 1, 0)
 
 
 # ---------------------------------------------------------------------------

@@ -37,6 +37,7 @@ The names below are exported from `stickler`. Follow each link for the detailed 
 - [`AngleComparator`](comparators.md)
 - [`ExactComparator`](comparators.md)
 - [`PhoneComparator`](comparators.md)
+- [`CurrencyComparator`](comparators.md)
 - [`DateComparator`](comparators.md)
 - [`BBoxIoUComparator`](comparators.md)
 - [`PointDistanceComparator`](comparators.md)

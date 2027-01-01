@@ -997,6 +997,36 @@ class TestErrorCaptureAtBudget:
         result = metric.compute(pairs)
         assert set(result["budgets"].keys()) == {"0.25", "0.50", "0.75"}
 
+    def test_budgets_below_one_percent_keep_their_own_entry(self):
+        from stickler.structured_object_evaluator.models.confidence import (
+            ErrorCaptureAtBudgetMetric,
+        )
+        # The two errors are the least confident of 1,000 fields.
+        pairs = [cp(i >= 2, i / 1000) for i in range(1000)]
+        metric = ErrorCaptureAtBudgetMetric(budgets=[0.001, 0.002, 0.004])
+        result = metric.compute(pairs)
+        reviewed = {k: b["fields_reviewed"] for k, b in result["budgets"].items()}
+        assert reviewed == {"0.001": 1, "0.002": 2, "0.004": 4}
+        # Both errors in 0.2% of the fields. At 0.4% the gain is 250.
+        assert result["value"] == pytest.approx(500)
+
+    @pytest.mark.parametrize(
+        "budget, key",
+        [
+            (1, "1.00"),
+            (0.1, "0.10"),
+            (0.1 + 0.2, "0.30"),
+            (0.125, "0.125"),
+            (1 / 3, "0.333333"),
+        ],
+    )
+    def test_budget_key(self, budget, key):
+        from stickler.structured_object_evaluator.models.confidence import (
+            ErrorCaptureAtBudgetMetric,
+        )
+        result = ErrorCaptureAtBudgetMetric(budgets=[budget]).compute([cp(False, 0.5)])
+        assert list(result["budgets"]) == [key]
+
     def test_headline_is_middle_budget(self):
         """Headline value should be the gain at the middle budget level."""
         from stickler.structured_object_evaluator.models.confidence import (
