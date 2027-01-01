@@ -191,6 +191,11 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`CurrencyComparator` no longer crashes on digits with a stray separator.**
+  A value such as `$1 250.00 2` or `$1,250.00,2` raised `decimal.InvalidOperation`
+  from `compare()`; it is now no amount and scores 0.0 against one. Two
+  Arabic decimal separators (`1٫000٫50`) are no longer read as `1000.50`.
+
 - **Bounding box mAP counts the boxes of extra and below-threshold list items.**
   The boxes of a predicted item with no ground truth were left out, so invented
   items never lowered `mean_ap`. So were both sides' boxes when an item was
