@@ -398,10 +398,22 @@ def _partly_wrong(result: Any) -> List[str]:
     ]
 
 
+def _rate_text(value: float, c: Any) -> str:
+    """A precision, recall or F1, or "-" when ``c`` leaves it nothing to measure.
+
+    A field that is correctly empty counts only as a ``tn``, so its 0.0 is not a
+    score (#915).
+    """
+    return f"{value:.3f}" if c.tp or c.fd or c.fa or c.fn else "-"
+
+
 def _rates_line(rates: Any, c: Any, label: str = "") -> str:
+    precision, recall, f1 = (
+        _rate_text(v, c) for v in (rates.precision, rates.recall, rates.f1)
+    )
     return (
-        f"  {label}precision {rates.precision:.3f}  recall {rates.recall:.3f}  "
-        f"f1 {rates.f1:.3f}  (tp {c.tp}, fd {c.fd}, fa {c.fa}, fn {c.fn}, tn {c.tn})"
+        f"  {label}precision {precision}  recall {recall}  "
+        f"f1 {f1}  (tp {c.tp}, fd {c.fd}, fa {c.fa}, fn {c.fn}, tn {c.tn})"
     )
 
 
@@ -419,7 +431,7 @@ def _field_table(fields: Mapping[str, Any], heading: str, score: str) -> List[st
     for label, value, f1, c in rows:
         shown = "-" if value is None else f"{value:.3f}"
         counts = " ".join(f"{v:>{n}}" for v in (c.tp, c.fd, c.fa, c.fn, c.tn))
-        lines.append(f"  {label:{width}}  {shown:>5}  {f1:.3f}  {counts}")
+        lines.append(f"  {label:{width}}  {shown:>5}  {_rate_text(f1, c):>5}  {counts}")
     return lines
 
 

@@ -216,6 +216,27 @@ def test_print_caps_long_failure_lists():
     assert "more in result.failures" in text
 
 
+def test_print_shows_a_dash_where_everything_is_correctly_empty():
+    """A true negative gives F1 nothing to measure, so its 0.0 is not a score (#915)."""
+
+    class Person(BaseModel):
+        name: Optional[str] = None
+        nick: Optional[str] = None
+
+    result = stickler.evaluate(Person(name="Ada"), Person(name="Ada"))
+    text = str(result)
+    assert "precision 1.000  recall 1.000  f1 1.000  (tp 1," in text
+    assert "  nick   1.000      -    0   0   0   0   1" in text
+    assert result["nick"].f1 == 0.0  # the stored metric does not change
+
+    text = str(stickler.evaluate(Person(), Person()))
+    assert "precision -  recall -  f1 -  (tp 0, fd 0, fa 0, fn 0, tn 2)" in text
+
+    text = str(stickler.evaluate(Person(name="Ada"), Person()))
+    assert "precision 0.000  recall 0.000  f1 0.000  (tp 0," in text
+    assert "  name   0.000  0.000    0   0   0   1   0" in text
+
+
 def test_repr_stays_one_line(result):
     assert repr(result).startswith("EvalResult(overall_score=")
     assert "\n" not in repr(result)

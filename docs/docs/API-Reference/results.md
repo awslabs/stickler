@@ -83,7 +83,9 @@ EvalResult inv-001: not matched
     quantity         -  1.000    1   0   0   0   0
 ```
 
-`-` means the field has no score of its own: inside a list, read the counts.
+`-` under `score` means the field has no score of its own: inside a list, read the counts. `-` in place
+of precision, recall or F1 means there was nothing to measure, as when a field is correctly left empty
+(`tn`). The attribute itself is still 0.0.
 
 ## Recipes
 

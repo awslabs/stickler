@@ -17,6 +17,7 @@ Tests for `src/stickler/reporting/html/`, whose own README documents the module.
 | `test_report_options.py` | `image_thumbnail_size` limits gallery images; `model_schema` shows each field's threshold, checked against the one the comparison applies |
 | `test_script_embedding.py` | document data in `<script>` cannot end the block (#431), byte-identical escaping |
 | `test_script_embedding_nonfinite.py` | NaN/inf read from the JSONL as `null`, so the payload parses as strict JSON; one reaching `_json_for_script` raises (#450). The writer side is `../../structured_object_evaluator/test_jsonl_nonfinite.py` |
+| `test_correct_empty_scores.py` | a field that is correctly empty shows `-` for precision, recall and F1, not 0.000 (#915); the page's document filter is checked through `correct_empty_scores.cjs`, which skips when Node.js is absent |
 | `test_field_name_escaping.py` | a field name with `<>&'"` from a config or a JSON Schema is escaped in the performance and non-matches table cells (#451) |
 | `test_caller_strings_render_as_text.py` | one marker in field names, values, doc ids, the title and gallery keys and paths, through every gallery mode with and without the JSONL; the parsed page has no injected element, attribute or `javascript:` URL, whatever code built the HTML (#449) |
 

@@ -76,7 +76,7 @@ class VisualizationEngine:
         for field_name, metrics in field_metrics.items():
             if isinstance(metrics, dict):
                 f1_score = metrics.get('cm_f1', metrics.get('f1', 0))
-                if _finite(f1_score) is not None:
+                if _finite(f1_score) is not None and not _nothing_to_score(metrics):
                     percentage = int(f1_score * 100)
                     
                     color = ColorUtils.get_performance_color(f1_score, config.color_thresholds)
@@ -139,8 +139,10 @@ class VisualizationEngine:
                 fd = metrics.get('fd', 0)
                 fa = metrics.get('fa', 0)
                 fn = metrics.get('fn', 0)
-                
-            
+
+                if _nothing_to_score(metrics):
+                    precision = recall = f1 = "-"
+
                 if _finite(f1) is not None:
                     f1_color = ColorUtils.get_performance_color(
                         f1, config.color_thresholds
@@ -312,6 +314,15 @@ def _finite(value: Any) -> Optional[float]:
         return None
     out = float(value)
     return out if math.isfinite(out) else None
+
+
+def _nothing_to_score(metrics: Dict[str, Any]) -> bool:
+    """Whether the counts leave precision, recall and F1 nothing to measure.
+
+    A field that is correctly empty counts only as a ``tn``, so its 0.0 is not a
+    score (#915).
+    """
+    return all(metrics.get(count) == 0 for count in ("tp", "fd", "fa", "fn"))
 
 
 def _score_text(value: Any) -> str:

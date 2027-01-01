@@ -191,6 +191,12 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **A field that is correctly empty no longer looks like a failure.** Empty on both
+  sides, it has nothing for precision, recall and F1 to measure, but the HTML
+  report and `print(result)` showed them as 0.000, in red in the report. Both now
+  show `-`, also for the whole document when all of it is empty, and the F1 chart
+  has no bar for the field. The stored metrics do not change
+  ([#915](https://github.com/awslabs/stickler/issues/915)).
 - **Bounding box mAP counts the boxes of extra and below-threshold list items.**
   The boxes of a predicted item with no ground truth were left out, so invented
   items never lowered `mean_ap`. So were both sides' boxes when an item was
