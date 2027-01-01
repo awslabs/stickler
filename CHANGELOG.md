@@ -191,6 +191,12 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`accept_or_escalate` accepts a confidence equal to a computed threshold.**
+  Confidences are rounded to 12 decimals but thresholds were not, so a tau such
+  as `0.1 * 7` or one from `np.arange(0.5, 1, 0.05)`, a hair above 0.7, escalated
+  every decision at confidence 0.7 while the table printed `0.70`. Thresholds
+  are now rounded the same way, as `cutoff_table` already rounds its cut-offs,
+  and each row's `tau` is the rounded value.
 - **Bounding box mAP counts the boxes of extra and below-threshold list items.**
   The boxes of a predicted item with no ground truth were left out, so invented
   items never lowered `mean_ap`. So were both sides' boxes when an item was

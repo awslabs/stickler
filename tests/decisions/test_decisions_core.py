@@ -290,6 +290,33 @@ class TestAcceptOrEscalate:
         # The field given the generator gets its two rows, not none.
         assert [r["tau"] for r in as_gen["queue"]["rows"]] == [0.5, 0.7]
 
+    @pytest.mark.parametrize("pool", [False, True])
+    def test_a_computed_tau_accepts_a_confidence_equal_to_it(self, pool):
+        """Taus are rounded as confidences are. ``0.1 * 7`` is
+        0.7000000000000001, and the urgent "no" at P(yes) 0.30 has confidence
+        0.7: it is accepted at that tau as at 0.7, as ``np.arange`` taus need."""
+        computed = accept_or_escalate(run(), taus=[0.1 * 6, 0.1 * 7], pool=pool).fields
+        literal = accept_or_escalate(run(), taus=[0.6, 0.7], pool=pool).fields
+        assert [f["rows"] for f in computed.values()] == [
+            f["rows"] for f in literal.values()
+        ]
+        if not pool:
+            assert [r["accepted"] for r in computed["urgent"]["rows"]] == [4, 3]
+
+    def test_a_computed_tau_accepts_a_confidence_equal_to_it_for_per_field_taus(self):
+        computed = accept_or_escalate(run(), taus={"urgent": [0.1 * 7]}).fields
+        assert computed["urgent"]["rows"] == [
+            {
+                "tau": 0.7,
+                "coverage": approx(0.75),
+                "accuracy_accepted": approx(1.0),
+                "accepted": 3,
+                "escalated": 1,
+                "errors_escalated": 1,
+                "errors_total": 1,
+            }
+        ]
+
 
 class TestConfidenceIntervals:
     def test_deterministic_and_brackets(self):

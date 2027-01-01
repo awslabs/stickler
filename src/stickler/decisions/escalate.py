@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
 import numpy as np
 
-from .arrays import DecisionArrays
+from .arrays import CONF_DECIMALS, DecisionArrays
 from .primitives import spec_from_question
 
 DEFAULT_TAUS = (0.5, 0.6, 0.7, 0.8, 0.9, 0.95)
@@ -133,10 +133,13 @@ def _rows(conf: np.ndarray, correct: np.ndarray, answered: np.ndarray, taus: Seq
     errors_total = int((~correct).sum())
     rows = []
     for tau in taus:
+        # Rounded as DecisionArrays.conf is, so a confidence equal to a computed
+        # tau, such as 0.1 * 7 or one from np.arange, is accepted.
+        tau = round(float(tau), CONF_DECIMALS)
         accept = answered & (np.nan_to_num(conf, nan=-1.0) >= tau)
         n_acc = int(accept.sum())
         rows.append({
-            "tau": float(tau),
+            "tau": tau,
             "coverage": n_acc / n_total if n_total else None,
             "accuracy_accepted": float(correct[accept].mean()) if n_acc else None,
             "accepted": n_acc,
@@ -211,7 +214,9 @@ def accept_or_escalate(
             or its ``decision_metrics`` dict.
         taus: Confidence thresholds to report: one list for every field, or a
             dict of field to list. A field missing from the dict gets
-            ``DEFAULT_TAUS``.
+            ``DEFAULT_TAUS``. Thresholds are compared with confidences after
+            both are rounded to 12 decimals, so ``0.1 * 7`` accepts a
+            confidence of 0.7.
         target_accuracy: If given, also report the largest coverage whose
             accepted decisions reach this accuracy, and the threshold that gives it.
         fields: Decision fields to include (default: all).
