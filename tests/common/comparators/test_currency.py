@@ -400,3 +400,29 @@ def test_a_long_value_is_read_quickly(value):
     start = time.perf_counter()
     CurrencyComparator().compare(value, "$1")
     assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["$1 250.00 2", "$1,250.00,2", "$1.250,00.5"],
+    ids=["space", "comma", "point"],
+)
+def test_digits_with_a_stray_separator_are_no_amount(value):
+    comparator = CurrencyComparator()
+    assert comparator.compare(value, "$1 250.00") == 0.0
+    assert comparator.compare("$1 250.00", value) == 0.0
+
+
+def test_a_single_decimal_separator_after_groups_still_reads():
+    comparator = CurrencyComparator()
+    assert comparator.compare("$1 250.00", "$1250") == 1.0
+    assert comparator.compare("$1.250,00", "$1250") == 1.0
+    assert comparator.compare("$1,250.50", "$1250.5") == 1.0
+
+
+def test_two_arabic_decimal_separators_are_no_amount():
+    comparator = CurrencyComparator()
+    assert comparator.compare("$1\u066b000\u066b50", "$1000.50") == 0.0
+    assert comparator.compare("$1000\u066b50", "$1000.50") == 1.0
+    assert comparator.compare("$1\u066b000\u066b500", "$1000500") == 0.0
+    assert comparator.compare("$1\u066b000.50", "$1000.50") == 0.0

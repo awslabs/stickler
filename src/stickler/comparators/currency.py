@@ -269,13 +269,14 @@ def _read_number(digits: str, decimal_separator: str) -> Optional[Decimal]:
     kind comes before it ("1.250,00"), or when the digits around it are no group
     of thousands ("1250.5", "0.250"). ``decimal_separator`` settles a point or a
     comma that could be either ("1.250")."""
-    kinds = list(dict.fromkeys(re.sub("[0-9]", "", digits)))
-    if not kinds:
+    marks = re.sub("[0-9]", "", digits)
+    if not marks:
         return Decimal(digits)
-    last = kinds[-1]
+    kinds = set(marks)
+    last = marks[-1]
     integer, _, fraction = digits.rpartition(last)
     if last == _DECIMAL:
-        is_decimal = True
+        is_decimal = digits.count(last) == 1
     elif last not in ".," or digits.count(last) > 1:
         is_decimal = False
     elif len(kinds) > 1:
@@ -287,6 +288,7 @@ def _read_number(digits: str, decimal_separator: str) -> Optional[Decimal]:
     separators = set(re.sub("[0-9]", "", integer))
     if separators and not (
         len(separators) == 1
+        and _DECIMAL not in separators
         and (
             _GROUPED.fullmatch(integer)
             or (separators == {","} and _is_grouped(integer))
