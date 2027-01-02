@@ -77,6 +77,9 @@ dev = [
     # Kept in sync with the test group: contract tests for
     # integrations/mlflow.
     "mlflow>=3.4,<4.0.0",
+    # Kept in sync with the test group: contract tests for
+    # integrations/langfuse.
+    "langfuse>=4,<6",
     "scipy>=1.12.0,<2.0.0",
     "scikit-learn>=1.7.2,<2.0.0",
     "ruff>=0.14.10",
@@ -189,6 +192,9 @@ test = [
     # them. Full mlflow, matching the [mlflow] extra, so CI tests what
     # the extra installs.
     "mlflow>=3.4,<4.0.0",
+    # Contract tests for integrations/langfuse; without it CI always skips
+    # them. Langfuse 5 needs Python 3.11, so Python 3.10 tests Langfuse 4.
+    "langfuse>=4,<6",
     # The suite exercises every optional module; scipy and scikit-learn also
     # serve as development metric oracles for tests/test_statistics.py and
     # tests/common/comparators/test_semantic.py.

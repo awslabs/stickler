@@ -36,6 +36,7 @@ FORBIDDEN_ON_CORE_PATH = {
     "strands": "llm",
     "boto3": "semantic",
     "mlflow": "mlflow",
+    "langfuse": "test group",
 }
 
 
