@@ -492,11 +492,12 @@ def infer_field_config(
     rule = _match_name_token(field_name)
     if rule is not None:
         if family is not None and family in rule.applies_to:
-            comparator, config, threshold = (
-                rule.comparator,
-                dict(rule.config),
-                rule.threshold,
-            )
+            # Date tokens must not turn timestamps into calendar-day comparisons.
+            if rule.comparator == comparator and _is_datetime(annotation):
+                config.update(rule.config)
+            else:
+                config = dict(rule.config)
+            comparator, threshold = rule.comparator, rule.threshold
             provenance.append(
                 f"{_NAME_TOKEN_APPLIED}{field_name} -> "
                 f"{rule.comparator}@{rule.threshold}"
