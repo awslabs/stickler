@@ -145,6 +145,19 @@ _CURRENCY_ABBREVIATION = re.compile(
     + r")\.?",
     re.IGNORECASE,
 )
+# Units written with a digit that is not part of the number: a power of a length
+# ("m2", "cm^3", "kg/m3", "m/s2", "W/m2K"), "CO2" and "tCO2e", and "cmH2O". Any
+# other word ending in a digit may be a code, as "S2" in "2024/S2" is. "6ft2" may be
+# a height, so "ft" counts after a space, a "/", a decimal or two digits ("500ft2").
+_UNIT_WITH_DIGIT = re.compile(
+    r"(?<![A-Za-z])(?:"
+    r"(?:(?:da|[hkdcmnµ])?m|in|yd|mi|(?<![0-9])ft|(?<=[0-9.][0-9])ft"
+    r"|(?<=[A-Za-z]/)s)\^?[23]K?"
+    r"|(?:k?g|[kmg]?t)?CO2(?:eq?)?"
+    r"|(?:[cm]m|in) ?H2O"
+    r")(?![0-9A-Za-z]|[.,][0-9])",
+    re.IGNORECASE,
+)
 # No-break spaces join the parts of one currency symbol, as in "F\u202fCFA".
 _NO_BREAK_SPACES = "\u00a0\u2007\u202f"
 
@@ -293,6 +306,18 @@ def _drop_currency_dots(text: str) -> str:
         return text
     return _CURRENCY_ABBREVIATION.sub(
         lambda symbol: symbol[0] if digits[0] < symbol.start() < digits[-1] else "",
+        text,
+    )
+
+
+def _drop_unit_digits(text: str) -> str:
+    """Drop the digit of a unit after the number, as in "50 m2". Before the number
+    "M2" may be a label, so "M2 50" is left as it is."""
+    first = next((index for index, char in enumerate(text) if char.isdecimal()), None)
+    if first is None:
+        return text
+    return _UNIT_WITH_DIGIT.sub(
+        lambda unit: re.sub("[23]", "", unit[0]) if unit.start() > first else unit[0],
         text,
     )
 
@@ -580,6 +605,9 @@ class NumericComparator(BaseComparator):
     -1250.00. Parentheses beside any other word are a note: ``"Total (12)"``
     reads 12.
 
+    The digit of a unit after the number, such as ``m2``, ``cm3`` or ``CO2``, is
+    not part of the number: ``"50 m2"`` reads 50, as ``"50 m²"`` does.
+
     With ``strip_units=False`` a value with anything beside the number reads as no
     number, so ``"10 kg"`` matches neither ``"10 lb"`` nor ``"10"``. The number may
     still have a sign, separators and accounting parentheses.
@@ -722,6 +750,7 @@ class NumericComparator(BaseComparator):
             value = _prepare(value)
         if not self.strip_units and not _BARE_NUMBER.fullmatch(value):
             return None
+        value = _drop_unit_digits(value)
         if not value.isascii():
             if any(map(_is_other_script_digit, value)):
                 if _switches_digit_script(value):
