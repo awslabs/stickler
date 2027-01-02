@@ -257,6 +257,103 @@ class TestANLSDict:
         assert nls_list.count(0.0) == 1  # One different value
         assert closest_gt == {"a": 1, "b": "hello"}
 
+    @pytest.mark.parametrize("empty_value", [None, "", [], {}])
+    def test_anls_ignores_hallucinated_none_key(self, empty_value):
+        """A key absent from GT and None-like in pred must be excluded from both numerator and denominator."""
+        from stickler.comparators.anls import ANLSStarComparator
+        from stickler.structured_object_evaluator.utils.anls_score import anls_score
+
+        gt = {"a": "hello"}
+        pred = {"a": "hello", "b": empty_value}
+
+        gt_tree = ANLSDict(gt, is_gt=True, comparator=LevenshteinComparator())
+        pred_tree = ANLSDict(pred, is_gt=False, comparator=LevenshteinComparator())
+        nls_list, _, _ = gt_tree.nls_list(pred_tree, (), [])
+        assert nls_list == [1.0]
+        assert gt_tree.pairwise_len(pred_tree) == 1
+
+        score, _closest, _ = gt_tree.anls(pred_tree)
+        assert score == pytest.approx(1.0)
+        assert ANLSStarComparator().compare(gt, pred) == pytest.approx(1.0)
+
+        anls_val, key_scores = anls_score(gt, pred, return_key_scores=True)
+        assert anls_val == pytest.approx(1.0)
+        assert list(key_scores.keys()) == ["a"]
+        assert key_scores["a"].score == pytest.approx(1.0)
+
+    def test_anls_only_hallucinated_none_keys_scores_one(self):
+        gt_empty = ANLSDict({}, is_gt=True, comparator=LevenshteinComparator())
+        pred_one = ANLSDict(
+            {"b": None}, is_gt=False, comparator=LevenshteinComparator()
+        )
+        assert gt_empty.pairwise_len(pred_one) == 0
+        assert gt_empty.anls(pred_one)[0] == pytest.approx(1.0)
+
+        gt = ANLSDict({"a": "hello"}, is_gt=True, comparator=LevenshteinComparator())
+        pred_many = ANLSDict(
+            {"a": "hello", "b": None, "c": None},
+            is_gt=False,
+            comparator=LevenshteinComparator(),
+        )
+        assert gt.pairwise_len(pred_many) == 1
+        assert gt.anls(pred_many)[0] == pytest.approx(1.0)
+
+    def test_anls_nested_dict_ignores_hallucinated_none_key(self):
+        from stickler.comparators.anls import ANLSStarComparator
+
+        gt = {"outer": {"a": "hello"}}
+        pred = {"outer": {"a": "hello", "b": None}}
+        assert ANLSStarComparator().compare(gt, pred) == pytest.approx(1.0)
+
+    @pytest.mark.parametrize(
+        "gt,pred",
+        [
+            ({"a": "hello"}, {"a": "hello", "b": "world"}),
+            ({"a": "hello", "b": "world"}, {"a": "hello", "b": None}),
+            ({"a": "hello", "b": None}, {"a": "hello", "b": "world"}),
+            ({"a": "hello"}, {"a": "hello", "b": {"c": None}}),
+            ({"a": "hello"}, {"a": "hello", "b": 0}),
+            ({"a": "hello"}, {"a": "hello", "b": 0.0}),
+            ({"a": "hello"}, {"a": "hello", "b": False}),
+        ],
+    )
+    def test_anls_still_penalizes_non_empty_extra_or_mismatched_keys(self, gt, pred):
+        gt_tree = ANLSDict(gt, is_gt=True, comparator=LevenshteinComparator())
+        pred_tree = ANLSDict(pred, is_gt=False, comparator=LevenshteinComparator())
+        assert gt_tree.pairwise_len(pred_tree) == 2
+        assert gt_tree.anls(pred_tree)[0] == pytest.approx(0.5)
+
+    def test_anls_list_prefers_exact_match_with_extra_none_key(self):
+        from stickler.comparators.anls import ANLSStarComparator
+
+        gt = [{"a": "hello"}]
+        pred = [{"a": "hello", "b": None}, {"a": "hel"}]
+        # Matching pred[0] scores 1.0 / (1 + 1) = 0.5; previously pred[0] scored
+        # 1.0 / 2 = 0.5 per-pair so Hungarian picked pred[1] (0.6) for 0.6 / 3 = 0.2.
+        assert ANLSStarComparator().compare(gt, pred) == pytest.approx(0.5)
+
+    def test_evaluate_dict_field_ignores_hallucinated_none_key(self):
+        from typing import Any, Dict
+
+        from pydantic import BaseModel
+
+        import stickler
+
+        class Invoice(BaseModel):
+            meta: Dict[str, Any]
+
+        gt = Invoice(meta={"vendor": "Acme"})
+        pred = Invoice(meta={"vendor": "Acme", "tax_id": None})
+
+        forward = stickler.evaluate(gt, pred)
+        reverse = stickler.evaluate(pred, gt)
+        assert forward.overall_score == pytest.approx(1.0)
+        assert forward.matched is True
+        assert forward.overall.tp == 1
+        assert forward.overall.fd == 0
+        assert reverse.overall_score == pytest.approx(1.0)
+        assert reverse.matched is True
+
 
 class TestANLSList:
     """Test cases for the ANLSList class."""
