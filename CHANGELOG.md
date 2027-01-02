@@ -191,6 +191,17 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`ANLSDict.pairwise_len` skips extra `None`-like keys to match `nls_list`.**
+  When a prediction dict contained a key absent from ground truth with a value
+  of `None`, `""`, `[]`, or `{}`, `ANLSDict.nls_list` skipped it while
+  `pairwise_len` still counted it in the denominator. That scored
+  `{"a": "hello"}` against `{"a": "hello", "b": None}` as `0.5` instead of
+  `1.0` (while the reverse returned `1.0`), caused `stickler.evaluate()` to
+  report a false discovery on `dict` fields with optional `None` keys, and
+  could make `ANLSList` pair a worse item over an exact match with an extra
+  `None` key. Upgrade note: `ANLSStarComparator`, `anls_score()`, and
+  `stickler.evaluate()` scores for dicts with extra `None`-like keys increase
+  (for example `0.5` → `1.0`).
 - **Bounding box mAP counts the boxes of extra and below-threshold list items.**
   The boxes of a predicted item with no ground truth were left out, so invented
   items never lowered `mean_ap`. So were both sides' boxes when an item was

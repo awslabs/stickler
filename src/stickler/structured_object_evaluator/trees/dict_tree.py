@@ -59,6 +59,14 @@ class ANLSDict(ANLSTree):
         """
         return sum(len(x) for x in self.tree.values())
 
+    def _is_hallucinated_none_key(self, other: "ANLSDict", key: Any) -> bool:
+        """Return True when key is absent from self and None-like in other."""
+        return (
+            key not in self.tree
+            and key in other.tree
+            and ANLSNone.check_if_none(other.tree[key].obj)
+        )
+
     def pairwise_len(self, other: ANLSTree) -> int:
         """Calculate the pairwise length between this dictionary and another tree.
 
@@ -71,9 +79,12 @@ class ANLSDict(ANLSTree):
         if not isinstance(other, ANLSDict):
             return max(len(self), len(other))
 
-        # Calculate pairwise length for each key in either dictionary
+        # Calculate pairwise length for each key in either dictionary, skipping
+        # hallucinated None-like keys to match nls_list.
         pwl = 0
         for k in self.tree.keys() | other.tree.keys():
+            if self._is_hallucinated_none_key(other, k):
+                continue
             self_value = self.tree.get(k, ANLSNone(self._comparator))
             other_value = other.tree.get(k, ANLSNone(self._comparator))
             pwl += self_value.pairwise_len(other_value)
@@ -111,17 +122,12 @@ class ANLSDict(ANLSTree):
         for k in list(self.tree.keys()) + [
             k for k in other.tree.keys() if k not in self.tree.keys()
         ]:
+            # Skip hallucinated None keys
+            if self._is_hallucinated_none_key(other, k):
+                continue
+
             self_value = self.tree.get(k, ANLSNone(self._comparator))
             other_value = other.tree.get(k, ANLSNone(self._comparator))
-
-            # Skip hallucinated None keys
-            is_hallucinated_none_key = (
-                k not in self.tree
-                and k in other.tree
-                and ANLSNone.check_if_none(other_value.obj)
-            )
-            if is_hallucinated_none_key:
-                continue
 
             # Calculate NLS for this key
             new_key_hierarchy = key_hierarchy + (str(k),)
