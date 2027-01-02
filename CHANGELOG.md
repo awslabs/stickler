@@ -116,6 +116,12 @@ Each release links to full notes on the
   scores 0 on every field instead of dropping out of the means.
   In-process only; `.register()` needs an upstream MLflow allowlist
   change.
+- **`stickler_evaluator` for Langfuse**
+  ([#373](https://github.com/awslabs/stickler/issues/373)).
+  `stickler_evaluator(Invoice)` in `run_experiment` or
+  `run_batched_evaluation` returns one Langfuse score per top-level field plus
+  overall, precision, recall and f1. A prediction that fails validation scores
+  0 instead of dropping out of the averages. Works with Langfuse 4 and 5.
 
 ### Changed
 

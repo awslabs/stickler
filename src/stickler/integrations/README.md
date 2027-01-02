@@ -1,6 +1,6 @@
 # stickler.integrations
 
-Adapters between Stickler and other systems' wire formats. Each subpackage is thin: it converts shapes and builds models, and leaves scoring to the core. None adds a runtime dependency on the system it adapts, with one exception: `mlflow/` subclasses MLflow's `Scorer`, so it imports MLflow, gated behind the `[mlflow]` extra and kept out of this package's `__init__` so `import stickler` never loads MLflow.
+Adapters between Stickler and other systems' wire formats. Each subpackage is thin: it converts shapes and builds models, and leaves scoring to the core. None adds a runtime dependency on the system it adapts, with one exception: `mlflow/` subclasses MLflow's `Scorer`, so it imports MLflow, gated behind the `[mlflow]` extra and kept out of this package's `__init__` so `import stickler` never loads MLflow. `langfuse/` imports Langfuse only when its evaluator runs, so it needs no extra.
 
 ## systemone
 
@@ -20,3 +20,9 @@ Contract tests: `tests/integrations/test_systemone.py`, pinned to Decider's publ
 - In-process only: `.register()` needs an upstream MLflow allowlist change. Model class only, no JSON Schema configuration.
 
 Contract tests: `tests/integrations/test_mlflow.py`. Guide: `docs/docs/Guides/Integrations/mlflow.md`.
+
+## langfuse
+
+`stickler_evaluator(Invoice)` for Langfuse's `run_experiment` and `run_batched_evaluation`: one score per top-level field (`stickler.<field>`) plus overall, precision, recall and f1.
+
+Contract tests: `tests/integrations/test_langfuse.py`. Guide: `docs/docs/Guides/Integrations/langfuse.md`.

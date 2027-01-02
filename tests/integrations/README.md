@@ -71,3 +71,14 @@ against the real evaluator on every case.
 ```bash
 pytest tests/integrations/test_mlflow.py   # skips without mlflow installed
 ```
+
+## Langfuse contract
+
+`test_langfuse.py` runs the real SDK through `run_experiment` and
+`run_batched_evaluation` with only the network replaced, and checks the scores
+it would send. It also pins score names, invalid predictions scoring 0, and
+importing without Langfuse. Skipped without Langfuse installed.
+
+```bash
+pytest tests/integrations/test_langfuse.py
+```
