@@ -836,6 +836,19 @@ class TestDatetimeSensitivity:
         pred = M(ts=datetime.datetime(2020, 1, 1, 12, 0, 5))
         assert stickler.evaluate(gt, pred).field_scores["ts"] == pytest.approx(1.0)
 
+    @pytest.mark.parametrize("seconds, expected", [(30, 1.0), (120, 0.0)])
+    def test_date_tokens_keep_datetime_tolerance(self, seconds, expected):
+        class M(BaseModel):
+            created_at: Optional[datetime.datetime]
+            dates: List[datetime.datetime]
+
+        start = datetime.datetime(2020, 1, 1, 9)
+        later = start + datetime.timedelta(seconds=seconds)
+        gt = M(created_at=start, dates=[start])
+        pred = M(created_at=later, dates=[later])
+        scores = stickler.evaluate(gt, pred).field_scores
+        assert scores == pytest.approx({"created_at": expected, "dates": expected})
+
     def test_same_date_matches(self):
         class M(BaseModel):
             d: datetime.date

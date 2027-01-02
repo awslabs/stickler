@@ -191,6 +191,12 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **Zero-config evaluation keeps the one-minute tolerance for `datetime` fields
+  with a date word in their name.** A field such as `created_at` or `due` was
+  compared by calendar day, so 09:00 matched 23:00 on the same day. Upgrade note:
+  scores drop for such fields when the two times are more than a minute apart on
+  the same day, and rise when they are within a minute across midnight. Fields
+  typed `date` still compare by day.
 - **Bounding box mAP counts the boxes of extra and below-threshold list items.**
   The boxes of a predicted item with no ground truth were left out, so invented
   items never lowered `mean_ap`. So were both sides' boxes when an item was
