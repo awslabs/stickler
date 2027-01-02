@@ -1269,6 +1269,90 @@ class TestAccountingParenthesesBesideCurrency:
         assert lost["overall_score"] == 0.0
 
 
+class TestUnitsWithADigit:
+    """The digit of a unit after the number is not part of the number."""
+
+    @pytest.mark.parametrize(
+        "value, reading",
+        [
+            ("50 m2", "50"),
+            ("50m2", "50"),
+            ("120 M2", "120"),
+            ("50 m^2", "50"),
+            ("50 m2.", "50"),
+            ("1,200 cm3", "1200"),
+            ("2.5 mm2", "2.5"),
+            ("-3.5 km2", "-3.5"),
+            ("(50 m2)", "-50"),  # as "(50 m)" reads
+            ("$ (50 m2)", "50"),  # a note, as "$ (50 m)" is
+            ("4 dam2", "4"),
+            ("7 \u00b5m2", "7"),  # MICRO SIGN
+            ("7 \u03bcm2", "7"),  # GREEK SMALL LETTER MU
+            ("1,850 ft2", "1850"),
+            ("1,850ft2", "1850"),
+            ("2.5ft2", "2.5"),
+            ("1,850.5ft2", "1850.5"),
+            ("12 in3", "12"),
+            ("30 yd3", "30"),
+            ("8 mi2", "8"),
+            ("75 mg/m2", "75"),
+            ("1,250.00 €/m2", "1250.00"),
+            ("9.81 m/s2", "9.81"),
+            ("0.25 W/m2K", "0.25"),
+            ("3.5 m2K/W", "3.5"),
+            ("120 kg CO2", "120"),
+            ("120 tCO2e", "120"),
+            ("0.4 kgCO2eq/kWh", "0.4"),
+            ("37 GtCO2", "37"),
+            ("5 cmH2O", "5"),
+            ("PEEP 5 cm H2O", "5"),
+            ("100m2以上", "100"),
+            # The digit of the unit is the only ASCII digit.
+            ("١٢٥٠ m2", "1250"),
+        ],
+    )
+    def test_the_digit_is_not_read(self, value, reading):
+        comparator = NumericComparator()
+        assert comparator._extract_number(value) == Decimal(reading)
+        assert comparator.compare(value, reading) == 1.0
+        assert comparator.compare(reading, value) == 1.0
+
+    def test_matches_the_superscript_and_not_the_joined_digits(self):
+        comparator = NumericComparator()
+        assert comparator.compare("50 m2", "50 m²") == 1.0
+        assert comparator.compare("50 m2", "502") == 0.0
+        assert comparator.compare("50 m2", "51 m2") == 0.0
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "m2",
+            "CO2",
+            "M2 50",  # before the number it may be a label
+            "CO2: 120",
+            "6ft2",  # a height
+            "5 ft 10 in",
+            "5 m 2",
+            "5 m25",
+            "10 M2.5",  # a screw size
+            "5 m2b",
+            "5 item2",
+            "5 Q2",
+            "2024/S2",  # a semester
+            "5 m4",
+            "1.5e3 USD",
+            "5USD5",
+        ],
+    )
+    def test_other_digits_read_as_before(self, value):
+        assert NumericComparator()._extract_number(value) == _reading_before_559(value)
+
+    def test_strip_units_false_still_refuses_the_unit(self):
+        bare = NumericComparator(strip_units=False)
+        assert bare._extract_number("50 m2") is None
+        assert bare.compare("50 m2", "50") == 0.0
+
+
 class TestStripUnits:
     """``strip_units=False`` reads a value only when it is a number and nothing
     else (#890)."""

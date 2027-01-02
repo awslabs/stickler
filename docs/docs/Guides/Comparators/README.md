@@ -238,7 +238,7 @@ class Invoice(StructuredModel):
 | `tolerance` | `None` | Alias for `absolute_tolerance` (backward compatibility) |
 | `strip_units` | `True` | Compare only the number and ignore what stands beside it. With `False`, a value with anything beside the number reads as no number |
 
-**Units and currencies are ignored by default:** `"10 kg"` matches `"10 lb"`, and `"100 USD"` matches `"100 EUR"`. Set `strip_units=False` when the field must hold the number alone. `"10 kg"` then scores 0.0 against anything, even `"10 kg"`. A sign, separators and accounting parentheses belong to the number, so `"(1,250.00)"` still reads -1250.00, but a space between digits does not (`"1 250"`). To compare an amount together with its currency, use [`CurrencyComparator`](#currencycomparator).
+**Units and currencies are ignored by default:** `"10 kg"` matches `"10 lb"`, and `"100 USD"` matches `"100 EUR"`. The digit of a unit after the number is ignored too: `"50 m2"` matches `"50 m²"`. Set `strip_units=False` when the field must hold the number alone. `"10 kg"` then scores 0.0 against anything, even `"10 kg"`. A sign, separators and accounting parentheses belong to the number, so `"(1,250.00)"` still reads -1250.00, but a space between digits does not (`"1 250"`). To compare an amount together with its currency, use [`CurrencyComparator`](#currencycomparator).
 
 ---
 

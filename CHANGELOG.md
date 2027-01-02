@@ -191,6 +191,12 @@ Each release links to full notes on the
 
 ### Fixed
 
+- **`NumericComparator` no longer joins the digit of a unit to the number.**
+  `"50 m2"` read as 502, so it scored 0.0 against `"50"` and `"50 m²"` and 1.0
+  against `"502"`. It now reads 50. The same goes for other powers of a length
+  (`"1,200 cm3"`, `"75 mg/m2"`, `"9.81 m/s2"`), for `"CO2"` and for `"cmH2O"`.
+  Upgrade note: scores move for these values. A unit before the number
+  (`"m2: 50"`) reads as before, as it may be a label.
 - **Bounding box mAP counts the boxes of extra and below-threshold list items.**
   The boxes of a predicted item with no ground truth were left out, so invented
   items never lowered `mean_ap`. So were both sides' boxes when an item was
